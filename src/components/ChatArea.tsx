@@ -5,11 +5,11 @@ import { Message, Provider } from './types';
 
 interface ChatAreaProps {
   messages: Message[];
-  onSendMessage: (message: string) => void;
+  onSendMessage: (_message: string) => void;
   provider: Provider;
-  onProviderChange: (provider: Provider) => void;
+  onProviderChange: (_provider: Provider) => void;
   agent: string;
-  onAgentChange: (agent: string) => void;
+  onAgentChange: (_agent: string) => void;
   className?: string;
 }
 

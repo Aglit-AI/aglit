@@ -3,11 +3,11 @@ import { Plus, SlidersHorizontal, Search, ArrowUp } from 'lucide-react';
 import { Provider } from './types';
 
 interface ChatInputProps {
-  onSendMessage: (message: string) => void;
+  onSendMessage: (_message: string) => void;
   provider: Provider;
-  onProviderChange: (provider: Provider) => void;
+  onProviderChange: (_provider: Provider) => void;
   agent: string;
-  onAgentChange: (agent: string) => void;
+  onAgentChange: (_agent: string) => void;
   className?: string;
 }
 
@@ -37,7 +37,7 @@ export function ChatInput({
   const agents = ["Executive Assistant", "Support Engineer", "Research Analyst"];
 
   return (
-    <div className={`rounded-[28px] border border-[#2b2b2e] bg-[#141418]/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' as any }}>
+    <div className={`rounded-[28px] border border-[#2b2b2e] bg-[#141418]/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <input
         placeholder="How can I help you today?"
         className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"

@@ -1,10 +1,13 @@
+import React from 'react';
+
 export interface Message {
   role: "user" | "assistant";
   content: string;
 }
 
-export interface ChatMessage extends Message {
+export interface ChatMessage {
   role: "user" | "assistant" | "system";
+  content: string;
 }
 
 export type Provider = "openai" | "anthropic";

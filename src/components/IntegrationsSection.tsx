@@ -5,7 +5,7 @@ import { IntegrationCard as IntegrationCardType } from './types';
 
 interface IntegrationsSectionProps {
   integrations?: IntegrationCardType[];
-  onIntegrationClick?: (key: string) => void;
+  onIntegrationClick?: (_key: string) => void;
   className?: string;
 }
 

@@ -11,7 +11,7 @@ import {
 
 declare global {
   interface Window { api: {
-    chat: (args: { provider: "openai"|"anthropic", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>
+    chat: (_args: { provider: "openai"|"anthropic", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>
   } }
 }
 
@@ -40,8 +40,8 @@ export default function EnterpriseDesktopHome() {
       className="relative flex h-screen text-zinc-100"
       style={{ 
         fontFamily: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
-        WebkitAppRegion: 'drag' as any
-      }}
+        WebkitAppRegion: 'drag' 
+      } as React.CSSProperties}
     >
       {/* Background */}
       <Background />

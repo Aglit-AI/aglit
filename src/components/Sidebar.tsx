@@ -7,8 +7,8 @@ import { Assistant, RecentItem } from './types';
 interface SidebarProps {
   assistants?: Assistant[];
   recentItems?: RecentItem[];
-  onAssistantSelect?: (assistant: string) => void;
-  onRecentItemSelect?: (item: string) => void;
+  onAssistantSelect?: (_assistant: string) => void;
+  onRecentItemSelect?: (_item: string) => void;
   className?: string;
 }
 
@@ -30,7 +30,7 @@ export function Sidebar({
   const [panelVisible, setPanelVisible] = useState(false);
 
   return (
-    <div className={`h-full w-24 px-6 py-8 relative group ${className}`} style={{ WebkitAppRegion: 'no-drag' as any }}>
+    <div className={`h-full w-24 px-6 py-8 relative group ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <div className="h-full rounded-[32px] bg-[#141418]/90 border border-[#2b2b2e] flex flex-col items-center py-4 gap-3 text-white shadow-xl">
         <BrandIcon small />
         <RailButton Icon={Home} label="Home" selected />
