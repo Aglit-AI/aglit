@@ -5,8 +5,9 @@ import {
   Provider,
   Chat
 } from "./components";
-import { HomePage, ChatListPage, ChatPage, ToolsPage, BrowserAutomationPage } from "./pages";
+import { HomePage, ChatListPage, ChatPage, ToolsPage, BrowserAutomationPage, AgentsPage, TasksPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
+import { View } from "./stores/chatStore";
 
 declare global {
   interface Window { 
@@ -26,8 +27,6 @@ declare global {
     }
   } 
 }
-
-type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation';
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
@@ -138,6 +137,18 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'browser-automation' && (
           <div className="h-full">
             <BrowserAutomationPage onNavigate={handleSidebarClick} />
+          </div>
+        )}
+
+        {currentView === 'agents' && (
+          <div className="h-full">
+            <AgentsPage onNavigate={handleSidebarClick} />
+          </div>
+        )}
+
+        {currentView === 'tasks' && (
+          <div className="h-full">
+            <TasksPage onNavigate={handleSidebarClick} />
           </div>
         )}
       </main>

@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { Message, Chat, Provider } from '../components/types';
 
+export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation' | 'agents' | 'tasks';
+
 interface ChatState {
   // State
   chats: Chat[];
   currentChatId: string | null;
-  currentView: 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation';
+  currentView: View;
   provider: Provider;
   agent: string;
   
@@ -14,7 +16,7 @@ interface ChatState {
   sendMessage: (content: string, chatId?: string) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
   setCurrentChat: (chatId: string | null) => void;
-  setCurrentView: (view: 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation') => void;
+  setCurrentView: (view: View) => void;
   setProvider: (provider: Provider) => void;
   setAgent: (agent: string) => void;
   selectChat: (chatId: string) => void;
@@ -255,7 +257,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ currentChatId: chatId });
   },
 
-  setCurrentView: (view: 'home' | 'chat-list' | 'chat') => {
+  setCurrentView: (view: View) => {
     set({ currentView: view });
   },
 
