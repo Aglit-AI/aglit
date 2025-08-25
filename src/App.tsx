@@ -78,7 +78,12 @@ export default function EnterpriseDesktopHome() {
       <Sidebar onNavigate={handleSidebarClick} currentView={currentView} />
 
       {/* Main Content */}
-      <main className="flex-1 overflow-hidden">
+      <main className="flex-1 overflow-hidden relative">
+        {/* Draggable zones for window movement */}
+        <div className="absolute top-0 left-0 right-0 h-8 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+        <div className="absolute top-8 left-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+        <div className="absolute top-8 right-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+        
         {currentView === 'home' && (
           <div className="h-full">
             <HomePage

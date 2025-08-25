@@ -6,7 +6,7 @@ interface BackgroundProps {
 
 export function Background({ className = "" }: BackgroundProps) {
   return (
-    <div className={`pattern-wrapper absolute inset-0 -z-10 ${className}`} style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+    <div className={`pattern-wrapper absolute inset-0 -z-10 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <picture className="pattern-background block w-full h-full">
         <source type="image/webp" media="(min-width: 1024px) and (orientation: landscape)"
           srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-landscape-1920.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-landscape-3840.webp 2x" />

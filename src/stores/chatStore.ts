@@ -20,6 +20,7 @@ interface ChatState {
   selectChat: (chatId: string) => void;
   deleteChat: (chatId: string) => void;
   clearChats: () => void;
+  initializeExampleChats: () => void;
 }
 
 // Helper function to generate chat title
@@ -28,9 +29,53 @@ const generateChatTitle = (firstMessage: string) => {
   return words.join(' ') + (firstMessage.split(' ').length > 5 ? '...' : '');
 };
 
+// Example chats data
+const createExampleChats = (): Chat[] => [
+  {
+    id: 'example-1',
+    title: 'Help me find the logs associated with datadog id 7f3a9b2c-4d5e-6f7g-8h9i-0j1k2l3m4n5o',
+    messages: [
+      { role: 'user', content: 'Help me find the logs associated with datadog id 7f3a9b2c-4d5e-6f7g-8h9i-0j1k2l3m4n5o' },
+      { role: 'assistant', content: 'I\'ll help you find the logs for that Datadog trace ID. Let me search through the logging systems to locate the relevant entries.' }
+    ],
+    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000), // 2 hours ago
+    updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000)
+  },
+  {
+    id: 'example-2',
+    title: 'Help me generate charts for pager duty alerts in the past week',
+    messages: [
+      { role: 'user', content: 'Help me generate charts for pager duty alerts in the past week' },
+      { role: 'assistant', content: 'I\'ll help you create charts for PagerDuty alerts from the last 7 days. Let me gather the alert data and create visualizations showing incident frequency, response times, and resolution patterns.' }
+    ],
+    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000), // 1 day ago
+    updatedAt: new Date(Date.now() - 24 * 60 * 60 * 1000)
+  },
+  {
+    id: 'example-3',
+    title: 'Analyze the performance impact of the latest deployment',
+    messages: [
+      { role: 'user', content: 'Analyze the performance impact of the latest deployment' },
+      { role: 'assistant', content: 'I\'ll analyze the performance metrics before and after the latest deployment to identify any impact on response times, error rates, and system resources.' }
+    ],
+    createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000), // 3 days ago
+    updatedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
+  },
+  {
+    id: 'example-4',
+    title: 'Investigate the spike in 5xx errors from 2 hours ago',
+    messages: [
+      { role: 'user', content: 'Investigate the spike in 5xx errors from 2 hours ago' },
+      { role: 'assistant', content: 'I\'ll investigate the 5xx error spike that occurred 2 hours ago. Let me check the error logs, monitoring dashboards, and system metrics to identify the root cause.' }
+    ],
+    createdAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000), // 4 days ago
+    updatedAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000)
+  }
+];
+
 export const useChatStore = create<ChatState>((set, get) => ({
   // Initial state
-  chats: [],
+  chats: createExampleChats(),
   currentChatId: null,
   currentView: 'home',
   provider: 'openai',
@@ -236,5 +281,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearChats: () => {
     set({ chats: [], currentChatId: null, currentView: 'home' });
+  },
+
+  initializeExampleChats: () => {
+    set({ chats: createExampleChats() });
   }
 }));
