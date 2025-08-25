@@ -22,9 +22,6 @@ export class OpenAIClient extends BaseLLMClient {
       throw new Error('OpenAI API key not available');
     }
 
-    console.log('🔵 Using OpenAI');
-    console.log('🔍 OpenAI Request:', JSON.stringify(request, null, 2));
-
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -36,7 +33,7 @@ export class OpenAIClient extends BaseLLMClient {
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.log('❌ OpenAI Error Response:', errorText);
+      console.error(`OpenAI API error: ${response.status} - ${response.statusText} - ${errorText}`);
       throw new Error(`OpenAI API error: ${response.status} - ${response.statusText} - ${errorText}`);
     }
 

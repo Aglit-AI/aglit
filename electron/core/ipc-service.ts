@@ -11,7 +11,6 @@ export class SimpleIPCService {
   constructor() {
     this.openaiClient = new OpenAIClient();
     this.anthropicClient = new AnthropicClient();
-    console.log('✅ SimpleIPCService constructed');
   }
 
   setMainWindow(mainWindow: BrowserWindow) {
@@ -20,14 +19,12 @@ export class SimpleIPCService {
 
   async setupHandlers() {
     if (SimpleIPCService.handlersRegistered) {
-      console.log('⚠️ IPC handlers already registered, skipping...');
       return;
     }
     
     this.setupChatHandlers();
     
     SimpleIPCService.handlersRegistered = true;
-    console.log('✅ Simple IPC handlers registered');
   }
 
   private setupChatHandlers() {
