@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Home, MessageSquare, Plug, Settings } from 'lucide-react';
+import { Home, MessageSquare, Plug, Settings, Wrench } from 'lucide-react';
 import { BrandIcon } from './BrandIcon';
 import { RailButton } from './RailButton';
 import { Assistant, RecentItem } from './types';
 
-type View = 'home' | 'chat-list' | 'chat';
+type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation';
 
 interface SidebarProps {
   assistants?: Assistant[];
@@ -50,6 +50,12 @@ export function Sidebar({
           label="Chat" 
           selected={currentView === 'chat-list' || currentView === 'chat'}
           onClick={() => onNavigate?.('chat-list')}
+        />
+        <RailButton 
+          Icon={Wrench} 
+          label="Tools" 
+          selected={currentView === 'tools'}
+          onClick={() => onNavigate?.('tools')}
         />
         <RailButton Icon={Plug} label="Integrations" />
         <div className="mt-auto w-full flex flex-col items-center gap-2">

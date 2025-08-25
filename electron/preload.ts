@@ -15,7 +15,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeChatStreamListener: () => {
     ipcRenderer.removeAllListeners('chat:stream')
     ipcRenderer.removeAllListeners('llm-stream-chunk')
-  }
+  },
+  // BrowserView API methods
+  createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) =>
+    ipcRenderer.invoke('browser-view:create', options),
+  destroyBrowserView: (viewId: string) =>
+    ipcRenderer.invoke('browser-view:destroy', viewId),
+  setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) =>
+    ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
+  loadURL: (viewId: string, url: string) =>
+    ipcRenderer.invoke('browser-view:load-url', viewId, url)
 })
 
 // Also expose as api for backward compatibility

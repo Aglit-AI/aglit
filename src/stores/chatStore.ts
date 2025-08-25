@@ -5,7 +5,7 @@ interface ChatState {
   // State
   chats: Chat[];
   currentChatId: string | null;
-  currentView: 'home' | 'chat-list' | 'chat';
+  currentView: 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation';
   provider: Provider;
   agent: string;
   
@@ -14,7 +14,7 @@ interface ChatState {
   sendMessage: (content: string, chatId?: string) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
   setCurrentChat: (chatId: string | null) => void;
-  setCurrentView: (view: 'home' | 'chat-list' | 'chat') => void;
+  setCurrentView: (view: 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation') => void;
   setProvider: (provider: Provider) => void;
   setAgent: (agent: string) => void;
   selectChat: (chatId: string) => void;

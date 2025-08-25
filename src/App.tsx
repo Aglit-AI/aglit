@@ -1,11 +1,11 @@
-import React from "react";
+import React, { useEffect } from "react";
 import {
   Background,
   Sidebar,
   Provider,
   Chat
 } from "./components";
-import { HomePage, ChatListPage, ChatPage } from "./pages";
+import { HomePage, ChatListPage, ChatPage, ToolsPage, BrowserAutomationPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
 
 declare global {
@@ -18,12 +18,16 @@ declare global {
     electronAPI: {
       chat: (_args: { provider: "openai"|"anthropic", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>,
       onChatStream: (callback: (data: { text: string, done: boolean }) => void) => void,
-      removeChatStreamListener: () => void
+      removeChatStreamListener: () => void,
+      createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) => Promise<string>,
+      destroyBrowserView: (viewId: string) => void,
+      setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) => void,
+      loadURL: (viewId: string, url: string) => Promise<void>
     }
   } 
 }
 
-type View = 'home' | 'chat-list' | 'chat';
+type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation';
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
@@ -46,6 +50,7 @@ export default function EnterpriseDesktopHome() {
 
   // Handle sidebar navigation
   const handleSidebarClick = (view: View) => {
+    console.log('Navigating to:', view);
     setCurrentView(view);
   };
 
@@ -64,6 +69,10 @@ export default function EnterpriseDesktopHome() {
     createChat(message);
   };
 
+  console.log('Current view:', currentView);
+  
+
+  
   return (
     <div
       className="relative flex h-screen text-zinc-100"
@@ -117,6 +126,18 @@ export default function EnterpriseDesktopHome() {
               agent={agent}
               onAgentChange={setAgent}
             />
+          </div>
+        )}
+
+        {currentView === 'tools' && (
+          <div className="h-full">
+            <ToolsPage onNavigate={handleSidebarClick} />
+          </div>
+        )}
+
+        {currentView === 'browser-automation' && (
+          <div className="h-full">
+            <BrowserAutomationPage onNavigate={handleSidebarClick} />
           </div>
         )}
       </main>

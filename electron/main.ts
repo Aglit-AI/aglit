@@ -87,6 +87,9 @@ async function createWindow() {
     if (toolExecutor) {
       toolExecutor.cleanup()
     }
+    if (ipcService) {
+      ipcService.cleanup()
+    }
   })
 }
 

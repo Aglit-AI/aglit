@@ -32,6 +32,7 @@ module.exports = [
         HTMLDivElement: 'readonly',
         HTMLInputElement: 'readonly',
         HTMLButtonElement: 'readonly',
+        HTMLImageElement: 'readonly',
         HTMLElement: 'readonly',
         Element: 'readonly',
         Node: 'readonly',
@@ -42,6 +43,7 @@ module.exports = [
         React: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
+        ResizeObserver: 'readonly',
       },
     },
     plugins: {
