@@ -72,6 +72,7 @@ export function ChatView({
           onProviderChange={onProviderChange}
           agent={agent}
           onAgentChange={onAgentChange}
+          position="top"
         />
       </div>
     </div>

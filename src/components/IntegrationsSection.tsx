@@ -21,16 +21,19 @@ export function IntegrationsSection({
   return (
     <div className={className}>
       <h2 className="mt-12 mb-4 text-sm font-semibold text-[#b71c2b] tracking-wide uppercase">
-        Connect to your integrations
+        Create new tools for your agents
       </h2>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-        {integrations.map((integration) => (
-          <IntegrationCard
-            key={integration.key}
-            {...integration}
-            onClick={() => onIntegrationClick?.(integration.key)}
-          />
-        ))}
+        {integrations.map((integration) => {
+          const { key, ...integrationProps } = integration;
+          return (
+            <IntegrationCard
+              key={key}
+              {...integrationProps}
+              onClick={() => onIntegrationClick?.(key)}
+            />
+          );
+        })}
       </div>
     </div>
   );

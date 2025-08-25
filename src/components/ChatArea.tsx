@@ -69,6 +69,7 @@ export function ChatArea({
         onAgentChange={onAgentChange}
         placeholder={agentExamples[agent as keyof typeof agentExamples]}
         className="mt-6"
+        position="bottom"
       />
     </div>
   );
