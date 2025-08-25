@@ -39,9 +39,8 @@ export default function EnterpriseDesktopHome() {
     <div
       className="relative flex h-screen text-zinc-100"
       style={{ 
-        fontFamily: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
-        WebkitAppRegion: 'drag' 
-      } as React.CSSProperties}
+        fontFamily: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+      }}
     >
       {/* Background */}
       <Background />
@@ -50,8 +49,8 @@ export default function EnterpriseDesktopHome() {
       <Sidebar />
 
       {/* Main */}
-      <main className="flex-1 overflow-auto flex flex-col justify-center">
-        <div className="mx-auto max-w-[880px] px-8 pt-8 pb-8">
+      <main className="flex-1 overflow-auto flex flex-col justify-center" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+        <div className="mx-auto max-w-[880px] px-8 pt-8 pb-8" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <div className="flex items-center gap-3">
             <BrandIcon />
             <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-white">Good afternoon, Allen! 👋</h1>
