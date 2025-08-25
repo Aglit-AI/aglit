@@ -27,3 +27,11 @@ export interface Assistant {
 export interface RecentItem {
   title: string;
 }
+
+export interface Chat {
+  id: string;
+  title: string;
+  messages: Message[];
+  createdAt: Date;
+  updatedAt: Date;
+}

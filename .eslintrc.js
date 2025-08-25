@@ -5,6 +5,12 @@ module.exports = {
     es2021: true,
     node: true,
   },
+  globals: {
+    setTimeout: 'readonly',
+    clearTimeout: 'readonly',
+    setInterval: 'readonly',
+    clearInterval: 'readonly',
+  },
   extends: [
     'eslint:recommended',
     '@typescript-eslint/recommended',

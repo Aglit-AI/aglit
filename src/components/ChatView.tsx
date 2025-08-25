@@ -1,0 +1,79 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Message, Provider } from './types';
+import { ChatMessage } from './ChatMessage';
+import { ChatInput } from './ChatInput';
+
+interface ChatViewProps {
+  chatId: string;
+  title: string;
+  messages: Message[];
+  onSendMessage: (content: string) => void;
+  onBack: () => void;
+  provider: Provider;
+  onProviderChange: (provider: Provider) => void;
+  agent: string;
+  onAgentChange: (agent: string) => void;
+}
+
+export function ChatView({
+  chatId,
+  title,
+  messages,
+  onSendMessage,
+  onBack,
+  provider,
+  onProviderChange,
+  agent,
+  onAgentChange
+}: ChatViewProps) {
+  const messagesEndRef = useRef<any>(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Header */}
+      <div className="flex items-center gap-3 p-4">
+        <button
+          onClick={onBack}
+          className="text-zinc-400 hover:text-zinc-100 transition-colors"
+        >
+          All Chats
+        </button>
+        <span className="text-zinc-600">/</span>
+        <span className="text-white font-medium">{title}</span>
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 overflow-auto p-4 space-y-4">
+        {messages.length === 0 ? (
+          <div className="text-center text-zinc-500 mt-8">
+            Start a conversation by typing a message below.
+          </div>
+        ) : (
+          messages.map((message, index) => (
+            <ChatMessage key={index} message={message} />
+          ))
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Input */}
+      <div>
+        <ChatInput
+          onSendMessage={onSendMessage}
+          provider={provider}
+          onProviderChange={onProviderChange}
+          agent={agent}
+          onAgentChange={onAgentChange}
+        />
+      </div>
+    </div>
+  );
+}

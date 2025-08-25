@@ -3,6 +3,8 @@ export { BrandIcon } from './BrandIcon';
 export { ChatArea } from './ChatArea';
 export { ChatInput } from './ChatInput';
 export { ChatMessage } from './ChatMessage';
+export { ChatView } from './ChatView';
+export { ChatList } from './ChatList';
 export { IntegrationCard } from './IntegrationCard';
 export { IntegrationsSection } from './IntegrationsSection';
 export { RailButton } from './RailButton';
