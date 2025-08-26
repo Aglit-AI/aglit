@@ -1,13 +1,15 @@
 import { BaseLLMClient, LLMRequest, LLMResponse } from './base-llm-client.js';
+import { singleton } from 'tsyringe';
 
 export interface OllamaRequest extends LLMRequest {
   prompt: string;
   messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
 }
 
+@singleton()
 export class OllamaClient extends BaseLLMClient {
   protected baseUrl = 'http://localhost:11434';
-  protected model = 'gemma3:4b';
+  protected model = 'gemma3:270m';
 
   constructor() {
     super();
@@ -29,31 +31,42 @@ export class OllamaClient extends BaseLLMClient {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    return response;
+    // For streaming requests, return the response object
+    if (request.stream) {
+      return response;
+    }
+
+    // For non-streaming requests, return the parsed JSON
+    return await response.json();
   }
 
   protected formatRequest(request: OllamaRequest): any {
     // Convert messages to prompt format if provided
     const prompt = request.prompt || this.convertMessagesToPrompt(request.messages || []);
     
+    // Check prompt length to prevent context overflow
+    const promptLength = prompt.length;
+    console.log(`📏 Prompt length: ${promptLength} characters`);
+    
+    if (promptLength > 4000) {
+      console.warn(`⚠️ Prompt is very long (${promptLength} chars), this might cause context overflow`);
+    }
+    
     return {
       model: request.model || this.model,
       prompt: prompt,
-      temperature: request.temperature || 0.1, // Higher temperature for more creative responses
-      num_predict: Math.min(request.max_tokens || 8000, 8000), // Cap at 4000 to prevent memory issues
+      temperature: request.temperature || 0.1,
+      num_predict: Math.min(request.max_tokens || 1000, 1000), // Reduced for gemma3:270m
       stream: request.stream || false,
-      top_k: 64, // Increase diversity
-      top_p: 0.95, // Nucleus sampling
-      repeat_penalty: 1.2, // Reduce repetition
+      top_k: 40, // Reduced for smaller model
+      top_p: 0.9, // Slightly reduced
+      repeat_penalty: 1.1, // Reduced penalty
       stop: ['<end_of_turn>', '<start_of_turn>user', '<start_of_turn>model'] // Stop tokens to prevent malformed output
     };
   }
 
   protected extractContent(response: any): string {
-    // For non-streaming responses, we need to parse the JSON
-    if (response.json) {
-      return response.json().then((data: any) => data.response);
-    }
+    // For non-streaming responses, response is already parsed JSON
     return response.response || '';
   }
 
@@ -72,6 +85,12 @@ export class OllamaClient extends BaseLLMClient {
 
   protected parseStreamingData(line: string): { content?: string; done?: boolean } {
     const data = JSON.parse(line);
+    
+    // Add debugging for empty responses
+    if (data.done && (!data.response || data.response.trim() === '')) {
+      console.warn('⚠️ Ollama returned empty response, this might indicate context overflow or model limits');
+    }
+    
     return {
       content: data.response,
       done: data.done
@@ -87,10 +106,14 @@ export class OllamaClient extends BaseLLMClient {
       return '';
     }
     
+    // Limit conversation history to prevent context overflow
+    // Keep only the last 10 messages (5 exchanges) to stay within context limits
+    const limitedMessages = messages.slice(-10);
+    
     let prompt = '';
     
     // Process messages in order to build proper conversation history
-    for (const message of messages) {
+    for (const message of limitedMessages) {
       if (message.role === 'system') {
         // System message becomes the initial user turn
         prompt += `<start_of_turn>user

@@ -1,9 +1,11 @@
 import { BaseLLMClient, LLMRequest, LLMResponse } from './base-llm-client.js';
+import { singleton } from 'tsyringe';
 
 export interface OpenAIRequest extends LLMRequest {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
 }
 
+@singleton()
 export class OpenAIClient extends BaseLLMClient {
   protected baseUrl = 'https://api.openai.com/v1';
   protected model = 'gpt-4o-mini';

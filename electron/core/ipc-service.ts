@@ -1,17 +1,19 @@
 import { ipcMain, BrowserWindow, BrowserView } from 'electron';
-import { OpenAIClient } from '../llm/openai-client.js';
-import { AnthropicClient } from '../llm/anthropic-client.js';
+import { singleton, inject } from 'tsyringe';
+import { LLMService } from './llm-service.js';
+import { ModelService } from './model-service.js';
 
+@singleton()
 export class SimpleIPCService {
   private mainWindow!: BrowserWindow;
   private static handlersRegistered = false;
-  private openaiClient: OpenAIClient;
-  private anthropicClient: AnthropicClient;
   private browserViews = new Map<string, BrowserView>();
 
-  constructor() {
-    this.openaiClient = new OpenAIClient();
-    this.anthropicClient = new AnthropicClient();
+  constructor(
+    @inject(LLMService) private llmService: LLMService,
+    @inject(ModelService) private modelService: ModelService
+  ) {
+    console.log('✅ SimpleIPCService constructed with injected LLM service');
   }
 
   setMainWindow(mainWindow: BrowserWindow) {
@@ -25,31 +27,27 @@ export class SimpleIPCService {
     
     this.setupChatHandlers();
     this.setupBrowserViewHandlers();
+    this.setupModelHandlers();
     
     SimpleIPCService.handlersRegistered = true;
   }
 
   private setupChatHandlers() {
-    // Chat handler using the LLM clients
-    ipcMain.handle('chat:send', async (event, args: { provider: 'openai'|'anthropic', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => {
-      const provider = args.provider;
+    // Chat handler using the LLM service
+    ipcMain.handle('chat:send', async (event, args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => {
       const request = {
+        provider: args.provider,
         model: args.model,
         messages: args.messages,
         temperature: 1,
-        stream: true
+        max_tokens: 4000
       };
 
       try {
-        if (provider === 'openai') {
-          const result = await this.openaiClient.generateStreamingResponse(request, event.sender);
-          return result;
-        } else {
-          const result = await this.anthropicClient.generateStreamingResponse(request, event.sender);
-          return result;
-        }
+        const result = await this.llmService.generateStreamingResponse(request, event.sender);
+        return result;
       } catch (error) {
-        console.error(`${provider} API error:`, error);
+        console.error('LLM API error:', error);
         throw error;
       }
     });
@@ -57,9 +55,7 @@ export class SimpleIPCService {
     // Legacy handlers for backward compatibility
     ipcMain.handle('llm-request', async (event, request: any) => {
       try {
-        const provider = request.provider || 'openai';
-        const client = provider === 'openai' ? this.openaiClient : this.anthropicClient;
-        return await client.generateResponse(request);
+        return await this.llmService.request(request);
       } catch (error) {
         console.error('LLM request failed:', error);
         return { success: false, error: String(error) };
@@ -68,12 +64,45 @@ export class SimpleIPCService {
 
     ipcMain.handle('llm-request-stream', async (event, request: any) => {
       try {
-        const provider = request.provider || 'openai';
-        const client = provider === 'openai' ? this.openaiClient : this.anthropicClient;
-        return await client.generateStreamingResponse(request, event.sender);
+        return await this.llmService.generateStreamingResponse(request, event.sender);
       } catch (error) {
         console.error('LLM stream request failed:', error);
         return { success: false, error: String(error) };
+      }
+    });
+  }
+
+  private setupModelHandlers() {
+    // Fetch all available models
+    ipcMain.handle('models:fetch-all', async () => {
+      try {
+        const ollamaStatus = await this.modelService.checkOllamaStatus();
+        const ollamaModels = ollamaStatus ? await this.modelService.fetchOllamaModels() : [];
+        
+        const openaiKey = process.env.OPENAI_API_KEY;
+        const openaiModels = openaiKey ? await this.modelService.fetchOpenAIModels(openaiKey) : [];
+        
+        const anthropicKey = process.env.ANTHROPIC_API_KEY;
+        const anthropicModels = anthropicKey ? await this.modelService.fetchAnthropicModels(anthropicKey) : [];
+        
+        return {
+          ollama: ollamaModels,
+          openai: openaiModels,
+          anthropic: anthropicModels
+        };
+      } catch (error) {
+        console.error('Failed to fetch models:', error);
+        return { ollama: [], openai: [], anthropic: [] };
+      }
+    });
+
+    // Check Ollama status
+    ipcMain.handle('models:check-ollama', async () => {
+      try {
+        return await this.modelService.checkOllamaStatus();
+      } catch (error) {
+        console.error('Failed to check Ollama status:', error);
+        return false;
       }
     });
   }

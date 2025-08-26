@@ -1,9 +1,11 @@
 import { BaseLLMClient, LLMRequest, LLMResponse } from './base-llm-client.js';
+import { singleton } from 'tsyringe';
 
 export interface AnthropicRequest extends LLMRequest {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
 }
 
+@singleton()
 export class AnthropicClient extends BaseLLMClient {
   protected baseUrl = 'https://api.anthropic.com';
   protected model = 'claude-3-5-sonnet-latest';

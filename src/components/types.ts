@@ -10,7 +10,7 @@ export interface ChatMessage {
   content: string;
 }
 
-export type Provider = "openai" | "anthropic";
+export type Provider = "openai" | "anthropic" | "ollama";
 
 export interface IntegrationCard {
   key: string;

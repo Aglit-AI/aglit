@@ -5,8 +5,10 @@ import { BrandIcon } from '../components/BrandIcon';
 
 interface HomePageProps {
   onSendMessage: (message: string) => void;
-  provider: 'openai' | 'anthropic';
-  onProviderChange: (provider: 'openai' | 'anthropic') => void;
+  provider: 'openai' | 'anthropic' | 'ollama';
+  onProviderChange: (provider: 'openai' | 'anthropic' | 'ollama') => void;
+  selectedModel: string;
+  onModelChange: (model: string) => void;
   agent: string;
   onAgentChange: (agent: string) => void;
 }
@@ -15,6 +17,8 @@ export function HomePage({
   onSendMessage,
   provider,
   onProviderChange,
+  selectedModel,
+  onModelChange,
   agent,
   onAgentChange
 }: HomePageProps) {
@@ -33,8 +37,11 @@ export function HomePage({
           onSendMessage={onSendMessage}
           provider={provider}
           onProviderChange={onProviderChange}
+          selectedModel={selectedModel}
+          onModelChange={onModelChange}
           agent={agent}
           onAgentChange={onAgentChange}
+          position="top"
         />
 
         {/* Integrations Section */}

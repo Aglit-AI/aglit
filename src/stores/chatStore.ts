@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 
 export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation' | 'agents' | 'tasks';
@@ -9,6 +10,7 @@ interface ChatState {
   currentChatId: string | null;
   currentView: View;
   provider: Provider;
+  selectedModel: string;
   agent: string;
   
   // Actions
@@ -18,6 +20,7 @@ interface ChatState {
   setCurrentChat: (chatId: string | null) => void;
   setCurrentView: (view: View) => void;
   setProvider: (provider: Provider) => void;
+  setSelectedModel: (model: string) => void;
   setAgent: (agent: string) => void;
   selectChat: (chatId: string) => void;
   deleteChat: (chatId: string) => void;
@@ -75,13 +78,16 @@ const createExampleChats = (): Chat[] => [
   }
 ];
 
-export const useChatStore = create<ChatState>((set, get) => ({
-  // Initial state
-  chats: createExampleChats(),
-  currentChatId: null,
-  currentView: 'home',
-  provider: 'openai',
-  agent: 'Executive Assistant',
+export const useChatStore = create<ChatState>()(
+  persist(
+    (set, get) => ({
+      // Initial state
+      chats: createExampleChats(),
+      currentChatId: null,
+      currentView: 'home',
+      provider: 'ollama', // Default to Ollama since no API key is available
+      selectedModel: 'gemma3:270m', // Default model for Ollama
+      agent: 'Executive Assistant',
 
   // Actions
   createChat: (initialMessage?: string) => {
@@ -111,7 +117,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   sendMessage: async (content: string, chatId?: string) => {
-    const { currentChatId, chats, provider } = get();
+    const { currentChatId, chats, provider, selectedModel } = get();
     const targetChatId = chatId || currentChatId;
     
     if (!targetChatId) {
@@ -206,6 +212,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Make the API call
       await window.electronAPI.chat({
         provider,
+        model: selectedModel,
         messages: allMessages.map(m => ({ role: m.role, content: m.content })),
       });
     } catch (err: unknown) {
@@ -265,6 +272,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ provider });
   },
 
+  setSelectedModel: (model: string) => {
+    set({ selectedModel: model });
+  },
+
   setAgent: (agent: string) => {
     set({ agent });
   },
@@ -288,4 +299,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   initializeExampleChats: () => {
     set({ chats: createExampleChats() });
   }
-}));
+    }),
+    {
+      name: 'chat-store',
+      partialize: (state) => ({
+        provider: state.provider,
+        selectedModel: state.selectedModel,
+        agent: state.agent
+      })
+    }
+  )
+);

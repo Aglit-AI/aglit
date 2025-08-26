@@ -8,9 +8,12 @@ interface ChatAreaProps {
   onSendMessage: (_message: string) => void;
   provider: Provider;
   onProviderChange: (_provider: Provider) => void;
+  selectedModel: string;
+  onModelChange: (_model: string) => void;
   agent: string;
   onAgentChange: (_agent: string) => void;
   className?: string;
+  position?: 'top' | 'bottom';
 }
 
 export function ChatArea({ 
@@ -18,9 +21,12 @@ export function ChatArea({
   onSendMessage, 
   provider, 
   onProviderChange, 
+  selectedModel,
+  onModelChange,
   agent, 
   onAgentChange,
-  className = "" 
+  className = "",
+  position = "bottom"
 }: ChatAreaProps) {
   const agents = [
     "Executive Assistant", 
@@ -65,11 +71,13 @@ export function ChatArea({
         onSendMessage={onSendMessage}
         provider={provider}
         onProviderChange={onProviderChange}
+        selectedModel={selectedModel}
+        onModelChange={onModelChange}
         agent={agent}
         onAgentChange={onAgentChange}
         placeholder={agentExamples[agent as keyof typeof agentExamples]}
         className="mt-6"
-        position="bottom"
+        position={position}
       />
     </div>
   );

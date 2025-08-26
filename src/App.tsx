@@ -35,11 +35,13 @@ export default function EnterpriseDesktopHome() {
     currentChatId,
     currentView,
     provider,
+    selectedModel,
     agent,
     createChat,
     sendMessage,
     setCurrentView,
     setProvider,
+    setSelectedModel,
     setAgent,
     selectChat
   } = useChatStore();
@@ -98,6 +100,8 @@ export default function EnterpriseDesktopHome() {
               onSendMessage={handleSendMessageFromHome}
               provider={provider}
               onProviderChange={setProvider}
+              selectedModel={selectedModel}
+              onModelChange={setSelectedModel}
               agent={agent}
               onAgentChange={setAgent}
             />
@@ -122,6 +126,8 @@ export default function EnterpriseDesktopHome() {
               onBack={handleBackFromChat}
               provider={provider}
               onProviderChange={setProvider}
+              selectedModel={selectedModel}
+              onModelChange={setSelectedModel}
               agent={agent}
               onAgentChange={setAgent}
             />

@@ -1,7 +1,8 @@
-import { singleton, inject } from 'tsyringe';
 import { OpenAIClient, OpenAIRequest } from '../llm/openai-client.js';
+import { AnthropicClient } from '../llm/anthropic-client.js';
 import { OllamaClient, OllamaRequest } from '../llm/ollama-client.js';
 import { LLMRequest, LLMResponse } from '../llm/base-llm-client.js';
+import { singleton, inject } from 'tsyringe';
 
 export interface LLMStreamResponse {
   success: boolean;
@@ -15,6 +16,7 @@ export class LLMService {
 
   constructor(
     @inject(OpenAIClient) private openaiClient: OpenAIClient,
+    @inject(AnthropicClient) private anthropicClient: AnthropicClient,
     @inject(OllamaClient) private ollamaClient: OllamaClient
   ) {
     console.log('✅ LLMService constructed with injected clients');
@@ -30,18 +32,37 @@ export class LLMService {
   /**
    * Helper method to get the appropriate model for requests
    */
-  private getModel(requestModel?: string): string {
-    if (this.hasOpenAI()) {
+  private getModel(requestModel?: string, requestProvider?: string): string {
+    const provider = requestProvider || this.getProvider();
+    
+    if (provider === 'openai') {
       return requestModel || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    } else if (provider === 'anthropic') {
+      return requestModel || process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet';
     } else {
-      return requestModel || process.env.OLLAMA_MODEL || 'gemma3:4b';
+      // Ollama models - map gemma-3-270m to the correct Ollama model name
+      if (requestModel === 'gemma-3-270m') {
+        return 'gemma3:270m';
+      } else if (requestModel === 'gemma-3-2b') {
+        return 'gemma3:2b';
+      } else if (requestModel === 'gemma-3-4b') {
+        return 'gemma3:4b';
+      } else if (requestModel === 'llama3.2:3b') {
+        return 'llama3.2:3b';
+      } else if (requestModel === 'llama3.2:8b') {
+        return 'llama3.2:8b';
+      }
+      return requestModel || process.env.OLLAMA_MODEL || 'gemma3:270m';
     }
   }
 
   /**
    * Helper method to get the current provider
    */
-  private getProvider(): 'openai' | 'ollama' {
+  private getProvider(requestProvider?: string): 'openai' | 'anthropic' | 'ollama' {
+    if (requestProvider) {
+      return requestProvider as 'openai' | 'anthropic' | 'ollama';
+    }
     const provider = this.hasOpenAI() ? 'openai' : 'ollama';
     console.log(`🔍 Provider selection: ${provider}`);
     return provider;
@@ -95,8 +116,8 @@ export class LLMService {
     }
 
     try {
-      const provider = this.getProvider();
-      const model = this.getModel(request.model);
+      const provider = this.getProvider(request.provider);
+      const model = this.getModel(request.model, request.provider);
       
       console.log('🤖 Making LLM request:', { 
         provider,
@@ -109,18 +130,28 @@ export class LLMService {
         // OpenAI request
         const openAIRequest: OpenAIRequest = {
           messages: request.messages || [{ role: 'user', content: request.prompt }],
-          model: request.model,
+          model: model,
           temperature: request.temperature,
           max_tokens: request.max_tokens
         };
         
         return await this.openaiClient.generateResponse(openAIRequest);
-      } else if (this.ollamaClient) {
+      } else if (provider === 'anthropic' && this.anthropicClient) {
+        // Anthropic request
+        const anthropicRequest = {
+          messages: request.messages || [{ role: 'user', content: request.prompt }],
+          model: model,
+          temperature: request.temperature,
+          max_tokens: request.max_tokens
+        };
+        
+        return await this.anthropicClient.generateResponse(anthropicRequest);
+      } else if (provider === 'ollama' && this.ollamaClient) {
         // Ollama request
         const ollamaRequest: OllamaRequest = {
           prompt: request.prompt,
           messages: request.messages,
-          model: request.model,
+          model: model,
           temperature: request.temperature || 0.3,
           max_tokens: request.max_tokens || 8000
         };
@@ -147,8 +178,8 @@ export class LLMService {
     }
 
     try {
-      const provider = this.getProvider();
-      const model = this.getModel(request.model);
+      const provider = this.getProvider(request.provider);
+      const model = this.getModel(request.model, request.provider);
       
       console.log('🤖 === LLM STREAMING REQUEST ===');
       console.log('📝 Messages:', request.messages ? `${request.messages.length} messages` : 'No messages');
@@ -161,7 +192,7 @@ export class LLMService {
         // OpenAI streaming
         const openAIRequest: OpenAIRequest = {
           messages: request.messages || [{ role: 'user', content: request.prompt }],
-          model: request.model,
+          model: model,
           temperature: request.temperature,
           max_tokens: request.max_tokens
         };
@@ -169,12 +200,24 @@ export class LLMService {
         const response = await this.openaiClient.generateStreamingResponse(openAIRequest, sender);
         console.log('LLM streaming generation successful:', response);
         return { success: true, response: { content: response.content || '' } };
-      } else if (this.ollamaClient) {
+      } else if (provider === 'anthropic' && this.anthropicClient) {
+        // Anthropic streaming
+        const anthropicRequest = {
+          messages: request.messages || [{ role: 'user', content: request.prompt }],
+          model: model,
+          temperature: request.temperature,
+          max_tokens: request.max_tokens
+        };
+        
+        const response = await this.anthropicClient.generateStreamingResponse(anthropicRequest, sender);
+        console.log('LLM streaming generation successful:', response);
+        return { success: true, response: { content: response.content || '' } };
+      } else if (provider === 'ollama' && this.ollamaClient) {
         // Ollama streaming
         const ollamaRequest: OllamaRequest = {
           prompt: request.prompt,
           messages: request.messages,
-          model: request.model,
+          model: model,
           temperature: request.temperature || 0.3,
           max_tokens: request.max_tokens || 8000
         };

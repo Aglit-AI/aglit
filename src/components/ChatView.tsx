@@ -11,6 +11,8 @@ interface ChatViewProps {
   onBack: () => void;
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
+  selectedModel: string;
+  onModelChange: (model: string) => void;
   agent: string;
   onAgentChange: (agent: string) => void;
 }
@@ -23,6 +25,8 @@ export function ChatView({
   onBack,
   provider,
   onProviderChange,
+  selectedModel,
+  onModelChange,
   agent,
   onAgentChange
 }: ChatViewProps) {
@@ -70,9 +74,11 @@ export function ChatView({
           onSendMessage={onSendMessage}
           provider={provider}
           onProviderChange={onProviderChange}
+          selectedModel={selectedModel}
+          onModelChange={onModelChange}
           agent={agent}
           onAgentChange={onAgentChange}
-          position="top"
+          position="bottom"
         />
       </div>
     </div>

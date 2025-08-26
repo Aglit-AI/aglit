@@ -10,6 +10,7 @@ import { ToolExecutor } from './tools/tool-executor.js'
 import { ToolRegistry } from './tools/tool-registry.js'
 import { BrowserManager } from './core/browser-manager.js'
 import { LLMService } from './core/llm-service.js'
+import { ModelService } from './core/model-service.js'
 
 dotenv.config()
 
@@ -69,6 +70,15 @@ async function createWindow() {
     reasoningOrchestrator = container.resolve(ReasoningOrchestrator)
     await reasoningOrchestrator.initialize()
     console.log('✅ Reasoning orchestrator initialized')
+    
+    // Initialize LLM service
+    const llmService = container.resolve(LLMService)
+    await llmService.initialize()
+    console.log('✅ LLM service initialized')
+    
+    // Initialize Model service
+    const modelService = container.resolve(ModelService)
+    console.log('✅ Model service initialized')
     
     // Initialize IPC service
     ipcService = container.resolve(SimpleIPCService)

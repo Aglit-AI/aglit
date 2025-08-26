@@ -8,6 +8,8 @@ interface ChatPageProps {
   onBack: () => void;
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
+  selectedModel: string;
+  onModelChange: (model: string) => void;
   agent: string;
   onAgentChange: (agent: string) => void;
 }
@@ -18,6 +20,8 @@ export function ChatPage({
   onBack,
   provider,
   onProviderChange,
+  selectedModel,
+  onModelChange,
   agent,
   onAgentChange
 }: ChatPageProps) {
@@ -31,6 +35,8 @@ export function ChatPage({
         onBack={onBack}
         provider={provider}
         onProviderChange={onProviderChange}
+        selectedModel={selectedModel}
+        onModelChange={onModelChange}
         agent={agent}
         onAgentChange={onAgentChange}
       />
