@@ -18,7 +18,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Model API
   fetchModels: () => ipcRenderer.invoke('models:fetch-all'),
-  checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
+  
+  // Browser Agent API
+  // Browser Agent API
+  browserAgent: {
+    execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) =>
+      ipcRenderer.invoke('browser-agent:execute', args),
+    onStream: (callback: (data: any) => void) => {
+      ipcRenderer.on('browser-agent:stream', (_event, data) => callback(data));
+    },
+    removeStreamListener: () => {
+      ipcRenderer.removeAllListeners('browser-agent:stream');
+    }
+  },
+
+  
+    checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
+  // Ollama installation and management
+  checkOllamaInstallation: () => ipcRenderer.invoke('ollama:check-installation'),
+  installOllama: () => ipcRenderer.invoke('ollama:install'),
+  downloadOllamaModels: (priorityModels: string[]) => ipcRenderer.invoke('ollama:download-models', priorityModels),
+  getOllamaStatus: () => ipcRenderer.invoke('ollama:get-status'),
+  getBestOllamaModel: () => ipcRenderer.invoke('ollama:get-best-model'),
   // BrowserView API methods
   createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) =>
     ipcRenderer.invoke('browser-view:create', options),
@@ -27,7 +48,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) =>
     ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
   loadURL: (viewId: string, url: string) =>
-    ipcRenderer.invoke('browser-view:load-url', viewId, url)
+    ipcRenderer.invoke('browser-view:load-url', viewId, url),
+  destroyAllBrowserViews: () =>
+    ipcRenderer.invoke('browser-view:destroy-all')
 })
 
 // Also expose as api for backward compatibility

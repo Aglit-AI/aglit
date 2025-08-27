@@ -10,8 +10,6 @@ interface ChatPageProps {
   onProviderChange: (provider: Provider) => void;
   selectedModel: string;
   onModelChange: (model: string) => void;
-  agent: string;
-  onAgentChange: (agent: string) => void;
 }
 
 export function ChatPage({
@@ -21,9 +19,7 @@ export function ChatPage({
   provider,
   onProviderChange,
   selectedModel,
-  onModelChange,
-  agent,
-  onAgentChange
+  onModelChange
 }: ChatPageProps) {
   return (
     <div className="flex flex-col h-full p-8">
@@ -37,8 +33,7 @@ export function ChatPage({
         onProviderChange={onProviderChange}
         selectedModel={selectedModel}
         onModelChange={onModelChange}
-        agent={agent}
-        onAgentChange={onAgentChange}
+        isBrowserActive={chat.isBrowserActive}
       />
     </div>
   );

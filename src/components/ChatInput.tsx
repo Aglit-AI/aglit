@@ -10,8 +10,6 @@ interface ChatInputProps {
   onProviderChange: (_provider: Provider) => void;
   selectedModel: string;
   onModelChange: (_model: string) => void;
-  agent: string;
-  onAgentChange: (_agent: string) => void;
   placeholder?: string;
   className?: string;
   position?: 'top' | 'bottom';
@@ -23,8 +21,6 @@ export function ChatInput({
   onProviderChange, 
   selectedModel,
   onModelChange,
-  agent, 
-  onAgentChange,
   placeholder = "How can I help you today?",
   className = "",
   position = "bottom"
@@ -111,7 +107,6 @@ export function ChatInput({
             <ToolsDropdown
               isOpen={showToolsDropdown}
               onClose={() => setShowToolsDropdown(false)}
-              agent={agent}
               position={position}
             />
           </div>

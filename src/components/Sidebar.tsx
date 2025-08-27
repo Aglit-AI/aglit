@@ -37,12 +37,7 @@ export function Sidebar({
           selected={currentView === 'tools'}
           onClick={() => onNavigate?.('tools')}
         />
-        <RailButton 
-          Icon={Bot} 
-          label="Agents" 
-          selected={currentView === 'agents'}
-          onClick={() => onNavigate?.('agents')}
-        />
+
         <RailButton 
           Icon={ListChecks} 
           label="Tasks" 

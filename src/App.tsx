@@ -5,7 +5,7 @@ import {
   Provider,
   Chat
 } from "./components";
-import { HomePage, ChatListPage, ChatPage, ToolsPage, BrowserAutomationPage, AgentsPage, TasksPage } from "./pages";
+import { HomePage, ChatListPage, ChatPage, ToolsPage, TasksPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
 import { View } from "./stores/chatStore";
 
@@ -17,13 +17,29 @@ declare global {
       removeChatStreamListener: () => void
     },
     electronAPI: {
-      chat: (_args: { provider: "openai"|"anthropic", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>,
+      chat: (_args: { provider: "openai"|"anthropic"|"ollama", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>,
       onChatStream: (callback: (data: { text: string, done: boolean }) => void) => void,
       removeChatStreamListener: () => void,
+      browserAgent: {
+        execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => Promise<any>,
+        onStream: (callback: (data: any) => void) => void,
+        removeStreamListener: () => void
+      },
+      browser: {
+        getCurrentUrl: () => Promise<{ success: boolean, url: string | null }>,
+        onContentUpdate: (callback: (data: { url: string, title: string }) => void) => void
+      },
+      // Ollama API
+      checkOllamaInstallation: () => Promise<any>,
+      installOllama: () => Promise<boolean>,
+      downloadOllamaModels: (models: string[]) => Promise<void>,
+      getOllamaStatus: () => Promise<any>,
+      // Browser View API
       createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) => Promise<string>,
       destroyBrowserView: (viewId: string) => void,
       setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) => void,
-      loadURL: (viewId: string, url: string) => Promise<void>
+      loadURL: (viewId: string, url: string) => Promise<void>,
+      destroyAllBrowserViews: () => Promise<{ success: boolean }>
     }
   } 
 }
@@ -36,15 +52,23 @@ export default function EnterpriseDesktopHome() {
     currentView,
     provider,
     selectedModel,
-    agent,
     createChat,
     sendMessage,
     setCurrentView,
     setProvider,
     setSelectedModel,
-    setAgent,
     selectChat
   } = useChatStore();
+
+  // Clean up any lingering browser views on app start
+  useEffect(() => {
+    if (window.electronAPI?.destroyAllBrowserViews) {
+      console.log('🧹 Cleaning up any lingering browser views...');
+      window.electronAPI.destroyAllBrowserViews().catch(err => {
+        console.error('Failed to destroy browser views:', err);
+      });
+    }
+  }, []);
 
   // Get current chat
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : null;
@@ -102,8 +126,6 @@ export default function EnterpriseDesktopHome() {
               onProviderChange={setProvider}
               selectedModel={selectedModel}
               onModelChange={setSelectedModel}
-              agent={agent}
-              onAgentChange={setAgent}
             />
           </div>
         )}
@@ -128,8 +150,6 @@ export default function EnterpriseDesktopHome() {
               onProviderChange={setProvider}
               selectedModel={selectedModel}
               onModelChange={setSelectedModel}
-              agent={agent}
-              onAgentChange={setAgent}
             />
           </div>
         )}
@@ -140,17 +160,9 @@ export default function EnterpriseDesktopHome() {
           </div>
         )}
 
-        {currentView === 'browser-automation' && (
-          <div className="h-full">
-            <BrowserAutomationPage onNavigate={handleSidebarClick} />
-          </div>
-        )}
 
-        {currentView === 'agents' && (
-          <div className="h-full">
-            <AgentsPage onNavigate={handleSidebarClick} />
-          </div>
-        )}
+
+
 
         {currentView === 'tasks' && (
           <div className="h-full">
