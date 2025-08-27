@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
+  // Environment variables
+  isDevMode: process.env.DEV_MODE === 'true',
   chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),
   onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
