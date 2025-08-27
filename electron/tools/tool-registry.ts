@@ -3,13 +3,14 @@ import { Tool, ToolRegistry as IToolRegistry, ToolCategory, ToolResult } from '.
 
 // Browser tools
 import {
-  BrowserNavigateTool,
-  BrowserEvaluateTool,
-  BrowserClickTool,
-  BrowserTypeTool,
-  BrowserGetVisibleElementsTool,
-  BrowserScrollTool,
-} from './browser/index.js';
+  NavigateTool,
+  ExtractTextTool,
+  ClickTool,
+  TypeTool,
+  ScreenshotTool,
+} from './browser-tools/index.js';
+
+
 
 // Storage for intermediate results
 @singleton()
@@ -66,12 +67,11 @@ export class ToolRegistry implements IToolRegistry {
   private tools = new Map<string, Tool>();
 
   constructor() {
-    this.registerTool(new BrowserNavigateTool());
-    this.registerTool(new BrowserEvaluateTool());
-    this.registerTool(new BrowserClickTool());
-    this.registerTool(new BrowserTypeTool());
-    this.registerTool(new BrowserGetVisibleElementsTool());
-    this.registerTool(new BrowserScrollTool());
+    this.registerTool(new NavigateTool());
+    this.registerTool(new ExtractTextTool());
+    this.registerTool(new ClickTool());
+    this.registerTool(new TypeTool());
+    this.registerTool(new ScreenshotTool());
 
     console.log(`🔧 Registered ${this.getToolCount()} total tools (including browser tools)`);
   }

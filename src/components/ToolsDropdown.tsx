@@ -5,18 +5,12 @@ import { useToolsStore } from '../stores/toolsStore';
 interface ToolsDropdownProps {
   isOpen: boolean;
   onClose: () => void;
-  agent: string;
   position?: 'top' | 'bottom';
 }
 
-export function ToolsDropdown({ isOpen, onClose, agent, position = 'bottom' }: ToolsDropdownProps) {
+export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDropdownProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const { enabledTools, toggleTool, setDefaultToolsForAgent } = useToolsStore();
-
-  // Set default tools when agent changes
-  useEffect(() => {
-    setDefaultToolsForAgent(agent);
-  }, [agent, setDefaultToolsForAgent]);
+  const { enabledTools, toggleTool } = useToolsStore();
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -35,35 +29,17 @@ export function ToolsDropdown({ isOpen, onClose, agent, position = 'bottom' }: T
     };
   }, [isOpen, onClose]);
 
-  // Get tools based on agent
-  const getAgentTools = (agentName: string) => {
-    switch (agentName) {
-      case 'Executive Assistant':
-        return [
-          { name: 'Google Calendar', description: 'Schedule and manage meetings', icon: Calendar },
-          { name: 'Google Directory', description: 'Access company directory', icon: Users }
-        ];
-      case 'Data Analyst':
-        return [
-          { name: 'Redash', description: 'Query and visualize data', icon: Database },
-          { name: 'Snowflake', description: 'Data warehouse access', icon: Database },
-          { name: 'Coding', description: 'Run code snippets', icon: Code }
-        ];
-      case 'Support Engineer':
-        return [
-          { name: 'Datadog', description: 'Monitor logs and metrics', icon: Activity },
-          { name: 'PagerDuty', description: 'Incident management', icon: Bell },
-          { name: 'Slack', description: 'Team communication', icon: MessageSquare }
-        ];
-      default:
-        return [
-          { name: 'Google Calendar', description: 'Schedule and manage meetings', icon: Calendar },
-          { name: 'Google Directory', description: 'Access company directory', icon: Users }
-        ];
-    }
-  };
-
-  const agentTools = getAgentTools(agent);
+  // Get all available tools
+  const allTools = [
+    { name: 'Google Calendar', description: 'Schedule and manage meetings', icon: Calendar },
+    { name: 'Google Directory', description: 'Access company directory', icon: Users },
+    { name: 'Redash', description: 'Query and visualize data', icon: Database },
+    { name: 'Snowflake', description: 'Data warehouse access', icon: Database },
+    { name: 'Coding', description: 'Run code snippets', icon: Code },
+    { name: 'Datadog', description: 'Monitor logs and metrics', icon: Activity },
+    { name: 'PagerDuty', description: 'Incident management', icon: Bell },
+    { name: 'Slack', description: 'Team communication', icon: MessageSquare }
+  ];
 
   if (!isOpen) return null;
 
@@ -76,10 +52,10 @@ export function ToolsDropdown({ isOpen, onClose, agent, position = 'bottom' }: T
           : 'bottom-full mb-2'
       }`}
     >
-      {/* Agent Tools Section */}
+      {/* Available Tools Section */}
       <div className="mb-3">
-        <div className="text-xs text-zinc-500 mb-2 px-1 font-medium">{agent} Tools</div>
-        {agentTools.map((tool) => {
+        <div className="text-xs text-zinc-500 mb-2 px-1 font-medium">Available Tools</div>
+        {allTools.map((tool) => {
           const IconComponent = tool.icon;
           return (
             <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-[#2a2a2d] transition-colors">

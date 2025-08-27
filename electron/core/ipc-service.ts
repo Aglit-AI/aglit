@@ -2,6 +2,8 @@ import { ipcMain, BrowserWindow, BrowserView } from 'electron';
 import { singleton, inject } from 'tsyringe';
 import { LLMService } from './llm-service.js';
 import { ModelService } from './model-service.js';
+import { OllamaInstaller } from './ollama-installer.js';
+import { SimpleBrowserAgent } from '../agents/simple-browser-agent.js';
 
 @singleton()
 export class SimpleIPCService {
@@ -11,7 +13,9 @@ export class SimpleIPCService {
 
   constructor(
     @inject(LLMService) private llmService: LLMService,
-    @inject(ModelService) private modelService: ModelService
+    @inject(ModelService) private modelService: ModelService,
+    @inject(OllamaInstaller) private ollamaInstaller: OllamaInstaller,
+    @inject(SimpleBrowserAgent) private browserAgent: SimpleBrowserAgent
   ) {
     console.log('✅ SimpleIPCService constructed with injected LLM service');
   }
@@ -28,6 +32,7 @@ export class SimpleIPCService {
     this.setupChatHandlers();
     this.setupBrowserViewHandlers();
     this.setupModelHandlers();
+    this.setupOllamaHandlers();
     
     SimpleIPCService.handlersRegistered = true;
   }
@@ -48,6 +53,32 @@ export class SimpleIPCService {
         return result;
       } catch (error) {
         console.error('LLM API error:', error);
+        throw error;
+      }
+    });
+
+
+
+    // Browser agent handler for web automation tasks
+    ipcMain.handle('browser-agent:execute', async (event, args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => {
+      console.log('🤖 Browser agent IPC handler called with:', args);
+      console.log('🤖 Browser agent instance:', this.browserAgent);
+      try {
+        // Execute the browser agent
+        const result = await this.browserAgent.execute(
+          args.userRequest,
+          args.conversationHistory || [],
+          (data: any) => {
+            // Send streaming data back to the renderer
+            console.log('🤖 Browser agent streaming data:', data);
+            event.sender.send('browser-agent:stream', data);
+          }
+        );
+        
+        console.log('🤖 Browser agent execution completed:', result);
+        return result;
+      } catch (error) {
+        console.error('Browser agent error:', error);
         throw error;
       }
     });
@@ -103,6 +134,59 @@ export class SimpleIPCService {
       } catch (error) {
         console.error('Failed to check Ollama status:', error);
         return false;
+      }
+    });
+  }
+
+  private setupOllamaHandlers() {
+    // Check Ollama installation
+    ipcMain.handle('ollama:check-installation', async () => {
+      try {
+        return await this.ollamaInstaller.checkInstallation();
+      } catch (error) {
+        console.error('Ollama installation check error:', error);
+        throw error;
+      }
+    });
+
+    // Install Ollama
+    ipcMain.handle('ollama:install', async () => {
+      try {
+        return await this.ollamaInstaller.installOllama();
+      } catch (error) {
+        console.error('Ollama installation error:', error);
+        throw error;
+      }
+    });
+
+    // Download models with priority
+    ipcMain.handle('ollama:download-models', async (event, priorityModels: string[]) => {
+      try {
+        await this.ollamaInstaller.downloadModels(priorityModels);
+        return { success: true };
+      } catch (error) {
+        console.error('Model download error:', error);
+        throw error;
+      }
+    });
+
+    // Get Ollama status
+    ipcMain.handle('ollama:get-status', async () => {
+      try {
+        return this.ollamaInstaller.getStatus();
+      } catch (error) {
+        console.error('Ollama status error:', error);
+        throw error;
+      }
+    });
+
+    // Get best available model
+    ipcMain.handle('ollama:get-best-model', async () => {
+      try {
+        return this.ollamaInstaller.getBestAvailableModel();
+      } catch (error) {
+        console.error('Best model check error:', error);
+        throw error;
       }
     });
   }
@@ -181,6 +265,17 @@ export class SimpleIPCService {
         throw error;
       }
     });
+
+    // Destroy all browser views
+    ipcMain.handle('browser-view:destroy-all', async () => {
+      try {
+        this.destroyAllBrowserViews();
+        return { success: true };
+      } catch (error) {
+        console.error('Failed to destroy all browser views:', error);
+        throw error;
+      }
+    });
   }
 
   // Cleanup method to destroy all browser views
@@ -196,5 +291,20 @@ export class SimpleIPCService {
     }
     this.browserViews.clear();
     console.log('✅ All browser views cleaned up');
+  }
+
+  // Method to destroy all browser views immediately
+  destroyAllBrowserViews() {
+    console.log('🧹 Destroying all browser views immediately...');
+    for (const [viewId, browserView] of this.browserViews.entries()) {
+      try {
+        this.mainWindow?.removeBrowserView(browserView);
+        console.log(`Browser view destroyed: ${viewId}`);
+      } catch (error) {
+        console.error(`Failed to destroy browser view ${viewId}:`, error);
+      }
+    }
+    this.browserViews.clear();
+    console.log('✅ All browser views destroyed');
   }
 }

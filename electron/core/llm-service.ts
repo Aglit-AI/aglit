@@ -1,8 +1,9 @@
 import { OpenAIClient, OpenAIRequest } from '../llm/openai-client.js';
 import { AnthropicClient } from '../llm/anthropic-client.js';
 import { OllamaClient, OllamaRequest } from '../llm/ollama-client.js';
-import { LLMRequest, LLMResponse } from '../llm/base-llm-client.js';
+import { LLMResponse } from '../llm/base-llm-client.js';
 import { singleton, inject } from 'tsyringe';
+import { OllamaInstaller } from './ollama-installer.js';
 
 export interface LLMStreamResponse {
   success: boolean;
@@ -17,7 +18,8 @@ export class LLMService {
   constructor(
     @inject(OpenAIClient) private openaiClient: OpenAIClient,
     @inject(AnthropicClient) private anthropicClient: AnthropicClient,
-    @inject(OllamaClient) private ollamaClient: OllamaClient
+    @inject(OllamaClient) private ollamaClient: OllamaClient,
+    @inject(OllamaInstaller) private ollamaInstaller: OllamaInstaller
   ) {
     console.log('✅ LLMService constructed with injected clients');
   }
@@ -32,7 +34,7 @@ export class LLMService {
   /**
    * Helper method to get the appropriate model for requests
    */
-  private getModel(requestModel?: string, requestProvider?: string): string {
+  private async getModel(requestModel?: string, requestProvider?: string): Promise<string> {
     const provider = requestProvider || this.getProvider();
     
     if (provider === 'openai') {
@@ -40,20 +42,40 @@ export class LLMService {
     } else if (provider === 'anthropic') {
       return requestModel || process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet';
     } else {
-      // Ollama models - map gemma-3-270m to the correct Ollama model name
-      if (requestModel === 'gemma-3-270m') {
-        return 'gemma3:270m';
-      } else if (requestModel === 'gemma-3-2b') {
-        return 'gemma3:2b';
-      } else if (requestModel === 'gemma-3-4b') {
-        return 'gemma3:4b';
-      } else if (requestModel === 'llama3.2:3b') {
-        return 'llama3.2:3b';
-      } else if (requestModel === 'llama3.2:8b') {
-        return 'llama3.2:8b';
+      // For Ollama, try to get the best available model
+      if (requestModel) {
+        // If a specific model is requested, use it
+        return this.mapModelName(requestModel);
       }
-      return requestModel || process.env.OLLAMA_MODEL || 'gemma3:270m';
+      
+      // Otherwise, get the best available model
+      try {
+        const bestModel = this.ollamaInstaller.getBestAvailableModel();
+        if (bestModel) {
+          console.log(`🎯 Using best available Ollama model: ${bestModel}`);
+          return bestModel;
+        }
+      } catch (error) {
+        console.warn('Failed to get best available model, using default:', error);
+      }
+      
+      return this.mapModelName(process.env.OLLAMA_MODEL || 'gemma3:270m');
     }
+  }
+
+  /**
+   * Map model names to Ollama format
+   */
+  private mapModelName(modelName: string): string {
+    const modelMap: Record<string, string> = {
+      'gemma-3-270m': 'gemma3:270m',
+      'gemma-3-2b': 'gemma3:2b',
+      'gemma-3-4b': 'gemma3:4b',
+      'llama3.2:3b': 'llama3.2:3b',
+      'llama3.2:8b': 'llama3.2:8b'
+    };
+    
+    return modelMap[modelName] || modelName;
   }
 
   /**
@@ -79,7 +101,7 @@ export class LLMService {
       
       // If using Ollama, ensure the required model is installed
       if (!this.hasOpenAI() && this.ollamaClient) {
-        const requiredModel = this.getModel();
+        const requiredModel = await this.getModel();
         console.log(`📦 Ensuring Ollama model '${requiredModel}' is installed...`);
         
         try {
@@ -117,7 +139,7 @@ export class LLMService {
 
     try {
       const provider = this.getProvider(request.provider);
-      const model = this.getModel(request.model, request.provider);
+      const model = await this.getModel(request.model, request.provider);
       
       console.log('🤖 Making LLM request:', { 
         provider,
@@ -179,7 +201,7 @@ export class LLMService {
 
     try {
       const provider = this.getProvider(request.provider);
-      const model = this.getModel(request.model, request.provider);
+      const model = await this.getModel(request.model, request.provider);
       
       console.log('🤖 === LLM STREAMING REQUEST ===');
       console.log('📝 Messages:', request.messages ? `${request.messages.length} messages` : 'No messages');
@@ -197,9 +219,7 @@ export class LLMService {
           max_tokens: request.max_tokens
         };
         
-        const response = await this.openaiClient.generateStreamingResponse(openAIRequest, sender);
-        console.log('LLM streaming generation successful:', response);
-        return { success: true, response: { content: response.content || '' } };
+        return await this.openaiClient.generateStreamingResponse(openAIRequest, sender);
       } else if (provider === 'anthropic' && this.anthropicClient) {
         // Anthropic streaming
         const anthropicRequest = {
@@ -209,9 +229,7 @@ export class LLMService {
           max_tokens: request.max_tokens
         };
         
-        const response = await this.anthropicClient.generateStreamingResponse(anthropicRequest, sender);
-        console.log('LLM streaming generation successful:', response);
-        return { success: true, response: { content: response.content || '' } };
+        return await this.anthropicClient.generateStreamingResponse(anthropicRequest, sender);
       } else if (provider === 'ollama' && this.ollamaClient) {
         // Ollama streaming
         const ollamaRequest: OllamaRequest = {
@@ -222,9 +240,7 @@ export class LLMService {
           max_tokens: request.max_tokens || 8000
         };
         
-        const response = await this.ollamaClient.generateStreamingResponse(ollamaRequest, sender);
-        console.log('LLM streaming generation successful:', response);
-        return { success: true, response: { content: response.content || '' } };
+        return await this.ollamaClient.generateStreamingResponse(ollamaRequest, sender);
       } else {
         return { success: false, error: 'No LLM client available' };
       }
@@ -239,7 +255,7 @@ export class LLMService {
    */
   async getStatus(): Promise<any> {
     const provider = this.getProvider();
-    const model = this.getModel();
+    const model = await this.getModel();
     
     if (provider === 'ollama' && this.ollamaClient) {
       try {

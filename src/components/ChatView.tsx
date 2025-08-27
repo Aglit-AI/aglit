@@ -13,8 +13,7 @@ interface ChatViewProps {
   onProviderChange: (provider: Provider) => void;
   selectedModel: string;
   onModelChange: (model: string) => void;
-  agent: string;
-  onAgentChange: (agent: string) => void;
+  isBrowserActive?: boolean;
 }
 
 export function ChatView({
@@ -27,8 +26,7 @@ export function ChatView({
   onProviderChange,
   selectedModel,
   onModelChange,
-  agent,
-  onAgentChange
+  isBrowserActive
 }: ChatViewProps) {
   const messagesEndRef = useRef<any>(null);
 
@@ -62,7 +60,11 @@ export function ChatView({
           </div>
         ) : (
           messages.map((message, index) => (
-            <ChatMessage key={index} message={message} />
+            <ChatMessage 
+              key={index} 
+              message={message} 
+              isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+            />
           ))
         )}
         <div ref={messagesEndRef} />
@@ -76,8 +78,6 @@ export function ChatView({
           onProviderChange={onProviderChange}
           selectedModel={selectedModel}
           onModelChange={onModelChange}
-          agent={agent}
-          onAgentChange={onAgentChange}
           position="bottom"
         />
       </div>

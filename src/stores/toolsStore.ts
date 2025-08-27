@@ -5,22 +5,9 @@ interface ToolsStore {
   toggleTool: (toolName: string) => void;
   setEnabledTools: (tools: string[]) => void;
   clearEnabledTools: () => void;
-  setDefaultToolsForAgent: (agent: string) => void;
 }
 
-// Default tools for each agent
-const getDefaultToolsForAgent = (agent: string): string[] => {
-  switch (agent) {
-    case 'Executive Assistant':
-      return ['Google Calendar', 'Google Directory'];
-    case 'Data Analyst':
-      return ['Redash', 'Snowflake', 'Coding'];
-    case 'Support Engineer':
-      return ['Datadog', 'PagerDuty', 'Slack'];
-    default:
-      return ['Google Calendar', 'Google Directory'];
-  }
-};
+
 
 export const useToolsStore = create<ToolsStore>((set) => ({
   enabledTools: new Set(['Google Calendar', 'Google Directory']), // Default for Executive Assistant
@@ -42,6 +29,5 @@ export const useToolsStore = create<ToolsStore>((set) => ({
   clearEnabledTools: () => 
     set({ enabledTools: new Set() }),
 
-  setDefaultToolsForAgent: (agent: string) => 
-    set({ enabledTools: new Set(getDefaultToolsForAgent(agent)) }),
+
 }));

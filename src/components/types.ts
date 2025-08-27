@@ -34,4 +34,6 @@ export interface Chat {
   messages: Message[];
   createdAt: Date;
   updatedAt: Date;
+  browserViewId?: string;
+  isBrowserActive?: boolean;
 }

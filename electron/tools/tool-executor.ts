@@ -1,6 +1,5 @@
 import { singleton, inject } from 'tsyringe';
 import { ToolRegistry } from './tool-registry.js';
-import { BrowserManager } from '../core/browser-manager.js';
 
 @singleton()
 export class ToolExecutor {
@@ -10,7 +9,6 @@ export class ToolExecutor {
   private StdioClientTransport: any = null;
 
   constructor(
-    @inject(BrowserManager) private browserViewService: BrowserManager,
     @inject(ToolRegistry) private toolManager: ToolRegistry
   ) {
     console.log('✅ MCPService constructed with injected dependencies');
@@ -80,82 +78,19 @@ export class ToolExecutor {
       // For browser tools, use the tool manager directly
       console.log(`🔧 Executing browser tool ${toolName} via tool manager`);
       
-      // Get playwright page for the tab if needed
-      let playwrightPage = null;
-      if (tabId && this.browserViewService) {
-        const tab = this.browserViewService.getTab(tabId);
-        if (tab && tab.browserView) {
-          try {
-            // Use the browser view directly instead of CDP
-            const webContents = tab.browserView.webContents;
-            
-            // Create a simple page object that wraps the webContents
-            playwrightPage = {
-              // Basic page methods
-              goto: async (url: string, options?: any) => {
-                await webContents.loadURL(url, options);
-              },
-              click: async (selector: string) => {
-                await webContents.executeJavaScript(`
-                  document.querySelector('${selector}').click();
-                `);
-              },
-              fill: async (selector: string, text: string) => {
-                await webContents.executeJavaScript(`
-                  document.querySelector('${selector}').value = '${text}';
-                `);
-              },
-              evaluate: async (fn: Function | string, ...args: any[]) => {
-                if (typeof fn === 'function') {
-                  return await webContents.executeJavaScript(`(${fn.toString()})(${args.map(arg => JSON.stringify(arg)).join(',')})`);
-                } else {
-                  return await webContents.executeJavaScript(fn);
-                }
-              },
-              waitForLoadState: async (state: string, options?: any) => {
-                // Simple wait implementation
-                await new Promise(resolve => setTimeout(resolve, 1000));
-              },
-              waitForFunction: async (fn: Function | string, ...args: any[]) => {
-                // Simple wait implementation
-                await new Promise(resolve => setTimeout(resolve, 1000));
-              },
-              waitForTimeout: async (timeout: number) => {
-                await new Promise(resolve => setTimeout(resolve, timeout));
-              },
-              url: () => webContents.getURL(),
-              $: async (selector: string) => {
-                const element = await webContents.executeJavaScript(`
-                  document.querySelector('${selector}');
-                `);
-                return element ? { click: async () => await webContents.executeJavaScript(`document.querySelector('${selector}').click();`) } : null;
-              },
-              locator: (selector: string) => ({
-                count: async () => {
-                  const count = await webContents.executeJavaScript(`
-                    document.querySelectorAll('${selector}').length;
-                  `);
-                  return count;
-                }
-              }),
-              screenshot: async (options?: any) => {
-                return await webContents.capturePage();
-              }
-            };
-            
-            console.log(`✅ Got playwright page for tab: ${tabId}`);
-          } catch (error) {
-            console.error(`❌ Failed to get playwright page for tab ${tabId}:`, error);
-          }
-        }
-      }
-      
-      const result = await this.toolManager.executeTool(toolName, parameters, playwrightPage);
+      const result = await this.toolManager.executeTool(toolName, parameters);
       return {
         success: result.success,
         data: result.content,
         error: result.error
       };
+      
+      // Browser tools are disabled, so we don't need to call tool manager
+              return {
+          success: false,
+          data: null,
+          error: 'Browser automation system has been removed. Please use regular chat instead.'
+        };
       
     } catch (error) {
       console.error('❌ Tool execution failed:', error);

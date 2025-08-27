@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 
-export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'browser-automation' | 'agents' | 'tasks';
+export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'tasks';
 
 interface ChatState {
   // State
@@ -11,7 +11,6 @@ interface ChatState {
   currentView: View;
   provider: Provider;
   selectedModel: string;
-  agent: string;
   
   // Actions
   createChat: (initialMessage?: string) => string;
@@ -21,7 +20,6 @@ interface ChatState {
   setCurrentView: (view: View) => void;
   setProvider: (provider: Provider) => void;
   setSelectedModel: (model: string) => void;
-  setAgent: (agent: string) => void;
   selectChat: (chatId: string) => void;
   deleteChat: (chatId: string) => void;
   clearChats: () => void;
@@ -87,7 +85,6 @@ export const useChatStore = create<ChatState>()(
       currentView: 'home',
       provider: 'ollama', // Default to Ollama since no API key is available
       selectedModel: 'gemma3:270m', // Default model for Ollama
-      agent: 'Executive Assistant',
 
   // Actions
   createChat: (initialMessage?: string) => {
@@ -209,12 +206,90 @@ export const useChatStore = create<ChatState>()(
       
       window.electronAPI.onChatStream(streamHandler);
 
-      // Make the API call
-      await window.electronAPI.chat({
-        provider,
-        model: selectedModel,
-        messages: allMessages.map(m => ({ role: m.role, content: m.content })),
-      });
+      // Check if this is a web-related request
+      const webKeywords = [
+        'browser', 'web', 'click', 'navigate', 'website', 'page', 'site',
+        'search', 'find', 'look up', 'go to', 'visit', 'open', 'load',
+        'stocks', 'finance', 'market', 'price', 'trading', 'yahoo', 'google',
+        'news', 'article', 'blog', 'forum', 'social', 'twitter', 'facebook',
+        'linkedin', 'reddit', 'youtube', 'video', 'stream', 'live',
+        'automate', 'scrape', 'extract', 'data', 'information'
+      ];
+      
+      const isWebRequest = webKeywords.some(keyword => 
+        content.toLowerCase().includes(keyword.toLowerCase())
+      );
+      
+      console.log('🔍 Web request detection:', { content, isWebRequest, hasBrowserAgent: !!window.electronAPI?.browserAgent });
+      
+      if (isWebRequest && window.electronAPI?.browserAgent) {
+        // Use browser agent for web automation tasks
+        console.log('🌐 Using browser agent for web request:', content);
+        
+        window.electronAPI.browserAgent.removeStreamListener();
+        
+        const streamHandler = (data: any) => {
+          console.log('🤖 Browser agent stream data received:', data);
+          
+          // Update the last assistant message with browser agent progress
+          set(state => {
+            return {
+              chats: state.chats.map(chat => {
+                if (chat.id === targetChatId) {
+                  const updatedMessages = [...chat.messages];
+                  const lastMessage = updatedMessages[updatedMessages.length - 1];
+                  if (lastMessage && lastMessage.role === 'assistant') {
+                    // Handle different data formats from browser agent
+                    let newContent = '';
+                    if (typeof data === 'string') {
+                      newContent = data;
+                    } else if (data.thought) {
+                      newContent = data.thought;
+                    } else if (data.text) {
+                      newContent = data.text;
+                    } else if (data.content) {
+                      newContent = data.content;
+                    } else if (data.result) {
+                      newContent = data.result;
+                    }
+                    
+                    // Only append if we have new content
+                    if (newContent && newContent.trim()) {
+                      const updatedContent = lastMessage.content + '\n' + newContent;
+                      updatedMessages[updatedMessages.length - 1] = {
+                        ...lastMessage,
+                        content: updatedContent
+                      };
+                    }
+                  }
+                  return {
+                    ...chat,
+                    messages: updatedMessages,
+                    updatedAt: new Date()
+                  };
+                }
+                return chat;
+              })
+            };
+          });
+        };
+        
+        window.electronAPI.browserAgent.onStream(streamHandler);
+        
+        const result = await window.electronAPI.browserAgent.execute({
+          userRequest: content,
+          conversationHistory: allMessages.map(m => ({ role: m.role, content: m.content }))
+        });
+        
+        console.log('🤖 Browser agent execution completed:', result);
+      } else {
+        // Use regular LLM for normal chat
+        await window.electronAPI.chat({
+          provider,
+          model: selectedModel,
+          messages: allMessages.map(m => ({ role: m.role, content: m.content })),
+        });
+      }
     } catch (err: unknown) {
       window.electronAPI.removeChatStreamListener();
       const errorMessage: Message = { 
@@ -276,9 +351,7 @@ export const useChatStore = create<ChatState>()(
     set({ selectedModel: model });
   },
 
-  setAgent: (agent: string) => {
-    set({ agent });
-  },
+
 
   selectChat: (chatId: string) => {
     set({ currentChatId: chatId, currentView: 'chat' });
@@ -304,8 +377,7 @@ export const useChatStore = create<ChatState>()(
       name: 'chat-store',
       partialize: (state) => ({
         provider: state.provider,
-        selectedModel: state.selectedModel,
-        agent: state.agent
+        selectedModel: state.selectedModel
       })
     }
   )

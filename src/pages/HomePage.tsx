@@ -9,8 +9,6 @@ interface HomePageProps {
   onProviderChange: (provider: 'openai' | 'anthropic' | 'ollama') => void;
   selectedModel: string;
   onModelChange: (model: string) => void;
-  agent: string;
-  onAgentChange: (agent: string) => void;
 }
 
 export function HomePage({
@@ -18,9 +16,7 @@ export function HomePage({
   provider,
   onProviderChange,
   selectedModel,
-  onModelChange,
-  agent,
-  onAgentChange
+  onModelChange
 }: HomePageProps) {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen p-8">
@@ -39,8 +35,6 @@ export function HomePage({
           onProviderChange={onProviderChange}
           selectedModel={selectedModel}
           onModelChange={onModelChange}
-          agent={agent}
-          onAgentChange={onAgentChange}
           position="top"
         />
 
