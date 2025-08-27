@@ -12,6 +12,7 @@ interface ChatAreaProps {
   onModelChange: (_model: string) => void;
   className?: string;
   position?: 'top' | 'bottom';
+  connected?: boolean;
 }
 
 export function ChatArea({ 
@@ -22,13 +23,13 @@ export function ChatArea({
   selectedModel,
   onModelChange,
   className = "",
-  position = "bottom"
+  position = "bottom",
+  connected = false
 }: ChatAreaProps) {
   return (
-    <div className={className}>
-
+    <div className={`flex flex-col h-full p-2 ${className}`}>
       {/* Chat transcript */}
-      <div className="mt-62space-y-2 max-h-[40vh] overflow-auto pr-2">
+      <div className="flex-1 min-h-0 space-y-2 overflow-auto pr-2">
         {messages.map((message, i) => (
           <ChatMessage key={i} message={message} />
         ))}
@@ -41,8 +42,9 @@ export function ChatArea({
         onProviderChange={onProviderChange}
         selectedModel={selectedModel}
         onModelChange={onModelChange}
-        className="mt-6"
+        className="mt-2"
         position={position}
+        showBorder={!connected}
       />
     </div>
   );
