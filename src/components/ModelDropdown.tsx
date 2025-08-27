@@ -23,6 +23,11 @@ export function ModelDropdown({
   const [availableModelsData, setAvailableModelsData] = useState<AvailableModel[]>([]);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  // Only show in dev mode
+  if (!window.electronAPI?.isDevMode) {
+    return null;
+  }
+
   const availableModels = getModelsForProvider(provider);
   const currentModel = availableModelsData.find(am => am.id === selectedModel) || getModelById(selectedModel);
 
@@ -60,15 +65,15 @@ export function ModelDropdown({
     <div className={`relative ${className}`} ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between w-full rounded-xl border border-[#2b2b2e] p-2 text-sm text-zinc-300 hover:bg-[#2a2a2d] transition-colors"
+        className="flex items-center justify-between w-full rounded-lg border border-[#2b2b2e] px-2 py-1 text-xs text-zinc-300 hover:bg-[#2a2a2d] transition-colors"
       >
-        <div className="flex items-center gap-2">
-          <Zap size={14} className="text-zinc-400" />
-          <span className="truncate">
-            {currentModel?.name || 'Select Model'}
+        <div className="flex items-center gap-1">
+          <Zap size={12} className="text-zinc-400" />
+          <span className="truncate text-xs">
+            {currentModel?.name || 'Model'}
           </span>
         </div>
-        <ChevronDown size={14} className={`text-zinc-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown size={12} className={`text-zinc-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (

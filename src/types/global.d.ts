@@ -3,6 +3,7 @@
 declare global {
   interface Window {
     electronAPI: {
+      isDevMode: boolean;
       chat: (args: { 
         provider: "openai" | "anthropic" | "ollama", 
         messages: {role: "user" | "assistant" | "system", content: string}[], 
