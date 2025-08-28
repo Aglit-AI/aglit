@@ -29,11 +29,14 @@ export function ChatArea({
   return (
     <div className={`flex flex-col h-full ${className}`}>
       {/* Chat transcript */}
-      <div className="flex-1 min-h-0 space-y-2 overflow-auto">
+      <div className="flex-1 min-h-0 space-y-2 overflow-auto pt-8 pb-8">
         {messages.map((message, i) => (
           <ChatMessage key={i} message={message} />
         ))}
       </div>
+
+      {/* Separator */}
+      <hr className="border-[#2b2b2e] my-2" />
 
       {/* Chat Input */}
       <ChatInput
