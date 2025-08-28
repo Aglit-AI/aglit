@@ -120,6 +120,7 @@ export function CalendarView({ className = "", events = [] }: CalendarViewProps)
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-white">This Week's Schedule</h2>
           <div className="flex items-center gap-1">
             <button
               onClick={() => setCurrentView('dayGridMonth')}
