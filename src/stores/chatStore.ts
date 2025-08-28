@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 
-export type View = 'home' | 'tools';
+export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'tasks';
 
 interface ChatState {
   // State
@@ -13,7 +13,7 @@ interface ChatState {
   selectedModel: string;
   
   // Actions
-  createChat: (initialMessage?: string, initialAssistantMessage?: string) => string;
+  createChat: (initialMessage?: string) => string;
   sendMessage: (content: string, chatId?: string) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
   setCurrentChat: (chatId: string | null) => void;
@@ -80,18 +80,18 @@ export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
       // Initial state
-      chats: [], // Start with no chats to test initial message
+      chats: createExampleChats(),
       currentChatId: null,
       currentView: 'home',
       provider: 'ollama', // Default to Ollama since no API key is available
       selectedModel: 'gemma3:270m', // Default model for Ollama
 
   // Actions
-  createChat: (initialMessage?: string, initialAssistantMessage?: string) => {
+  createChat: (initialMessage?: string) => {
     const newChat: Chat = {
       id: Date.now().toString(),
       title: initialMessage ? generateChatTitle(initialMessage) : 'New Chat',
-      messages: initialAssistantMessage ? [{ role: "assistant", content: initialAssistantMessage }] : [],
+      messages: initialMessage ? [{ role: "user", content: initialMessage }] : [],
       createdAt: new Date(),
       updatedAt: new Date()
     };
@@ -99,7 +99,7 @@ export const useChatStore = create<ChatState>()(
     set(state => ({
       chats: [newChat, ...state.chats],
       currentChatId: newChat.id,
-      currentView: 'home'
+      currentView: 'chat'
     }));
 
     // If there's an initial message, send it immediately
@@ -354,14 +354,14 @@ export const useChatStore = create<ChatState>()(
 
 
   selectChat: (chatId: string) => {
-    set({ currentChatId: chatId, currentView: 'home' });
+    set({ currentChatId: chatId, currentView: 'chat' });
   },
 
   deleteChat: (chatId: string) => {
     set(state => ({
       chats: state.chats.filter(chat => chat.id !== chatId),
       currentChatId: state.currentChatId === chatId ? null : state.currentChatId,
-      currentView: state.currentChatId === chatId ? 'home' : state.currentView
+      currentView: state.currentChatId === chatId ? 'chat-list' : state.currentView
     }));
   },
 

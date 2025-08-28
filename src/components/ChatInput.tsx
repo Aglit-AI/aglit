@@ -22,7 +22,7 @@ export function ChatInput({
   onProviderChange, 
   selectedModel,
   onModelChange,
-  placeholder = "Are there any changes you want to your schedule?",
+  placeholder = "How can I help you today?",
   className = "",
   position = "bottom",
   showBorder = true
@@ -85,7 +85,7 @@ export function ChatInput({
 
       <input
         placeholder={"How can I help you today? " + placeholder}
-        className="w-full h-10 rounded-2xl px-3 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"
+        className="w-full h-12 rounded-2xl px-3 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}

@@ -1,352 +1,381 @@
-/* React Big Calendar - Google Calendar Style with Dark Theme */
-.custom-calendar {
-  background-color: #0a0a0c !important;
-  color: #e4e4e7 !important;
-  font-family: 'Inter', 'Inter Tight', ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif !important;
-  overflow: hidden !important;
+/* FullCalendar Dark Theme Customization */
+.fc {
+  font-family: inherit;
+  color: #e4e4e7;
+  max-height: 100% !important;
 }
 
-/* Make calendar scrollable */
-.custom-calendar .rbc-time-view {
-  overflow-y: auto !important;
-  max-height: calc(100vh - 200px) !important;
+/* Compact calendar styles */
+.fc .fc-toolbar {
+  padding: 0.5rem !important;
 }
 
-.custom-calendar .rbc-time-content {
-  overflow-y: auto !important;
-  max-height: calc(100vh - 250px) !important;
+.fc .fc-toolbar-title {
+  font-size: 1rem !important;
 }
 
-/* All day events section */
-.custom-calendar .rbc-allday-cell {
-  background-color: #141418 !important;
-  border-color: #2b2b2e !important;
-  height: 32px !important;
-  min-height: 32px !important;
-  display: flex !important;
-  align-items: center !important;
-  padding: 0 8px !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
-  color: #d4d4d8 !important;
+.fc .fc-button {
+  padding: 0.25rem 0.5rem !important;
+  font-size: 0.75rem !important;
 }
 
-.custom-calendar .rbc-allday-events {
-  background-color: #141418 !important;
-  border-color: #2b2b2e !important;
-  min-height: 32px !important;
-  display: flex !important;
-  align-items: center !important;
-  padding: 0 8px !important;
-}
-
-/* All day label - positioned in the left column */
-.custom-calendar .rbc-time-header-gutter::before {
-  content: "All day" !important;
-  font-size: 11px !important;
-  font-weight: 500 !important;
-  color: #71717a !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.5px !important;
-  position: absolute !important;
-  top: 50% !important;
-  left: 8px !important;
-  transform: translateY(-50%) !important;
-  z-index: 1 !important;
-}
-
-/* Header styling */
-.custom-calendar .rbc-header {
-  background-color: #141418 !important;
-  border-color: #2b2b2e !important;
-  color: #d4d4d8 !important;
-  font-weight: 500 !important;
-  font-size: 11px !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.5px !important;
-  padding: 8px 4px !important;
-  height: 32px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-/* Time header */
-.custom-calendar .rbc-time-header {
-  border-color: #2b2b2e !important;
-  border-width: 1px !important;
-}
-
-.custom-calendar .rbc-time-content {
-  border-color: #2b2b2e !important;
-  border-width: 1px !important;
-}
-
-/* Time slots */
-.custom-calendar .rbc-time-slot {
-  border-color: #1a1a1c !important;
-  color: #71717a !important;
-  font-size: 12px !important;
-  font-weight: 400 !important;
-}
-
-.custom-calendar .rbc-time-slot-label {
-  color: #71717a !important;
-  font-size: 12px !important;
-  font-weight: 400 !important;
-  padding: 4px 8px !important;
-}
-
-/* Day slots */
-.custom-calendar .rbc-day-slot {
-  background-color: #0a0a0c !important;
-  border-color: #1a1a1c !important;
-}
-
-.custom-calendar .rbc-day-slot:hover {
-  background-color: #141418 !important;
-}
-
-/* Today highlighting */
-.custom-calendar .rbc-today {
-  background-color: rgba(183, 28, 43, 0.1) !important;
-}
-
-/* Events */
-.custom-calendar .rbc-event {
-  border-radius: 4px !important;
-  font-weight: 500 !important;
-  font-size: 12px !important;
-  padding: 2px 6px !important;
-  border: none !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3) !important;
-  margin: 1px 2px !important;
-  min-height: 20px !important;
-  display: flex !important;
-  align-items: center !important;
-}
-
-.custom-calendar .rbc-event:hover {
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4) !important;
-  transform: translateY(-1px) !important;
-  transition: all 0.2s ease !important;
-}
-
-/* Event content */
-.custom-calendar .rbc-event-content {
-  font-weight: 500 !important;
-  font-size: 12px !important;
-  line-height: 1.2 !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  white-space: nowrap !important;
-}
-
-/* Time views */
-.custom-calendar .rbc-time-view {
-  border-color: #2b2b2e !important;
-  border-radius: 8px !important;
-  overflow: hidden !important;
-}
-
-.custom-calendar .rbc-time-view .rbc-time-header {
-  border-radius: 8px 8px 0 0 !important;
-}
-
-/* Month view */
-.custom-calendar .rbc-month-view {
-  border-color: #2b2b2e !important;
-  border-radius: 8px !important;
-  overflow: hidden !important;
-}
-
-.custom-calendar .rbc-month-row {
-  border-color: #1a1a1c !important;
-}
-
-.custom-calendar .rbc-date-cell {
-  color: #e4e4e7 !important;
-  padding: 8px !important;
-  font-weight: 400 !important;
-  font-size: 14px !important;
-}
-
-.custom-calendar .rbc-date-cell.rbc-off-range {
-  color: #71717a !important;
-}
-
-.custom-calendar .rbc-date-cell.rbc-now {
-  background-color: #b71c2b !important;
-  color: white !important;
-  border-radius: 50% !important;
-  width: 24px !important;
-  height: 24px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  font-weight: 500 !important;
-}
-
-/* Off range dates */
-.custom-calendar .rbc-off-range-bg {
-  background-color: #0f0f11 !important;
-}
-
-.custom-calendar .rbc-off-range {
-  color: #71717a !important;
-}
-
-/* Hide toolbar */
-.custom-calendar .rbc-toolbar {
+/* Header styles */
+.fc-header-toolbar {
   display: none !important;
 }
 
-/* Time grid specific */
-.custom-calendar .rbc-time-gutter {
-  background-color: #0a0a0c !important;
+/* Day grid styles */
+.fc-daygrid-day {
+  background-color: #0a0a0c;
   border-color: #2b2b2e !important;
 }
 
-.custom-calendar .rbc-time-header-gutter {
-  background-color: #141418 !important;
-  border-color: #2b2b2e !important;
+.fc-daygrid-day:hover {
+  background-color: #1a1a1c !important;
 }
 
-/* Current time indicator */
-.custom-calendar .rbc-current-time-indicator {
-  background-color: #b71c2b !important;
-  height: 2px !important;
-  z-index: 10 !important;
+.fc-daygrid-day.fc-day-today {
+  background-color: rgba(59, 130, 246, 0.1) !important;
 }
 
-/* Event colors - App theme colors */
-.custom-calendar .rbc-event[style*="background-color: rgb(66, 133, 244)"] {
-  background-color: #b71c2b !important;
+.fc-daygrid-day-number {
+  color: #e4e4e7 !important;
+  font-weight: 500;
+}
+
+.fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
+  background-color: #3b82f6;
   color: white !important;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.custom-calendar .rbc-event[style*="background-color: rgb(52, 168, 83)"] {
+/* Time grid styles */
+.fc-timegrid-slot {
+  background-color: #0a0a0c;
+  border-color: #2b2b2e !important;
+  color: #71717a;
+}
+
+.fc-timegrid-slot:hover {
+  background-color: #1a1a1c !important;
+}
+
+.fc-timegrid-slot-label {
+  color: #71717a !important;
+  font-size: 0.75rem;
+}
+
+.fc-timegrid-slot-label.fc-timegrid-slot-label-cols {
+  border-color: #2b2b2e !important;
+}
+
+/* Column headers */
+.fc-col-header-cell {
+  background-color: #1a1a1c !important;
+  border-color: #2b2b2e !important;
+  color: #d4d4d8 !important;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.fc-col-header-cell-cushion {
+  color: #d4d4d8 !important;
+  text-decoration: none !important;
+}
+
+/* Event styles */
+.fc-event {
+  border: none !important;
+  border-radius: 4px !important;
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+  padding: 2px 4px !important;
+  margin: 1px 0 !important;
+}
+
+/* Company color events */
+.fc-event[style*="background-color: rgb(59, 130, 246)"] {
+  background-color: #b71c2b !important;
+  border-color: #b71c2b !important;
+}
+
+.fc-event[style*="background-color: rgb(16, 185, 129)"] {
   background-color: #9c1c2a !important;
+  border-color: #9c1c2a !important;
+}
+
+.fc-event[style*="background-color: rgb(245, 158, 11)"] {
+  background-color: #e0535f !important;
+  border-color: #e0535f !important;
+}
+
+.fc-event-main {
   color: white !important;
 }
 
-.custom-calendar .rbc-event[style*="background-color: rgb(234, 67, 53)"] {
-  background-color: #e0535f !important;
+.fc-event-time {
+  font-weight: 600 !important;
+}
+
+.fc-event-title {
+  font-weight: 500 !important;
+}
+
+/* More events link */
+.fc-daygrid-more-link {
+  color: #3b82f6 !important;
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+}
+
+.fc-daygrid-more-link:hover {
+  color: #60a5fa !important;
+}
+
+/* Now indicator */
+.fc-timegrid-now-indicator-line {
+  border-color: #ef4444 !important;
+}
+
+.fc-timegrid-now-indicator-arrow {
+  border-color: #ef4444 !important;
+}
+
+/* Business hours */
+.fc-timegrid-slot.fc-slot-business {
+  background-color: #0f0f11 !important;
+}
+
+/* All day slot */
+.fc-timegrid-slot.fc-slot-allday {
+  background-color: #1a1a1c !important;
+  border-color: #2b2b2e !important;
+}
+
+.fc-timegrid-slot-label.fc-timegrid-slot-label-allday {
+  background-color: #1a1a1c !important;
+  border-color: #2b2b2e !important;
+  color: #d4d4d8 !important;
+  font-weight: 600 !important;
+}
+
+/* Scrollbar customization */
+.fc-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: #4b5563 #1f2937;
+}
+
+.fc-scroller::-webkit-scrollbar {
+  width: 8px;
+}
+
+.fc-scroller::-webkit-scrollbar-track {
+  background: #1f2937;
+}
+
+.fc-scroller::-webkit-scrollbar-thumb {
+  background: #4b5563;
+  border-radius: 4px;
+}
+
+.fc-scroller::-webkit-scrollbar-thumb:hover {
+  background: #6b7280;
+}
+
+/* Popover styles */
+.fc-popover {
+  background-color: #1f2937 !important;
+  border-color: #374151 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05) !important;
+}
+
+.fc-popover-header {
+  background-color: #374151 !important;
+  border-color: #4b5563 !important;
+  color: #e4e4e7 !important;
+  font-weight: 600 !important;
+}
+
+.fc-popover-close {
+  color: #9ca3af !important;
+}
+
+.fc-popover-close:hover {
+  color: #d1d5db !important;
+}
+
+/* Button styles */
+.fc-button {
+  background-color: #374151 !important;
+  border-color: #4b5563 !important;
+  color: #e4e4e7 !important;
+  font-weight: 500 !important;
+  border-radius: 6px !important;
+  padding: 6px 12px !important;
+  font-size: 0.875rem !important;
+}
+
+.fc-button:hover {
+  background-color: #4b5563 !important;
+  border-color: #6b7280 !important;
+}
+
+.fc-button:focus {
+  outline: none !important;
+  box-shadow: 0 0 0 2px rgba(183, 28, 43, 0.5) !important;
+}
+
+.fc-button-active {
+  background-color: #b71c2b !important;
+  border-color: #b71c2b !important;
   color: white !important;
+}
+
+/* Calendar container height constraints */
+.fc-view-harness {
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+}
+
+.fc-scroller {
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: auto !important;
+}
+
+/* Ensure calendar respects height */
+.fc {
+  height: 100% !important;
+  max-height: 100% !important;
+}
+
+.fc-view {
+  height: 100% !important;
+  max-height: 100% !important;
+}
+
+/* Day view with proper scrolling */
+.fc-timeGridDay-view {
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+}
+
+.fc-timeGridDay-view .fc-timegrid-body {
+  height: calc(100% - 50px) !important;
+  max-height: calc(100% - 50px) !important;
+  overflow-y: auto !important;
+}
+
+.fc-timeGridDay-view .fc-timegrid-col-frame {
+  height: 100% !important;
+}
+
+.fc-timeGridDay-view .fc-timegrid-col-events {
+  height: 100% !important;
+}
+
+/* Make calendar scrollable */
+.fc-view {
+  overflow: hidden !important;
+}
+
+.fc-daygrid-body {
+  overflow: auto !important;
+}
+
+.fc-timegrid-body {
+  overflow: auto !important;
+}
+
+/* Ensure proper scrolling behavior */
+.fc-timegrid-slot-lane {
+  overflow: visible !important;
+}
+
+.fc-timegrid-event-harness {
+  overflow: visible !important;
+}
+
+/* Prevent calendar from expanding beyond container */
+.fc-view-harness {
+  flex-shrink: 1 !important;
+}
+
+.fc-scroller {
+  flex-shrink: 1 !important;
+}
+
+/* Calendar styles */
+.fc .fc-daygrid-day-frame {
+  min-height: 50px !important;
+}
+
+.fc .fc-timegrid-slot {
+  height: 25px !important;
+}
+
+.fc .fc-timegrid-slot-label {
+  font-size: 0.7rem !important;
+  padding: 2px 3px !important;
+}
+
+.fc .fc-col-header-cell {
+  padding: 3px 2px !important;
+}
+
+.fc .fc-daygrid-day-number {
+  font-size: 0.8rem !important;
+  padding: 2px 3px !important;
+}
+
+/* Week view styles */
+.fc-timeGridWeek-view .fc-timegrid-slot {
+  height: 20px !important;
+}
+
+.fc-timeGridWeek-view .fc-timegrid-slot-label {
+  font-size: 0.65rem !important;
+  padding: 1px 2px !important;
+}
+
+.fc-timeGridWeek-view .fc-event {
+  font-size: 0.7rem !important;
+  padding: 2px 3px !important;
+  margin: 1px 0 !important;
+}
+
+/* Day view styles */
+.fc-timeGridDay-view .fc-timegrid-slot {
+  height: 22px !important;
+}
+
+.fc-timeGridDay-view .fc-timegrid-slot-label {
+  font-size: 0.65rem !important;
+  padding: 1px 2px !important;
+}
+
+.fc-timeGridDay-view .fc-event {
+  font-size: 0.7rem !important;
+  padding: 2px 3px !important;
+  margin: 1px 0 !important;
 }
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
-  .custom-calendar .rbc-time-slot-label {
-    font-size: 11px !important;
-    padding: 2px 4px !important;
+  .fc-timegrid-slot-label {
+    font-size: 0.7rem !important;
   }
   
-  .custom-calendar .rbc-event {
-    font-size: 11px !important;
-    padding: 1px 4px !important;
+  .fc-event {
+    font-size: 0.7rem !important;
+    padding: 1px 3px !important;
   }
-  
-  .custom-calendar .rbc-date-cell {
-    font-size: 12px !important;
-    padding: 4px !important;
-  }
-}
-
-/* Smooth transitions */
-.custom-calendar * {
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease !important;
-}
-
-/* Focus states */
-.custom-calendar .rbc-event:focus {
-  outline: 2px solid #b71c2b !important;
-  outline-offset: 2px !important;
-}
-
-/* Better spacing for time slots */
-.custom-calendar .rbc-time-slot {
-  height: 40px !important;
-}
-
-.custom-calendar .rbc-time-slot.rbc-timeslot-group {
-  border-bottom: 1px solid #2b2b2e !important;
-}
-
-/* Improved event positioning */
-.custom-calendar .rbc-event.rbc-selected {
-  background-color: #b71c2b !important;
-  color: white !important;
-}
-
-/* Month view improvements */
-.custom-calendar .rbc-month-view .rbc-row {
-  min-height: 80px !important;
-}
-
-.custom-calendar .rbc-month-view .rbc-date-cell {
-  min-height: 80px !important;
-  display: flex !important;
-  flex-direction: column !important;
-}
-
-/* Better event stacking */
-.custom-calendar .rbc-event.rbc-event-continues-prior {
-  border-top-left-radius: 0 !important;
-  border-bottom-left-radius: 0 !important;
-}
-
-.custom-calendar .rbc-event.rbc-event-continues-after {
-  border-top-right-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
-}
-
-.custom-calendar .rbc-event.rbc-event-continues-earlier {
-  border-top-left-radius: 0 !important;
-  border-top-right-radius: 0 !important;
-}
-
-.custom-calendar .rbc-event.rbc-event-continues-later {
-  border-bottom-left-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
-}
-
-/* Add back very subtle borders for grid structure */
-.custom-calendar .rbc-time-slot,
-.custom-calendar .rbc-day-slot,
-.custom-calendar .rbc-month-row,
-.custom-calendar .rbc-time-header,
-.custom-calendar .rbc-time-content,
-.custom-calendar .rbc-time-gutter,
-.custom-calendar .rbc-time-header-gutter,
-.custom-calendar .rbc-allday-cell,
-.custom-calendar .rbc-allday-events {
-  border: 0.05px solid #1a1a1c !important;
-}
-
-/* Very subtle borders for time slots */
-.custom-calendar .rbc-time-slot {
-  border: 0.02px solid #1a1a1c !important;
-}
-
-/* Subtle borders for day slots */
-.custom-calendar .rbc-day-slot {
-  border-right: 0.05px solid #1a1a1c !important;
-  border-bottom: 0.02px solid #1a1a1c !important;
-  border-left: none !important;
-  border-top: none !important;
-}
-
-.custom-calendar .rbc-time-slot.rbc-timeslot-group {
-  border-bottom: 0.02px solid #1a1a1c !important;
-}
-
-/* Month view with subtle borders */
-.custom-calendar .rbc-month-view .rbc-date-cell {
-  border: 0.02px solid #1a1a1c !important;
-}
-
-/* Ensure consistent subtle border color */
-.custom-calendar * {
-  border-color: #1a1a1c !important;
 }
