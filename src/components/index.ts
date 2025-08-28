@@ -3,7 +3,6 @@ export { BrandIcon } from './BrandIcon';
 export { ChatArea } from './ChatArea';
 export { ChatInput } from './ChatInput';
 export { ChatMessage } from './ChatMessage';
-export { ChatView } from './ChatView';
 export { IntegrationCard } from './IntegrationCard';
 export { GoogleSuiteLogo, DatadogLogo, LinearLogo } from './IntegrationLogos';
 export { CalendarView } from './CalendarView';

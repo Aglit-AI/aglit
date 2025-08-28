@@ -2,10 +2,8 @@ import React, { useEffect } from "react";
 import {
   Background,
   Sidebar,
-  Provider,
-  Chat
 } from "./components";
-import { HomePage, ChatListPage, ChatPage, ToolsPage, TasksPage } from "./pages";
+import { HomePage, ToolsPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
 import { View } from "./stores/chatStore";
 
@@ -17,6 +15,7 @@ declare global {
       removeChatStreamListener: () => void
     },
     electronAPI: {
+      isDevMode: boolean;
       chat: (_args: { provider: "openai"|"anthropic"|"ollama", messages: {role:"user"|"assistant"|"system", content:string}[], model?: string }) => Promise<{ text: string }>,
       onChatStream: (callback: (data: { text: string, done: boolean }) => void) => void,
       removeChatStreamListener: () => void,
@@ -47,17 +46,8 @@ declare global {
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
   const {
-    chats,
-    currentChatId,
     currentView,
-    provider,
-    selectedModel,
-    createChat,
-    sendMessage,
     setCurrentView,
-    setProvider,
-    setSelectedModel,
-    selectChat
   } = useChatStore();
 
   // Clean up any lingering browser views on app start
@@ -70,34 +60,14 @@ export default function EnterpriseDesktopHome() {
     }
   }, []);
 
-  // Get current chat
-  const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : null;
-
   // Handle sidebar navigation
   const handleSidebarClick = (view: View) => {
     console.log('Navigating to:', view);
     setCurrentView(view);
   };
 
-  // Handle chat selection
-  const handleSelectChat = (chatId: string) => {
-    selectChat(chatId);
-  };
-
-  // Handle back from chat
-  const handleBackFromChat = () => {
-    setCurrentView('chat-list');
-  };
-
-  // Handle sending message from home page
-  const handleSendMessageFromHome = (message: string) => {
-    createChat(message);
-  };
-
   console.log('Current view:', currentView);
-  
 
-  
   return (
     <div
       className="relative flex h-screen text-zinc-100"
@@ -120,53 +90,13 @@ export default function EnterpriseDesktopHome() {
         
         {currentView === 'home' && (
           <div className="h-full">
-            <HomePage
-              onSendMessage={handleSendMessageFromHome}
-              provider={provider}
-              onProviderChange={setProvider}
-              selectedModel={selectedModel}
-              onModelChange={setSelectedModel}
-            />
-          </div>
-        )}
-
-        {currentView === 'chat-list' && (
-          <div className="h-full">
-            <ChatListPage
-              chats={chats}
-              onSelectChat={handleSelectChat}
-              onCreateNewChat={createChat}
-            />
-          </div>
-        )}
-
-        {currentView === 'chat' && currentChat && (
-          <div className="h-full">
-            <ChatPage
-              chat={currentChat}
-              onSendMessage={sendMessage}
-              onBack={handleBackFromChat}
-              provider={provider}
-              onProviderChange={setProvider}
-              selectedModel={selectedModel}
-              onModelChange={setSelectedModel}
-            />
+            <HomePage />
           </div>
         )}
 
         {currentView === 'tools' && (
           <div className="h-full">
             <ToolsPage onNavigate={handleSidebarClick} />
-          </div>
-        )}
-
-
-
-
-
-        {currentView === 'tasks' && (
-          <div className="h-full">
-            <TasksPage onNavigate={handleSidebarClick} />
           </div>
         )}
       </main>
