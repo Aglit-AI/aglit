@@ -24,7 +24,7 @@ export function HomePage({
         {/* Header */}
         <div className="flex items-center gap-3">
           <BrandIcon />
-          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-white">Good afternoon, Allen! 👋</h1>
+          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-warm-900 dark:text-dark-bg-800">Good afternoon, Allen! 👋</h1>
         </div>
 
         {/* Chat Area */}
@@ -41,8 +41,8 @@ export function HomePage({
         {/* Integrations Section */}
         <IntegrationsSection />
 
-        <div className="mt-10 text-xs text-zinc-500">
-          Tip: Press <span className="inline-flex items-center gap-1 border border-[#2b2b2e] rounded px-1.5 py-0.5">⌘K</span> for commands.
+        <div className="mt-10 text-xs text-warm-600 dark:text-dark-surface-600">
+          Tip: Press <span className="inline-flex items-center gap-1 border border-warm-300 dark:border-dark-surface-400 rounded px-1.5 py-0.5">⌘K</span> for commands.
         </div>
       </div>
     </div>

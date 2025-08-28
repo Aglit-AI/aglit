@@ -100,7 +100,7 @@ export default function EnterpriseDesktopHome() {
   
   return (
     <div
-      className="relative flex h-screen text-zinc-100"
+      className="relative flex h-screen text-warm-900 bg-cream-50 dark:text-dark-bg-800 dark:bg-dark-bg-50"
       style={{ 
         fontFamily: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
       }}

@@ -46,7 +46,7 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
   return (
     <div 
       ref={dropdownRef} 
-      className={`absolute left-0 bg-[#1a1a1d] border border-[#2b2b2e] rounded-lg shadow-xl p-3 min-w-[280px] max-h-[300px] overflow-y-auto z-10 ${
+      className={`absolute left-0 bg-cream-100 border border-warm-300 rounded-lg shadow-xl p-3 min-w-[280px] max-h-[300px] overflow-y-auto z-10 ${
         position === 'top' 
           ? 'top-full mt-2' 
           : 'bottom-full mb-2'
@@ -54,16 +54,16 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
     >
       {/* Available Tools Section */}
       <div className="mb-3">
-        <div className="text-xs text-zinc-500 mb-2 px-1 font-medium">Available Tools</div>
+        <div className="text-xs text-warm-600 mb-2 px-1 font-medium">Available Tools</div>
         {allTools.map((tool) => {
           const IconComponent = tool.icon;
           return (
-            <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-[#2a2a2d] transition-colors">
+            <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-warm-200 transition-colors">
               <div className="flex items-center gap-3 flex-1">
-                <IconComponent size={16} className="text-zinc-400" />
+                <IconComponent size={16} className="text-warm-600" />
                 <div>
-                  <div className="text-sm text-zinc-300 font-medium">{tool.name}</div>
-                  <div className="text-xs text-zinc-500">{tool.description}</div>
+                  <div className="text-sm text-warm-900 font-medium">{tool.name}</div>
+                  <div className="text-xs text-warm-600">{tool.description}</div>
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
@@ -73,7 +73,7 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
                   onChange={() => toggleTool(tool.name)}
                   className="sr-only peer"
                 />
-                <div className="w-8 h-4 bg-[#2b2b2e] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[0px] after:left-[0px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#9c1c2a]"></div>
+                <div className="w-8 h-4 bg-[#2b2b2e] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[0px] after:left-[0px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-accent-yellow"></div>
               </label>
             </div>
           );
@@ -81,8 +81,8 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
       </div>
 
       {/* Additional Tools Section */}
-      <div className="border-t border-[#2b2b2e] pt-3">
-        <div className="text-xs text-zinc-500 mb-2 px-1 font-medium">Additional Tools</div>
+      <div className="border-t border-warm-300 pt-3">
+        <div className="text-xs text-warm-600 mb-2 px-1 font-medium">Additional Tools</div>
         {[
           { name: 'Web Search', description: 'Search the web for information', icon: Activity },
           { name: 'File Browser', description: 'Browse and read files', icon: Database },
@@ -90,12 +90,12 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
         ].map((tool) => {
           const IconComponent = tool.icon;
           return (
-            <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-[#2a2a2d] transition-colors">
+            <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-warm-200 transition-colors">
               <div className="flex items-center gap-3 flex-1">
-                <IconComponent size={16} className="text-zinc-400" />
+                <IconComponent size={16} className="text-warm-600" />
                 <div>
-                  <div className="text-sm text-zinc-300 font-medium">{tool.name}</div>
-                  <div className="text-xs text-zinc-500">{tool.description}</div>
+                  <div className="text-sm text-warm-900 font-medium">{tool.name}</div>
+                  <div className="text-xs text-warm-600">{tool.description}</div>
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
@@ -105,7 +105,7 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
                   onChange={() => toggleTool(tool.name)}
                   className="sr-only peer"
                 />
-                <div className="w-8 h-4 bg-[#2b2b2e] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[0px] after:left-[0px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#9c1c2a]"></div>
+                <div className="w-8 h-4 bg-[#2b2b2e] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[0px] after:left-[0px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-accent-yellow"></div>
               </label>
             </div>
           );

@@ -19,10 +19,10 @@ export function RailButton({
   return (
     <button
       onClick={onClick}
-      className={`grid place-items-center size-12 rounded-2xl transition ${selected ? "bg-[#b71c2b]/20 border border-[#b71c2b] shadow-sm" : "hover:border hover:border-[#b71c2b]"} ${className}`}
+      className={`grid place-items-center size-12 rounded-2xl transition ${selected ? "bg-accent-yellow/20 border border-accent-yellow shadow-sm" : "hover:border hover:border-accent-yellow"} ${className}`}
       title={label}
     >
-      <Icon size={22} className="text-white" />
+      <Icon size={22} className="text-warm-800 dark:text-dark-bg-700" />
     </button>
   );
 }

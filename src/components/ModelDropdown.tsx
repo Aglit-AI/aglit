@@ -50,7 +50,7 @@ export function ModelDropdown({
 
   if (availableModels.length === 0) {
     return (
-      <div className={`rounded-xl border border-[#2b2b2e] p-2 text-sm text-zinc-500 ${className}`}>
+      <div className={`rounded-xl border border-warm-300 p-2 text-sm text-warm-600 ${className}`}>
         No models available
       </div>
     );
@@ -60,19 +60,19 @@ export function ModelDropdown({
     <div className={`relative ${className}`} ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between w-full rounded-xl border border-[#2b2b2e] p-2 text-sm text-zinc-300 hover:bg-[#2a2a2d] transition-colors"
+        className="flex items-center justify-between w-full rounded-xl border border-warm-300 p-2 text-sm text-warm-800 hover:bg-warm-200 transition-colors"
       >
         <div className="flex items-center gap-2">
-          <Zap size={14} className="text-zinc-400" />
+          <Zap size={14} className="text-warm-600" />
           <span className="truncate">
             {currentModel?.name || 'Select Model'}
           </span>
         </div>
-        <ChevronDown size={14} className={`text-zinc-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown size={14} className={`text-warm-600 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {isOpen && (
-        <div className={`absolute left-0 right-0 bg-[#1a1a1d] border border-[#2b2b2e] rounded-xl shadow-xl z-50 max-h-64 overflow-y-auto ${
+        <div className={`absolute left-0 right-0 bg-cream-100 border border-warm-300 rounded-xl shadow-xl z-50 max-h-64 overflow-y-auto ${
           position === 'top' 
             ? 'top-full mt-1' 
             : 'bottom-full mb-1'
@@ -87,12 +87,12 @@ export function ModelDropdown({
                 onClick={() => isAvailable && handleModelSelect(model.id)}
                 disabled={!isAvailable}
                 className={`w-full flex items-start justify-between p-3 text-left transition-colors ${
-                  selectedModel === model.id ? 'bg-[#2a2a2d]' : ''
-                } ${isAvailable ? 'hover:bg-[#2a2a2d]' : 'opacity-50 cursor-not-allowed'}`}
+                  selectedModel === model.id ? 'bg-warm-200' : ''
+                } ${isAvailable ? 'hover:bg-warm-200' : 'opacity-50 cursor-not-allowed'}`}
               >
                               <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-zinc-200 truncate">
+                    <span className="text-sm font-medium text-warm-900 truncate">
                       {model.name}
                     </span>
                     {selectedModel === model.id && (
@@ -100,11 +100,11 @@ export function ModelDropdown({
                     )}
                   </div>
                 {model.description && (
-                  <p className="text-xs text-zinc-400 mt-1 line-clamp-2">
+                  <p className="text-xs text-warm-600 mt-1 line-clamp-2">
                     {model.description}
                   </p>
                 )}
-                <div className="flex items-center gap-4 mt-2 text-xs text-zinc-500">
+                <div className="flex items-center gap-4 mt-2 text-xs text-warm-600">
                   {availability?.company && (
                     <span>{availability.company}</span>
                   )}

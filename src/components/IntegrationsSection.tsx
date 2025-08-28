@@ -20,7 +20,7 @@ export function IntegrationsSection({
 }: IntegrationsSectionProps) {
   return (
     <div className={className}>
-      <h2 className="mt-12 mb-4 text-sm font-semibold text-[#b71c2b] tracking-wide uppercase">
+      <h2 className="mt-12 mb-4 text-sm font-semibold text-accent-yellow-dark tracking-wide uppercase">
         Create new tools for your agents
       </h2>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
