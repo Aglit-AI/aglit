@@ -17,11 +17,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.26.1",
-    "@fullcalendar/core": "^6.1.19",
-    "@fullcalendar/daygrid": "^6.1.19",
-    "@fullcalendar/interaction": "^6.1.19",
-    "@fullcalendar/react": "^6.1.19",
-    "@fullcalendar/timegrid": "^6.1.19",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "dotenv": "^16.4.5",

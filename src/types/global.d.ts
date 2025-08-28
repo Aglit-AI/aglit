@@ -1,17 +1,6 @@
 /// <reference types="react" />
 
 declare global {
-  interface Window {
-    electronAPI: {
-      chat: (args: { 
-        provider: "openai" | "anthropic" | "ollama", 
-        messages: {role: "user" | "assistant" | "system", content: string}[], 
-        model?: string 
-      }) => Promise<{ text: string }>;
-      onChatStream: (callback: (data: { text: string, done: boolean }) => void) => void;
-      removeChatStreamListener: () => void;
-    };
-  }
   interface HTMLWebViewElement extends HTMLElement {
     src: string;
     loadURL(url: string): void;

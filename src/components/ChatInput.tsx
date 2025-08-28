@@ -13,7 +13,6 @@ interface ChatInputProps {
   placeholder?: string;
   className?: string;
   position?: 'top' | 'bottom';
-  showBorder?: boolean;
 }
 
 export function ChatInput({ 
@@ -24,8 +23,7 @@ export function ChatInput({
   onModelChange,
   placeholder = "How can I help you today?",
   className = "",
-  position = "bottom",
-  showBorder = true
+  position = "bottom"
 }: ChatInputProps) {
   const [input, setInput] = useState("");
   const [showToolsDropdown, setShowToolsDropdown] = useState(false);
@@ -58,10 +56,8 @@ export function ChatInput({
     setAttachedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
-  const borderClasses = showBorder ? 'border border-[#2b2b2e]' : '';
-  
   return (
-    <div className={`relative rounded-[28px] ${borderClasses} bg-[#141418]/90 shadow-xl p-2 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+    <div className={`relative rounded-[28px] border border-[#2b2b2e] bg-[#141418]/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       {/* Attached Files */}
       {attachedFiles.length > 0 && (
         <div className="mb-3 space-y-2">
@@ -85,13 +81,13 @@ export function ChatInput({
 
       <input
         placeholder={"How can I help you today? " + placeholder}
-        className="w-full h-12 rounded-2xl px-3 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"
+        className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
       />
       
-      <div className="flex items-center justify-between mt-2 px-1">
+      <div className="flex items-center justify-between mt-4 px-1">
         <div className="flex items-center gap-2">
           <button 
             onClick={() => fileInputRef.current?.click()}

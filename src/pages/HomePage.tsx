@@ -1,9 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { ChatArea } from '../components/ChatArea';
-import { CalendarView } from '../components/CalendarView';
-import { DailySummary } from '../components/DailySummary';
+import { IntegrationsSection } from '../components/IntegrationsSection';
 import { BrandIcon } from '../components/BrandIcon';
-import { useChatStore } from '../stores/chatStore';
 
 interface HomePageProps {
   onSendMessage: (message: string) => void;
@@ -20,119 +18,32 @@ export function HomePage({
   selectedModel,
   onModelChange
 }: HomePageProps) {
-  // Sample events - in a real app, these would come from a calendar service
-  const [events] = useState([
-    {
-      id: '1',
-      title: 'Team Standup',
-      start: new Date(new Date().setHours(9, 0, 0, 0)),
-      end: new Date(new Date().setHours(9, 30, 0, 0)),
-      backgroundColor: '#b71c2b',
-      borderColor: '#b71c2b',
-    },
-    {
-      id: '2',
-      title: 'Product Review',
-      start: new Date(new Date().setHours(14, 0, 0, 0)),
-      end: new Date(new Date().setHours(15, 0, 0, 0)),
-      backgroundColor: '#9c1c2a',
-      borderColor: '#9c1c2a',
-    },
-    {
-      id: '3',
-      title: 'Client Meeting',
-      start: new Date(new Date().setHours(16, 30, 0, 0)),
-      end: new Date(new Date().setHours(17, 30, 0, 0)),
-      backgroundColor: '#e0535f',
-      borderColor: '#e0535f',
-    },
-  ]);
-
-  // Use chat store
-  const { 
-    chats, 
-    currentChatId, 
-    sendMessage, 
-    createChat, 
-    setCurrentChat,
-    provider: storeProvider,
-    selectedModel: storeSelectedModel,
-    setProvider: setStoreProvider,
-    setSelectedModel: setStoreSelectedModel
-  } = useChatStore();
-
-  // Get current chat or create one if none exists
-  const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : null;
-  const messages = currentChat?.messages || [];
-
-  // Initialize chat with greeting if no chat exists
-  useEffect(() => {
-    if (!currentChatId && chats.length === 0) {
-      const chatId = createChat();
-      setCurrentChat(chatId);
-      
-      // Add initial greeting message
-      setTimeout(() => {
-        const greetingMessage = {
-          role: 'assistant' as const,
-          content: `Good afternoon, Allen! 👋\n\nI'm here to help you with your day. Check out your schedule summary above and let me know if you need anything!`
-        };
-        
-        // Update the chat with the initial message
-        const updatedChats = chats.map(chat => {
-          if (chat.id === chatId) {
-            return {
-              ...chat,
-              messages: [greetingMessage],
-              updatedAt: new Date()
-            };
-          }
-          return chat;
-        });
-        
-        // Update the store
-        useChatStore.setState({ chats: updatedChats });
-      }, 0);
-    }
-  }, [currentChatId, chats.length, createChat, setCurrentChat]);
-
-  // Handle sending messages using the store
-  const handleSendMessage = async (content: string) => {
-    if (!currentChatId) {
-      const newChatId = createChat();
-      setCurrentChat(newChatId);
-      await sendMessage(content, newChatId);
-    } else {
-      await sendMessage(content, currentChatId);
-    }
-  };
-
   return (
-    <div className="flex h-screen p-6">
-      {/* Main content area - Calendar */}
-      <div className="flex-1 flex flex-col mr-8">
-        {/* Calendar section - takes up main area */}
-        <div className="flex-1 bg-[#141418]/90 border border-[#2b2b2e] rounded-[32px] overflow-hidden">
-          <div className="p-6">
-            <CalendarView className="h-full" events={events} />
-          </div>
+    <div className="flex flex-col items-center justify-center min-h-screen p-8">
+      <div className="w-full max-w-4xl space-y-8">
+        {/* Header */}
+        <div className="flex items-center gap-3">
+          <BrandIcon />
+          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-white">Good afternoon, Allen! 👋</h1>
         </div>
-        
 
-      </div>
-
-      {/* Chat sidebar */}
-      <div className="w-72 bg-[#141418]/90 border border-[#2b2b2e] rounded-[32px] overflow-hidden">
+        {/* Chat Area */}
         <ChatArea
-          messages={messages}
-          onSendMessage={handleSendMessage}
-          provider={storeProvider}
-          onProviderChange={setStoreProvider}
-          selectedModel={storeSelectedModel}
-          onModelChange={setStoreSelectedModel}
-          position="bottom"
-          connected={true}
+          messages={[]}
+          onSendMessage={onSendMessage}
+          provider={provider}
+          onProviderChange={onProviderChange}
+          selectedModel={selectedModel}
+          onModelChange={onModelChange}
+          position="top"
         />
+
+        {/* Integrations Section */}
+        <IntegrationsSection />
+
+        <div className="mt-10 text-xs text-zinc-500">
+          Tip: Press <span className="inline-flex items-center gap-1 border border-[#2b2b2e] rounded px-1.5 py-0.5">⌘K</span> for commands.
+        </div>
       </div>
     </div>
   );
