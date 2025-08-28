@@ -57,20 +57,20 @@ export function ChatInput({
   };
 
   return (
-    <div className={`relative rounded-[28px] border border-[#2b2b2e] bg-[#141418]/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+    <div className={`relative rounded-[28px] border border-warm-300 dark:border-dark-surface-400 bg-cream-100/90 dark:bg-dark-surface-200/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       {/* Attached Files */}
       {attachedFiles.length > 0 && (
         <div className="mb-3 space-y-2">
           {attachedFiles.map((file, index) => (
-            <div key={index} className="flex items-center justify-between bg-[#1a1a1d] rounded-lg px-3 py-2">
+            <div key={index} className="flex items-center justify-between bg-warm-200 rounded-lg px-3 py-2">
               <div className="flex items-center space-x-2">
-                <Paperclip size={14} className="text-zinc-400" />
-                <span className="text-sm text-zinc-300 truncate">{file.name}</span>
-                <span className="text-xs text-zinc-500">({(file.size / 1024).toFixed(1)} KB)</span>
+                <Paperclip size={14} className="text-warm-600" />
+                <span className="text-sm text-warm-800 truncate">{file.name}</span>
+                <span className="text-xs text-warm-600">({(file.size / 1024).toFixed(1)} KB)</span>
               </div>
               <button
                 onClick={() => removeFile(index)}
-                className="text-zinc-500 hover:text-zinc-300 text-sm"
+                className="text-warm-600 hover:text-warm-900 text-sm"
               >
                 ×
               </button>
@@ -81,7 +81,7 @@ export function ChatInput({
 
       <input
         placeholder={"How can I help you today? " + placeholder}
-        className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-zinc-500 bg-transparent text-zinc-100"
+        className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-warm-600 dark:placeholder:text-dark-surface-500 bg-transparent text-warm-900 dark:text-dark-bg-800"
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -91,7 +91,7 @@ export function ChatInput({
         <div className="flex items-center gap-2">
           <button 
             onClick={() => fileInputRef.current?.click()}
-            className="rounded-xl border border-[#2b2b2e] p-2 text-sm text-zinc-300 hover:bg-[#2a2a2d]" 
+            className="rounded-xl border border-warm-300 p-2 text-sm text-warm-700 hover:bg-warm-200" 
             title="Attach Files"
           >
             <Paperclip size={16} />
@@ -99,7 +99,7 @@ export function ChatInput({
           <div className="relative">
             <button 
               onClick={() => setShowToolsDropdown(!showToolsDropdown)}
-              className="rounded-xl border border-[#2b2b2e] p-2 text-sm text-zinc-300 hover:bg-[#2a2a2d]" 
+              className="rounded-xl border border-warm-300 p-2 text-sm text-warm-700 hover:bg-warm-200" 
               title="Tools"
             >
               <Wrench size={16} />
@@ -117,13 +117,13 @@ export function ChatInput({
             className="w-64"
             position={position}
           />
-          <button className="inline-flex items-center gap-2 rounded-xl bg-[#b71c2b]/20 px-3 py-2 text-sm text-[#e0535f]" title="Research">
+          <button className="inline-flex items-center gap-2 rounded-xl bg-accent-yellow/20 px-3 py-2 text-sm text-accent-yellow-dark" title="Research">
             <Search size={16} /> Research
           </button>
         </div>
         <button 
           onClick={handleSendMessage} 
-          className="grid place-items-center rounded-full bg-[#9c1c2a] w-9 h-9 text-white shadow-sm" 
+          className="grid place-items-center rounded-full bg-accent-yellow w-9 h-9 text-warm-900 shadow-sm" 
           title="Send"
         >
           <ArrowUp size={16} />

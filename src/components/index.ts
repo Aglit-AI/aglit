@@ -9,6 +9,7 @@ export { GoogleSuiteLogo, DatadogLogo, LinearLogo } from './IntegrationLogos';
 export { IntegrationsSection } from './IntegrationsSection';
 export { RailButton } from './RailButton';
 export { Sidebar } from './Sidebar';
+export { ThemeToggle } from './ThemeToggle';
 export { Toolbar } from './Toolbar';
 export { ToolsDropdown } from './ToolsDropdown';
 export type { Message, Chat, Provider, Assistant, RecentItem } from './types';

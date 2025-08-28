@@ -44,18 +44,18 @@ export function ChatView({
       <div className="flex items-center gap-3 p-4">
         <button
           onClick={onBack}
-          className="text-zinc-400 hover:text-zinc-100 transition-colors"
+          className="text-warm-600 hover:text-warm-900 transition-colors"
         >
           All Chats
         </button>
-        <span className="text-zinc-600">/</span>
-        <span className="text-white font-medium">{title}</span>
+        <span className="text-warm-500">/</span>
+        <span className="text-warm-900 font-medium">{title}</span>
       </div>
 
       {/* Messages */}
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {messages.length === 0 ? (
-          <div className="text-center text-zinc-500 mt-8">
+          <div className="text-center text-warm-600 mt-8">
             Start a conversation by typing a message below.
           </div>
         ) : (

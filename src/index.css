@@ -17,7 +17,8 @@
 
 /* Code block styling */
 .markdown-content pre {
-  background-color: #1f2937;
+  background-color: #e8dfd0;
+  color: #5a4a35;
   border-radius: 0.5rem;
   padding: 1rem;
   overflow-x: auto;
@@ -33,7 +34,8 @@
 
 /* Inline code styling */
 .markdown-content code {
-  background-color: #374151;
+  background-color: #d9ccb3;
+  color: #5a4a35;
   padding: 0.125rem 0.25rem;
   border-radius: 0.25rem;
   font-size: 0.875rem;
@@ -59,33 +61,34 @@
 
 .markdown-content th,
 .markdown-content td {
-  border: 1px solid #4b5563;
+  border: 1px solid #c7b592;
   padding: 0.5rem;
   text-align: left;
 }
 
 .markdown-content th {
-  background-color: #374151;
+  background-color: #d9ccb3;
+  color: #5a4a35;
   font-weight: 600;
 }
 
 /* Blockquote styling */
 .markdown-content blockquote {
-  border-left: 4px solid #6b7280;
+  border-left: 4px solid #b29d73;
   padding-left: 1rem;
   margin: 1rem 0;
   font-style: italic;
-  color: #9ca3af;
+  color: #826d47;
 }
 
 /* Link styling */
 .markdown-content a {
-  color: #60a5fa;
+  color: #d4943d;
   text-decoration: underline;
 }
 
 .markdown-content a:hover {
-  color: #93c5fd;
+  color: #e8c43a;
 }
 
 html, body, #root { height: 100%; }

@@ -6,25 +6,9 @@ interface BackgroundProps {
 
 export function Background({ className = "" }: BackgroundProps) {
   return (
-    <div className={`pattern-wrapper absolute inset-0 -z-10 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <picture className="pattern-background block w-full h-full">
-        <source type="image/webp" media="(min-width: 1024px) and (orientation: landscape)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-landscape-1920.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-landscape-3840.webp 2x" />
-        <source type="image/webp" media="(min-width: 1024px) and (orientation: portrait)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-portrait-1080.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-portrait-2160.webp 2x" />
-        <source type="image/webp" media="(min-width: 768px) and (orientation: landscape)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-tablet-landscape-1024.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-tablet-landscape-2048.webp 2x" />
-        <source type="image/webp" media="(min-width: 768px) and (orientation: portrait)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-tablet-portrait-768.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-tablet-portrait-1536.webp 2x" />
-        <source type="image/webp" media="(orientation: portrait)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-mobile-portrait-440.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-mobile-portrait-880.webp 2x" />
-        <source type="image/webp" media="(orientation: landscape)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-mobile-landscape-956.webp 1x, https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-mobile-landscape-1912.webp 2x" />
-        <source media="(min-width: 1024px)"
-          srcSet="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-desktop-fallback.png" />
-        <img className="pattern-background-image block w-full h-full object-cover"
-          src="https://a16z.com/wp-content/themes/a16z/assets/images/homepage-v2/bg-mobile-fallback.png" alt="" aria-hidden="true" loading="eager" decoding="async" />
-      </picture>
+    <div className={`absolute inset-0 -z-10 bg-gradient-to-br from-cream-50 via-cream-100 to-warm-200 dark:from-dark-bg-50 dark:via-dark-surface-100 dark:to-dark-surface-200 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      {/* Subtle pattern overlay */}
+      <div className="absolute inset-0 opacity-30 bg-gradient-to-br from-transparent via-accent-yellow/5 to-warm-300/20 dark:via-accent-yellow/10 dark:to-dark-surface-300/20" />
     </div>
   );
 }

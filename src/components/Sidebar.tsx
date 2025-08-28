@@ -2,6 +2,7 @@ import React from 'react';
 import { Home, MessageSquare, Plug, Settings, Wrench, Bot, ListChecks } from 'lucide-react';
 import { BrandIcon } from './BrandIcon';
 import { RailButton } from './RailButton';
+import { ThemeToggle } from './ThemeToggle';
 import { View } from '../stores/chatStore';
 
 interface SidebarProps {
@@ -17,8 +18,7 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <div className={`h-full w-24 px-6 py-8 relative ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <div className="h-full rounded-[32px] bg-[#141418]/90 border border-[#2b2b2e] flex flex-col items-center py-4 gap-3 text-white shadow-xl">
-        <BrandIcon small />
+      <div className="h-full rounded-[32px] bg-warm-100/90 border border-warm-300 dark:bg-dark-surface-200/90 dark:border-dark-surface-400 flex flex-col items-center py-4 gap-3 text-warm-800 dark:text-dark-bg-700 shadow-xl">
         <RailButton 
           Icon={Home} 
           label="Home" 
@@ -45,7 +45,8 @@ export function Sidebar({
           onClick={() => onNavigate?.('tasks')}
         />
         <div className="mt-auto w-full flex flex-col items-center gap-2">
-          <div className="h-px w-8 bg-[#2b2b2e]" />
+          <div className="h-px w-8 bg-warm-300 dark:bg-dark-surface-400" />
+          <ThemeToggle size="sm" />
           <RailButton Icon={Settings} label="Settings" />
         </div>
       </div>
