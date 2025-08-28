@@ -121,6 +121,9 @@ export function ChatInput({
             className="w-64"
             position={position}
           />
+          <button className="inline-flex items-center gap-2 rounded-xl bg-[#b71c2b]/20 px-3 py-2 text-sm text-[#e0535f]" title="Research">
+            <Search size={16} /> Research
+          </button>
         </div>
         <button 
           onClick={handleSendMessage} 

@@ -75,7 +75,7 @@ export function HomePage({
       setTimeout(() => {
         const greetingMessage = {
           role: 'assistant' as const,
-          content: `Good afternoon, Allen! 👋\n\nToday you have 3 meetings totaling 2.5 hours, including a Team Standup at 9:00 AM, Product Review at 2:00 PM, and Client Meeting at 4:30 PM. This week you'll also have a leadership review on OKRs and need to give a project update on Linear.\n\nShould I make any adjustments with your schedule?`
+          content: `Good afternoon, Allen! 👋\n\nI'm here to help you with your day. Check out your schedule summary above and let me know if you need anything!`
         };
         
         // Update the chat with the initial message
@@ -108,31 +108,31 @@ export function HomePage({
   };
 
   return (
-    <div className="flex h-screen py-8">
+    <div className="flex h-screen p-6">
       {/* Main content area - Calendar */}
-      <div className="flex-1 flex flex-col ml-1">
+      <div className="flex-1 flex flex-col mr-8">
         {/* Calendar section - takes up main area */}
-        <div className="flex-1 rounded-[32px] overflow-hidden pr-6">
+        <div className="flex-1 bg-[#141418]/90 border border-[#2b2b2e] rounded-[32px] overflow-hidden">
+          <div className="p-6">
             <CalendarView className="h-full" events={events} />
+          </div>
         </div>
         
 
       </div>
 
       {/* Chat sidebar */}
-      <div className="relative w-64">
-        <div className="absolute -top-8 -bottom-8 -right-2 left-0 bg-[#141418]/90 border border-[#2b2b2e] overflow-hidden">
-          <ChatArea
-            messages={messages}
-            onSendMessage={handleSendMessage}
-            provider={storeProvider}
-            onProviderChange={setStoreProvider}
-            selectedModel={storeSelectedModel}
-            onModelChange={setStoreSelectedModel}
-            position="bottom"
-            connected={true}
-          />
-        </div>
+      <div className="w-72 bg-[#141418]/90 border border-[#2b2b2e] rounded-[32px] overflow-hidden">
+        <ChatArea
+          messages={messages}
+          onSendMessage={handleSendMessage}
+          provider={storeProvider}
+          onProviderChange={setStoreProvider}
+          selectedModel={storeSelectedModel}
+          onModelChange={setStoreSelectedModel}
+          position="bottom"
+          connected={true}
+        />
       </div>
     </div>
   );

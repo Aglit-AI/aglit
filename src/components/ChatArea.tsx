@@ -27,9 +27,9 @@ export function ChatArea({
   connected = false
 }: ChatAreaProps) {
   return (
-    <div className={`flex flex-col h-full ${className}`}>
+    <div className={`flex flex-col h-full p-2 ${className}`}>
       {/* Chat transcript */}
-      <div className="flex-1 min-h-0 space-y-2 overflow-auto">
+      <div className="flex-1 min-h-0 space-y-2 overflow-auto pr-2">
         {messages.map((message, i) => (
           <ChatMessage key={i} message={message} />
         ))}
