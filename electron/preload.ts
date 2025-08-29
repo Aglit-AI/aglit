@@ -52,6 +52,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   destroyAllBrowserViews: () =>
     ipcRenderer.invoke('browser-view:destroy-all'),
   
+  // Text selection API
+  startTextSelection: (viewId: string) =>
+    ipcRenderer.invoke('browser-view:start-selection', viewId),
+  stopTextSelection: (viewId: string) =>
+    ipcRenderer.invoke('browser-view:stop-selection', viewId),
+  onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => {
+    ipcRenderer.on('browser-view:text-selected', (_event, data) => callback(data));
+  },
+  removeTextSelectionListener: () => {
+    ipcRenderer.removeAllListeners('browser-view:text-selected');
+  },
+  
   // OAuth and external URL support
   openExternal: (url: string) => shell.openExternal(url)
 })

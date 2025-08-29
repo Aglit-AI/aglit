@@ -38,3 +38,14 @@ export function LinearLogo({ className = "" }: LogoProps) {
     </svg>
   );
 }
+
+export function MicrosoftLogo({ className = "" }: LogoProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 48 48" className={`shrink-0 ${className}`}>
+      <rect x="4" y="4" width="18" height="18" fill="#F25022" />
+      <rect x="26" y="4" width="18" height="18" fill="#7FBA00" />
+      <rect x="4" y="26" width="18" height="18" fill="#00A4EF" />
+      <rect x="26" y="26" width="18" height="18" fill="#FFB900" />
+    </svg>
+  );
+}

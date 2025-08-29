@@ -1,5 +1,6 @@
 import React from 'react';
-import { CheckCircle, XCircle, Clock, Wrench } from 'lucide-react';
+import { CheckCircle, XCircle, Clock } from 'lucide-react';
+import { getFriendlyName, getToolIcon } from '../utils/toolsDisplay';
 
 export interface ProposedAction {
   id: string;
@@ -69,10 +70,10 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
         >
           {/* Action Header */}
           <div className="flex items-start gap-3">
-            <Wrench size={16} className="text-warm-600 dark:text-dark-surface-600 mt-1 flex-shrink-0" />
+            {(() => { const Icon = getToolIcon(action.tool); return <Icon size={16} className="text-warm-600 dark:text-dark-surface-600 mt-1 flex-shrink-0" />; })()}
             <div className="flex-1">
               <div className="font-medium text-warm-900 dark:text-dark-bg-800">
-                {action.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                {getFriendlyName(action.tool)}
               </div>
               <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1">
                 {action.description}
@@ -233,9 +234,9 @@ export function ExecutingActions({ actions, className = '' }: ExecutingActionsPr
           className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-3"
         >
           <div className="flex items-center gap-2">
-            <Wrench size={14} className="text-warm-600 dark:text-dark-surface-600" />
+            {(() => { const Icon = getToolIcon(action.tool); return <Icon size={14} className="text-warm-600 dark:text-dark-surface-600" />; })()}
             <span className="font-medium text-warm-900 dark:text-dark-bg-800 text-sm">
-              {action.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+              {getFriendlyName(action.tool)}
             </span>
             <div className="ml-auto flex items-center gap-2">
               {action.status === 'executing' && (

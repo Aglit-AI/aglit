@@ -15,6 +15,7 @@ interface ChatState {
   currentView: View;
   provider: Provider;
   selectedModel: string;
+  activeStreamId: string | null;
   
   // Action proposal state
   proposedActions: { [chatId: string]: ProposedAction[] };
@@ -35,6 +36,7 @@ interface ChatState {
   initializeExampleChats: () => void;
   testToolDetection: (testResponse: string) => void;
   executeToolsInMessage: (chatId: string, messageIndex: number, aiResponse: string) => Promise<void>;
+  cancelActiveStream: () => void;
   
   // Action approval methods
   proposeActions: (chatId: string, actions: ProposedAction[]) => void;
@@ -51,19 +53,13 @@ const generateChatTitle = (firstMessage: string) => {
 
 // Helper function to determine if a tool needs OAuth authentication
 const needsOAuthAuthentication = (toolName: string): boolean => {
-  const oauthRequiredTools = [
-    // Google tools
-    'gmail_send_message', 'gmail_list_messages', 'gmail_get_message',
-    'calendar_create_event', 'calendar_list_events', 'calendar_get_event',
-    'drive_list_files', 'drive_get_file', 'drive_create_file',
-    
-    // Microsoft tools
-    'outlook_send_message', 'outlook_list_messages', 'outlook_get_message',
-    'outlook_calendar_create_event', 'outlook_calendar_list_events',
-    'onedrive_list_files', 'onedrive_get_file', 'onedrive_create_file'
-  ];
-  
-  return oauthRequiredTools.includes(toolName);
+  return (
+    toolName.startsWith('gmail_') ||
+    toolName.startsWith('calendar_') ||
+    toolName.startsWith('drive_') ||
+    toolName.startsWith('outlook_') ||
+    toolName.startsWith('onedrive_')
+  );
 };
 
 // Helper function to get provider ID for a tool
@@ -412,6 +408,7 @@ export const useChatStore = create<ChatState>()(
       currentView: 'home',
       provider: 'ollama', // Default to Ollama since no API key is available
       selectedModel: 'gemma3:270m', // Default model for Ollama
+      activeStreamId: null,
       
       // Action proposal state
       proposedActions: {},
@@ -443,6 +440,13 @@ export const useChatStore = create<ChatState>()(
     }
 
     return newChat.id;
+  },
+
+  cancelActiveStream: () => {
+    const newId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    set({ activeStreamId: newId });
+    try { window.electronAPI?.removeChatStreamListener?.(); } catch (e) { /* noop */ }
+    try { window.electronAPI?.browserAgent?.removeStreamListener?.(); } catch (e) { /* noop */ }
   },
 
   sendMessage: async (content: string, chatId?: string) => {
@@ -480,6 +484,9 @@ export const useChatStore = create<ChatState>()(
       }));
     }
 
+    // Cancel any in-flight stream before starting a new one
+    get().cancelActiveStream();
+
     // Add empty assistant message for streaming
     const assistantMessage: Message = { role: "assistant", content: "" };
     set(state => ({
@@ -503,11 +510,17 @@ export const useChatStore = create<ChatState>()(
       // Get all messages including the new one (if it wasn't already added)
       const allMessages = messageAlreadyExists ? currentChat.messages : [...currentChat.messages, newMessage];
       
+      // Create a new stream session id and store it
+      const myStreamId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      set({ activeStreamId: myStreamId });
+
       // Remove any existing listeners first
       window.electronAPI.removeChatStreamListener();
       
       // Set up streaming listener
       const streamHandler = (data: { text: string, done: boolean }) => {
+        // Ignore updates from stale streams
+        if (get().activeStreamId !== myStreamId) return;
         // Update the last assistant message with streaming content
         set(state => ({
           chats: state.chats.map(chat => {
@@ -532,6 +545,7 @@ export const useChatStore = create<ChatState>()(
 
         // When streaming is done, check for tool calls in AI response
         if (data.done) {
+          if (get().activeStreamId !== myStreamId) return;
           window.electronAPI.removeChatStreamListener();
           
           // Get the AI response and check for proper tool calls
@@ -650,6 +664,7 @@ export const useChatStore = create<ChatState>()(
         window.electronAPI.browserAgent.removeStreamListener();
         
         const streamHandler = (data: any) => {
+          if (get().activeStreamId !== myStreamId) return;
           console.log('🤖 Browser agent stream data received:', data);
           
           // Update the last assistant message with browser agent progress
@@ -978,7 +993,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
                   
                   // Retry the tool execution now that auth is complete
                   setTimeout(() => {
-                    get().executeToolsInMessage(chatId, messageIndex);
+                    get().executeToolsInMessage(chatId, messageIndex, aiResponse);
                   }, 1000);
                   
                 } else if (event.data.type === 'oauth-error') {
@@ -1077,10 +1092,10 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
                 const updatedMessages = [...c.messages];
                 if (updatedMessages[messageIndex]) {
                   const message = updatedMessages[messageIndex];
-                  const executions = message.toolExecutions?.map(exec => 
-                    exec.id === execution.id ? { ...exec, status: 'executing' } : exec
-                  ) || [];
-                  updatedMessages[messageIndex] = { ...message, toolExecutions: executions };
+                  const executions = (message.toolExecutions?.map(exec => 
+                    exec.id === execution.id ? { ...exec, status: 'executing' as const } : exec
+                  ) || []) as ToolExecutionData[];
+                  updatedMessages[messageIndex] = { ...message, toolExecutions: executions as ToolExecutionData[] };
                 }
                 return { ...c, messages: updatedMessages };
               }
@@ -1107,10 +1122,10 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
               const updatedMessages = [...c.messages];
               if (updatedMessages[messageIndex]) {
                 const message = updatedMessages[messageIndex];
-                const executions = message.toolExecutions?.map(exec => 
+                const executions = (message.toolExecutions?.map(exec => 
                   exec.id === execution.id ? execution : exec
-                ) || [];
-                updatedMessages[messageIndex] = { ...message, toolExecutions: executions };
+                ) || []) as ToolExecutionData[];
+                updatedMessages[messageIndex] = { ...message, toolExecutions: executions as ToolExecutionData[] };
               }
               return { ...c, messages: updatedMessages };
             }

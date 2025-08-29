@@ -7,16 +7,12 @@ interface HomePageProps {
   onSendMessage: (message: string) => void;
   provider: 'openai' | 'anthropic' | 'ollama';
   onProviderChange: (provider: 'openai' | 'anthropic' | 'ollama') => void;
-  selectedModel: string;
-  onModelChange: (model: string) => void;
 }
 
 export function HomePage({
   onSendMessage,
   provider,
   onProviderChange,
-  selectedModel,
-  onModelChange
 }: HomePageProps) {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen p-8">
@@ -33,8 +29,6 @@ export function HomePage({
           onSendMessage={onSendMessage}
           provider={provider}
           onProviderChange={onProviderChange}
-          selectedModel={selectedModel}
-          onModelChange={onModelChange}
           position="top"
         />
 

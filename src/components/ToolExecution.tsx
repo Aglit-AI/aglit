@@ -1,11 +1,12 @@
 import React from 'react';
-import { Loader2, CheckCircle, XCircle, Wrench } from 'lucide-react';
+import { Loader2, CheckCircle, XCircle } from 'lucide-react';
+import { getFriendlyName, getToolIcon } from '../utils/toolsDisplay';
 
 export interface ToolExecutionData {
   id: string;
   name: string;
   arguments: Record<string, any>;
-  status: 'pending' | 'executing' | 'completed' | 'failed';
+  status: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth';
   result?: any;
   error?: string;
   startTime?: Date;
@@ -23,6 +24,8 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       case 'pending':
       case 'executing':
         return <Loader2 className="animate-spin text-accent-yellow" size={16} />;
+      case 'requires_auth':
+        return <Loader2 className="animate-spin text-accent-yellow" size={16} />;
       case 'completed':
         return <CheckCircle className="text-green-600 dark:text-green-400" size={16} />;
       case 'failed':
@@ -36,6 +39,8 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
         return 'Preparing to execute...';
       case 'executing':
         return 'Executing tool...';
+      case 'requires_auth':
+        return 'Awaiting authentication...';
       case 'completed':
         return 'Completed';
       case 'failed':
@@ -75,9 +80,9 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     `}>
       {/* Tool Header */}
       <div className="flex items-center gap-2">
-        <Wrench size={14} className="text-warm-600 dark:text-dark-surface-600" />
+        {(() => { const Icon = getToolIcon(execution.name); return <Icon size={14} className="text-warm-600 dark:text-dark-surface-600" />; })()}
         <span className="font-medium text-warm-900 dark:text-dark-bg-800">
-          {formatToolName(execution.name)}
+          {getFriendlyName(execution.name)}
         </span>
         <div className="ml-auto flex items-center gap-2">
           {getStatusIcon()}

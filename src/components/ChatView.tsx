@@ -13,8 +13,6 @@ interface ChatViewProps {
   onBack: () => void;
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
-  selectedModel: string;
-  onModelChange: (model: string) => void;
   isBrowserActive?: boolean;
 }
 
@@ -26,8 +24,6 @@ export function ChatView({
   onBack,
   provider,
   onProviderChange,
-  selectedModel,
-  onModelChange,
   isBrowserActive
 }: ChatViewProps) {
   const messagesEndRef = useRef<any>(null);
@@ -95,8 +91,6 @@ export function ChatView({
           onSendMessage={onSendMessage}
           provider={provider}
           onProviderChange={onProviderChange}
-          selectedModel={selectedModel}
-          onModelChange={onModelChange}
           position="bottom"
         />
       </div>
