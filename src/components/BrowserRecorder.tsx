@@ -82,7 +82,42 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
         setPreviewOutput('');
         console.log('Chrome recording started');
       } else {
-        alert('Failed to start Chrome recording. Make sure the server is running.');
+        const errorData = await response.json();
+        
+        // Check if it's a stale session error
+        if (errorData.error && errorData.error.includes('target window already closed')) {
+          console.log('Detected stale Chrome session, resetting...');
+          
+          // Reset the Selenium service
+          const resetResponse = await fetch('http://localhost:8080/api/selenium/reset', {
+            method: 'POST'
+          });
+          
+          if (resetResponse.ok) {
+            console.log('Selenium service reset successfully, retrying...');
+            
+            // Retry the recording
+            const retryResponse = await fetch('http://localhost:8080/api/selenium/start-recording', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: currentUrl })
+            });
+            
+            if (retryResponse.ok) {
+              setChromeWindowOpen(true);
+              setIsRecording(true);
+              setRecordedActions([]);
+              setPreviewOutput('');
+              console.log('Chrome recording started after reset');
+            } else {
+              alert('Failed to start Chrome recording after reset. Please try again.');
+            }
+          } else {
+            alert('Failed to reset Chrome session. Please restart the server.');
+          }
+        } else {
+          alert('Failed to start Chrome recording. Make sure the server is running.');
+        }
       }
     } catch (error) {
       console.error('Failed to start Chrome recording:', error);
@@ -166,8 +201,6 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
           setSelectedTool(null);
           setToolName('');
           setToolDescription('');
-          setSelector('');
-          setValue('');
         }
       }
     } catch (error) {
