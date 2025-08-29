@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Message, Provider } from './types';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
+import { ActionProposal, ExecutingActions } from './ActionProposal';
+import { useChatStore } from '../stores/chatStore';
 
 interface ChatViewProps {
   chatId: string;
@@ -29,6 +31,11 @@ export function ChatView({
   isBrowserActive
 }: ChatViewProps) {
   const messagesEndRef = useRef<any>(null);
+  
+  // Get proposed and executing actions from store
+  const { proposedActions, executingActions, approveAction, rejectAction } = useChatStore();
+  const currentProposedActions = proposedActions[chatId] || [];
+  const currentExecutingActions = executingActions[chatId] || [];
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -64,9 +71,21 @@ export function ChatView({
               key={index} 
               message={message} 
               isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+              toolExecutions={message.toolExecutions || []}
+              onApproveAction={(actionId, approvalType) => approveAction(chatId, actionId, approvalType)}
+              onRejectAction={(actionId, feedback) => rejectAction(chatId, actionId, feedback)}
             />
           ))
         )}
+        
+        {/* Executing Actions */}
+        {currentExecutingActions.length > 0 && (
+          <ExecutingActions
+            actions={currentExecutingActions}
+            className="mt-4"
+          />
+        )}
+        
         <div ref={messagesEndRef} />
       </div>
 

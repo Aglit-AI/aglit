@@ -2,49 +2,65 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message } from './types';
+import { ToolExecutionList, ToolExecutionData } from './ToolExecution';
+import { ActionProposal } from './ActionProposal';
 
 interface ChatMessageProps {
   message: Message;
   className?: string;
   isBrowserActive?: boolean;
+  toolExecutions?: ToolExecutionData[];
+  onApproveAction?: (actionId: string, approvalType: 'once' | 'session') => void;
+  onRejectAction?: (actionId: string, feedback?: string) => void;
 }
 
 export function ChatMessage({ 
   message, 
   className = "", 
-  isBrowserActive = false 
+  isBrowserActive = false,
+  toolExecutions = [],
+  onApproveAction,
+  onRejectAction
 }: ChatMessageProps) {
   const isUser = message.role === "user";
   
   return (
-    <div className={`${isUser ? "text-zinc-200" : "text-zinc-300"} ${className}`}>
+    <div className={`${isUser ? "text-warm-800 dark:text-dark-bg-700" : "text-warm-900 dark:text-dark-bg-800"} ${className}`}>
       <span className="text-xs uppercase tracking-wide mr-2 opacity-60">{message.role}</span>
+      
+      {/* Show tool executions for assistant messages */}
+      {!isUser && toolExecutions.length > 0 && (
+        <div className="mb-4">
+          <ToolExecutionList executions={toolExecutions} />
+        </div>
+      )}
+      
       <div className="markdown-content">
         <ReactMarkdown 
           remarkPlugins={[remarkGfm]}
           components={{
             // Custom styling for markdown elements
-            h1: ({ children }) => <h1 className="text-xl font-bold mb-2 mt-4 text-zinc-100">{children}</h1>,
-            h2: ({ children }) => <h2 className="text-lg font-semibold mb-2 mt-3 text-zinc-100">{children}</h2>,
-            h3: ({ children }) => <h3 className="text-base font-medium mb-2 mt-2 text-zinc-100">{children}</h3>,
+            h1: ({ children }) => <h1 className="text-xl font-bold mb-2 mt-4 text-warm-900 dark:text-dark-bg-800">{children}</h1>,
+            h2: ({ children }) => <h2 className="text-lg font-semibold mb-2 mt-3 text-warm-900 dark:text-dark-bg-800">{children}</h2>,
+            h3: ({ children }) => <h3 className="text-base font-medium mb-2 mt-2 text-warm-900 dark:text-dark-bg-800">{children}</h3>,
             p: ({ children }) => <p className="mb-2 leading-relaxed">{children}</p>,
             ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>,
             ol: ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-1">{children}</ol>,
             li: ({ children }) => <li className="ml-2">{children}</li>,
             blockquote: ({ children }) => (
-              <blockquote className="border-l-4 border-zinc-600 pl-4 italic text-zinc-400 mb-2">
+              <blockquote className="border-l-4 border-warm-400 dark:border-dark-surface-400 pl-4 italic text-warm-600 dark:text-dark-surface-600 mb-2">
                 {children}
               </blockquote>
             ),
             code: ({ children, className }) => {
               const isInline = !className;
               return isInline ? (
-                <code className="bg-zinc-800 px-1 py-0.5 rounded text-sm font-mono text-zinc-200">
+                <code className="bg-warm-200 dark:bg-dark-surface-200 px-1 py-0.5 rounded text-sm font-mono text-warm-800 dark:text-dark-bg-800">
                   {children}
                 </code>
               ) : (
-                <pre className="bg-zinc-800 p-3 rounded-lg overflow-x-auto mb-2">
-                  <code className="text-sm font-mono text-zinc-200">
+                <pre className="bg-warm-200 dark:bg-dark-surface-200 p-3 rounded-lg overflow-x-auto mb-2">
+                  <code className="text-sm font-mono text-warm-800 dark:text-dark-bg-800">
                     {children}
                   </code>
                 </pre>
@@ -55,32 +71,43 @@ export function ChatMessage({
                 href={href} 
                 target="_blank" 
                 rel="noopener noreferrer"
-                className="text-blue-400 hover:text-blue-300 underline"
+                className="text-accent-yellow-dark hover:text-accent-yellow underline"
               >
                 {children}
               </a>
             ),
-            strong: ({ children }) => <strong className="font-semibold text-zinc-100">{children}</strong>,
+            strong: ({ children }) => <strong className="font-semibold text-warm-900 dark:text-dark-bg-800">{children}</strong>,
             em: ({ children }) => <em className="italic">{children}</em>,
             table: ({ children }) => (
               <div className="overflow-x-auto mb-2">
-                <table className="min-w-full border border-zinc-600 rounded-lg">
+                <table className="min-w-full border border-warm-300 dark:border-dark-surface-400 rounded-lg">
                   {children}
                 </table>
               </div>
             ),
-            thead: ({ children }) => <thead className="bg-zinc-800">{children}</thead>,
+            thead: ({ children }) => <thead className="bg-warm-200 dark:bg-dark-surface-200">{children}</thead>,
             tbody: ({ children }) => <tbody>{children}</tbody>,
-            tr: ({ children }) => <tr className="border-b border-zinc-600">{children}</tr>,
-            th: ({ children }) => <th className="px-3 py-2 text-left font-medium text-zinc-100">{children}</th>,
+            tr: ({ children }) => <tr className="border-b border-warm-300 dark:border-dark-surface-400">{children}</tr>,
+            th: ({ children }) => <th className="px-3 py-2 text-left font-medium text-warm-900 dark:text-dark-bg-800">{children}</th>,
             td: ({ children }) => <td className="px-3 py-2">{children}</td>,
-            hr: () => <hr className="border-zinc-600 my-4" />,
+            hr: () => <hr className="border-warm-300 dark:border-dark-surface-400 my-4" />,
           }}
         >
           {message.content}
         </ReactMarkdown>
       </div>
       
+      {/* Show proposed actions inline with the message */}
+      {!isUser && message.proposedActions && message.proposedActions.length > 0 && onApproveAction && onRejectAction && (
+        <div className="mt-4">
+          <ActionProposal
+            actions={message.proposedActions}
+            onApprove={onApproveAction}
+            onReject={onRejectAction}
+            confidence={message.confidence}
+          />
+        </div>
+      )}
 
     </div>
   );

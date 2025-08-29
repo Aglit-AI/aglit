@@ -5,12 +5,13 @@ interface ToolsStore {
   toggleTool: (toolName: string) => void;
   setEnabledTools: (tools: string[]) => void;
   clearEnabledTools: () => void;
+  initializeFromConfig: () => Promise<void>;
 }
 
 
 
-export const useToolsStore = create<ToolsStore>((set) => ({
-  enabledTools: new Set(['Google Calendar', 'Google Directory']), // Default for Executive Assistant
+export const useToolsStore = create<ToolsStore>((set, get) => ({
+  enabledTools: new Set(['Google Calendar', 'Google Directory']), // Default fallback
   
   toggleTool: (toolName: string) => 
     set((state) => {
@@ -29,5 +30,16 @@ export const useToolsStore = create<ToolsStore>((set) => ({
   clearEnabledTools: () => 
     set({ enabledTools: new Set() }),
 
-
+  initializeFromConfig: async () => {
+    try {
+      const response = await fetch('http://localhost:8080/api/tools-config');
+      if (response.ok) {
+        const data = await response.json();
+        set({ enabledTools: new Set(data.defaultEnabledTools) });
+      }
+    } catch (error) {
+      console.warn('Failed to load tools config, using defaults:', error);
+      // Keep current default if fetch fails
+    }
+  }
 }));

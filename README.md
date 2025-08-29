@@ -1,39 +1,68 @@
-# Enterprise Desktop — Electron + React + TypeScript (AI-wired)
+# aglit Desktop App
 
-End-to-end wiring to **OpenAI** and **Anthropic** through Electron IPC.
-Renderer never holds API keys; they stay in the Electron main process.
+A desktop application with MCP (Model Context Protocol) tools that integrates with Google APIs for real email, calendar, and file management.
 
-## Prereqs
-- Node 18+
-- macOS/Windows/Linux
+## 🚀 How It Works
 
-## Setup
-1) Copy `.env.example` to `.env` and fill in your keys:
-```env
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-# Optional overrides:
-# OPENAI_MODEL=gpt-4o-mini
-# ANTHROPIC_MODEL=claude-3-5-sonnet-latest
-# OPENAI_BASE_URL=https://api.openai.com/v1
-```
+This is a **proper desktop application** that ships with built-in OAuth credentials. Users don't need to create their own Google Cloud projects - the app includes everything needed for API access.
 
-2) Install and run:
+### OAuth Architecture
+
+- **Single OAuth Client**: Ships with built-in Desktop OAuth credentials for all users
+- **PKCE Security**: Uses Proof Key for Code Exchange for secure authentication  
+- **Localhost Redirects**: Desktop apps automatically support localhost redirects
+- **Real APIs**: Actual Gmail, Calendar, and Drive API integration (not demo mode)
+
+### User Experience
+
+1. User opens the app
+2. Tries to send an email: "send email to john@example.com"
+3. OAuth popup appears with real Google consent screen
+4. User grants permission to "aglit"
+5. Email is actually sent via Gmail API
+6. Success! No setup required.
+
+## 🔧 Technical Stack
+
+- **Frontend**: React + TypeScript + Electron
+- **Backend**: Node.js MCP server with Express
+- **LLM**: Ollama (Gemma 3 model) 
+- **APIs**: Google Gmail/Calendar/Drive APIs
+- **Auth**: OAuth 2.0 Desktop flow with PKCE
+
+## 📦 Setup & Run
+
 ```bash
-npm i
+# Install dependencies
+npm install
+
+# Start MCP server (in one terminal)
+node simple-mcp-server.js
+
+# Start the app (in another terminal)
 npm run dev
 ```
 
-The app opens a window. Choose provider (OpenAI/Anthropic), type in the box,
-and press ⌘Enter (or click send).
+## 🔐 Security
 
-## Build
+- OAuth credentials are embedded in the app (standard for desktop apps)
+- PKCE prevents authorization code interception
+- Scopes are limited to necessary permissions only
+- No credentials stored on external servers
+
+## 📱 Features
+
+- **Email**: Send emails via Gmail
+- **Calendar**: Create calendar events  
+- **Files**: Access Google Drive files
+- **Chat**: AI-powered conversation with tool execution
+- **OAuth**: Seamless authentication flow
+
+## 🛠️ Build
+
 ```bash
 npm run build
 npm run package
 ```
 
-## Notes
-- Keys are only read in **Electron main** via `dotenv`.
-- Renderer calls `window.api.chat(...)` which invokes `ipcMain.handle('chat:send', ...)`.
-- Swap models in `.env` or using the provider/model params.
+This is how desktop applications should work - no complex setup, just install and use!
