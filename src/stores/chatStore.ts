@@ -269,6 +269,47 @@ const createProposedActionsFromMessage = (aiResponse: string, fullContext?: stri
     });
   }
   
+  // If the intent is to send an email, offer multiple provider options (Gmail and Outlook)
+  const emailIntent = actions.some(a => /send_message|email/i.test(a.tool) || /send an email|compose email/i.test(aiResponse));
+  if (emailIntent) {
+    // Use the first email-like action as the template for arguments
+    const base = actions.find(a => /send_message|email|gmail|outlook/i.test(a.tool));
+    if (base) {
+      const existingTools = new Set(actions.map(a => a.tool));
+      const addVariant = (tool: string, label: string) => {
+        if (!existingTools.has(tool)) {
+          actions.push({
+            id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            tool,
+            description: `Send email via ${label}`,
+            arguments: { ...base.arguments },
+            reasoning: base.reasoning
+          });
+        }
+      };
+      addVariant('gmail_send_message', 'Gmail');
+      addVariant('outlook_send_message', 'Outlook');
+    }
+  }
+  
+  // Filter out user-hidden tools/providers
+  try {
+    // Lazy import to avoid SSR issues; zustand store can be read outside React
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { useToolVisibilityStore } = require('../stores/toolVisibilityStore');
+    const { hiddenTools, hiddenCompanies } = useToolVisibilityStore.getState();
+    const providerIdFor = (tool: string) => getProviderIdForTool(tool);
+    for (let i = actions.length - 1; i >= 0; i--) {
+      const a = actions[i];
+      const providerId = providerIdFor(a.tool);
+      if (hiddenTools.has(a.tool) || (providerId && hiddenCompanies.has(providerId))) {
+        actions.splice(i, 1);
+      }
+    }
+  } catch (e) {
+    void e;
+  }
+
   // Calculate overall confidence (average of all actions)
   const overallConfidence = actions.length > 0 ? 
     actions.reduce((sum, action) => sum + calculateToolConfidence(aiResponse, action.tool, action.arguments), 0) / actions.length : 0;
@@ -531,6 +572,22 @@ export const useChatStore = create<ChatState>()(
     const messageAlreadyExists = currentChat.messages.some(m => m.role === 'user' && m.content === content);
     
     if (!messageAlreadyExists) {
+      // Clear any pending proposed actions when user sends a new message (treat as rejected)
+      set(state => ({
+        chats: state.chats.map(chat => {
+          if (chat.id !== targetChatId) return chat;
+          const cleared = chat.messages.map(m => {
+            if (m.role === 'assistant' && Array.isArray(m.proposedActions) && m.proposedActions.length) {
+              const { proposedActions: _pa, confidence: _cf, ...rest } = m as any;
+              return rest as Message;
+            }
+            return m;
+          });
+          return { ...chat, messages: cleared };
+        }),
+        proposedActions: { ...state.proposedActions, [targetChatId]: [] }
+      }));
+
       // Update chat with new message
       set(state => ({
         chats: state.chats.map(chat => {
@@ -589,11 +646,13 @@ export const useChatStore = create<ChatState>()(
         console.warn('Failed to remove chat stream listeners:', e);
       }
       
-      // Set up streaming listener
-      const streamHandler = (data: { text: string, done: boolean }) => {
-        // Ignore updates from stale streams
-        if (get().activeStreamId !== myStreamId) return;
-        // Update the last assistant message with streaming content
+      // Set up streaming listener with small buffer to avoid flicker of short fragments
+      let streamBuffer = '';
+      let flushTimer: any = null;
+      const flush = () => {
+        if (!streamBuffer) return;
+        const chunk = streamBuffer;
+        streamBuffer = '';
         set(state => ({
           chats: state.chats.map(chat => {
             if (chat.id === targetChatId) {
@@ -602,18 +661,28 @@ export const useChatStore = create<ChatState>()(
               if (lastMessage && lastMessage.role === 'assistant') {
                 updatedMessages[updatedMessages.length - 1] = {
                   ...lastMessage,
-                  content: lastMessage.content + data.text
+                  content: lastMessage.content + chunk
                 };
               }
-              return {
-                ...chat,
-                messages: updatedMessages,
-                updatedAt: new Date()
-              };
+              return { ...chat, messages: updatedMessages, updatedAt: new Date() };
             }
             return chat;
           })
         }));
+      };
+
+      const streamHandler = (data: { text: string, done: boolean }) => {
+        // Ignore updates from stale streams
+        if (get().activeStreamId !== myStreamId) return;
+        // Buffer short fragments to reduce flicker
+        streamBuffer += data.text || '';
+        const shouldFlush = data.done || streamBuffer.length >= 48 || /[.!?\n]/.test(streamBuffer);
+        if (shouldFlush) {
+          if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+          flush();
+        } else if (!flushTimer) {
+          flushTimer = setTimeout(() => { flush(); flushTimer = null; }, 200);
+        }
 
         // When streaming is done, check for tool calls in AI response
         if (data.done) {
@@ -626,6 +695,9 @@ export const useChatStore = create<ChatState>()(
             }
           } catch (e) { /* noop */ }
           
+          // Flush any remaining buffer
+          try { if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; } flush(); } catch (e) { void e; }
+
           // Get the AI response and check for proper tool calls
           const currentChats = get().chats;
           const currentChat = currentChats.find(chat => chat.id === targetChatId);
@@ -802,12 +874,12 @@ export const useChatStore = create<ChatState>()(
           { name: 'drive_list_files', description: 'Access and manage files in Google Drive' }
         ];
 
-        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are Claude Code with MCP (Model Context Protocol) tools. You MUST use tools to complete user requests. Never tell users to use external applications.
+        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are Claude Code with MCP (Model Context Protocol) tools. Prefer using tools to complete user requests. Never tell users to use external applications.
 
 Available Tools:
 ${tools.map(tool => `- ${tool.name}: ${tool.description}`).join('\n')}
 
-CRITICAL: For ANY request that matches a tool, respond with:
+When a tool is appropriate, write a normal assistant response AND include exactly one <tool_use> block in your reply (you may place it after your text):
 
 <tool_use>
 tool_name: [exact_tool_name]  
@@ -815,11 +887,11 @@ description: [brief description]
 </tool_use>
 
 EXAMPLES:
-- "Schedule meeting" → <tool_use>tool_name: calendar_create_event
+- "Schedule meeting" → "Okay, I can schedule that." then <tool_use>tool_name: calendar_create_event
 description: Creating calendar event</tool_use>
-- "Send email" → <tool_use>tool_name: gmail_send_message  
+- "Send email" → "I'll draft and send that email." then <tool_use>tool_name: gmail_send_message  
 description: Sending email</tool_use>
-- "List files" → <tool_use>tool_name: drive_list_files
+- "List files" → "Here are the latest files." then <tool_use>tool_name: drive_list_files
 description: Listing Drive files</tool_use>
 
 NEVER say "you'll need to use your calendar application" or similar. Use tools directly.`;
@@ -845,7 +917,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
             // Prefix the user's message with tool context
             messagesWithTools[messagesWithTools.length - 1] = {
               ...lastMessage,
-              content: `${toolsContext}\n\nUser Request: ${lastMessage.content}\n\nRemember: You MUST use the exact <tool_use> format shown above for any request that matches a tool.`
+              content: `${toolsContext}\n\nUser Request: ${lastMessage.content}\n\nRemember: Include helpful natural language plus a single <tool_use> block when appropriate, using the exact format shown above.`
             };
           }
         }
@@ -1544,6 +1616,27 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
           const end = new Date(start.getTime() + 60 * 60 * 1000);
           out.startTime = start.toISOString();
           out.endTime = end.toISOString();
+          return out;
+        }
+        if (action.tool === 'outlook_send_message') {
+          const out: Record<string, any> = {};
+          const to = a.to || '';
+          const cc = a.cc || '';
+          const bcc = a.bcc || '';
+          const strToArr = (v: any) => Array.isArray(v)
+            ? v
+            : String(v)
+                .split(',')
+                .map((s: string) => s.trim())
+                .filter((s: string) => s.length > 0);
+          out.to = strToArr(to);
+          if (cc) out.cc = strToArr(cc);
+          if (bcc) out.bcc = strToArr(bcc);
+          out.subject = a.subject || '';
+          out.body = a.body || a.content || '';
+          if (a.importance && ['low','normal','high'].includes(String(a.importance).toLowerCase())) {
+            out.importance = String(a.importance).toLowerCase();
+          }
           return out;
         }
         return a;
