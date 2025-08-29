@@ -76,10 +76,10 @@ export const theme = {
 
   // CSS classes for common combinations
   classes: {
-    mainBackground: "relative flex h-screen text-warm-900 bg-cream-50 dark:text-dark-bg-800 dark:bg-dark-bg-50",
-    inputContainer: "relative rounded-[28px] border border-warm-300 dark:border-dark-surface-400 bg-cream-100/90 dark:bg-dark-surface-200/90 shadow-xl p-4",
+    mainBackground: "relative flex h-screen text-warm-900 dark:text-dark-bg-800",
+    inputContainer: "relative rounded-[28px] border border-black/10 dark:border-dark-surface-400 bg-white/80 dark:bg-dark-surface-200/90 backdrop-blur shadow-xl p-4",
     input: "w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-warm-600 dark:placeholder:text-dark-surface-500 bg-transparent text-warm-900 dark:text-dark-bg-800",
-    sidebar: "h-full rounded-[32px] bg-gradient-to-b from-cream-100/95 to-cream-200/95 border border-warm-300 dark:from-dark-surface-200/95 dark:to-dark-surface-300/95 dark:border-dark-surface-400 flex flex-col items-center py-4 gap-3 text-warm-800 dark:text-dark-bg-700 shadow-xl"
+    sidebar: "h-full rounded-[32px] bg-gradient-to-b from-cream-100/95 to-cream-200/95 border border-black/10 dark:from-dark-surface-200/95 dark:to-dark-surface-300/95 dark:border-dark-surface-400 flex flex-col items-center py-4 gap-3 text-warm-800 dark:text-dark-bg-700 shadow-xl"
   }
 };
 

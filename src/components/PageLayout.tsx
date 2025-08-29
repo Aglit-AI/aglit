@@ -9,7 +9,7 @@ interface PageLayoutProps {
 
 export function PageLayout({ title, Icon, actions, children }: PageLayoutProps) {
   return (
-    <div className="flex flex-col h-full p-6 overflow-auto">
+    <div className="flex flex-col h-full p-6 overflow-auto relative">
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           {Icon && <Icon className="text-accent-yellow" size={24} />}

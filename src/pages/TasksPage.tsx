@@ -204,7 +204,7 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
       title="Tasks"
       Icon={BrandIcon as any}
       actions={(
-        <button onClick={() => setShowCreateModal(true)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80">
+        <button onClick={() => setShowCreateModal(true)} className="flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5">
           <Plus size={16} /> Create Task
         </button>
       )}
@@ -356,7 +356,7 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
 
         {/* Task Details Sidebar */}
         {selectedTask && (
-        <div className="border border-warm-300 rounded-lg bg-cream-100/60 dark:bg-dark-surface-100 p-6 overflow-y-auto">
+        <div className="border border-black/10 rounded-lg bg-white/70 backdrop-blur dark:bg-dark-surface-100 p-6 overflow-y-auto">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Task Details</h2>
             <button

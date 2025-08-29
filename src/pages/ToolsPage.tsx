@@ -209,8 +209,8 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           company: (
             <section className="mt-2 space-y-4">
               {Object.entries(groupedByProvider).map(([providerId, items]) => (
-                <div key={providerId} className="border border-warm-300 rounded-lg">
-                  <div className="flex items-center justify-between px-3 py-2 bg-warm-100 rounded-t-lg">
+                <div key={providerId} className="border border-black/10 rounded-lg bg-white/70 backdrop-blur">
+                  <div className="flex items-center justify-between px-3 py-2 bg-white/70 backdrop-blur rounded-t-lg">
                     <div className="flex items-center gap-2">
                       {(() => { const Icon = getCompanyIcon(providerId); return <Icon/> })()}
                       <div className="font-medium">{getCompanyName(providerId)}</div>
@@ -222,7 +222,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                   </div>
                   <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {items.map(tool => (
-                      <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-warm-200">
+                      <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-black/5">
                         <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                         <label className="text-xs flex items-center gap-2 cursor-pointer">
                           <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
@@ -238,7 +238,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           browser: (
             <section className="mt-2 space-y-2">
               {browserList.map(tool => (
-                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                   <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                   <label className="text-xs flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
@@ -251,7 +251,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           api: (
             <section className="mt-2 space-y-2">
               {apiList.map(tool => (
-                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                   <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                   <label className="text-xs flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
@@ -268,8 +268,8 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
         {tab==='company' && (
           <section className="mt-4 space-y-4">
             {Object.entries(groupedByProvider).map(([providerId, items]) => (
-              <div key={providerId} className="border border-warm-300 rounded-lg">
-                <div className="flex items-center justify-between px-3 py-2 bg-warm-100 rounded-t-lg">
+              <div key={providerId} className="border border-black/10 rounded-lg bg-white/70 backdrop-blur">
+                <div className="flex items-center justify-between px-3 py-2 bg-white/70 backdrop-blur rounded-t-lg">
                   <div className="flex items-center gap-2">
                     {(() => { const Icon = getCompanyIcon(providerId); return <Icon/> })()}
                     <div className="font-medium">{getCompanyName(providerId)}</div>
@@ -281,7 +281,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                 </div>
                 <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {items.map(tool => (
-                    <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-warm-200">
+                    <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-black/5">
                       <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                       <label className="text-xs flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
@@ -297,7 +297,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
 
         {/* Browser tab */}
         {tab==='browser' && (
-          <div className="fixed inset-0 bg-white dark:bg-dark-surface-100 z-50">
+          <div className="fixed inset-0 bg-white/80 dark:bg-dark-surface-100/90 backdrop-blur z-50">
             <BrowserRecorder />
           </div>
         )}
@@ -306,7 +306,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
         {tab==='api' && (
           <section className="mt-4 space-y-2">
             {apiList.map(tool => (
-              <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+              <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                 <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                 <label className="text-xs flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
@@ -367,7 +367,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
             </p>
           </div>
           
-          <div className="bg-cream-100/50 dark:bg-dark-surface-200/50 rounded-2xl p-6 space-y-6">
+          <div className="bg-white/70 backdrop-blur dark:bg-dark-surface-200/50 rounded-2xl p-6 space-y-6 border border-black/10">
             <div>
               <h3 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Google OAuth Settings</h3>
               
@@ -381,7 +381,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                     value={googleClientId}
                     onChange={(e) => setGoogleClientId(e.target.value)}
                     placeholder="Your Google OAuth Client ID (optional - uses built-in if empty)"
-                    className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-black/10 dark:border-dark-surface-400 bg-white/90 dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
                   />
                 </div>
                 
@@ -394,13 +394,13 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                     value={googleClientSecret}
                     onChange={(e) => setGoogleClientSecret(e.target.value)}
                     placeholder="Your Google OAuth Client Secret (optional - uses built-in if empty)"
-                    className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-black/10 dark:border-dark-surface-400 bg-white/90 dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
                   />
                 </div>
                 
                 <button 
                   onClick={handleSaveGoogleSettings}
-                  className="px-4 py-2 bg-[#9c1c2a] hover:bg-[#b71c2a] text-white rounded-lg text-sm font-medium transition-colors"
+                  className="px-4 py-2 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 text-sm font-semibold"
                 >
                   Save Google Settings
                 </button>

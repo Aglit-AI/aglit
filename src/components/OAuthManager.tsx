@@ -180,7 +180,7 @@ export function OAuthManager({ userId, onConnectionChange }: OAuthManagerProps) 
                   ) : (
                     <button
                       onClick={() => handleConnect(provider.id)}
-                      className="px-3 py-1.5 rounded-md bg-accent-yellow text-warm-900 hover:bg-accent-yellow-dark transition-colors flex items-center gap-1 text-sm"
+                      className="px-3 py-1.5 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-md hover:shadow-lg transition transform hover:-translate-y-0.5 flex items-center gap-1 text-sm"
                     >
                       <Plus size={14} />
                       Connect

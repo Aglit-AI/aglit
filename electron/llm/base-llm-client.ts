@@ -8,6 +8,8 @@ export interface LLMRequest {
   temperature?: number;
   max_tokens?: number;
   stream?: boolean;
+  // Internal: used to carry an AbortSignal down to fetch
+  _signal?: AbortSignal;
 }
 
 export interface LLMResponse {
@@ -73,6 +75,10 @@ export abstract class BaseLLMClient {
   async generateStreamingResponse(request: LLMRequest, sender?: any): Promise<LLMResponse> {
     try {
       const formattedRequest = this.formatRequest({ ...request, stream: true });
+      // Pass through abort signal if present
+      if ((request as any)._signal) {
+        (formattedRequest as any)._signal = (request as any)._signal;
+      }
       const response = await this.makeRequest(formattedRequest);
       
       return await this.handleStreamingResponse(response, sender);

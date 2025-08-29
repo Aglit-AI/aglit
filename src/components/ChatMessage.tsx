@@ -10,7 +10,7 @@ interface ChatMessageProps {
   className?: string;
   isBrowserActive?: boolean;
   toolExecutions?: ToolExecutionData[];
-  onApproveAction?: (actionId: string, approvalType: 'once' | 'session') => void;
+  onApproveAction?: (actionId: string, approvalType: 'once') => void;
   onRejectAction?: (actionId: string, feedback?: string) => void;
 }
 

@@ -35,6 +35,7 @@ export class AnthropicClient extends BaseLLMClient {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(request),
+      signal: request._signal,
     });
 
     if (!response.ok) {
