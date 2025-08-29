@@ -53,21 +53,24 @@ const generateChatTitle = (firstMessage: string) => {
 
 // Helper function to determine if a tool needs OAuth authentication
 const needsOAuthAuthentication = (toolName: string): boolean => {
+  const t = toolName.toLowerCase();
   return (
-    toolName.startsWith('gmail_') ||
-    toolName.startsWith('calendar_') ||
-    toolName.startsWith('drive_') ||
-    toolName.startsWith('outlook_') ||
-    toolName.startsWith('onedrive_')
+    t.startsWith('gmail_') || t.includes('gmail') ||
+    t.startsWith('calendar_') || t.includes('calendar') ||
+    t.startsWith('drive_') || t.includes('drive') ||
+    t.startsWith('outlook_') || t.includes('outlook') ||
+    t.startsWith('onedrive_') || t.includes('onedrive')
   );
 };
 
 // Helper function to get provider ID for a tool
 const getProviderIdForTool = (toolName: string): string => {
-  if (toolName.startsWith('gmail_') || toolName.startsWith('calendar_') || toolName.startsWith('drive_')) {
-    return 'google';
-  } else if (toolName.startsWith('outlook_') || toolName.startsWith('onedrive_')) {
+  const t = toolName.toLowerCase();
+  if (t.startsWith('outlook_') || t.includes('outlook') || t.startsWith('onedrive_') || t.includes('onedrive') || t.includes('microsoft')) {
     return 'microsoft';
+  }
+  if (t.startsWith('gmail_') || t.includes('gmail') || t.startsWith('calendar_') || (t.includes('calendar') && !t.includes('outlook')) || t.startsWith('drive_') || t.includes('drive') || t.includes('google')) {
+    return 'google';
   }
   return 'unknown';
 };
@@ -162,6 +165,18 @@ const createProposedActionsFromMessage = (aiResponse: string, fullContext?: stri
         args.to = emailMatch[1];
       }
       
+      // CC / BCC lines (collect multiple emails)
+      const ccLine = /\bcc\b\s*:?\s*([^\n]+)/i.exec(searchText);
+      if (ccLine && ccLine[1]) {
+        const emails = Array.from(ccLine[1].matchAll(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g)).map(m => m[1]);
+        if (emails.length) args.cc = emails.join(', ');
+      }
+      const bccLine = /\bbcc\b\s*:?\s*([^\n]+)/i.exec(searchText);
+      if (bccLine && bccLine[1]) {
+        const emails = Array.from(bccLine[1].matchAll(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g)).map(m => m[1]);
+        if (emails.length) args.bcc = emails.join(', ');
+      }
+      
       // Look for subject/title patterns
       const subjectPatterns = [
         /(?:subject|title)[\s:]+["']?([^"'\n]+)["']?/i,
@@ -195,6 +210,24 @@ const createProposedActionsFromMessage = (aiResponse: string, fullContext?: stri
       // If no specific content found, use a simple default
       if (!args.body && args.subject) {
         args.body = `Hello,\n\nThis is a message with subject: ${args.subject}\n\nBest regards`;
+      }
+
+      // Attachments: parse lists or quoted filenames
+      const attachments: string[] = [];
+      const attachmentsLine = /attachments?\s*:?\s*([^\n]+)/i.exec(searchText);
+      if (attachmentsLine && attachmentsLine[1]) {
+        attachments.push(
+          ...attachmentsLine[1]
+            .split(/[,;]|\band\b/gi)
+            .map(s => s.trim().replace(/^["']|["']$/g, ''))
+            .filter(Boolean)
+        );
+      }
+      for (const m of searchText.matchAll(/attach(?:ed)?\s+(?:the\s+)?(?:file\s+)?["']([^"']+)["']/gi)) {
+        if (m[1]) attachments.push(m[1]);
+      }
+      if (attachments.length) {
+        args.attachments = Array.from(new Set(attachments));
       }
     }
     
@@ -259,25 +292,56 @@ const parseToolArgumentsFromMessage = async (message: string, toolName: string):
   
   // Try to extract common email patterns
   if (toolName.includes('gmail') || toolName.includes('email')) {
-    // Extract email addresses
-    const emailPattern = /(?:to|recipient|send to)\s*:?\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi;
-    const emailMatch = emailPattern.exec(message);
-    if (emailMatch) {
-      args.to = emailMatch[1];
+    // Extract primary recipient
+    const emailPattern = /(?:to|recipient|send to)\s*:?\s*([^\n]+)/i;
+    const toMatch = emailPattern.exec(sourceText);
+    if (toMatch && toMatch[1]) {
+      const emails = Array.from(toMatch[1].matchAll(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g)).map(m => m[1]);
+      if (emails.length) args.to = emails.join(', ');
+    }
+
+    // Extract cc/bcc lines
+    const ccLine = /\bcc\b\s*:?\s*([^\n]+)/i.exec(sourceText);
+    if (ccLine && ccLine[1]) {
+      const emails = Array.from(ccLine[1].matchAll(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g)).map(m => m[1]);
+      if (emails.length) args.cc = emails.join(', ');
+    }
+    const bccLine = /\bbcc\b\s*:?\s*([^\n]+)/i.exec(sourceText);
+    if (bccLine && bccLine[1]) {
+      const emails = Array.from(bccLine[1].matchAll(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g)).map(m => m[1]);
+      if (emails.length) args.bcc = emails.join(', ');
     }
     
     // Extract subject
-    const subjectPattern = /(?:subject|title)\s*:?\s*["']([^"']+)["']|(?:subject|title)\s*:?\s*([^\n.]+)/gi;
-    const subjectMatch = subjectPattern.exec(message);
+    const subjectPattern = /(?:subject|title)\s*:?\s*["']([^"']+)["']|(?:subject|title)\s*:?\s*([^\n.]+)/i;
+    const subjectMatch = subjectPattern.exec(sourceText);
     if (subjectMatch) {
       args.subject = subjectMatch[1] || subjectMatch[2]?.trim();
     }
     
     // Extract body content
-    const bodyPattern = /(?:body|message|content)\s*:?\s*["']([^"']+)["']|(?:says?|message)\s*:?\s*["']([^"']+)["']/gi;
-    const bodyMatch = bodyPattern.exec(message);
+    const bodyPattern = /(?:body|message|content)\s*:?\s*["']([^"']+)["']|(?:says?|message)\s*:?\s*["']([^"']+)["']/i;
+    const bodyMatch = bodyPattern.exec(sourceText);
     if (bodyMatch) {
       args.body = bodyMatch[1] || bodyMatch[2];
+    }
+
+    // Extract attachments
+    const attachments: string[] = [];
+    const attachmentsLine = /attachments?\s*:?\s*([^\n]+)/i.exec(sourceText);
+    if (attachmentsLine && attachmentsLine[1]) {
+      attachments.push(
+        ...attachmentsLine[1]
+          .split(/[,;]|\band\b/gi)
+          .map(s => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean)
+      );
+    }
+    for (const m of sourceText.matchAll(/attach(?:ed)?\s+(?:the\s+)?(?:file\s+)?["']([^"']+)["']/gi)) {
+      if (m[1]) attachments.push(m[1]);
+    }
+    if (attachments.length) {
+      args.attachments = Array.from(new Set(attachments));
     }
   }
   
@@ -514,8 +578,16 @@ export const useChatStore = create<ChatState>()(
       const myStreamId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
       set({ activeStreamId: myStreamId });
 
-      // Remove any existing listeners first
-      window.electronAPI.removeChatStreamListener();
+      // Remove any existing listeners first (guard in case preload isn't available)
+      try {
+        if (window.electronAPI?.removeChatStreamListener) {
+          window.electronAPI.removeChatStreamListener();
+        } else if (window.api?.removeChatStreamListener) {
+          window.api.removeChatStreamListener();
+        }
+      } catch (e) {
+        console.warn('Failed to remove chat stream listeners:', e);
+      }
       
       // Set up streaming listener
       const streamHandler = (data: { text: string, done: boolean }) => {
@@ -546,7 +618,13 @@ export const useChatStore = create<ChatState>()(
         // When streaming is done, check for tool calls in AI response
         if (data.done) {
           if (get().activeStreamId !== myStreamId) return;
-          window.electronAPI.removeChatStreamListener();
+          try {
+            if (window.electronAPI?.removeChatStreamListener) {
+              window.electronAPI.removeChatStreamListener();
+            } else if (window.api?.removeChatStreamListener) {
+              window.api.removeChatStreamListener();
+            }
+          } catch (e) { /* noop */ }
           
           // Get the AI response and check for proper tool calls
           const currentChats = get().chats;
@@ -592,7 +670,7 @@ export const useChatStore = create<ChatState>()(
                 if (proposedActions.length > 0) {
                   console.log(`🎯 Proposing actions (confidence: ${confidence.toFixed(2)}):`, proposedActions);
                   
-                  // Store actions in the message itself for inline display
+                  // Store actions on the message and in store map for retrieval
                   set(state => ({
                     chats: state.chats.map(chat => {
                       if (chat.id === targetChatId) {
@@ -612,25 +690,13 @@ export const useChatStore = create<ChatState>()(
                         };
                       }
                       return chat;
-                    })
-                  }));
-                  
-                  // Auto-execute if confidence is high (>= 0.8) or tool is session-approved
-                  const { sessionApprovals } = get();
-                  const CONFIDENCE_THRESHOLD = 0.8;
-                  
-                  for (const action of proposedActions) {
-                    if (sessionApprovals[action.tool]) {
-                      console.log(`⚡ Auto-executing session-approved tool: ${action.tool}`);
-                      get().approveAction(targetChatId, action.id, 'session');
-                    } else if (confidence >= CONFIDENCE_THRESHOLD) {
-                      console.log(`🚀 Auto-executing high-confidence tool (${confidence.toFixed(2)}): ${action.tool}`);
-                      // Auto-approve with a slight delay to show the proposal briefly
-                      setTimeout(() => {
-                        get().approveAction(targetChatId, action.id, 'once');
-                      }, 1500);
+                    }),
+                    proposedActions: {
+                      ...state.proposedActions,
+                      [targetChatId]: proposedActions
                     }
-                  }
+                  }));
+                  // Do not auto-execute; require explicit user approval
                 }
               }, 100);
             }
@@ -639,7 +705,16 @@ export const useChatStore = create<ChatState>()(
         }
       };
       
-      window.electronAPI.onChatStream(streamHandler);
+      // Register stream handler (guarded to avoid runtime errors)
+      try {
+        if (window.electronAPI?.onChatStream) {
+          window.electronAPI.onChatStream(streamHandler);
+        } else if (window.api?.onChatStream) {
+          window.api.onChatStream(streamHandler);
+        }
+      } catch (e) {
+        console.warn('Failed to register chat stream listener:', e);
+      }
 
       // Check if this is a web-related request
       const webKeywords = [
@@ -661,7 +736,7 @@ export const useChatStore = create<ChatState>()(
         // Use browser agent for web automation tasks
         console.log('🌐 Using browser agent for web request:', content);
         
-        window.electronAPI.browserAgent.removeStreamListener();
+        try { window.electronAPI.browserAgent.removeStreamListener(); } catch (e) { /* noop */ }
         
         const streamHandler = (data: any) => {
           if (get().activeStreamId !== myStreamId) return;
@@ -721,15 +796,16 @@ export const useChatStore = create<ChatState>()(
       } else {
         // Get available MCP tools to provide to the AI
         let toolsContext = '';
-        try {
-          const availableTools = await mcpIntegrationService.getAllTools();
-          if (availableTools.length > 0) {
-            toolsContext = `You are Claude Code with MCP (Model Context Protocol) tools. You MUST use tools to complete user requests. Never tell users to use external applications.
+        const fallbackTools = [
+          { name: 'gmail_send_message', description: 'Send email messages via Gmail' },
+          { name: 'calendar_create_event', description: 'Schedule and manage meetings' },
+          { name: 'drive_list_files', description: 'Access and manage files in Google Drive' }
+        ];
+
+        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are Claude Code with MCP (Model Context Protocol) tools. You MUST use tools to complete user requests. Never tell users to use external applications.
 
 Available Tools:
-${availableTools.map(tool => 
-  `- ${tool.name}: ${tool.description}`
-).join('\n')}
+${tools.map(tool => `- ${tool.name}: ${tool.description}`).join('\n')}
 
 CRITICAL: For ANY request that matches a tool, respond with:
 
@@ -747,9 +823,18 @@ description: Sending email</tool_use>
 description: Listing Drive files</tool_use>
 
 NEVER say "you'll need to use your calendar application" or similar. Use tools directly.`;
+
+        try {
+          const availableTools = await mcpIntegrationService.getAllTools();
+          if (availableTools.length > 0) {
+            toolsContext = buildToolsContext(availableTools.map(t => ({ name: t.name, description: t.description })));
+          } else {
+            toolsContext = buildToolsContext(fallbackTools);
           }
         } catch (error) {
           console.log('Could not load MCP tools:', error);
+          // Fallback to a minimal, built-in tools context so the model still emits <tool_use>
+          toolsContext = buildToolsContext(fallbackTools);
         }
         
         // For Gemma, embed tool context in the user's message rather than system message
@@ -766,14 +851,40 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
         }
         
         // Use regular LLM for normal chat
-        await window.electronAPI.chat({
+        // Ensure electron bridge exists before invoking
+        const bridge = window.electronAPI?.chat ? window.electronAPI : window.api;
+        if (!bridge?.chat) {
+          throw new Error('Desktop bridge unavailable (preload not loaded). Please restart the app.');
+        }
+        await bridge.chat({
           provider,
           model: selectedModel,
           messages: messagesWithTools.map(m => ({ role: m.role, content: m.content })),
         });
       }
     } catch (err: unknown) {
-      window.electronAPI.removeChatStreamListener();
+      // Ignore abort cancellations triggered by a new message
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/abort/i.test(msg)) {
+        try {
+          if (window.electronAPI?.removeChatStreamListener) {
+            window.electronAPI.removeChatStreamListener();
+          } else if (window.api?.removeChatStreamListener) {
+            window.api.removeChatStreamListener();
+          }
+        } catch (e) {
+          // Ignore cleanup errors but satisfy no-empty
+          void e;
+        }
+        return;
+      }
+      try {
+        if (window.electronAPI?.removeChatStreamListener) {
+          window.electronAPI.removeChatStreamListener();
+        } else if (window.api?.removeChatStreamListener) {
+          window.api.removeChatStreamListener();
+        }
+      } catch (e) { /* noop */ }
       const errorMessage: Message = { 
         role: "assistant", 
         content: "⚠️ " + (err instanceof Error ? err.message : "Request failed") 
@@ -970,46 +1081,45 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
               })
             }));
             
-            // Start OAuth flow directly
+            // Start OAuth flow in external browser and poll until connected
             try {
               const authUrl = await mcpIntegrationService.startAuth(providerId, 'default-user');
-              
-              // Open OAuth popup
-              const popup = window.open(
-                authUrl, 
-                'oauth', 
-                'width=600,height=700,scrollbars=yes,resizable=yes'
-              );
 
-              // Listen for OAuth completion
-              const handleOAuthMessage = (event: any) => {
-                if (event.data.type === 'oauth-success' && event.data.provider === providerId) {
-                  popup?.close();
-                  window.removeEventListener('message', handleOAuthMessage);
-                  
-                  // Update execution status
-                  execution.status = 'pending';
-                  execution.error = undefined;
-                  
-                  // Retry the tool execution now that auth is complete
-                  setTimeout(() => {
-                    get().executeToolsInMessage(chatId, messageIndex, aiResponse);
-                  }, 1000);
-                  
-                } else if (event.data.type === 'oauth-error') {
-                  popup?.close();
-                  window.removeEventListener('message', handleOAuthMessage);
-                  
+              if (window.electronAPI?.openExternal) {
+                await window.electronAPI.openExternal(authUrl);
+              } else {
+                window.open(authUrl, '_blank');
+              }
+
+
+              // Poll server for new connection
+              const start = Date.now();
+              const timeoutMs = 5 * 60 * 1000; // 5 minutes
+              const poll = async (): Promise<void> => {
+                try {
+                  const conns = await mcpIntegrationService.getUserConnections('default-user');
+                  const ok = conns.some(c => c.providerId === providerId);
+                  if (ok) {
+                    execution.status = 'pending';
+                    execution.error = undefined;
+                    setTimeout(() => {
+                      get().executeToolsInMessage(chatId, messageIndex, aiResponse);
+                    }, 500);
+                    return;
+                  }
+                } catch {
+                  // keep polling
+                }
+                if (Date.now() - start > timeoutMs) {
                   execution.status = 'failed';
-                  execution.error = `Authentication failed: ${event.data.error}`;
-                  
+                  execution.error = 'Authentication timed out';
                   set(state => ({
                     chats: state.chats.map(c => {
                       if (c.id === chatId) {
                         const updatedMessages = [...c.messages];
                         if (updatedMessages[messageIndex]) {
                           const message = updatedMessages[messageIndex];
-                          const executions = message.toolExecutions?.map(exec => 
+                          const executions = message.toolExecutions?.map(exec =>
                             exec.id === execution.id ? execution : exec
                           ) || [];
                           updatedMessages[messageIndex] = { ...message, toolExecutions: executions };
@@ -1019,53 +1129,21 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
                       return c;
                     })
                   }));
+                  return;
                 }
+                setTimeout(poll, 1000);
               };
-
-              window.addEventListener('message', handleOAuthMessage);
-
-              // Handle popup closed manually
-              const checkClosed = window.setInterval(() => {
-                if (popup?.closed) {
-                  window.clearInterval(checkClosed);
-                  window.removeEventListener('message', handleOAuthMessage);
-                  
-                  // If auth wasn't completed, mark as failed
-                  if (execution.status === 'requires_auth') {
-                    execution.status = 'failed';
-                    execution.error = 'Authentication was cancelled or failed';
-                    
-                    set(state => ({
-                      chats: state.chats.map(c => {
-                        if (c.id === chatId) {
-                          const updatedMessages = [...c.messages];
-                          if (updatedMessages[messageIndex]) {
-                            const message = updatedMessages[messageIndex];
-                            const executions = message.toolExecutions?.map(exec => 
-                              exec.id === execution.id ? execution : exec
-                            ) || [];
-                            updatedMessages[messageIndex] = { ...message, toolExecutions: executions };
-                          }
-                          return { ...c, messages: updatedMessages };
-                        }
-                        return c;
-                      })
-                    }));
-                  }
-                }
-              }, 1000);
-              
+              poll();
             } catch (error) {
               execution.status = 'failed';
               execution.error = `Failed to start authentication: ${error}`;
-              
               set(state => ({
                 chats: state.chats.map(c => {
                   if (c.id === chatId) {
                     const updatedMessages = [...c.messages];
                     if (updatedMessages[messageIndex]) {
                       const message = updatedMessages[messageIndex];
-                      const executions = message.toolExecutions?.map(exec => 
+                      const executions = message.toolExecutions?.map(exec =>
                         exec.id === execution.id ? execution : exec
                       ) || [];
                       updatedMessages[messageIndex] = { ...message, toolExecutions: executions };
@@ -1076,7 +1154,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
                 })
               }));
             }
-            
+
             return;
           } else {
             console.log(`✅ OAuth authenticated for ${providerId}`);
@@ -1111,8 +1189,81 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
           execution.result = result;
           
         } catch (error) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          // If server indicates auth is required, prompt OAuth and retry
+          if (/authentication required/i.test(errMsg) || /oauth/i.test(errMsg)) {
+            execution.status = 'requires_auth';
+            set(state => ({
+              chats: state.chats.map(c => {
+                if (c.id === chatId) {
+                  const updatedMessages = [...c.messages];
+                  if (updatedMessages[messageIndex]) {
+                    const message = updatedMessages[messageIndex];
+                    const executions = (message.toolExecutions?.map(exec => 
+                      exec.id === execution.id ? execution : exec
+                    ) || []) as ToolExecutionData[];
+                    updatedMessages[messageIndex] = { ...message, toolExecutions: executions as ToolExecutionData[] };
+                  }
+                  return { ...c, messages: updatedMessages };
+                }
+                return c;
+              })
+            }));
+
+            try {
+              const providerId = getProviderIdForTool(toolName);
+              const authUrl = await mcpIntegrationService.startAuth(providerId, 'default-user');
+              if (window.electronAPI?.openExternal) {
+                await window.electronAPI.openExternal(authUrl);
+              } else {
+                window.open(authUrl, '_blank');
+              }
+              const start = Date.now();
+              const timeoutMs = 5 * 60 * 1000;
+              const poll = async (): Promise<void> => {
+                try {
+                  const conns = await mcpIntegrationService.getUserConnections('default-user');
+                  const ok = conns.some(c => c.providerId === providerId);
+                  if (ok) {
+                    // Retry execution
+                    setTimeout(() => {
+                      get().executeToolsInMessage(chatId, messageIndex, aiResponse);
+                    }, 500);
+                    return;
+                  }
+              } catch (e) { void e; }
+                if (Date.now() - start > timeoutMs) {
+                  execution.status = 'failed';
+                  execution.error = 'Authentication timed out';
+                  set(state => ({
+                    chats: state.chats.map(c => {
+                      if (c.id === chatId) {
+                        const updatedMessages = [...c.messages];
+                        if (updatedMessages[messageIndex]) {
+                          const message = updatedMessages[messageIndex];
+                          const executions = (message.toolExecutions?.map(exec => 
+                            exec.id === execution.id ? execution : exec
+                          ) || []) as ToolExecutionData[];
+                          updatedMessages[messageIndex] = { ...message, toolExecutions: executions as ToolExecutionData[] };
+                        }
+                        return { ...c, messages: updatedMessages };
+                      }
+                      return c;
+                    })
+                  }));
+                  return;
+                }
+                setTimeout(poll, 1000);
+              };
+              poll();
+              return;
+            } catch (e) {
+              // Fall through to failure
+            }
+
+          }
           execution.status = 'failed';
-          execution.error = error instanceof Error ? error.message : 'Tool execution failed';
+          execution.error = errMsg || 'Tool execution failed';
         }
 
         // Update final status
@@ -1150,11 +1301,85 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
   },
 
   approveAction: async (chatId: string, actionId: string, approvalType: 'once' | 'session') => {
-    const { proposedActions, sessionApprovals, executingActions } = get();
-    const actions = proposedActions[chatId] || [];
-    const action = actions.find(a => a.id === actionId);
+    const { proposedActions, executingActions, chats } = get();
+    let actions = proposedActions[chatId] || [];
+    let action = actions.find(a => a.id === actionId);
     
+    // Fallback: pull from the last assistant message's proposedActions
+    if (!action) {
+      const chat = chats.find(c => c.id === chatId);
+      const lastAssistant = chat?.messages.slice().reverse().find(m => m.role === 'assistant' && Array.isArray(m.proposedActions) && m.proposedActions.length > 0);
+      const inlineActions = lastAssistant?.proposedActions || [];
+      if (inlineActions.length) {
+        actions = inlineActions;
+        action = inlineActions.find(a => a.id === actionId);
+      }
+      // Sync store map for consistency
+      if (actions.length) {
+        set(state => ({
+          ...state,
+          proposedActions: { ...state.proposedActions, [chatId]: actions }
+        }));
+      }
+    }
+    
+    // Deep fallback: scan all messages for the action id
+    if (!action) {
+      const chat = get().chats.find(c => c.id === chatId);
+      const found = chat?.messages.flatMap(m => Array.isArray(m.proposedActions) ? m.proposedActions : []).find(a => a.id === actionId);
+      if (found) {
+        action = found;
+        actions = [found];
+        set(state => ({
+          ...state,
+          proposedActions: { ...state.proposedActions, [chatId]: actions }
+        }));
+      }
+    }
+
     if (!action) return;
+
+    // Move to executing actions immediately for UI feedback (avoid duplicates)
+    const executingAction: ApprovedAction = {
+      ...action,
+      status: 'executing',
+      startTime: new Date()
+    };
+
+    set(state => ({
+      ...state,
+      executingActions: {
+        ...state.executingActions,
+        [chatId]: (() => {
+          const existing = state.executingActions[chatId] || [];
+          return existing.some(a => a.id === executingAction.id) 
+            ? existing 
+            : [...existing, executingAction];
+        })()
+      },
+      proposedActions: {
+        ...state.proposedActions,
+        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || []
+      }
+    }));
+
+    // Also remove from inline message proposals now
+    set(state => ({
+      ...state,
+      chats: state.chats.map(c => {
+        if (c.id !== chatId) return c;
+        const msgs = [...c.messages];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i];
+          if (m.role === 'assistant' && Array.isArray(m.proposedActions) && m.proposedActions.length) {
+            const updated = m.proposedActions.filter(a => a.id !== actionId);
+            msgs[i] = { ...m, proposedActions: updated } as any;
+            break;
+          }
+        }
+        return { ...c, messages: msgs, updatedAt: new Date() };
+      })
+    }));
 
     // Check if tool needs OAuth authentication
     const needsAuth = needsOAuthAuthentication(action.tool);
@@ -1169,7 +1394,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
         if (!hasConnection) {
           console.log(`🔐 Authentication required for ${action.tool}, opening OAuth in default browser...`);
           
-          // Start OAuth flow in system default browser
+          // Start OAuth flow in system default browser (demo-friendly)
           const authUrl = await mcpIntegrationService.startAuth(providerId, 'default-user');
           
           // Use Electron's shell.openExternal to open in default browser
@@ -1179,6 +1404,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
             // Fallback for non-Electron environments
             window.open(authUrl, '_blank');
           }
+
 
           // Wait for OAuth completion via polling
           return new Promise<void>((resolve, reject) => {
@@ -1266,39 +1492,65 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
     }
 
     // If approving for session, save to session approvals
-    if (approvalType === 'session') {
-      set(state => ({
-        ...state,
-        sessionApprovals: {
-          ...state.sessionApprovals,
-          [action.tool]: true
-        }
-      }));
-    }
+    // Ignore session-wide approvals for now
 
-    // Move to executing actions
-    const executingAction: ApprovedAction = {
-      ...action,
-      status: 'executing',
-      startTime: new Date()
-    };
-
-    set(state => ({
-      ...state,
-      executingActions: {
-        ...state.executingActions,
-        [chatId]: [...(state.executingActions[chatId] || []), executingAction]
-      },
-      proposedActions: {
-        ...state.proposedActions,
-        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || []
-      }
-    }));
+    // (Executing list already updated above)
 
     // Execute the action
     try {
-      console.log(`🚀 Executing approved action: ${action.tool} with args:`, action.arguments);
-      const result = await mcpIntegrationService.executeTool(action.tool, action.arguments, 'default-user');
+      // Normalize arguments for known tools to match server expectations
+      const normArgs = (() => {
+        const a = { ...(action.arguments || {}) } as Record<string, any>;
+        if (action.tool === 'gmail_send_message') {
+          // Ensure strings
+          if (Array.isArray(a.to)) a.to = a.to.join(', ');
+          if (Array.isArray(a.cc)) a.cc = a.cc.join(', ');
+          if (Array.isArray(a.bcc)) a.bcc = a.bcc.join(', ');
+          return a;
+        }
+        if (action.tool === 'calendar_create_event') {
+          const out: Record<string, any> = {};
+          out.summary = a.summary || a.title || 'New Meeting';
+          out.description = a.description || a.body || '';
+          // attendees can come from participants or to
+          out.attendees = a.attendees || a.participants || a.to || '';
+          out.location = a.location || '';
+
+          const parseStart = () => {
+            if (a.startTime) return new Date(a.startTime);
+            // Combine separate date/time fields
+            let dateStr = a.start_date || a.date || '';
+            let timeStr = a.start_time || a.time || '';
+            const now = new Date();
+            if (!dateStr) {
+              // Handle natural words
+              if (typeof a.date === 'string') dateStr = a.date;
+              if (/^tomorrow$/i.test(String(dateStr))) {
+                const d = new Date(now);
+                d.setDate(d.getDate() + 1);
+                dateStr = d.toISOString().slice(0, 10);
+              } else if (/^today$/i.test(String(dateStr)) || !dateStr) {
+                dateStr = now.toISOString().slice(0, 10);
+              }
+            }
+            if (!timeStr) timeStr = '09:00';
+            const iso = `${dateStr}T${timeStr}`;
+            const dt = new Date(iso);
+            if (isNaN(dt.getTime())) return now;
+            return dt;
+          };
+
+          const start = parseStart();
+          const end = new Date(start.getTime() + 60 * 60 * 1000);
+          out.startTime = start.toISOString();
+          out.endTime = end.toISOString();
+          return out;
+        }
+        return a;
+      })();
+
+      console.log(`🚀 Executing approved action: ${action.tool} with args:`, normArgs);
+      const result = await mcpIntegrationService.executeTool(action.tool, normArgs, 'default-user');
       console.log(`✅ Action execution completed:`, result);
       
       // Update to completed
@@ -1313,9 +1565,61 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
       }));
       
     } catch (error) {
-      console.error('Action execution failed:', error);
-      
-      // Update to failed
+      const errMsg = error instanceof Error ? error.message : String(error);
+      console.error('Action execution failed:', errMsg);
+
+      // If auth is required, start OAuth and retry automatically
+      if (/authentication required/i.test(errMsg) || /oauth/i.test(errMsg)) {
+        const providerId = getProviderIdForTool(action.tool);
+        try {
+          const authUrl = await mcpIntegrationService.startAuth(providerId, 'default-user');
+          if (window.electronAPI?.openExternal) {
+            await window.electronAPI.openExternal(authUrl);
+          } else {
+            window.open(authUrl, '_blank');
+          }
+          const start = Date.now();
+          const timeoutMs = 5 * 60 * 1000;
+          const poll = async (): Promise<void> => {
+            try {
+              const conns = await mcpIntegrationService.getUserConnections('default-user');
+              const ok = conns.some(c => c.providerId === providerId);
+              if (ok) {
+                // Retry
+                setTimeout(() => {
+                  get().approveAction(chatId, actionId, approvalType);
+                }, 500);
+                return;
+              }
+            } catch (e) { void e; }
+            if (Date.now() - start > timeoutMs) {
+              // Update to failed
+              set(state => ({
+                ...state,
+                executingActions: {
+                  ...state.executingActions,
+                  [chatId]: state.executingActions[chatId]?.map(a => 
+                    a.id === actionId ? { 
+                      ...a, 
+                      status: 'failed', 
+                      error: 'Authentication timed out',
+                      endTime: new Date() 
+                    } : a
+                  ) || []
+                }
+              }));
+              return;
+            }
+            setTimeout(poll, 1000);
+          };
+          poll();
+          return;
+        } catch (e) {
+          // fall through to failed
+        }
+      }
+
+      // Update to failed (default)
       set(state => ({
         ...state,
         executingActions: {
@@ -1324,7 +1628,7 @@ NEVER say "you'll need to use your calendar application" or similar. Use tools d
             a.id === actionId ? { 
               ...a, 
               status: 'failed', 
-              error: error instanceof Error ? error.message : 'Action execution failed',
+              error: errMsg || 'Action execution failed',
               endTime: new Date() 
             } : a
           ) || []

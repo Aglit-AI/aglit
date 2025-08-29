@@ -24,7 +24,7 @@ export function ChatArea({
     <div className={className}>
 
       {/* Chat transcript */}
-      <div className="mt-62space-y-2 max-h-[40vh] overflow-auto pr-2">
+      <div className="mt-6 space-y-2 max-h-[40vh] overflow-auto overscroll-contain pr-2">
         {messages.map((message, i) => (
           <ChatMessage key={i} message={message} />
         ))}

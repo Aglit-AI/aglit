@@ -14,6 +14,7 @@ export interface LLMStreamResponse {
 @singleton()
 export class LLMService {
   private isInitialized = false;
+  private activeControllers = new Map<number, AbortController>();
 
   constructor(
     @inject(OpenAIClient) private openaiClient: OpenAIClient,
@@ -200,6 +201,16 @@ export class LLMService {
     }
 
     try {
+      // Cancel any existing stream for this sender (webContents)
+      const senderId: number | undefined = sender?.id;
+      if (senderId && this.activeControllers.has(senderId)) {
+        try { this.activeControllers.get(senderId)!.abort(); } catch {}
+        this.activeControllers.delete(senderId);
+      }
+      // Create controller for this request
+      const controller = new AbortController();
+      if (senderId) this.activeControllers.set(senderId, controller);
+
       const provider = this.getProvider(request.provider);
       const model = await this.getModel(request.model, request.provider);
       
@@ -210,6 +221,9 @@ export class LLMService {
       console.log('🌡️ Temperature:', request.temperature);
       console.log('🤖 === END LLM REQUEST ===');
 
+      // Attach abort signal to request
+      (request as any)._signal = controller.signal;
+
       if (provider === 'openai' && this.openaiClient) {
         // OpenAI streaming
         const openAIRequest: OpenAIRequest = {
@@ -218,7 +232,7 @@ export class LLMService {
           temperature: request.temperature,
           max_tokens: request.max_tokens
         };
-        
+        (openAIRequest as any)._signal = controller.signal;
         return await this.openaiClient.generateStreamingResponse(openAIRequest, sender);
       } else if (provider === 'anthropic' && this.anthropicClient) {
         // Anthropic streaming
@@ -228,7 +242,7 @@ export class LLMService {
           temperature: request.temperature,
           max_tokens: request.max_tokens
         };
-        
+        (anthropicRequest as any)._signal = controller.signal;
         return await this.anthropicClient.generateStreamingResponse(anthropicRequest, sender);
       } else if (provider === 'ollama' && this.ollamaClient) {
         // Ollama streaming
@@ -239,7 +253,7 @@ export class LLMService {
           temperature: request.temperature || 0.3,
           max_tokens: request.max_tokens || 8000
         };
-        
+        (ollamaRequest as any)._signal = controller.signal;
         return await this.ollamaClient.generateStreamingResponse(ollamaRequest, sender);
       } else {
         return { success: false, error: 'No LLM client available' };
@@ -247,6 +261,12 @@ export class LLMService {
     } catch (error) {
       console.error('LLM streaming generation failed:', error);
       return { success: false, error: String(error) };
+    } finally {
+      // Clean up controller on completion
+      const senderId: number | undefined = sender?.id;
+      if (senderId) {
+        this.activeControllers.delete(senderId);
+      }
     }
   }
 

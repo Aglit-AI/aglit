@@ -49,7 +49,7 @@ export function ChatListPage({
       title="Chats"
       Icon={MessageSquare as any}
       actions={(
-        <button onClick={handleNewChatClick} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80">
+        <button onClick={handleNewChatClick} className="flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5">
           <Plus size={16} /> New Chat
         </button>
       )}
@@ -64,7 +64,7 @@ export function ChatListPage({
             </p>
             <button
               onClick={handleNewChatClick}
-              className="flex items-center gap-2 px-6 py-3 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80 transition-colors"
+              className="flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5"
             >
               <Plus size={16} />
               <span>Start New Chat</span>

@@ -31,6 +31,8 @@ export class OpenAIClient extends BaseLLMClient {
         'Authorization': `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify(request),
+      // internal field to support cancellation
+      signal: request._signal,
     });
 
     if (!response.ok) {

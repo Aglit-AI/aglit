@@ -18,7 +18,7 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <div className={`h-full w-24 px-6 py-8 relative ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <div className="h-full rounded-[32px] bg-cream-100/90 dark:bg-dark-surface-200/90 border border-warm-300 dark:border-dark-surface-400 flex flex-col items-center py-4 gap-3 text-warm-800 dark:text-dark-bg-700 shadow-xl">
+      <div className="h-full rounded-[32px] bg-cream-200/95 dark:bg-dark-surface-200/95 border border-warm-300 dark:border-dark-surface-400 flex flex-col items-center py-4 gap-3 text-warm-800 dark:text-dark-bg-700 shadow-xl">
         <RailButton 
           Icon={Home} 
           label="Home" 

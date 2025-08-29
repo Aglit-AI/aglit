@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle, XCircle, Clock } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, Mail } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../utils/toolsDisplay';
 
 export interface ProposedAction {
@@ -12,7 +12,7 @@ export interface ProposedAction {
 
 export interface ActionProposalProps {
   actions: ProposedAction[];
-  onApprove: (actionId: string, approvalType: 'once' | 'session') => void;
+  onApprove: (actionId: string, approvalType: 'once') => void;
   onReject: (actionId: string, feedback?: string) => void;
   className?: string;
   confidence?: number; // Overall confidence for automatic execution
@@ -87,31 +87,28 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
               {action.tool.includes('send_message') || action.tool.includes('email') ? (
                 <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4 space-y-3">
                   <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-3 flex items-center gap-2">
-                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z"/>
-                      <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z"/>
-                    </svg>
+                    <Mail size={16} />
                     Email Details
                   </div>
                   
                   {action.arguments.to && (
                     <div>
                       <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">To:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.to}</div>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.to) ? action.arguments.to.join(', ') : action.arguments.to}</div>
                     </div>
                   )}
                   
                   {action.arguments.cc && (
                     <div>
                       <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">CC:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.cc}</div>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.cc) ? action.arguments.cc.join(', ') : action.arguments.cc}</div>
                     </div>
                   )}
                   
                   {action.arguments.bcc && (
                     <div>
                       <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">BCC:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.bcc}</div>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.bcc) ? action.arguments.bcc.join(', ') : action.arguments.bcc}</div>
                     </div>
                   )}
                   
@@ -128,6 +125,18 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
                       <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1 bg-warm-50 dark:bg-dark-surface-200 rounded p-3 border-l-4 border-accent-yellow whitespace-pre-wrap">
                         {action.arguments.body}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Attachments */}
+                  {action.arguments.attachments && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Attachments:</span>
+                      <ul className="mt-1 text-sm list-disc list-inside text-warm-900 dark:text-dark-bg-800">
+                        {(Array.isArray(action.arguments.attachments) ? action.arguments.attachments : String(action.arguments.attachments).split(/[,;]/)).map((a: any, idx: number) => (
+                          <li key={idx} className="truncate">{String(a).trim()}</li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                 </div>
@@ -152,23 +161,17 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
           <div className="ml-7 flex items-center gap-3 pt-3">
             <button
               onClick={() => onApprove(action.id, 'once')}
-              className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#1A1A1A] to-[#333] hover:opacity-95 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
             >
               <CheckCircle size={16} />
               Approve Once
             </button>
-            
-            <button
-              onClick={() => onApprove(action.id, 'session')}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
-            >
-              <CheckCircle size={16} />
-              Approve for Session
-            </button>
-            
+
+            {/* Session approval disabled for now */}
+
             <button
               onClick={() => setShowFeedback(prev => ({ ...prev, [action.id]: !prev[action.id] }))}
-              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
+              className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-dark-surface-100 border border-warm-300 dark:border-dark-surface-400 text-warm-900 dark:text-dark-bg-800 text-sm rounded-lg font-medium transition-all duration-200 hover:bg-warm-200 dark:hover:bg-dark-surface-200"
             >
               <XCircle size={16} />
               Reject

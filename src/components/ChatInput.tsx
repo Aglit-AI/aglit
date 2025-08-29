@@ -28,9 +28,14 @@ export function ChatInput({
   const handleSendMessage = () => {
     const content = input.trim();
     if (!content && attachedFiles.length === 0) return;
-    
-    // Here you would typically send both the message and files
-    onSendMessage(content);
+
+    // Include attachment filenames inline so downstream parsing can pick them up
+    const attachmentNote = attachedFiles.length > 0
+      ? `\n\nAttachments: ${attachedFiles.map(f => f.name).join(', ')}`
+      : '';
+    const contentToSend = `${content}${attachmentNote}`.trim();
+
+    onSendMessage(contentToSend);
     setInput("");
     setAttachedFiles([]);
   };
@@ -52,7 +57,7 @@ export function ChatInput({
   };
 
   return (
-    <div className={`relative rounded-[28px] border border-warm-300 dark:border-dark-surface-400 bg-cream-100/90 dark:bg-dark-surface-200/90 shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+    <div className={`relative rounded-[28px] border border-black/10 dark:border-dark-surface-400 bg-white/80 dark:bg-dark-surface-200/90 backdrop-blur shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       {/* Attached Files */}
       {attachedFiles.length > 0 && (
         <div className="mb-3 space-y-2">
@@ -108,7 +113,7 @@ export function ChatInput({
         </div>
         <button 
           onClick={handleSendMessage} 
-          className="grid place-items-center rounded-full bg-accent-yellow w-9 h-9 text-warm-900 shadow-sm" 
+          className="grid place-items-center rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] w-9 h-9 text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5" 
           title="Send"
         >
           <ArrowUp size={16} />

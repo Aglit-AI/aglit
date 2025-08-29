@@ -25,6 +25,7 @@ export class OllamaClient extends BaseLLMClient {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(request),
+      signal: request._signal,
     });
 
     if (!response.ok) {

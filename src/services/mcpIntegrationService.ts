@@ -74,11 +74,20 @@ export class MCPIntegrationService {
         ...options
       });
 
+      const tryParse = async () => {
+        try { return await response.json(); } catch { return null; }
+      };
+
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        const body = await tryParse();
+        const serverMsg = body && (body.error || body.message || body.technical_details);
+        const err = new Error(`HTTP ${response.status}: ${response.statusText}${serverMsg ? ` - ${serverMsg}` : ''}`);
+        (err as any).details = body || null;
+        throw err;
       }
 
-      return await response.json();
+      const data = await tryParse();
+      return data;
     } catch (error) {
       console.error(`MCP API request failed: ${endpoint}`, error);
       throw error;
@@ -87,13 +96,12 @@ export class MCPIntegrationService {
 
   // OAuth Management
   async startAuth(providerId: string, userId: string): Promise<string> {
-    const params = new window.URLSearchParams({
-      userId,
-      redirectUrl: this.baseUrl + '/oauth-success'
-    });
-    
+    // Use real server OAuth route (requires client secret for Google web app)
+    const params = new window.URLSearchParams({ userId });
     return `${this.baseUrl}/auth/${providerId}?${params.toString()}`;
   }
+
+  // Removed demo auth; real OAuth is used instead
 
   async getUserConnections(userId: string): Promise<MCPConnection[]> {
     const response = await this.makeRequest(`/auth/connections/${userId}`);

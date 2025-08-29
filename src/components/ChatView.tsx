@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Message, Provider } from './types';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
@@ -26,19 +26,18 @@ export function ChatView({
   onProviderChange,
   isBrowserActive
 }: ChatViewProps) {
-  const messagesEndRef = useRef<any>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   
   // Get proposed and executing actions from store
   const { proposedActions, executingActions, approveAction, rejectAction } = useChatStore();
   const currentProposedActions = proposedActions[chatId] || [];
   const currentExecutingActions = executingActions[chatId] || [];
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [messages]);
 
   return (
@@ -56,7 +55,7 @@ export function ChatView({
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-auto p-4 space-y-4">
+      <div ref={scrollContainerRef} className="flex-1 overflow-auto overscroll-contain p-4 space-y-4">
         {messages.length === 0 ? (
           <div className="text-center text-warm-600 mt-8">
             Start a conversation by typing a message below.
@@ -68,7 +67,7 @@ export function ChatView({
               message={message} 
               isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
               toolExecutions={message.toolExecutions || []}
-              onApproveAction={(actionId, approvalType) => approveAction(chatId, actionId, approvalType)}
+              onApproveAction={(actionId) => approveAction(chatId, actionId, 'once')}
               onRejectAction={(actionId, feedback) => rejectAction(chatId, actionId, feedback)}
             />
           ))
@@ -82,7 +81,7 @@ export function ChatView({
           />
         )}
         
-        <div ref={messagesEndRef} />
+        {/* sentinel removed; we programmatically scroll the container */}
       </div>
 
       {/* Input */}
