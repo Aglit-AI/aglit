@@ -8,6 +8,7 @@ export interface Message {
   toolExecutions?: ToolExecutionData[];
   proposedActions?: ProposedAction[];
   confidence?: number; // Confidence level for automatic execution (0-1)
+  isLoading?: boolean; // Show loading animation while waiting for response
 }
 
 export interface ChatMessage {

@@ -15,6 +15,36 @@ export class GoogleToolsProvider implements ToolProvider {
 
   async initialize(): Promise<void> {
     this.tools = [
+      // Contacts / Directory
+      {
+        name: 'contacts_find_person',
+        description: 'Find a contact by name or email (Google People API)',
+        providerId: this.id,
+        category: 'directory',
+        requiredScopes: ['https://www.googleapis.com/auth/contacts.readonly'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Name or email to search' },
+            pageSize: { type: 'number', description: 'Max results (default 5)' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'contacts_list',
+        description: 'List or find contacts by name/email (alias of contacts_find_person)',
+        providerId: this.id,
+        category: 'directory',
+        requiredScopes: ['https://www.googleapis.com/auth/contacts.readonly'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Name or email to search' },
+            pageSize: { type: 'number', description: 'Max results (default 5)' }
+          }
+        }
+      },
       // Gmail Tools
       {
         name: 'gmail_list_messages',
@@ -158,9 +188,27 @@ export class GoogleToolsProvider implements ToolProvider {
         return this.listDriveFiles(auth, args);
       case 'drive_get_file':
         return this.getDriveFile(auth, args);
+      case 'contacts_find_person':
+      case 'contacts_list':
+        return this.findGoogleContact(auth, args);
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
+  }
+
+  private async findGoogleContact(auth: any, args: any) {
+    const people = google.people({ version: 'v1', auth });
+    const { data } = await (people.people as any).searchContacts({
+      query: args.query,
+      pageSize: args.pageSize || 5,
+      readMask: 'names,emailAddresses'
+    });
+    const results = (data.results || []).map((r: any) => {
+      const name = r.person?.names?.[0]?.displayName;
+      const emails = r.person?.emailAddresses?.map((e: any) => e.value) || [];
+      return { name, emails };
+    });
+    return { count: results.length, results };
   }
 
   private async listGmailMessages(auth: any, args: any) {

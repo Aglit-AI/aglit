@@ -165,14 +165,15 @@ export class MicrosoftAuthProvider implements AuthProvider {
   }
 
   // Helper method to make authenticated Graph API calls
-  async makeGraphRequest(accessToken: string, endpoint: string, method = 'GET', body?: any): Promise<any> {
+  async makeGraphRequest(accessToken: string, endpoint: string, method = 'GET', body?: any, extraHeaders?: Record<string, string>): Promise<any> {
     try {
       const response = await fetch(`https://graph.microsoft.com/v1.0${endpoint}`, {
         method,
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Accept': 'application/json',
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...(extraHeaders || {})
         },
         body: body ? JSON.stringify(body) : undefined
       });

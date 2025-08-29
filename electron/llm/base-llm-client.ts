@@ -99,7 +99,6 @@ export abstract class BaseLLMClient {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let fullResponse = '';
-    let wordBuffer = '';
     let invalidJsonCount = 0;
     const maxInvalidJson = 10;
 
@@ -117,18 +116,17 @@ export abstract class BaseLLMClient {
 
           if (data.content) {
             fullResponse += data.content;
-            wordBuffer += data.content;
-
-            // Stream complete words
-            await this.streamWords(wordBuffer, sender);
-            wordBuffer = this.getRemainingWord(wordBuffer);
+            
+            // Stream each character immediately for smooth effect
+            if (sender) {
+              for (let i = 0; i < data.content.length; i++) {
+                await this.sendChunk(sender, data.content[i], false);
+                await new Promise(resolve => setTimeout(resolve, 2)); // 2ms delay between characters
+              }
+            }
           }
 
           if (data.done) {
-            // Send any remaining words
-            if (wordBuffer.trim() && sender) {
-              await this.sendChunk(sender, wordBuffer, false);
-            }
             // Send done signal
             await this.sendChunk(sender, '', true, fullResponse);
             return { success: true, content: fullResponse };
@@ -174,28 +172,6 @@ export abstract class BaseLLMClient {
     };
   }
 
-  /**
-   * Stream complete words to the sender
-   */
-  private async streamWords(wordBuffer: string, sender?: any): Promise<void> {
-    const words = wordBuffer.split(/(\s+)/);
-    if (words.length > 1) {
-      // Send all complete words except the last one (which might be incomplete)
-      const completeWords = words.slice(0, -1).join('');
-      if (completeWords.trim() && sender) {
-        await this.sendChunk(sender, completeWords, false);
-        await new Promise(resolve => setTimeout(resolve, 50)); // 50ms delay between words
-      }
-    }
-  }
-
-  /**
-   * Get the remaining incomplete word from buffer
-   */
-  private getRemainingWord(wordBuffer: string): string {
-    const words = wordBuffer.split(/(\s+)/);
-    return words.length > 1 ? words[words.length - 1] : wordBuffer;
-  }
 
   /**
    * Send a chunk to the sender
