@@ -75,7 +75,7 @@ export default function EnterpriseDesktopHome() {
     <div
       className="relative flex h-screen text-warm-900 dark:text-dark-bg-800"
       style={{ 
-        fontFamily: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+        fontFamily: "Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
       }}
     >
       {/* Background */}

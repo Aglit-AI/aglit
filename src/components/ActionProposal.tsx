@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle, XCircle, Clock, Mail } from 'lucide-react';
-import { getFriendlyName, getToolIcon, getCompanyIcon } from '../utils/toolsDisplay';
+import { getFriendlyName, getToolIcon } from '../utils/toolsDisplay';
+import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../stores/actionPreferencesStore';
 
 export interface ProposedAction {
@@ -126,7 +127,7 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
                 const isOutlook = /outlook/i.test(action.tool);
                 const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(action.tool)}`;
                 const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
-                const CompanyIcon = Mail;
+                const CompanyIcon = isGmail ? SiGmail : isOutlook ? SiMicrosoftoutlook : Mail;
                 return (
                   <button
                     key={action.id}
@@ -142,7 +143,7 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
                     }`}
                     title={action.description}
                   >
-                    {CompanyIcon && <CompanyIcon size={14} />}
+                    {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
                     {label}
                   </button>
                 );

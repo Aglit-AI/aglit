@@ -42,7 +42,7 @@ export function ChatMessage({
   // Assistant message (left, existing styling)
   return (
     <div className={`text-warm-900 dark:text-dark-bg-800 ${className}`}>
-      <span className="text-xs uppercase tracking-wide mr-2 opacity-60">assistant</span>
+      <div className="text-xs uppercase tracking-wide opacity-60 mb-1">assistant</div>
 
       {/* Show tool executions for assistant messages */}
       {toolExecutions.length > 0 && (
@@ -55,10 +55,10 @@ export function ChatMessage({
         <ReactMarkdown 
           remarkPlugins={[remarkGfm]}
           components={{
-            h1: ({ children }) => <h1 className="text-xl font-bold mb-2 mt-4 text-warm-900 dark:text-dark-bg-800">{children}</h1>,
-            h2: ({ children }) => <h2 className="text-lg font-semibold mb-2 mt-3 text-warm-900 dark:text-dark-bg-800">{children}</h2>,
-            h3: ({ children }) => <h3 className="text-base font-medium mb-2 mt-2 text-warm-900 dark:text-dark-bg-800">{children}</h3>,
-            p: ({ children }) => <p className="mb-2 leading-relaxed">{children}</p>,
+            h1: ({ children }) => <h1 className="text-2xl font-semibold tracking-tight mb-2 mt-4 text-warm-900 dark:text-dark-bg-800">{children}</h1>,
+            h2: ({ children }) => <h2 className="text-xl font-semibold tracking-tight mb-2 mt-3 text-warm-900 dark:text-dark-bg-800">{children}</h2>,
+            h3: ({ children }) => <h3 className="text-lg font-medium tracking-tight mb-2 mt-2 text-warm-900 dark:text-dark-bg-800">{children}</h3>,
+            p: ({ children }) => <p className="mb-2 leading-relaxed text-[15px]">{children}</p>,
             ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>,
             ol: ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-1">{children}</ol>,
             li: ({ children }) => <li className="ml-2">{children}</li>,
@@ -70,12 +70,12 @@ export function ChatMessage({
             code: ({ children, className }) => {
               const isInline = !className;
               return isInline ? (
-                <code className="bg-warm-200 dark:bg-dark-surface-200 px-1 py-0.5 rounded text-sm font-mono text-warm-800 dark:text-dark-bg-800">
+                <code className="bg-warm-200 dark:bg-dark-surface-200 px-1.5 py-0.5 rounded text-[13px] font-mono text-warm-800 dark:text-dark-bg-800">
                   {children}
                 </code>
               ) : (
-                <pre className="bg-warm-200 dark:bg-dark-surface-200 p-3 rounded-lg overflow-x-auto mb-2">
-                  <code className="text-sm font-mono text-warm-800 dark:text-dark-bg-800">
+                <pre className="bg-warm-200 dark:bg-dark-surface-200 p-4 rounded-xl overflow-x-auto mb-3">
+                  <code className="text-[13px] font-mono text-warm-800 dark:text-dark-bg-800">
                     {children}
                   </code>
                 </pre>

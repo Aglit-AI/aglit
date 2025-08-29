@@ -1,6 +1,6 @@
 export const theme = {
   fonts: {
-    primary: "Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+    primary: "Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
   },
   
   colors: {
@@ -85,7 +85,7 @@ export const theme = {
 
 // CSS variables for use in plain CSS/HTML
 export const cssVariables = `
-  --font-primary: Inter Tight, Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif;
+  --font-primary: Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif;
   
   --color-background: #fdf9f3;
   --color-background-secondary: #f6f4f0;

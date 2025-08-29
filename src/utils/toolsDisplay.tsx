@@ -1,5 +1,6 @@
 import React from 'react';
 import { Wrench, Mail, Calendar as CalendarIcon, Database, Users, Search } from 'lucide-react';
+import { SiGoogle, SiMicrosoft, SiGoogledrive, SiGooglecalendar, SiGmail } from 'react-icons/si';
 import { GmailLogo, GoogleCalendarLogo, GoogleDriveLogo, OutlookLogo, OneDriveLogo } from '../components/BrandToolIcons';
 import { GoogleSuiteLogo, DatadogLogo, LinearLogo, MicrosoftLogo } from '../components/IntegrationLogos';
 
@@ -16,10 +17,10 @@ export function getFriendlyName(toolName: string): string {
 
 export function getToolIcon(toolName: string): React.ComponentType<any> {
   const n = (toolName || '').toLowerCase();
-  // Use generic icons for Google tools instead of brand marks
-  if (n.startsWith('gmail_')) return Mail;
-  if (n.startsWith('calendar_')) return CalendarIcon;
-  if (n.startsWith('drive_')) return Database;
+  // Prefer brand marks where available
+  if (n.startsWith('gmail_') || n.includes('gmail')) return SiGmail as any;
+  if (n.startsWith('calendar_') || (n.includes('calendar') && !n.includes('outlook'))) return SiGooglecalendar as any;
+  if (n.startsWith('drive_') || n.includes('drive')) return SiGoogledrive as any;
   if (n.startsWith('outlook_')) return OutlookLogo;
   if (n.startsWith('onedrive_')) return OneDriveLogo;
   if (n.includes('email')) return Mail;
@@ -45,9 +46,8 @@ export function getCompanyName(providerId: string): string {
 
 export function getCompanyIcon(providerId: string): React.ComponentType<any> {
   const id = (providerId || '').toLowerCase();
-  // Use generic icon for Google company header
-  if (id === 'google') return Search as any;
-  if (id === 'microsoft') return MicrosoftLogo as any;
+  if (id === 'google') return SiGoogle as any;
+  if (id === 'microsoft') return SiMicrosoft as any;
   if (id === 'datadog') return DatadogLogo as any;
   if (id === 'linear') return LinearLogo as any;
   return Wrench as any;
