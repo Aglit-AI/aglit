@@ -287,8 +287,33 @@ const createProposedActionsFromMessage = (aiResponse: string, fullContext?: stri
           });
         }
       };
-      addVariant('gmail_send_message', 'Gmail');
-      addVariant('outlook_send_message', 'Outlook');
+      // If no explicit email address was found, propose contact lookup tools first and delay send variants
+      const hasEmail = typeof base.arguments.to === 'string' && /@/.test(base.arguments.to);
+      if (!hasEmail) {
+        const context = (fullContext || aiResponse);
+        const nameMatch = context.match(/email to\s+([A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+)/i) || context.match(/to\s+([A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+)/i);
+        const person = nameMatch ? nameMatch[1] : undefined;
+        const query = person || base.arguments.to || '';
+        if (query && String(query).length >= 3) {
+          actions.push({
+            id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            tool: 'contacts_find_person',
+            description: 'Find contact via Google',
+            arguments: { query: String(query) },
+            reasoning: 'Look up the recipient email address from Google contacts'
+          });
+          actions.push({
+            id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            tool: 'outlook_find_person',
+            description: 'Find contact via Outlook',
+            arguments: { query: String(query) },
+            reasoning: 'Look up the recipient email address from Outlook contacts'
+          });
+        }
+      } else {
+        addVariant('gmail_send_message', 'Gmail');
+        addVariant('outlook_send_message', 'Outlook');
+      }
     }
   }
   
@@ -768,6 +793,153 @@ export const useChatStore = create<ChatState>()(
                       [targetChatId]: proposedActions
                     }
                   }));
+                  
+                  // If email intent is present but no explicit email address, run a lightweight read-action loop
+                  const isEmailIntent = /send an email|compose email|email\b/i.test(lastMessage.content) || proposedActions.some(a => /gmail_send_message|outlook_send_message/i.test(a.tool));
+                  const lacksEmail = proposedActions.some(a => (/gmail_send_message|outlook_send_message/i.test(a.tool)) && (!a.arguments || !String(a.arguments.to || '').includes('@')));
+                  if (isEmailIntent && lacksEmail) {
+                    // Render a planning line before running read tools
+                    set(state => ({
+                      chats: state.chats.map(chat => {
+                        if (chat.id !== targetChatId) return chat;
+                        const updatedMessages = [...chat.messages];
+                        const idx = updatedMessages.length - 1;
+                        if (idx >= 0 && updatedMessages[idx].role === 'assistant') {
+                          updatedMessages[idx] = {
+                            ...updatedMessages[idx],
+                            content: updatedMessages[idx].content + "\n\nActions:\n- Searching contacts…"
+                          } as any;
+                        }
+                        return { ...chat, messages: updatedMessages, updatedAt: new Date() };
+                      })
+                    }));
+                    (async () => {
+                      try {
+                        const nameMatch = lastMessage.content.match(/email to\s+([A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+)/i) || lastMessage.content.match(/to\s+([A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+)/i);
+                        const queryName = nameMatch ? nameMatch[1] : '';
+                        if (!queryName) return;
+
+                        const logs: string[] = [];
+                        const candidates: string[] = [];
+                        const addCandidate = (email?: string) => { if (email && /@/.test(email)) candidates.push(email); };
+
+                        // Check available connections
+                        let connections: Array<{ providerId: string }> = [];
+                        try { connections = await mcpIntegrationService.getUserConnections('default-user'); } catch (e) { void e; }
+                        const hasGoogle = connections.some(c => c.providerId === 'google');
+                        const hasMicrosoft = connections.some(c => c.providerId === 'microsoft');
+
+                        // Try Google contacts
+                        if (hasGoogle) {
+                          logs.push(`Find contacts at Google: searching for "${queryName}"...`);
+                          try {
+                            const g = await mcpIntegrationService.executeTool('contacts_find_person', { query: queryName, pageSize: 5 }, 'default-user');
+                            const results = (g?.results || []) as Array<{ name?: string; emails?: string[] }>;
+                            if (Array.isArray(results) && results.length) {
+                              const firstEmail = results[0]?.emails?.[0];
+                              addCandidate(firstEmail);
+                              logs.push(`• Google contacts: ${results.length} result(s). ${firstEmail ? `Picked ${firstEmail}` : 'No email on first result.'}`);
+                            } else {
+                              logs.push('• Google contacts: no results.');
+                            }
+                          } catch {
+                            logs.push('• Google contacts: lookup failed.');
+                          }
+                        }
+
+                        // Try Outlook people
+                        if (hasMicrosoft) {
+                          logs.push(`Find contacts at Outlook: searching for "${queryName}"...`);
+                          try {
+                            const o = await mcpIntegrationService.executeTool('outlook_find_person', { query: queryName, top: 5 }, 'default-user');
+                            const results = (o?.results || []) as Array<{ name?: string; emails?: string[] }>;
+                            if (Array.isArray(results) && results.length) {
+                              const firstEmail = results[0]?.emails?.[0];
+                              addCandidate(firstEmail);
+                              logs.push(`• Outlook people: ${results.length} result(s). ${firstEmail ? `Picked ${firstEmail}` : 'No email on first result.'}`);
+                            } else {
+                              logs.push('• Outlook people: no results.');
+                            }
+                          } catch {
+                            logs.push('• Outlook people: lookup failed.');
+                          }
+                        }
+
+                        // Choose a candidate with simple confidence: first unique email
+                        let chosen: string | undefined = undefined;
+                        if (candidates.length) {
+                          const unique = Array.from(new Set(candidates));
+                          chosen = unique[0];
+                        }
+
+                        // Append logs to the assistant message and update/insert proposed actions with the chosen email (no auto-send)
+                        set(state => ({
+                          chats: state.chats.map(chat => {
+                            if (chat.id !== targetChatId) return chat;
+                            const updatedMessages = [...chat.messages];
+                            const idx = updatedMessages.length - 1;
+                            if (idx >= 0 && updatedMessages[idx].role === 'assistant') {
+                              const original = updatedMessages[idx];
+                              const logText = logs.length ? `\n\nActions:\n${logs.map(l => `- ${l}`).join('\n')}${chosen ? `\n\nResult: Using ${chosen} for the recipient.` : ''}` : '';
+                              let newProps = Array.isArray(original.proposedActions) ? [...(original.proposedActions as any[])] : [];
+                              if (chosen) {
+                                const hasSend = newProps.some(a => /gmail_send_message|outlook_send_message/i.test(a.tool));
+                                if (hasSend) {
+                                  newProps = newProps.map(a => (/gmail_send_message|outlook_send_message/i.test(a.tool) && (!a.arguments || !String(a.arguments.to || '').includes('@')))
+                                    ? { ...a, arguments: { ...a.arguments, to: chosen } }
+                                    : a);
+                                } else {
+                                  // Insert send variants now that we have the email
+                                  const templateArgs = { subject: '', body: '', to: chosen } as any;
+                                  newProps.push({ id: `action_${Date.now()}_${Math.random().toString(36).slice(2)}`, tool: 'gmail_send_message', description: 'Send email via Gmail', arguments: { ...templateArgs }, reasoning: 'Send the email via Gmail' });
+                                  newProps.push({ id: `action_${Date.now()}_${Math.random().toString(36).slice(2)}`, tool: 'outlook_send_message', description: 'Send email via Outlook', arguments: { ...templateArgs }, reasoning: 'Send the email via Outlook' });
+                                }
+                              }
+                              updatedMessages[idx] = { ...original, content: original.content + logText, proposedActions: newProps } as any;
+                            }
+                            return { ...chat, messages: updatedMessages, updatedAt: new Date() };
+                          }),
+                          proposedActions: {
+                            ...state.proposedActions,
+                            [targetChatId]: (() => {
+                              const current = state.proposedActions[targetChatId] || [];
+                              if (!chosen) return current;
+                              const hasSend = current.some(a => /gmail_send_message|outlook_send_message/i.test(a.tool));
+                              if (hasSend) {
+                                return current.map(a => (/gmail_send_message|outlook_send_message/i.test(a.tool) && (!a.arguments || !String(a.arguments.to || '').includes('@')))
+                                  ? { ...a, arguments: { ...a.arguments, to: chosen } }
+                                  : a);
+                              } else {
+                                const templateArgs = { subject: '', body: '', to: chosen } as any;
+                                return [
+                                  ...current,
+                                  { id: `action_${Date.now()}_${Math.random().toString(36).slice(2)}`, tool: 'gmail_send_message', description: 'Send email via Gmail', arguments: { ...templateArgs }, reasoning: 'Send the email via Gmail' },
+                                  { id: `action_${Date.now()}_${Math.random().toString(36).slice(2)}`, tool: 'outlook_send_message', description: 'Send email via Outlook', arguments: { ...templateArgs }, reasoning: 'Send the email via Outlook' },
+                                ];
+                              }
+                            })()
+                          }
+                        }));
+                        
+                        // Kick the model to continue planning using the tool results
+                        try {
+                          const updated = get().chats.find(c => c.id === targetChatId);
+                          const convo = updated ? updated.messages.map(m => ({ role: m.role, content: m.content })) : [];
+                          const followup = `Tool results available. Continue planning per TUP. Actions run so far:\n${logs.map(l => `- ${l}`).join('\n')}${chosen ? `\nChosen recipient: ${chosen}` : ''}`;
+                          const bridge2 = window.electronAPI?.chat ? window.electronAPI : window.api;
+                          if (bridge2?.chat) {
+                            await bridge2.chat({
+                              provider: get().provider,
+                              model: get().selectedModel,
+                              messages: [...convo, { role: 'user', content: followup }]
+                            });
+                          }
+                        } catch (e) { /* swallow follow-up errors */ }
+                      } catch {
+                        // ignore
+                      }
+                    })();
+                  }
                   // Do not auto-execute; require explicit user approval
                 }
               }, 100);
@@ -874,27 +1046,37 @@ export const useChatStore = create<ChatState>()(
           { name: 'drive_list_files', description: 'Access and manage files in Google Drive' }
         ];
 
-        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are Claude Code with MCP (Model Context Protocol) tools. Prefer using tools to complete user requests. Never tell users to use external applications.
+        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are an autonomous assistant with MCP (Model Context Protocol) tools. Prefer tools over guesses. Do not instruct the user to use external apps.
+
+Tool Use Protocol (TUP):
+- Plan first: decide the next read/compute/write steps to accomplish the goal.
+- Emit normal assistant text, then one or more <tool_use> blocks (each on its own line), in the exact format below.
+- Chain read tools before write tools. Keep using read tools until you have high-confidence inputs for write actions.
+- If a tool returns no results, try alternatives (e.g., Google contacts, then Outlook people) before proposing a send.
+- Stop when you have either a confident final answer or a confident next write action.
+
+FORMAT (repeatable):
+<tool_use>
+tool_name: [exact_tool_name]
+description: [what you are doing now]
+</tool_use>
 
 Available Tools:
 ${tools.map(tool => `- ${tool.name}: ${tool.description}`).join('\n')}
 
-When a tool is appropriate, write a normal assistant response AND include exactly one <tool_use> block in your reply (you may place it after your text):
+Examples (composed):
+- "Send an email to Mike Aboody about John Cena" →
+  1) "Searching contacts for Mike Aboody…" then
+     <tool_use>tool_name: contacts_find_person\ndescription: Look up Mike Aboody in Google contacts</tool_use>
+     If no results, try:
+     <tool_use>tool_name: outlook_find_person\ndescription: Look up Mike Aboody in Outlook people</tool_use>
+  2) If an email is found with high confidence, then propose the send:
+     "Found allen@aglit.ai. Preparing email." then
+     <tool_use>tool_name: gmail_send_message\ndescription: Send email to allen@aglit.ai</tool_use>
 
-<tool_use>
-tool_name: [exact_tool_name]  
-description: [brief description]
-</tool_use>
-
-EXAMPLES:
-- "Schedule meeting" → "Okay, I can schedule that." then <tool_use>tool_name: calendar_create_event
-description: Creating calendar event</tool_use>
-- "Send email" → "I'll draft and send that email." then <tool_use>tool_name: gmail_send_message  
-description: Sending email</tool_use>
-- "List files" → "Here are the latest files." then <tool_use>tool_name: drive_list_files
-description: Listing Drive files</tool_use>
-
-NEVER say "you'll need to use your calendar application" or similar. Use tools directly.`;
+Notes:
+- Use multiple <tool_use> blocks in one reply if planning several reads.
+- Log what you are doing in plain text before each tool_use.`;
 
         try {
           const availableTools = await mcpIntegrationService.getAllTools();

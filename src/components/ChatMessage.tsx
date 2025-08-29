@@ -5,6 +5,20 @@ import { Message } from './types';
 import { ToolExecutionList, ToolExecutionData } from './ToolExecution';
 import { ActionProposal } from './ActionProposal';
 
+// Loading animation component
+function TypingIndicator() {
+  return (
+    <div className="flex items-center space-x-1 py-2">
+      <div className="flex space-x-1">
+        <div className="w-2 h-2 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse"></div>
+        <div className="w-2 h-2 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse" style={{ animationDelay: '0.2s' }}></div>
+        <div className="w-2 h-2 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></div>
+      </div>
+      <span className="text-sm text-warm-500 dark:text-dark-surface-500 ml-2">thinking...</span>
+    </div>
+  );
+}
+
 interface ChatMessageProps {
   message: Message;
   className?: string;
@@ -51,7 +65,11 @@ export function ChatMessage({
         </div>
       )}
 
-      <div className="markdown-content">
+      {/* Show loading animation if message is loading */}
+      {message.isLoading ? (
+        <TypingIndicator />
+      ) : (
+        <div className="markdown-content">
         <ReactMarkdown 
           remarkPlugins={[remarkGfm]}
           components={{
@@ -110,7 +128,8 @@ export function ChatMessage({
         >
           {message.content}
         </ReactMarkdown>
-      </div>
+        </div>
+      )}
 
       {/* Show proposed actions inline with the message */}
       {message.proposedActions && message.proposedActions.length > 0 && onApproveAction && onRejectAction && (

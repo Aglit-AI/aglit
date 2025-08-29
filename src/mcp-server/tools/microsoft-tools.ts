@@ -14,6 +14,36 @@ export class MicrosoftToolsProvider implements ToolProvider {
 
   async initialize(): Promise<void> {
     this.tools = [
+      // People / Contacts
+      {
+        name: 'outlook_find_person',
+        description: 'Find a person by name or email using Microsoft Graph',
+        providerId: this.id,
+        category: 'directory',
+        requiredScopes: ['https://graph.microsoft.com/People.Read'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Name or email to search' },
+            top: { type: 'number', description: 'Max results (default 5)' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'contacts_list',
+        description: 'List or find people by name/email (alias of outlook_find_person)',
+        providerId: this.id,
+        category: 'directory',
+        requiredScopes: ['https://graph.microsoft.com/People.Read'],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Name or email to search' },
+            top: { type: 'number', description: 'Max results (default 5)' }
+          }
+        }
+      },
       // Outlook Mail Tools
       {
         name: 'outlook_list_messages',
@@ -179,9 +209,28 @@ export class MicrosoftToolsProvider implements ToolProvider {
         return this.getOneDriveFile(accessToken, args);
       case 'onedrive_upload_file':
         return this.uploadOneDriveFile(accessToken, args);
+      case 'outlook_find_person':
+      case 'contacts_list':
+        return this.findOutlookPerson(accessToken, args);
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
+  }
+
+  private async findOutlookPerson(accessToken: string, args: any) {
+    const top = args.top || 5;
+    const res = await this.authProvider.makeGraphRequest(
+      accessToken,
+      `/me/people?$search=${encodeURIComponent(args.query)}&$top=${top}`,
+      'GET',
+      undefined,
+      { 'ConsistencyLevel': 'eventual' }
+    );
+    const results = (res.value || []).map((p: any) => ({
+      name: p.displayName,
+      emails: (p.scoredEmailAddresses || []).map((e: any) => e.address)
+    }));
+    return { count: results.length, results };
   }
 
   private async listOutlookMessages(accessToken: string, args: any) {
