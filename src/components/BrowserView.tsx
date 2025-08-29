@@ -6,6 +6,8 @@ interface BrowserViewProps {
   isActive?: boolean;
   onLoad?: () => void;
   className?: string;
+  onTextSelected?: (text: string) => void;
+  onViewIdCreated?: (viewId: string) => void;
 }
 
 export function BrowserView({ 
@@ -13,11 +15,14 @@ export function BrowserView({
   url, 
   isActive = false, 
   onLoad,
-  className = "" 
+  className = "",
+  onTextSelected,
+  onViewIdCreated
 }: BrowserViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [currentViewId, setCurrentViewId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!containerRef.current || !isActive) return;
@@ -35,6 +40,8 @@ export function BrowserView({
             url: url || 'https://www.google.com',
             bounds: { x: 0, y: 0, width: 800, height: 600 }
           });
+          setCurrentViewId(currentViewId);
+          onViewIdCreated?.(currentViewId);
         }
         
         // Set the bounds to match our container
@@ -57,7 +64,7 @@ export function BrowserView({
         }
 
         setIsLoading(false);
-        onLoad?.();
+        if (onLoad) onLoad();
       } catch (err) {
         console.error('Failed to load browser view:', err);
         setError(err instanceof Error ? err.message : 'Failed to load browser');
@@ -74,15 +81,33 @@ export function BrowserView({
         // Note: We can't easily track the created viewId here, so we'll rely on the parent to handle cleanup
       }
     };
-  }, [viewId, isActive, onLoad]);
+  }, [viewId, isActive]); // Removed onLoad from dependencies to prevent infinite loop
 
-  // Separate effect for URL changes to ensure navigation works
+  // Set up text selection listener
+  useEffect(() => {
+    if (!onTextSelected) return;
+
+    const handleTextSelected = (data: { viewId: string; text: string }) => {
+      if (data.viewId === (viewId || currentViewId) && onTextSelected) {
+        onTextSelected(data.text);
+      }
+    };
+
+    window.electronAPI.onTextSelected(handleTextSelected);
+
+    return () => {
+      window.electronAPI.removeTextSelectionListener();
+    };
+  }, [viewId, currentViewId]); // Removed onTextSelected from dependencies to prevent infinite loop
+
+  // Separate effect for URL changes with debouncing to prevent loops
   useEffect(() => {
     if (!viewId || !url || !isActive) return;
 
     const navigateToUrl = async () => {
       try {
         setIsLoading(true);
+        console.log('BrowserView navigating to:', url);
         await window.electronAPI.loadURL(viewId, url);
         setIsLoading(false);
       } catch (err) {
@@ -92,7 +117,9 @@ export function BrowserView({
       }
     };
 
-    navigateToUrl();
+    // Debounce navigation to prevent rapid URL changes
+    const timeoutId = setTimeout(navigateToUrl, 300);
+    return () => clearTimeout(timeoutId);
   }, [url, viewId, isActive]);
 
   // Effect to handle scroll and resize events for browser view positioning

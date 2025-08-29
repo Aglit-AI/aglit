@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, MessageSquare, Clock, Search } from 'lucide-react';
 import { Chat } from '../components/types';
+import { PageLayout } from '../components/PageLayout';
 
 interface ChatListPageProps {
   chats: Chat[];
@@ -44,41 +45,33 @@ export function ChatListPage({
   };
 
   return (
-    <div className="flex flex-col h-full" onClick={handleContainerClick}>
-      {/* Header with New Chat button - aligned with sidebar */}
-      <div className="flex items-center justify-between p-8 border-b border-[#2b2b2e]">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Chats</h1>
-          <p className="text-zinc-500 text-sm mt-1">Your conversation history</p>
-        </div>
-        <button
-          onClick={handleNewChatClick}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#9c1c2a] text-white hover:bg-[#b71c2b] transition-colors"
-        >
-          <Plus size={16} />
-          <span>New Chat</span>
+    <PageLayout
+      title="Chats"
+      Icon={MessageSquare as any}
+      actions={(
+        <button onClick={handleNewChatClick} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80">
+          <Plus size={16} /> New Chat
         </button>
-      </div>
-
-      {/* Chat List */}
-      <div className="flex-1 overflow-auto p-8">
+      )}
+    >
+      <div className="flex-1" onClick={handleContainerClick}>
         {chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
-            <MessageSquare size={64} className="text-zinc-600 mb-6" />
-            <h2 className="text-xl font-semibold text-white mb-3">No chats yet</h2>
-            <p className="text-zinc-500 mb-6 max-w-md">
+            <MessageSquare size={64} className="text-warm-400 mb-6" />
+            <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800 mb-3">No chats yet</h2>
+            <p className="text-warm-600 dark:text-dark-surface-600 mb-6 max-w-md">
               Start your first conversation to get help with debugging, monitoring, and system analysis.
             </p>
             <button
               onClick={handleNewChatClick}
-              className="flex items-center gap-2 px-6 py-3 rounded-lg bg-[#9c1c2a] text-white hover:bg-[#b71c2b] transition-colors"
+              className="flex items-center gap-2 px-6 py-3 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80 transition-colors"
             >
               <Plus size={16} />
               <span>Start New Chat</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-3 mt-4">
             {chats.map((chat) => (
               <div
                 key={chat.id}
@@ -119,6 +112,6 @@ export function ChatListPage({
           </div>
         )}
       </div>
-    </div>
+    </PageLayout>
   );
 }

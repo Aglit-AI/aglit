@@ -25,6 +25,10 @@ interface ElectronAPI {
   setBrowserViewBounds: (viewId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<any>;
   loadURL: (viewId: string, url: string) => Promise<any>;
   destroyAllBrowserViews: () => Promise<any>;
+  startTextSelection: (viewId: string) => Promise<any>;
+  stopTextSelection: (viewId: string) => Promise<any>;
+  onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
+  removeTextSelectionListener: () => void;
   
   // OAuth and external URL support
   openExternal: (url: string) => Promise<void>;

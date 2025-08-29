@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Calendar, Zap, Play, Pause, Edit, Trash2, Save, X, Clock, Mail, Users, GitBranch } from 'lucide-react';
 import { BrandIcon } from '../components/BrandIcon';
+import { PageLayout } from '../components/PageLayout';
 
 interface Task {
   id: string;
@@ -199,31 +200,23 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
   const triggerTasks = tasks.filter(task => task.type === 'trigger');
 
   return (
-    <div className={`flex min-h-screen ${className}`}>
-      {/* Main Content */}
-      <div className="flex-1 p-8">
-        <div className="max-w-6xl mx-auto space-y-8">
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <BrandIcon />
-              <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-white">Tasks</h1>
-            </div>
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#9c1c2a] text-white hover:bg-[#b71c2a] transition-colors"
-            >
-              <Plus size={16} />
-              Create Task
-            </button>
-          </div>
-
+    <PageLayout
+      title="Tasks"
+      Icon={BrandIcon as any}
+      actions={(
+        <button onClick={() => setShowCreateModal(true)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-yellow text-warm-900 hover:bg-accent-yellow/80">
+          <Plus size={16} /> Create Task
+        </button>
+      )}
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_24rem] gap-6">
+        <div className="space-y-8">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             {/* Recurring Tasks */}
             <section>
               <div className="flex items-center gap-2 mb-6">
                 <Calendar className="text-[#9c1c2a]" size={20} />
-                <h2 className="text-xl font-semibold text-white">Recurring Tasks</h2>
+                <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Recurring Tasks</h2>
               </div>
               <div className="space-y-4">
                 {recurringTasks.map((task) => (
@@ -293,7 +286,7 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
             <section>
               <div className="flex items-center gap-2 mb-6">
                 <Zap className="text-[#9c1c2a]" size={20} />
-                <h2 className="text-xl font-semibold text-white">Trigger-based Tasks</h2>
+                <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Trigger-based Tasks</h2>
               </div>
               <div className="space-y-4">
                 {triggerTasks.map((task) => (
@@ -360,16 +353,15 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
             </section>
           </div>
         </div>
-      </div>
 
-      {/* Task Details Sidebar */}
-      {selectedTask && (
-        <div className="w-96 border-l border-[#2b2b2e] bg-[#141418] p-6 overflow-y-auto">
+        {/* Task Details Sidebar */}
+        {selectedTask && (
+        <div className="border border-warm-300 rounded-lg bg-cream-100/60 dark:bg-dark-surface-100 p-6 overflow-y-auto">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-semibold text-white">Task Details</h2>
+            <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Task Details</h2>
             <button
               onClick={() => setSelectedTask(null)}
-              className="p-2 rounded-lg hover:bg-[#2a2a2d] transition-colors"
+              className="p-2 rounded-lg hover:bg-warm-200 dark:hover:bg-dark-surface-200 transition-colors"
             >
               <X size={20} className="text-zinc-400" />
             </button>
@@ -378,8 +370,8 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
           <div className="space-y-6">
             {/* Basic Info */}
             <div>
-              <h3 className="text-lg font-medium text-zinc-100 mb-2">{selectedTask.name}</h3>
-              <p className="text-sm text-zinc-400">{selectedTask.description}</p>
+              <h3 className="text-lg font-medium text-warm-900 dark:text-dark-bg-800 mb-2">{selectedTask.name}</h3>
+              <p className="text-sm text-warm-600 dark:text-dark-surface-600">{selectedTask.description}</p>
             </div>
 
             {/* Status */}
@@ -612,7 +604,45 @@ export function TasksPage({ onNavigate, className = "" }: TasksPageProps) {
             </div>
           </div>
         </div>
+        )}
+      </div>
+
+      {/* Create/Edit Task Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-[#1a1a1d] rounded-2xl p-6 max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            {/* Header */}
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-xl font-semibold text-white">
+                {editingTask ? 'Edit Task' : 'Create New Task'}
+              </h3>
+              <button onClick={handleCloseModal} className="p-2 rounded-lg hover:bg-[#2a2a2d] transition-colors">
+                <X size={20} className="text-zinc-400" />
+              </button>
+            </div>
+            {/* Body */}
+            <div className="space-y-6">
+              {/* Task Name */}
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-2">Task Name *</label>
+                <input type="text" value={newTask.name} onChange={(e)=>setNewTask(prev=>({...prev,name:e.target.value}))} className="w-full p-3 rounded-lg bg-[#2a2a2d] border border-[#3a3a3d] text-white placeholder-zinc-500 focus:border-[#9c1c2a] focus:outline-none" placeholder="Enter task name..." />
+              </div>
+              {/* Description */}
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-2">Description *</label>
+                <textarea value={newTask.description} onChange={(e)=>setNewTask(prev=>({...prev,description:e.target.value}))} rows={3} className="w-full p-3 rounded-lg bg-[#2a2a2d] border border-[#3a3a3d] text-white placeholder-zinc-500 focus:border-[#9c1c2a] focus:outline-none resize-none" placeholder="Describe what this task does..." />
+              </div>
+              {/* Actions */}
+              <div className="flex gap-3 pt-4">
+                <button onClick={handleCloseModal} className="flex-1 px-4 py-2 rounded-lg bg-[#2a2a2d] text-white hover:bg-[#3a3a3d] transition-colors">Cancel</button>
+                <button onClick={editingTask ? handleUpdateTask : handleCreateTask} disabled={!newTask.name.trim() || !newTask.description.trim()} className="flex-1 px-4 py-2 rounded-lg bg-[#9c1c2a] text-white hover:bg-[#b71c2a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+                  <Save size={16} />{editingTask ? 'Update Task' : 'Create Task'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
-    </div>
+    </PageLayout>
   );
 }

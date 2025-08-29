@@ -3,7 +3,13 @@ import { Plus, Server, Monitor, X, Link } from 'lucide-react';
 import { BrandIcon } from '../components/BrandIcon';
 import { IntegrationCard } from '../components/IntegrationCard';
 import { OAuthManager } from '../components/OAuthManager';
+import { PageLayout } from '../components/PageLayout';
 import { GoogleSuiteLogo, DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
+import { Tabs } from '../components/Tabs';
+import { mcpIntegrationService, MCPTool, MCPProvider } from '../services/mcpIntegrationService';
+import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
+import { getCompanyIcon, getCompanyName, getFriendlyName } from '../utils/toolsDisplay';
+import { BrowserRecorder } from '../components/BrowserRecorder';
 
 interface ToolsPageProps {
   onNavigate?: (view: string) => void;
@@ -11,6 +17,7 @@ interface ToolsPageProps {
 }
 
 export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
+  const [tab, setTab] = useState<'company'|'browser'|'api'>('company');
   const [showNewToolModal, setShowNewToolModal] = useState(false);
   const [newToolType, setNewToolType] = useState<'mcp' | 'browser' | null>(null);
   const [googleClientId, setGoogleClientId] = useState('');
@@ -18,6 +25,9 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
   const [connections, setConnections] = useState<any[]>([]);
   const [loadingConnections, setLoadingConnections] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
+  const [providers, setProviders] = useState<MCPProvider[]>([]);
+  const [tools, setTools] = useState<MCPTool[]>([]);
+  const { hiddenCompanies, hiddenTools, toggleCompany, toggleTool } = useToolVisibilityStore();
 
   const companyTools = [
     { key: "gsuite", title: "Google Workspace", desc: "Calendar, Drive, Directory", Logo: GoogleSuiteLogo },
@@ -47,7 +57,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
     }
   };
 
-  // Load saved OAuth settings on component mount
+  // Load saved OAuth settings and MCP metadata on mount
   useEffect(() => {
     const loadOAuthConfig = async () => {
       try {
@@ -69,9 +79,33 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
       }
     };
 
+    const loadMcp = async () => {
+      try {
+        const [p, all] = await Promise.all([
+          mcpIntegrationService.getProviders(),
+          mcpIntegrationService.getAllTools()
+        ]);
+        setProviders(p);
+        setTools(all);
+      } catch (e) {
+        console.error('Failed to load MCP providers/tools:', e);
+      }
+    };
+
     loadOAuthConfig();
     loadConnections();
+    loadMcp();
   }, []);
+
+  // Group tools
+  const groupedByProvider: Record<string, MCPTool[]> = tools.reduce((acc, t) => {
+    const k = t.providerId || 'other';
+    (acc[k] ||= []).push(t);
+    return acc;
+  }, {} as Record<string, MCPTool[]>);
+
+  const browserList: MCPTool[] = tools.filter(t => (t.category || '').toLowerCase().includes('browser'));
+  const apiList: MCPTool[] = tools.filter(t => (t.category || '').toLowerCase().includes('api'));
 
   // Load OAuth connections
   const loadConnections = async () => {
@@ -166,35 +200,122 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
   }, [showNewToolModal]);
 
   return (
-    <div className={`flex flex-col items-center justify-center min-h-screen p-8 ${className}`}>
-      <div className="w-full max-w-4xl space-y-8">
-        {/* Header */}
-        <div className="flex items-center gap-3">
-          <BrandIcon />
-          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-warm-900 dark:text-dark-bg-800">Tools</h1>
-        </div>
+    <PageLayout title="Tools" Icon={BrandIcon as any}>
+      <Tabs
+        items={[{value:'company',label:'Company'},{value:'browser',label:'Browser'},{value:'api',label:'API'}]}
+        value={tab}
+        onChange={(v)=>setTab(v as typeof tab)}
+        panels={{
+          company: (
+            <section className="mt-2 space-y-4">
+              {Object.entries(groupedByProvider).map(([providerId, items]) => (
+                <div key={providerId} className="border border-warm-300 rounded-lg">
+                  <div className="flex items-center justify-between px-3 py-2 bg-warm-100 rounded-t-lg">
+                    <div className="flex items-center gap-2">
+                      {(() => { const Icon = getCompanyIcon(providerId); return <Icon/> })()}
+                      <div className="font-medium">{getCompanyName(providerId)}</div>
+                    </div>
+                    <label className="text-sm flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={!hiddenCompanies.has(providerId)} onChange={()=>toggleCompany(providerId)} />
+                      <span>{hiddenCompanies.has(providerId)? 'Hidden' : 'Visible'}</span>
+                    </label>
+                  </div>
+                  <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {items.map(tool => (
+                      <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-warm-200">
+                        <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
+                        <label className="text-xs flex items-center gap-2 cursor-pointer">
+                          <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
+                          <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </section>
+          ),
+          browser: (
+            <section className="mt-2 space-y-2">
+              {browserList.map(tool => (
+                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+                  <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
+                  <label className="text-xs flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
+                    <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
+                  </label>
+                </div>
+              ))}
+            </section>
+          ),
+          api: (
+            <section className="mt-2 space-y-2">
+              {apiList.map(tool => (
+                <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+                  <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
+                  <label className="text-xs flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
+                    <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
+                  </label>
+                </div>
+              ))}
+            </section>
+          )
+        }}
+      />
 
-        {/* Company Tools Section */}
-        <section>
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold text-[#b71c2b] tracking-wide uppercase">
-              Your Company's Tools
-            </h2>
-          </div>
-          
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-            {companyTools.map((tool) => (
-              <IntegrationCard
-                key={tool.key}
-                title={tool.title}
-                desc={tool.desc}
-                Logo={tool.Logo}
-                onClick={() => console.log(`Clicked ${tool.title}`)}
-                className="h-32" // Fixed height for consistent sizing
-              />
+        {/* Company tab */}
+        {tab==='company' && (
+          <section className="mt-4 space-y-4">
+            {Object.entries(groupedByProvider).map(([providerId, items]) => (
+              <div key={providerId} className="border border-warm-300 rounded-lg">
+                <div className="flex items-center justify-between px-3 py-2 bg-warm-100 rounded-t-lg">
+                  <div className="flex items-center gap-2">
+                    {(() => { const Icon = getCompanyIcon(providerId); return <Icon/> })()}
+                    <div className="font-medium">{getCompanyName(providerId)}</div>
+                  </div>
+                  <label className="text-sm flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={!hiddenCompanies.has(providerId)} onChange={()=>toggleCompany(providerId)} />
+                    <span>{hiddenCompanies.has(providerId)? 'Hidden' : 'Visible'}</span>
+                  </label>
+                </div>
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {items.map(tool => (
+                    <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-warm-200">
+                      <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
+                      <label className="text-xs flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
+                        <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              </div>
             ))}
+          </section>
+        )}
+
+        {/* Browser tab */}
+        {tab==='browser' && (
+          <div className="fixed inset-0 bg-white dark:bg-dark-surface-100 z-50">
+            <BrowserRecorder />
           </div>
-        </section>
+        )}
+
+        {/* API tab */}
+        {tab==='api' && (
+          <section className="mt-4 space-y-2">
+            {apiList.map(tool => (
+              <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-warm-300 rounded-lg">
+                <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
+                <label className="text-xs flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
+                  <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
+                </label>
+              </div>
+            ))}
+          </section>
+        )}
 
         {/* Custom Tools Section */}
         <section>
@@ -213,7 +334,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                 key={tool.key}
                 title={tool.title}
                 desc={tool.desc}
-                Logo={GoogleSuiteLogo} // Placeholder logo
+                Logo={BrandIcon as any} // Placeholder logo
                 onClick={() => console.log(`Clicked ${tool.title}`)}
                 className="h-32" // Fixed height for consistent sizing
               />
@@ -423,8 +544,6 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
             />
           </div>
         </section>
-      </div>
-
       {/* New Tool Modal */}
       {showNewToolModal && (
         <div 
@@ -530,6 +649,6 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           </div>
         </div>
       )}
-    </div>
+    </PageLayout>
   );
 }

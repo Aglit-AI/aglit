@@ -266,6 +266,94 @@ export class SimpleIPCService {
       }
     });
 
+    // Start text selection mode
+    ipcMain.handle('browser-view:start-selection', async (event, viewId: string) => {
+      try {
+        const browserView = this.browserViews.get(viewId);
+        if (browserView) {
+          // Inject JavaScript to listen for text selection
+          const injectionScript = `
+            (function() {
+              // Remove any existing listeners
+              if (window.__selectionListener) {
+                document.removeEventListener('mouseup', window.__selectionListener);
+                document.removeEventListener('keyup', window.__selectionListener);
+              }
+              
+              // Create new selection listener
+              window.__selectionListener = function() {
+                const selection = window.getSelection();
+                if (selection && selection.toString().trim()) {
+                  const selectedText = selection.toString().trim();
+                  console.log('TEXT_SELECTED:', selectedText);
+                }
+              };
+              
+              // Add event listeners
+              document.addEventListener('mouseup', window.__selectionListener);
+              document.addEventListener('keyup', window.__selectionListener);
+              
+              console.log('Text selection mode activated');
+              return true;
+            })();
+          `;
+          
+          await browserView.webContents.executeJavaScript(injectionScript);
+          
+          // Listen for console messages from the injected script
+          const messageHandler = (event: any, level: number, message: string, line: number, sourceId: string) => {
+            if (message.startsWith('TEXT_SELECTED:')) {
+              const selectedText = message.substring('TEXT_SELECTED:'.length).trim();
+              // Forward the selected text to the renderer process
+              this.mainWindow?.webContents.send('browser-view:text-selected', {
+                viewId,
+                text: selectedText
+              });
+            }
+          };
+          
+          // Clean up any existing listeners and add new one
+          browserView.webContents.removeAllListeners('console-message');
+          browserView.webContents.on('console-message', messageHandler);
+          
+          return { success: true };
+        }
+        return { success: false, error: 'Browser view not found' };
+      } catch (error) {
+        console.error('Failed to start selection mode:', error);
+        throw error;
+      }
+    });
+
+    // Stop text selection mode
+    ipcMain.handle('browser-view:stop-selection', async (event, viewId: string) => {
+      try {
+        const browserView = this.browserViews.get(viewId);
+        if (browserView) {
+          // Remove the selection listeners
+          const cleanupScript = `
+            (function() {
+              if (window.__selectionListener) {
+                document.removeEventListener('mouseup', window.__selectionListener);
+                document.removeEventListener('keyup', window.__selectionListener);
+                window.__selectionListener = null;
+                console.log('Text selection mode deactivated');
+              }
+            })();
+          `;
+          
+          await browserView.webContents.executeJavaScript(cleanupScript);
+          browserView.webContents.removeAllListeners('console-message');
+          
+          return { success: true };
+        }
+        return { success: false, error: 'Browser view not found' };
+      } catch (error) {
+        console.error('Failed to stop selection mode:', error);
+        throw error;
+      }
+    });
+
     // Destroy all browser views
     ipcMain.handle('browser-view:destroy-all', async () => {
       try {
