@@ -1,15 +1,12 @@
 import React, { useState, useRef } from 'react';
-import { Plus, SlidersHorizontal, Search, ArrowUp, Paperclip, Wrench } from 'lucide-react';
+import { Plus, SlidersHorizontal, ArrowUp, Paperclip, Wrench } from 'lucide-react';
 import { Provider } from './types';
 import { ToolsDropdown } from './ToolsDropdown';
-import { ModelDropdown } from './ModelDropdown';
 
 interface ChatInputProps {
   onSendMessage: (_message: string) => void;
   provider: Provider;
   onProviderChange: (_provider: Provider) => void;
-  selectedModel: string;
-  onModelChange: (_model: string) => void;
   placeholder?: string;
   className?: string;
   position?: 'top' | 'bottom';
@@ -18,9 +15,7 @@ interface ChatInputProps {
 export function ChatInput({ 
   onSendMessage, 
   provider, 
-  onProviderChange, 
-  selectedModel,
-  onModelChange,
+  onProviderChange,
   placeholder = "How can I help you today?",
   className = "",
   position = "bottom"
@@ -110,16 +105,6 @@ export function ChatInput({
               position={position}
             />
           </div>
-          <ModelDropdown
-            provider={provider}
-            selectedModel={selectedModel}
-            onModelChange={onModelChange}
-            className="w-64"
-            position={position}
-          />
-          <button className="inline-flex items-center gap-2 rounded-xl bg-accent-yellow/20 px-3 py-2 text-sm text-accent-yellow-dark" title="Research">
-            <Search size={16} /> Research
-          </button>
         </div>
         <button 
           onClick={handleSendMessage} 

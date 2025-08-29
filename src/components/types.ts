@@ -1,8 +1,13 @@
 import React from 'react';
+import { ToolExecutionData } from './ToolExecution';
+import { ProposedAction } from './ActionProposal';
 
 export interface Message {
   role: "user" | "assistant";
   content: string;
+  toolExecutions?: ToolExecutionData[];
+  proposedActions?: ProposedAction[];
+  confidence?: number; // Confidence level for automatic execution (0-1)
 }
 
 export interface ChatMessage {

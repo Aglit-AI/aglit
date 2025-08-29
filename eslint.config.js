@@ -44,6 +44,9 @@ module.exports = [
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         ResizeObserver: 'readonly',
+        localStorage: 'readonly',
+        fetch: 'readonly',
+        alert: 'readonly',
       },
     },
     plugins: {
@@ -71,6 +74,7 @@ module.exports = [
       'no-debugger': 'error',
       'prefer-const': 'error',
       'no-var': 'error',
+      'no-undef': 'off', // Disable no-undef since we're in a browser environment
     },
     settings: {
       react: {

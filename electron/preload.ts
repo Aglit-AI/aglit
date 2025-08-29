@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, shell } from 'electron'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -50,7 +50,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadURL: (viewId: string, url: string) =>
     ipcRenderer.invoke('browser-view:load-url', viewId, url),
   destroyAllBrowserViews: () =>
-    ipcRenderer.invoke('browser-view:destroy-all')
+    ipcRenderer.invoke('browser-view:destroy-all'),
+  
+  // OAuth and external URL support
+  openExternal: (url: string) => shell.openExternal(url)
 })
 
 // Also expose as api for backward compatibility

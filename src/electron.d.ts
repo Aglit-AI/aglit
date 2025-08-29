@@ -1,0 +1,40 @@
+// Type declarations for Electron API exposed via preload script
+
+interface ElectronAPI {
+  chat: (args: { 
+    provider: 'openai' | 'anthropic' | 'ollama'; 
+    messages: { role: 'user' | 'assistant' | 'system'; content: string }[]; 
+    model?: string 
+  }) => Promise<any>;
+  onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
+  removeChatStreamListener: () => void;
+  fetchModels: () => Promise<any>;
+  browserAgent: {
+    execute: (args: { userRequest: string; conversationHistory?: Array<{ role: string; content: string }> }) => Promise<any>;
+    onStream: (callback: (data: any) => void) => void;
+    removeStreamListener: () => void;
+  };
+  checkOllamaStatus: () => Promise<any>;
+  checkOllamaInstallation: () => Promise<any>;
+  installOllama: () => Promise<any>;
+  downloadOllamaModels: (priorityModels: string[]) => Promise<any>;
+  getOllamaStatus: () => Promise<any>;
+  getBestOllamaModel: () => Promise<any>;
+  createBrowserView: (options: { url: string; bounds: { x: number; y: number; width: number; height: number } }) => Promise<any>;
+  destroyBrowserView: (viewId: string) => Promise<any>;
+  setBrowserViewBounds: (viewId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<any>;
+  loadURL: (viewId: string, url: string) => Promise<any>;
+  destroyAllBrowserViews: () => Promise<any>;
+  
+  // OAuth and external URL support
+  openExternal: (url: string) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    electronAPI: ElectronAPI;
+    api: Partial<ElectronAPI>; // For backward compatibility
+  }
+}
+
+export {};

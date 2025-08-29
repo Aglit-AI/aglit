@@ -5,8 +5,9 @@ import {
   Provider,
   Chat
 } from "./components";
-import { HomePage, ChatListPage, ChatPage, ToolsPage, TasksPage } from "./pages";
+import { HomePage, ChatListPage, ChatPage, ToolsPage, TasksPage, SettingsPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
+import { useToolsStore } from "./stores/toolsStore";
 import { View } from "./stores/chatStore";
 
 declare global {
@@ -60,7 +61,9 @@ export default function EnterpriseDesktopHome() {
     selectChat
   } = useChatStore();
 
-  // Clean up any lingering browser views on app start
+  const { initializeFromConfig } = useToolsStore();
+
+  // Clean up any lingering browser views on app start and initialize tools config
   useEffect(() => {
     if (window.electronAPI?.destroyAllBrowserViews) {
       console.log('🧹 Cleaning up any lingering browser views...');
@@ -68,7 +71,10 @@ export default function EnterpriseDesktopHome() {
         console.error('Failed to destroy browser views:', err);
       });
     }
-  }, []);
+
+    // Initialize tools configuration from environment
+    initializeFromConfig();
+  }, [initializeFromConfig]);
 
   // Get current chat
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : null;
@@ -167,6 +173,12 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'tasks' && (
           <div className="h-full">
             <TasksPage onNavigate={handleSidebarClick} />
+          </div>
+        )}
+
+        {currentView === 'settings' && (
+          <div className="h-full">
+            <SettingsPage onNavigate={handleSidebarClick} />
           </div>
         )}
       </main>

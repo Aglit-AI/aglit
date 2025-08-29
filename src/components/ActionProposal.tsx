@@ -1,0 +1,271 @@
+import React from 'react';
+import { CheckCircle, XCircle, Clock, Wrench } from 'lucide-react';
+
+export interface ProposedAction {
+  id: string;
+  tool: string;
+  description: string;
+  arguments: Record<string, any>;
+  reasoning?: string;
+}
+
+export interface ActionProposalProps {
+  actions: ProposedAction[];
+  onApprove: (actionId: string, approvalType: 'once' | 'session') => void;
+  onReject: (actionId: string, feedback?: string) => void;
+  className?: string;
+  confidence?: number; // Overall confidence for automatic execution
+}
+
+export function ActionProposal({ actions, onApprove, onReject, className = '', confidence }: ActionProposalProps) {
+  const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
+  const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
+
+  const formatArguments = (args: Record<string, any>) => {
+    return Object.entries(args)
+      .slice(0, 3)
+      .map(([key, value]) => {
+        const displayValue = typeof value === 'string' && value.length > 40 
+          ? value.substring(0, 40) + '...'
+          : String(value);
+        return `${key}: ${displayValue}`;
+      })
+      .join(', ');
+  };
+
+  const handleReject = (actionId: string) => {
+    const feedback = rejectionFeedback[actionId] || '';
+    onReject(actionId, feedback);
+    setRejectionFeedback(prev => ({ ...prev, [actionId]: '' }));
+    setShowFeedback(prev => ({ ...prev, [actionId]: false }));
+  };
+
+  if (actions.length === 0) return null;
+
+  return (
+    <div className={`space-y-3 ${className}`}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-sm font-medium text-warm-800 dark:text-dark-bg-700">
+          <Clock size={16} className="text-accent-yellow" />
+          Proposed Actions - Please approve or reject:
+        </div>
+        {confidence !== undefined && (
+          <div className={`text-xs px-2 py-1 rounded-full ${
+            confidence >= 0.8 ? 'bg-green-100 text-green-700' : 
+            confidence >= 0.5 ? 'bg-yellow-100 text-yellow-700' : 
+            'bg-red-100 text-red-700'
+          }`}>
+            {confidence >= 0.8 ? '🚀 High confidence' : 
+             confidence >= 0.5 ? '⚡ Medium confidence' : 
+             '⚠️ Low confidence'} ({Math.round(confidence * 100)}%)
+          </div>
+        )}
+      </div>
+      
+      {actions.map((action) => (
+        <div 
+          key={action.id}
+          className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-4 space-y-3"
+        >
+          {/* Action Header */}
+          <div className="flex items-start gap-3">
+            <Wrench size={16} className="text-warm-600 dark:text-dark-surface-600 mt-1 flex-shrink-0" />
+            <div className="flex-1">
+              <div className="font-medium text-warm-900 dark:text-dark-bg-800">
+                {action.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+              </div>
+              <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1">
+                {action.description}
+              </div>
+            </div>
+          </div>
+
+          {/* Arguments - Special handling for email */}
+          {Object.keys(action.arguments).length > 0 && (
+            <div className="ml-7">
+              {action.tool.includes('send_message') || action.tool.includes('email') ? (
+                <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4 space-y-3">
+                  <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-3 flex items-center gap-2">
+                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z"/>
+                      <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z"/>
+                    </svg>
+                    Email Details
+                  </div>
+                  
+                  {action.arguments.to && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">To:</span>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.to}</div>
+                    </div>
+                  )}
+                  
+                  {action.arguments.cc && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">CC:</span>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.cc}</div>
+                    </div>
+                  )}
+                  
+                  {action.arguments.bcc && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">BCC:</span>
+                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.bcc}</div>
+                    </div>
+                  )}
+                  
+                  {action.arguments.subject && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Subject:</span>
+                      <div className="text-sm font-medium text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.subject}</div>
+                    </div>
+                  )}
+                  
+                  {action.arguments.body && (
+                    <div>
+                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Message:</span>
+                      <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1 bg-warm-50 dark:bg-dark-surface-200 rounded p-3 border-l-4 border-accent-yellow whitespace-pre-wrap">
+                        {action.arguments.body}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                // Default format for non-email actions
+                <div className="text-xs text-warm-600 dark:text-dark-surface-600 bg-warm-100 dark:bg-dark-surface-200 rounded p-2">
+                  <div className="font-medium mb-1">Parameters:</div>
+                  <div className="font-mono">{formatArguments(action.arguments)}</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Reasoning */}
+          {action.reasoning && (
+            <div className="ml-7 text-xs text-warm-600 dark:text-dark-surface-600 italic">
+              <strong>Why:</strong> {action.reasoning}
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="ml-7 flex items-center gap-3 pt-3">
+            <button
+              onClick={() => onApprove(action.id, 'once')}
+              className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
+            >
+              <CheckCircle size={16} />
+              Approve Once
+            </button>
+            
+            <button
+              onClick={() => onApprove(action.id, 'session')}
+              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
+            >
+              <CheckCircle size={16} />
+              Approve for Session
+            </button>
+            
+            <button
+              onClick={() => setShowFeedback(prev => ({ ...prev, [action.id]: !prev[action.id] }))}
+              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg font-medium transition-all duration-200 shadow-sm hover:shadow-md"
+            >
+              <XCircle size={16} />
+              Reject
+            </button>
+          </div>
+
+          {/* Rejection Feedback */}
+          {showFeedback[action.id] && (
+            <div className="ml-7 mt-2 space-y-2">
+              <textarea
+                value={rejectionFeedback[action.id] || ''}
+                onChange={(e) => setRejectionFeedback(prev => ({ ...prev, [action.id]: e.target.value }))}
+                placeholder="Optional: Tell the AI what to do differently..."
+                className="w-full h-16 px-2 py-1 text-xs rounded border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 resize-none"
+              />
+              <div className="flex gap-3">
+                <button
+                  onClick={() => handleReject(action.id)}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg font-medium transition-colors shadow-sm"
+                >
+                  Submit Rejection
+                </button>
+                <button
+                  onClick={() => setShowFeedback(prev => ({ ...prev, [action.id]: false }))}
+                  className="px-4 py-2 bg-warm-200 dark:bg-dark-surface-300 hover:bg-warm-300 dark:hover:bg-dark-surface-400 text-warm-800 dark:text-dark-bg-800 text-sm rounded-lg font-medium transition-colors shadow-sm"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Component for showing approved actions that are executing
+export interface ApprovedAction extends ProposedAction {
+  status: 'executing' | 'completed' | 'failed';
+  result?: any;
+  error?: string;
+  startTime?: Date;
+  endTime?: Date;
+}
+
+interface ExecutingActionsProps {
+  actions: ApprovedAction[];
+  className?: string;
+}
+
+export function ExecutingActions({ actions, className = '' }: ExecutingActionsProps) {
+  if (actions.length === 0) return null;
+
+  return (
+    <div className={`space-y-2 ${className}`}>
+      <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">
+        Executing Approved Actions:
+      </div>
+      {actions.map((action) => (
+        <div 
+          key={action.id}
+          className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-3"
+        >
+          <div className="flex items-center gap-2">
+            <Wrench size={14} className="text-warm-600 dark:text-dark-surface-600" />
+            <span className="font-medium text-warm-900 dark:text-dark-bg-800 text-sm">
+              {action.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              {action.status === 'executing' && (
+                <div className="flex items-center gap-1 text-xs text-accent-yellow">
+                  <Clock size={12} className="animate-spin" />
+                  Executing...
+                </div>
+              )}
+              {action.status === 'completed' && (
+                <div className="flex items-center gap-1 text-xs text-green-600">
+                  <CheckCircle size={12} />
+                  Completed
+                </div>
+              )}
+              {action.status === 'failed' && (
+                <div className="flex items-center gap-1 text-xs text-red-600">
+                  <XCircle size={12} />
+                  Failed
+                </div>
+              )}
+            </div>
+          </div>
+          
+          {action.status === 'failed' && action.error && (
+            <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs text-red-700 dark:text-red-400">
+              Error: {action.error}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

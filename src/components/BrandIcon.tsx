@@ -8,7 +8,7 @@ interface BrandIconProps {
 export function BrandIcon({ small = false, className = "" }: BrandIconProps) {
   return (
     <img
-      src="/aglit.png"
+      src="./aglit.png"
       width={50}
       height={50}
       alt="Brand"

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, Server, Monitor, X } from 'lucide-react';
+import { Plus, Server, Monitor, X, Link } from 'lucide-react';
 import { BrandIcon } from '../components/BrandIcon';
 import { IntegrationCard } from '../components/IntegrationCard';
+import { OAuthManager } from '../components/OAuthManager';
 import { GoogleSuiteLogo, DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
 
 interface ToolsPageProps {
@@ -12,6 +13,10 @@ interface ToolsPageProps {
 export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
   const [showNewToolModal, setShowNewToolModal] = useState(false);
   const [newToolType, setNewToolType] = useState<'mcp' | 'browser' | null>(null);
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleClientSecret, setGoogleClientSecret] = useState('');
+  const [connections, setConnections] = useState<any[]>([]);
+  const [loadingConnections, setLoadingConnections] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
 
   const companyTools = [
@@ -42,6 +47,104 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
     }
   };
 
+  // Load saved OAuth settings on component mount
+  useEffect(() => {
+    const loadOAuthConfig = async () => {
+      try {
+        const response = await fetch('http://localhost:8080/api/oauth-config');
+        if (response.ok) {
+          const config = await response.json();
+          setGoogleClientId(config.google?.clientId || '');
+          // Don't load client secret from server for security reasons
+          const savedClientSecret = localStorage.getItem('custom_google_client_secret') || '';
+          setGoogleClientSecret(savedClientSecret);
+        }
+      } catch (error) {
+        console.error('Failed to load OAuth config from server:', error);
+        // Fallback to localStorage
+        const savedClientId = localStorage.getItem('custom_google_client_id') || '';
+        const savedClientSecret = localStorage.getItem('custom_google_client_secret') || '';
+        setGoogleClientId(savedClientId);
+        setGoogleClientSecret(savedClientSecret);
+      }
+    };
+
+    loadOAuthConfig();
+    loadConnections();
+  }, []);
+
+  // Load OAuth connections
+  const loadConnections = async () => {
+    setLoadingConnections(true);
+    try {
+      const response = await fetch('http://localhost:8080/auth/connections/default-user');
+      if (response.ok) {
+        const data = await response.json();
+        setConnections(data.connections || []);
+      }
+    } catch (error) {
+      console.error('Failed to load connections:', error);
+    } finally {
+      setLoadingConnections(false);
+    }
+  };
+
+  // Handle disconnecting an OAuth connection
+  const handleDisconnect = async (provider: string) => {
+    if (!confirm(`Are you sure you want to disconnect your ${provider} account? You'll need to re-authenticate to use ${provider} tools.`)) {
+      return;
+    }
+
+    try {
+      const response = await fetch('http://localhost:8080/api/revoke-connection', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: provider,
+          userId: 'default-user'
+        }),
+      });
+
+      const result = await response.json();
+      if (result.success) {
+        alert(`Successfully disconnected ${provider} account`);
+        // Reload connections to update the UI
+        loadConnections();
+      } else {
+        alert(`Failed to disconnect: ${result.error}`);
+      }
+    } catch (error) {
+      console.error('Failed to disconnect:', error);
+      alert('Failed to disconnect. Please try again.');
+    }
+  };
+
+  // Handle saving OAuth settings
+  const handleSaveGoogleSettings = () => {
+    localStorage.setItem('custom_google_client_id', googleClientId);
+    localStorage.setItem('custom_google_client_secret', googleClientSecret);
+    
+    // Send updated credentials to MCP server
+    fetch('http://localhost:8080/api/update-oauth-config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        provider: 'google',
+        clientId: googleClientId || null,
+        clientSecret: googleClientSecret || null,
+      }),
+    }).then(() => {
+      alert('Google OAuth settings saved successfully!');
+    }).catch((error) => {
+      console.error('Failed to save OAuth settings:', error);
+      alert('Failed to save settings. Please try again.');
+    });
+  };
+
   // Handle Escape key to close modal
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -68,7 +171,7 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
         {/* Header */}
         <div className="flex items-center gap-3">
           <BrandIcon />
-          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-white">Tools</h1>
+          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-warm-900 dark:text-dark-bg-800">Tools</h1>
         </div>
 
         {/* Company Tools Section */}
@@ -129,6 +232,195 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
                 <div className="text-sm text-zinc-400">Add custom functionality</div>
               </div>
             </button>
+          </div>
+        </section>
+
+        {/* OAuth Settings Section */}
+        <section>
+          <div className="mb-6">
+            <h2 className="text-sm font-semibold text-accent-yellow-dark dark:text-accent-yellow tracking-wide uppercase mb-2">
+              OAuth Configuration
+            </h2>
+            <p className="text-sm text-warm-600 dark:text-dark-surface-600">
+              Configure OAuth credentials for Google and Microsoft integrations. By default, the app uses built-in credentials.
+            </p>
+          </div>
+          
+          <div className="bg-cream-100/50 dark:bg-dark-surface-200/50 rounded-2xl p-6 space-y-6">
+            <div>
+              <h3 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Google OAuth Settings</h3>
+              
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">
+                    Client ID
+                  </label>
+                  <input
+                    type="text"
+                    value={googleClientId}
+                    onChange={(e) => setGoogleClientId(e.target.value)}
+                    placeholder="Your Google OAuth Client ID (optional - uses built-in if empty)"
+                    className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
+                  />
+                </div>
+                
+                <div>
+                  <label className="block text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">
+                    Client Secret
+                  </label>
+                  <input
+                    type="password"
+                    value={googleClientSecret}
+                    onChange={(e) => setGoogleClientSecret(e.target.value)}
+                    placeholder="Your Google OAuth Client Secret (optional - uses built-in if empty)"
+                    className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 text-sm"
+                  />
+                </div>
+                
+                <button 
+                  onClick={handleSaveGoogleSettings}
+                  className="px-4 py-2 bg-[#9c1c2a] hover:bg-[#b71c2a] text-white rounded-lg text-sm font-medium transition-colors"
+                >
+                  Save Google Settings
+                </button>
+              </div>
+            </div>
+
+            <div className="border-t border-warm-200 dark:border-dark-surface-300 pt-6">
+              <h4 className="font-medium text-warm-900 dark:text-dark-bg-800 mb-3">
+                How to set up your own Google OAuth credentials:
+              </h4>
+              
+              <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 text-sm space-y-3">
+                <div className="space-y-2">
+                  <p className="font-medium text-warm-800 dark:text-dark-bg-700">1. Go to Google Cloud Console</p>
+                  <p className="text-warm-600 dark:text-dark-surface-600 ml-4">
+                    Visit <code className="bg-warm-100 dark:bg-dark-surface-200 px-2 py-1 rounded text-xs">https://console.cloud.google.com</code> and create a new project or select an existing one.
+                  </p>
+                </div>
+                
+                <div className="space-y-2">
+                  <p className="font-medium text-warm-800 dark:text-dark-bg-700">2. Enable Required APIs</p>
+                  <p className="text-warm-600 dark:text-dark-surface-600 ml-4">
+                    Go to "APIs & Services" → "Library" and enable:
+                  </p>
+                  <ul className="ml-8 text-warm-600 dark:text-dark-surface-600 list-disc space-y-1">
+                    <li>Gmail API</li>
+                    <li>Google Calendar API</li>
+                    <li>Google Drive API</li>
+                  </ul>
+                </div>
+                
+                <div className="space-y-2">
+                  <p className="font-medium text-warm-800 dark:text-dark-bg-700">3. Create OAuth Credentials</p>
+                  <p className="text-warm-600 dark:text-dark-surface-600 ml-4">
+                    Go to "APIs & Services" → "Credentials" → "Create Credentials" → "OAuth 2.0 Client IDs"
+                  </p>
+                  <ul className="ml-8 text-warm-600 dark:text-dark-surface-600 list-disc space-y-1">
+                    <li>Application type: <strong>Desktop application</strong></li>
+                    <li>Name: Your app name (e.g., "Enterprise Desktop")</li>
+                  </ul>
+                </div>
+                
+                <div className="space-y-2">
+                  <p className="font-medium text-warm-800 dark:text-dark-bg-700">4. Copy Credentials</p>
+                  <p className="text-warm-600 dark:text-dark-surface-600 ml-4">
+                    After creation, copy the "Client ID" and "Client secret" and paste them above.
+                  </p>
+                </div>
+                
+                <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
+                  <p className="text-blue-800 dark:text-blue-300 text-xs">
+                    <strong>Note:</strong> Desktop applications automatically support localhost redirects, so no additional redirect URI configuration is needed.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Connection Management Section */}
+        <section>
+          <div className="mb-6">
+            <h2 className="text-sm font-semibold text-accent-yellow-dark dark:text-accent-yellow tracking-wide uppercase mb-2">
+              Connected Accounts
+            </h2>
+            <p className="text-sm text-warm-600 dark:text-dark-surface-600">
+              Manage your connected OAuth accounts and revoke access when needed.
+            </p>
+          </div>
+          
+          <div className="bg-cream-100/50 dark:bg-dark-surface-200/50 rounded-2xl p-6">
+            {loadingConnections ? (
+              <div className="text-center py-4">
+                <div className="text-warm-600 dark:text-dark-surface-600">Loading connections...</div>
+              </div>
+            ) : connections.length === 0 ? (
+              <div className="text-center py-8">
+                <div className="text-warm-600 dark:text-dark-surface-600 mb-2">No connected accounts</div>
+                <div className="text-sm text-warm-500 dark:text-dark-surface-500">
+                  Connect accounts by using tools that require authentication
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {connections.map((connection) => (
+                  <div 
+                    key={connection.id}
+                    className="flex items-center justify-between p-4 bg-white dark:bg-dark-surface-100 rounded-lg border border-warm-200 dark:border-dark-surface-300"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-r from-blue-500 to-purple-600 flex items-center justify-center text-white font-semibold">
+                        {connection.providerName.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <div className="font-medium text-warm-900 dark:text-dark-bg-800">
+                          {connection.providerName}
+                        </div>
+                        <div className="text-sm text-warm-600 dark:text-dark-surface-600">
+                          Connected on {new Date(connection.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                    </div>
+                    
+                    <button
+                      onClick={() => handleDisconnect(connection.providerId)}
+                      className="px-4 py-2 text-sm font-medium text-red-600 hover:text-red-700 border border-red-300 hover:border-red-400 rounded-lg transition-colors hover:bg-red-50 dark:hover:bg-red-900/10"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ))}
+                
+                <div className="mt-4 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+                  <div className="text-sm text-blue-800 dark:text-blue-300">
+                    <strong>💡 Tip:</strong> You can reconnect accounts anytime by using tools that require authentication. 
+                    Your data and settings will remain safe when you disconnect.
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* OAuth Connections Section */}
+        <section>
+          <div className="mb-6">
+            <h2 className="text-sm font-semibold text-accent-yellow-dark dark:text-accent-yellow tracking-wide uppercase mb-2">
+              Account Integrations
+            </h2>
+            <p className="text-sm text-warm-600 dark:text-dark-surface-600">
+              Connect your Google and Microsoft accounts to enable AI tools to interact with your services.
+            </p>
+          </div>
+          
+          <div className="bg-cream-100/50 dark:bg-dark-surface-200/50 rounded-2xl p-6">
+            <OAuthManager 
+              userId="default-user" // In a real app, this would come from user authentication
+              onConnectionChange={(connections) => {
+                console.log('Connections updated:', connections);
+              }}
+            />
           </div>
         </section>
       </div>
