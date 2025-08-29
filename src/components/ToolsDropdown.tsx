@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { Calendar, Users, Database, Code, MessageSquare, Bell, Activity, Search, Mail, Wrench } from 'lucide-react';
-import { useToolsStore } from '../stores/toolsStore';
+// Using visibility store for persistence of on/off per tool
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
 import { getFriendlyName, getToolIcon, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
@@ -15,7 +15,7 @@ type UITool = MCPTool & { available: boolean; reason?: string; icon?: string };
 
 export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDropdownProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const { enabledTools, toggleTool } = useToolsStore();
+  // moved toggling to visibility store (persisted)
   const [tools, setTools] = useState<UITool[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -93,7 +93,7 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
     };
   }, [isOpen, onClose]);
 
-  const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
+  const { hiddenCompanies, hiddenTools, toggleTool } = useToolVisibilityStore();
 
   if (!isOpen) return null;
 
@@ -140,7 +140,7 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={enabledTools.has(tool.name)}
+                        checked={!hiddenTools.has(tool.name)}
                         onChange={() => toggleTool(tool.name)}
                         className="sr-only peer"
                       />

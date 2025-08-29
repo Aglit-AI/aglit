@@ -23,23 +23,38 @@ export function ChatMessage({
   onRejectAction
 }: ChatMessageProps) {
   const isUser = message.role === "user";
-  
+
+  if (isUser) {
+    // Right-aligned black bubble for user messages
+    return (
+      <div className={`flex justify-end ${className}`}>
+        <div className="max-w-[75%] bg-black text-white rounded-2xl rounded-tr-md px-4 py-2 shadow-md">
+          <div className="markdown-content">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {message.content}
+            </ReactMarkdown>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Assistant message (left, existing styling)
   return (
-    <div className={`${isUser ? "text-warm-800 dark:text-dark-bg-700" : "text-warm-900 dark:text-dark-bg-800"} ${className}`}>
-      <span className="text-xs uppercase tracking-wide mr-2 opacity-60">{message.role}</span>
-      
+    <div className={`text-warm-900 dark:text-dark-bg-800 ${className}`}>
+      <span className="text-xs uppercase tracking-wide mr-2 opacity-60">assistant</span>
+
       {/* Show tool executions for assistant messages */}
-      {!isUser && toolExecutions.length > 0 && (
+      {toolExecutions.length > 0 && (
         <div className="mb-4">
           <ToolExecutionList executions={toolExecutions} />
         </div>
       )}
-      
+
       <div className="markdown-content">
         <ReactMarkdown 
           remarkPlugins={[remarkGfm]}
           components={{
-            // Custom styling for markdown elements
             h1: ({ children }) => <h1 className="text-xl font-bold mb-2 mt-4 text-warm-900 dark:text-dark-bg-800">{children}</h1>,
             h2: ({ children }) => <h2 className="text-lg font-semibold mb-2 mt-3 text-warm-900 dark:text-dark-bg-800">{children}</h2>,
             h3: ({ children }) => <h3 className="text-base font-medium mb-2 mt-2 text-warm-900 dark:text-dark-bg-800">{children}</h3>,
@@ -96,9 +111,9 @@ export function ChatMessage({
           {message.content}
         </ReactMarkdown>
       </div>
-      
+
       {/* Show proposed actions inline with the message */}
-      {!isUser && message.proposedActions && message.proposedActions.length > 0 && onApproveAction && onRejectAction && (
+      {message.proposedActions && message.proposedActions.length > 0 && onApproveAction && onRejectAction && (
         <div className="mt-4">
           <ActionProposal
             actions={message.proposedActions}
@@ -108,7 +123,6 @@ export function ChatMessage({
           />
         </div>
       )}
-
     </div>
   );
 }

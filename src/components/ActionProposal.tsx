@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle, XCircle, Clock, Mail } from 'lucide-react';
-import { getFriendlyName, getToolIcon } from '../utils/toolsDisplay';
+import { getFriendlyName, getToolIcon, getCompanyIcon } from '../utils/toolsDisplay';
+import { useActionPreferencesStore } from '../stores/actionPreferencesStore';
 
 export interface ProposedAction {
   id: string;
@@ -21,6 +22,19 @@ export interface ActionProposalProps {
 export function ActionProposal({ actions, onApprove, onReject, className = '', confidence }: ActionProposalProps) {
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
+  const emailActions = actions.filter(a => /gmail|outlook|send_message|email/i.test(a.tool));
+  const hasAnyEmailOptions = emailActions.length >= 1;
+  const hasMultipleEmailOptions = emailActions.length >= 2;
+  const { preferredEmailProvider, setPreferredEmailProvider } = useActionPreferencesStore();
+  const emailPreview = React.useMemo(() => {
+    if (emailActions.length === 0) return null as null | ProposedAction;
+    const preferred = preferredEmailProvider === 'gmail'
+      ? emailActions.find(a => /gmail/i.test(a.tool))
+      : preferredEmailProvider === 'outlook'
+        ? emailActions.find(a => /outlook/i.test(a.tool))
+        : null;
+    return preferred || emailActions[0];
+  }, [emailActions, preferredEmailProvider]);
 
   const formatArguments = (args: Record<string, any>) => {
     return Object.entries(args)
@@ -50,20 +64,94 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
           <Clock size={16} className="text-accent-yellow" />
           Proposed Actions - Please approve or reject:
         </div>
-        {confidence !== undefined && (
-          <div className={`text-xs px-2 py-1 rounded-full ${
-            confidence >= 0.8 ? 'bg-green-100 text-green-700' : 
-            confidence >= 0.5 ? 'bg-yellow-100 text-yellow-700' : 
-            'bg-red-100 text-red-700'
-          }`}>
-            {confidence >= 0.8 ? '🚀 High confidence' : 
-             confidence >= 0.5 ? '⚡ Medium confidence' : 
-             '⚠️ Low confidence'} ({Math.round(confidence * 100)}%)
-          </div>
-        )}
+        {/* confidence badge removed */}
       </div>
+
+      {hasAnyEmailOptions && (
+        <div className="space-y-2">
+          {emailPreview && (
+            <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-3 space-y-2">
+              <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-1 flex items-center gap-2">
+                <Mail size={16} />
+                Email Preview
+              </div>
+              {emailPreview.arguments.to && (
+                <div>
+                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">To:</span>
+                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.to) ? emailPreview.arguments.to.join(', ') : emailPreview.arguments.to}</div>
+                </div>
+              )}
+              {emailPreview.arguments.cc && (
+                <div>
+                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">CC:</span>
+                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.cc) ? emailPreview.arguments.cc.join(', ') : emailPreview.arguments.cc}</div>
+                </div>
+              )}
+              {emailPreview.arguments.bcc && (
+                <div>
+                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">BCC:</span>
+                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.bcc) ? emailPreview.arguments.bcc.join(', ') : emailPreview.arguments.bcc}</div>
+                </div>
+              )}
+              {emailPreview.arguments.subject && (
+                <div>
+                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Subject:</span>
+                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{emailPreview.arguments.subject}</div>
+                </div>
+              )}
+              {emailPreview.arguments.body && (
+                <div>
+                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Body:</span>
+                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5 whitespace-pre-wrap">{emailPreview.arguments.body.length > 240 ? emailPreview.arguments.body.substring(0, 240) + '...' : emailPreview.arguments.body}</div>
+                </div>
+              )}
+            </div>
+          )}
+          {/* Preference note above buttons */}
+          <div className="text-xs text-warm-700 dark:text-dark-surface-600 bg-warm-100/60 dark:bg-dark-surface-200 border border-warm-200 dark:border-dark-surface-300 rounded-md p-2">
+            We'll remember your preference.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[...emailActions]
+              .sort((a, b) => {
+                const prio = (tool: string) => {
+                  if (preferredEmailProvider === 'gmail' && /gmail/i.test(tool)) return 0;
+                  if (preferredEmailProvider === 'outlook' && /outlook/i.test(tool)) return 0;
+                  return 1;
+                };
+                return prio(a.tool) - prio(b.tool);
+              })
+              .map(action => {
+                const isGmail = /gmail/i.test(action.tool);
+                const isOutlook = /outlook/i.test(action.tool);
+                const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(action.tool)}`;
+                const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
+                const CompanyIcon = Mail;
+                return (
+                  <button
+                    key={action.id}
+                    onClick={() => {
+                      if (isGmail) setPreferredEmailProvider('gmail');
+                      if (isOutlook) setPreferredEmailProvider('outlook');
+                      onApprove(action.id, 'once');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-sm border transition-colors shadow-sm inline-flex items-center gap-2 ${
+                      isPreferred
+                        ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
+                        : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
+                    }`}
+                    title={action.description}
+                  >
+                    {CompanyIcon && <CompanyIcon size={14} />}
+                    {label}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      )}
       
-      {actions.map((action) => (
+      {actions.filter(a => !emailActions.includes(a)).map((action) => (
         <div 
           key={action.id}
           className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-4 space-y-3"
@@ -84,11 +172,18 @@ export function ActionProposal({ actions, onApprove, onReject, className = '', c
           {/* Arguments - Special handling for email */}
           {Object.keys(action.arguments).length > 0 && (
             <div className="ml-7">
-              {action.tool.includes('send_message') || action.tool.includes('email') ? (
+              {action.tool.includes('send_message') || action.tool.includes('email') || /gmail|outlook/i.test(action.tool) ? (
                 <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4 space-y-3">
                   <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-3 flex items-center gap-2">
                     <Mail size={16} />
                     Email Details
+                  </div>
+                  {/* From (provider) */}
+                  <div>
+                    <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">From:</span>
+                    <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">
+                      {/gmail/i.test(action.tool) ? 'Gmail' : /outlook/i.test(action.tool) ? 'Outlook' : 'Email'}
+                    </div>
                   </div>
                   
                   {action.arguments.to && (

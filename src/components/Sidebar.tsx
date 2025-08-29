@@ -2,7 +2,6 @@ import React from 'react';
 import { Home, MessageSquare, Plug, Settings, Wrench, Bot, ListChecks } from 'lucide-react';
 import { BrandIcon } from './BrandIcon';
 import { RailButton } from './RailButton';
-import { ThemeToggle } from './ThemeToggle';
 import { View } from '../stores/chatStore';
 
 interface SidebarProps {
@@ -45,8 +44,8 @@ export function Sidebar({
           onClick={() => onNavigate?.('tasks')}
         />
         <div className="mt-auto w-full flex flex-col items-center gap-2">
+          {/* Dark mode toggle hidden for now */}
           <div className="h-px w-8 bg-warm-300 dark:bg-dark-surface-400" />
-          <ThemeToggle size="sm" />
           <RailButton 
             Icon={Settings} 
             label="Settings" 
