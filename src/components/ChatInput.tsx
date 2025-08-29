@@ -80,7 +80,7 @@ export function ChatInput({
       )}
 
       <input
-        placeholder={"How can I help you today? " + placeholder}
+        placeholder={placeholder}
         className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-warm-600 dark:placeholder:text-dark-surface-500 bg-transparent text-warm-900 dark:text-dark-bg-800"
         value={input}
         onChange={(e) => setInput(e.target.value)}

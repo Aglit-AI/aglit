@@ -18,9 +18,9 @@ export function HomePage({
     <div className="flex flex-col items-center justify-center min-h-screen p-8">
       <div className="w-full max-w-4xl space-y-8">
         {/* Header */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center justify-center gap-3">
           <BrandIcon />
-          <h1 className="text-[38px] md:text-[46px] font-semibold tracking-tight text-warm-900 dark:text-dark-bg-800">Good afternoon, Allen! 👋</h1>
+          <h1 className="text-[40px] md:text-[48px] font-light tracking-tight text-warm-900 dark:text-dark-bg-800">Good afternoon, Allen</h1>
         </div>
 
         {/* Chat Area */}

@@ -92,7 +92,14 @@
 }
 
 html, body, #root { height: 100%; }
-body { margin: 0; }
+body {
+  margin: 0;
+  font-family: var(--font-primary, Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif);
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
 
 /* Custom line-clamp utilities */
 .line-clamp-1 {
