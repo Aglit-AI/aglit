@@ -9,6 +9,7 @@ export class SimpleIPCService {
   private mainWindow!: BrowserWindow;
   private static handlersRegistered = false;
   private browserViews = new Map<string, BrowserView>();
+  private activeStreams = new Map<string, boolean>(); // Track active streams by sender ID
 
   constructor(
     @inject(LLMService) private llmService: LLMService,
@@ -41,11 +42,18 @@ export class SimpleIPCService {
       try {
         const { messages, provider = 'ollama', model = 'gemma3:4b' } = args;
         
+        // Cancel any existing stream for this sender
+        const senderId = event.sender.id.toString();
+        if (this.activeStreams.has(senderId)) {
+          console.log('🛑 Cancelling existing stream for sender:', senderId);
+          this.activeStreams.set(senderId, false); // Mark as cancelled
+        }
+        
         console.log('🤖 AI Chat request:', { provider, model, messageCount: messages.length });
         
-        // For Ollama, use direct API call
+        // For Ollama, use MCP server to get tool-aware responses
         if (provider === 'ollama') {
-          return await this.handleOllamaChat(messages, model, event.sender);
+          return await this.handleOllamaChatWithTools(messages, model, event.sender);
         }
         
         // For other providers, use existing LLM service
@@ -77,46 +85,12 @@ export class SimpleIPCService {
       return true;
     });
 
-    // Legacy chat handler using the LLM service
-    ipcMain.handle('chat:send', async (event, args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => {
-      const request = {
-        provider: args.provider,
-        model: args.model,
-        messages: args.messages,
-        temperature: 1,
-        max_tokens: 4000
-      };
-
-      try {
-        const result = await this.llmService.generateStreamingResponse(request, event.sender);
-        return result;
-      } catch (error) {
-        console.error('LLM API error:', error);
-        throw error;
-      }
-    });
 
 
 
 
-    // Legacy handlers for backward compatibility
-    ipcMain.handle('llm-request', async (event, request: any) => {
-      try {
-        return await this.llmService.request(request);
-      } catch (error) {
-        console.error('LLM request failed:', error);
-        return { success: false, error: String(error) };
-      }
-    });
 
-    ipcMain.handle('llm-request-stream', async (event, request: any) => {
-      try {
-        return await this.llmService.generateStreamingResponse(request, event.sender);
-      } catch (error) {
-        console.error('LLM stream request failed:', error);
-        return { success: false, error: String(error) };
-      }
-    });
+
 
     // Lightweight Browser Agent handler to avoid "no handler" errors
     ipcMain.handle('browser-agent:execute', async (event, args: { userRequest: string, conversationHistory?: Array<{ role: string; content: string }> }) => {
@@ -428,57 +402,46 @@ export class SimpleIPCService {
     console.log('✅ All browser views destroyed');
   }
 
-  private async handleOllamaChat(messages: {role:'user'|'assistant'|'system', content:string}[], model: string, sender: Electron.WebContents) {
+  private async handleOllamaChatWithTools(messages: {role:'user'|'assistant'|'system', content:string}[], model: string, sender: Electron.WebContents) {
+    const senderId = sender.id.toString();
+    this.activeStreams.set(senderId, true); // Mark stream as active
+    
     try {
-      // Format messages for Ollama
-      const formattedMessages = messages.map(msg => ({
-        role: msg.role,
-        content: msg.content
-      }));
-
-      // Add tool information to the system message
-      let systemMessage = formattedMessages.find(m => m.role === 'system');
-      if (!systemMessage) {
-        systemMessage = { role: 'system', content: 'You are a helpful assistant.' };
-        formattedMessages.unshift(systemMessage);
-      }
-
-      // Add basic tool information (we can enhance this later)
-      if (systemMessage) {
-        systemMessage.content += `\n\nYou can help with various tasks. Use clear, helpful responses.`;
-      }
-
-      console.log('📤 Sending to Ollama:', { model, messageCount: formattedMessages.length });
-
-      // Call Ollama API
-      const response = await fetch('http://localhost:11434/api/chat', {
+      console.log('🔧 Using MCP server for Ollama with tools');
+      
+      // Call the MCP server's AI chat endpoint
+      const response = await fetch('http://localhost:8080/ai/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          messages,
+          provider: 'ollama',
           model,
-          messages: formattedMessages,
-          stream: false,
-          options: {
-            temperature: 0.7,
-            num_predict: 2048
-          }
+          agentId: 'default'
         })
       });
 
       if (!response.ok) {
-        throw new Error(`Ollama API error: ${response.status} ${response.statusText}`);
+        throw new Error(`MCP server error: ${response.status} ${response.statusText}`);
       }
 
       const data = await response.json();
-      const content = data.message.content;
+      const content = data.content;
       
-      console.log('📥 Received from Ollama:', { contentLength: content.length });
+      console.log('📥 Received from MCP server:', { contentLength: content.length });
+
 
       // Simulate streaming by sending the response in chunks
       const words = content.split(' ');
       for (let i = 0; i < words.length; i++) {
+        // Check if stream was cancelled
+        if (!this.activeStreams.get(senderId)) {
+          console.log('🛑 Stream cancelled, stopping at word', i);
+          break;
+        }
+        
         sender.send('chat-stream', { 
           text: words[i] + (i < words.length - 1 ? ' ' : ''), 
           done: i === words.length - 1 
@@ -489,11 +452,18 @@ export class SimpleIPCService {
           await new Promise(resolve => setTimeout(resolve, 50));
         }
       }
+      
+      // Clean up stream tracking
+      this.activeStreams.delete(senderId);
 
-      return { success: true, content };
+      return { success: true, content, toolCalls: data.toolCalls };
     } catch (error) {
-      console.error('Ollama chat failed:', error);
+      console.error('MCP Ollama chat failed:', error);
+      // Clean up stream tracking on error
+      this.activeStreams.delete(senderId);
       throw error;
     }
   }
+
+
 }

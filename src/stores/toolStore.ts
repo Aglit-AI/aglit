@@ -72,6 +72,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
   // Actions
   executeToolsInMessage: async (chatId: string, messageIndex: number, aiResponse: string) => {
     console.log('🔍 Checking for tool calls in AI response:', aiResponse);
+    console.log('🔍 AI Response length:', aiResponse.length);
+    console.log('🔍 AI Response preview:', aiResponse.substring(0, 200) + '...');
 
     // Detect structured tool calls in AI responses
     const toolCallPatterns = [
@@ -106,7 +108,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
     // Get available tools to validate against
     try {
       const currentAgentId = useAgentStore.getState().currentAgentId || undefined;
+      console.log('🔧 Getting available tools for agent:', currentAgentId);
       const availableTools = await mcpIntegrationService.getAllTools(currentAgentId);
+      console.log('🔧 Available tools:', availableTools.map(t => t.name));
       const toolMap = new Map(availableTools.map(tool => [tool.name, tool]));
       
       for (const toolName of detectedTools) {

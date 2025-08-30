@@ -109,9 +109,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         }
       };
 
-      const streamHandler = (data: { text: string, done: boolean }) => {
+      const streamHandler = async (data: { text: string, done: boolean }) => {
         // Ignore updates from stale streams
         if (get().activeStreamId !== myStreamId) return;
+        
+
         // Buffer short fragments to reduce flicker
         streamBuffer += data.text || '';
         const shouldFlush = data.done || streamBuffer.length >= 48 || /[.!?\n]/.test(streamBuffer);
@@ -143,6 +145,14 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             const lastMessage = chatForToolCheck.messages[chatForToolCheck.messages.length - 1];
             if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
               console.log('🔍 AI response completed, checking for tools in:', lastMessage.content);
+              console.log('🔍 Full AI response:', JSON.stringify(lastMessage.content, null, 2));
+              
+              // Execute tools in the AI response
+              try {
+                await useToolStore.getState().executeToolsInMessage(targetChatId, chatForToolCheck.messages.length - 1, lastMessage.content);
+              } catch (error) {
+                console.error('Error executing tools:', error);
+              }
               
               // Clean tool_use tags from the displayed message content
               const cleanContent = lastMessage.content.replace(/<tool_use>[\s\S]*?<\/tool_use>/gi, '').trim();
