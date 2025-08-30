@@ -2,11 +2,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 import { mcpToolService } from '../services/mcpToolService';
+import { useAgentStore } from './agentStore';
 import { mcpIntegrationService } from '../services/mcpIntegrationService';
 import { ToolExecutionData } from '../components/ToolExecution';
 import { ProposedAction, ApprovedAction } from '../components/ActionProposal';
 
-export type View = 'home' | 'agents' | 'settings' | 'chat' | 'debug';
+export type View = 'home' | 'agents' | 'settings' | 'chat' | 'debug' | 'tools';
 
 interface ChatState {
   // State
@@ -1036,12 +1037,12 @@ export const useChatStore = create<ChatState>()(
         // Get available MCP tools to provide to the AI
         let toolsContext = '';
         const fallbackTools = [
-          { name: 'gmail_send_message', description: 'Send email messages via Gmail' },
-          { name: 'calendar_create_event', description: 'Schedule and manage meetings' },
-          { name: 'drive_list_files', description: 'Access and manage files in Google Drive' }
+          { name: 'mail_send_message', description: 'Send email messages via your connected provider' },
+          { name: 'calendar_create_event', description: 'Create calendar events and manage meetings' },
+          { name: 'files_list', description: 'List and retrieve files from your connected drive' }
         ];
 
-        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are an autonomous assistant with MCP (Model Context Protocol) tools. Prefer tools over guesses. Do not instruct the user to use external apps.
+        const buildToolsContext = (tools: { name: string; description: string }[]) => `You are an autonomous assistant with MCP (Model Context Protocol) tools. Prefer tools over guesses. Do not instruct the user to use external apps. Use the tools below to actually perform actions when appropriate. Do NOT add disclaimers like 'I cannot actually do X' — if a tool supports it, plan and call it.
 
 Tool Use Protocol (TUP):
 - Plan first: decide the next read/compute/write steps to accomplish the goal.
@@ -1060,21 +1061,20 @@ Available Tools:
 ${tools.map(tool => `- ${tool.name}: ${tool.description}`).join('\n')}
 
 Examples (composed):
-- "Send an email to Mike Aboody about John Cena" →
-  1) "Searching contacts for Mike Aboody…" then
-     <tool_use>tool_name: contacts_find_person\ndescription: Look up Mike Aboody in Google contacts</tool_use>
-     If no results, try:
-     <tool_use>tool_name: outlook_find_person\ndescription: Look up Mike Aboody in Outlook people</tool_use>
-  2) If an email is found with high confidence, then propose the send:
-     "Found allen@aglit.ai. Preparing email." then
-     <tool_use>tool_name: gmail_send_message\ndescription: Send email to allen@aglit.ai</tool_use>
+- "Send an email to the product team summarizing the latest metrics" →
+  1) "Finding recipients in contacts…" then possibly:
+     <tool_use>tool_name: contacts_find_person\ndescription: Look up product team members</tool_use>
+  2) Once recipients are identified with confidence:
+     <tool_use>tool_name: mail_send_message\ndescription: Send summary to identified recipients</tool_use>
 
 Notes:
-- Use multiple <tool_use> blocks in one reply if planning several reads.
-- Log what you are doing in plain text before each tool_use.`;
+- Use multiple <tool_use> blocks when planning several reads.
+- Log what you are doing in plain text before each tool_use.
+- Avoid disclaimers; if you need user confirmation, ask concisely and then call the tool.`;
 
         try {
-          const availableTools = await mcpIntegrationService.getAllTools();
+          const currentAgentId = useAgentStore.getState().currentAgentId || undefined;
+          const availableTools = await mcpIntegrationService.getAllTools(currentAgentId);
           if (availableTools.length > 0) {
             toolsContext = buildToolsContext(availableTools.map(t => ({ name: t.name, description: t.description })));
           } else {
@@ -1264,7 +1264,8 @@ Notes:
 
     // Get available tools to validate against
     try {
-      const availableTools = await mcpIntegrationService.getAllTools();
+      const currentAgentId = useAgentStore.getState().currentAgentId || undefined;
+      const availableTools = await mcpIntegrationService.getAllTools(currentAgentId);
       const toolMap = new Map(availableTools.map(tool => [tool.name, tool]));
       
       for (const toolName of detectedTools) {
@@ -1435,7 +1436,8 @@ Notes:
           }));
 
           console.log(`🚀 Executing tool: ${toolName} with args:`, args);
-          const result = await mcpIntegrationService.executeTool(toolName, args, 'default-user');
+          const currentAgentId = useAgentStore.getState().currentAgentId || undefined;
+          const result = await mcpIntegrationService.executeTool(toolName, args, 'default-user', currentAgentId);
           console.log(`✅ Tool execution completed:`, result);
           
           execution.status = 'completed';

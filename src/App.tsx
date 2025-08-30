@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { Background, Sidebar } from "./components";
 import { AgentsPage } from './pages/AgentsPage';
-import { SettingsPage, ChatPage, AgentsDebugPage } from "./pages";
+import { SettingsPage, ChatPage, AgentsDebugPage, ToolsPage } from "./pages";
 import { useChatStore } from "./stores/chatStore";
 import { View } from "./stores/chatStore";
 import { HomePage } from './pages/HomePage';
@@ -94,6 +94,9 @@ export default function EnterpriseDesktopHome() {
         )}
         {currentView === 'debug' && (
           <AgentsDebugPage />
+        )}
+        {currentView === 'tools' && (
+          <ToolsPage />
         )}
         {currentView === 'chat' && (() => {
           if (!currentChatId) return <div>No chat selected</div>;

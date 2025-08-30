@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Calendar, Users, Database, Code, MessageSquare, Bell, Activity, Search, Mail, Wrench, Settings } from 'lucide-react';
 // Using visibility store for persistence of on/off per tool
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
+import { useAgentStore } from '../stores/agentStore';
 import { getFriendlyName, getToolIcon, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 
@@ -57,13 +58,14 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettings
     setLoading(true);
     (async () => {
       try {
-        const { available } = await mcpIntegrationService.getAvailableTools('default-user');
-        // Only show available tools - don't show unavailable/mocked tools
-        setTools(available.map(t => ({ ...t, available: true })));
+        const agentId = useAgentStore.getState().currentAgentId || undefined;
+        const list = await mcpIntegrationService.getAllTools(agentId);
+        setTools(list.map(t => ({ ...t, available: true })));
       } catch (err) {
         console.error('Failed to fetch tools:', err);
         try {
-          const all = await mcpIntegrationService.getAllTools();
+          const agentId = useAgentStore.getState().currentAgentId || undefined;
+          const all = await mcpIntegrationService.getAllTools(agentId);
           setTools(all.map(t => ({ ...t, available: true })));
         } catch (fallbackErr) {
           console.warn('Fallback tools fetch failed:', fallbackErr);

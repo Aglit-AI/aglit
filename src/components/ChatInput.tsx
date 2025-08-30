@@ -21,7 +21,7 @@ export function ChatInput({
   onSendMessage, 
   provider, 
   onProviderChange,
-  placeholder = "I can help you test your tool. I struggle a bit to plan multi step tasks but can assist with testing for your agent.",
+  placeholder = "How can I help you today?",
   className = "",
   position = "bottom",
   onSettingsClick
