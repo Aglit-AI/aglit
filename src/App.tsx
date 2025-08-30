@@ -82,6 +82,7 @@ export default function EnterpriseDesktopHome() {
             }}
             provider="ollama"
             onProviderChange={(provider) => console.log('Provider changed:', provider)}
+            onNavigateToAgents={() => handleSidebarClick('agents')}
           />
         )}
         {currentView === 'settings' && (

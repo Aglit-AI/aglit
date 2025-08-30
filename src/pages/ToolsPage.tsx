@@ -9,6 +9,7 @@ import { mcpIntegrationService, MCPTool, MCPProvider } from '../services/mcpInte
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 import { getCompanyIcon, getCompanyName, getFriendlyName } from '../utils/toolsDisplay';
 import { BrowserRecorder } from '../components/BrowserRecorder';
+import { ToolsList } from '../components';
 
 interface ToolsPageProps {
   onNavigate?: (view: string) => void;
@@ -276,27 +277,45 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
 
         {/* Enterprise tab */}
         {tab==='enterprise' && (
-          <section className="mt-4 space-y-4">
+          <section className="mt-4 space-y-3">
             {Object.entries(enterpriseGrouped).map(([providerId, items]) => (
-              <div key={providerId} className="border border-black/10 rounded-lg bg-white/70 backdrop-blur">
-                <div className="flex items-center justify-between px-3 py-2 bg-white/70 backdrop-blur rounded-t-lg">
+              <div key={providerId} className="rounded border border-warm-300">
+                <div className="flex items-center justify-between px-3 py-2 bg-white/70">
                   <div className="flex items-center gap-2">
-                    {(() => { const Icon = getCompanyIcon(providerId); return <Icon/> })()}
-                    <div className="font-medium">{getCompanyName(providerId)}</div>
+                    {(() => { const Icon = getCompanyIcon(providerId); return <Icon size={16} />; })()}
+                    <div className="text-sm font-medium">{getCompanyName(providerId)}</div>
                   </div>
                   <label className="text-sm flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" checked={!hiddenCompanies.has(providerId)} onChange={()=>toggleCompany(providerId)} />
-                    <span>{hiddenCompanies.has(providerId)? 'Hidden' : 'Visible'}</span>
+                    <input 
+                      type="checkbox" 
+                      checked={!hiddenCompanies.has(providerId)} 
+                      onChange={() => toggleCompany(providerId)} 
+                    />
+                    <span>{hiddenCompanies.has(providerId) ? 'Hidden' : 'Visible'}</span>
                   </label>
                 </div>
-                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
                   {items.map(tool => (
-                    <div key={tool.name} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-black/5">
-                      <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
-                      <label className="text-xs flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" checked={!hiddenTools.has(tool.name)} onChange={()=>toggleTool(tool.name)} />
-                        <span>{hiddenTools.has(tool.name)? 'Hidden' : 'Visible'}</span>
-                      </label>
+                    <div key={tool.name} className="px-3 py-3 rounded border hover:bg-warm-200/40">
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1">
+                          <div className="text-sm font-medium">{tool.name}</div>
+                          {tool.description && (
+                            <div className="text-xs text-warm-600 mt-1">{tool.description}</div>
+                          )}
+                          {tool.category && (
+                            <div className="text-xs text-warm-500 mt-1 capitalize">{tool.category}</div>
+                          )}
+                        </div>
+                        <label className="text-xs flex items-center gap-2 cursor-pointer ml-3">
+                          <input 
+                            type="checkbox" 
+                            checked={!hiddenTools.has(tool.name)} 
+                            onChange={() => toggleTool(tool.name)} 
+                          />
+                          <span>{hiddenTools.has(tool.name) ? 'Hidden' : 'Visible'}</span>
+                        </label>
+                      </div>
                     </div>
                   ))}
                 </div>

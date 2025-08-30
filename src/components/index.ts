@@ -13,5 +13,6 @@ export { ThemeToggle } from './ThemeToggle';
 export { Toolbar } from './Toolbar';
 export { ToolExecution, ToolExecutionList } from './ToolExecution';
 export { ToolsDropdown } from './ToolsDropdown';
+export { ToolsList } from './ToolsList';
 export { CreateAgentModal } from './CreateAgentModal';
 export type { Message, Chat, Provider, Assistant, RecentItem } from './types';

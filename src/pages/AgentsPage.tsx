@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useAgentStore } from '../stores/agentStore';
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
-import { Plus, Trash2, Save, ChevronDown } from 'lucide-react';
+import { Plus, Trash2, Save } from 'lucide-react';
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
-import { getFriendlyName, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
-import { CreateAgentModal } from '../components/CreateAgentModal';
+import { ToolsList, CreateAgentModal } from '../components';
 
 export function AgentsPage() {
   const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools } = useAgentStore();
@@ -14,7 +13,6 @@ export function AgentsPage() {
   const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [collapsedProviders, setCollapsedProviders] = useState<Record<string, boolean>>({});
 
   // Shared New Agent modal
   const [showCreateAgent, setShowCreateAgent] = useState(false);
@@ -101,12 +99,6 @@ export function AgentsPage() {
     });
   };
 
-  const toggleProvider = (pid: string) => setCollapsedProviders(s => ({ ...s, [pid]: !s[pid] }));
-
-  const grouped: Record<string, MCPTool[]> = allTools.reduce((acc, t) => {
-    (acc[t.providerId] ||= []).push(t);
-    return acc;
-  }, {} as Record<string, MCPTool[]>);
 
   return (
     <div className="h-full flex min-h-0">
@@ -140,12 +132,12 @@ export function AgentsPage() {
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   className="font-mono bg-warm-100 px-2 py-1 rounded border border-warm-300 truncate max-w-[520px]"
-                  title={`http://localhost:8080/mcp/tools/${current.id}`}
+                  title={`http://localhost:8080/mcp/agents/${current.id}`}
                 >
-                  {`http://localhost:8080/mcp/tools/${current.id}`}
+                  {`http://localhost:8080/mcp/agents/${current.id}`}
                 </span>
                 <button
-                  onClick={() => navigator.clipboard.writeText(`http://localhost:8080/mcp/tools/${current.id}`)}
+                  onClick={() => navigator.clipboard.writeText(`http://localhost:8080/mcp/agents/${current.id}`)}
                   className="px-2 py-1 rounded bg-accent-yellow hover:bg-accent-yellow/80 text-warm-900 border border-accent-yellow whitespace-nowrap"
                   title="Copy endpoint"
                 >
@@ -156,53 +148,15 @@ export function AgentsPage() {
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="text-sm font-medium mb-2">Select tools for this agent</div>
             <div className="flex-1 min-h-0 overflow-auto pr-2 pb-16">
-              <div className="space-y-3">
-                {Object.entries(grouped).map(([pid, tools]) => (
-                    <div key={pid} className="rounded border border-warm-300">
-                    <div className="flex items-center justify-between px-3 py-2 bg-white/70">
-                      <div className="flex items-center gap-2">
-                        {(() => { const Icon = getCompanyIcon(pid); return <Icon/> })()}
-                        <div className="text-sm font-medium">{getCompanyName(pid)}</div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button onClick={() => clearProvider(tools)} className="px-2 py-1 text-xs rounded bg-white border border-warm-300 hover:bg-warm-100">Clear</button>
-                        <button
-                          onClick={() => toggleProvider(pid)}
-                          className="p-1 rounded border border-warm-300 hover:bg-warm-100"
-                          title={collapsedProviders[pid] ? 'Expand' : 'Collapse'}
-                          aria-label={collapsedProviders[pid] ? 'Expand group' : 'Collapse group'}
-                        >
-                          <ChevronDown size={14} className={`transition-transform ${collapsedProviders[pid] ? '-rotate-90' : 'rotate-0'}`} />
-                        </button>
-                      </div>
-                    </div>
-                    {!collapsedProviders[pid] && (
-                      <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {tools.map(t => (
-                          <div key={t.name} className="px-3 py-3 rounded border hover:bg-warm-200/40">
-                            <label className="flex items-start gap-2">
-                              <input type="checkbox" className="mt-1" checked={!!selected[t.name]} onChange={()=>handleToggle(t.name)} />
-                              <div className="flex-1">
-                                <div className="text-sm font-medium">{t.name}</div>
-                              </div>
-                            </label>
-                            {selected[t.name] && (
-                              <div className="mt-3">
-                                <label className="block text-xs text-warm-700 mb-1">Context</label>
-                                <input
-                                  value={contexts[t.name] ?? ''}
-                                  onChange={(e)=>setContexts(prev => ({ ...prev, [t.name]: e.target.value }))}
-                                  className="w-full px-3 py-2 border rounded bg-white border-warm-300 text-sm"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <ToolsList
+                tools={allTools}
+                selectedTools={selected}
+                contexts={contexts}
+                onToggleTool={handleToggle}
+                onContextChange={(toolName, context) => setContexts(prev => ({ ...prev, [toolName]: context }))}
+                onClearProvider={clearProvider}
+                showContextInputs={true}
+              />
             </div>
               <div className="sticky bottom-0 z-10 py-2 mt-2">
                 <div className="flex justify-between">
