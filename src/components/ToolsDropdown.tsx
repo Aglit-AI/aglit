@@ -1,10 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { Calendar, Users, Database, Code, MessageSquare, Bell, Activity, Search, Mail, Wrench, Settings } from 'lucide-react';
-// Using visibility store for persistence of on/off per tool
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
-import { useAgentStore } from '../stores/agentStore';
 import { getFriendlyName, getToolIcon, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
-import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 
 interface ToolsDropdownProps {
   isOpen: boolean;
@@ -58,17 +55,28 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettings
     setLoading(true);
     (async () => {
       try {
-        const agentId = useAgentStore.getState().currentAgentId || undefined;
-        const list = await mcpIntegrationService.getAllTools(agentId);
+        // Wait a moment to ensure MCP server is ready
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // Get all tools without agent filtering for experimentation
+        const list = await mcpIntegrationService.getAllTools();
+        console.log('Tools loaded in dropdown:', list.length, list);
         setTools(list.map(t => ({ ...t, available: true })));
       } catch (err) {
         console.error('Failed to fetch tools:', err);
+        // Try direct fetch to the MCP server
         try {
-          const agentId = useAgentStore.getState().currentAgentId || undefined;
-          const all = await mcpIntegrationService.getAllTools(agentId);
-          setTools(all.map(t => ({ ...t, available: true })));
-        } catch (fallbackErr) {
-          console.warn('Fallback tools fetch failed:', fallbackErr);
+          const response = await fetch('http://localhost:8080/tools');
+          if (response.ok) {
+            const data = await response.json();
+            console.log('Tools loaded via direct fetch:', data.tools.length, data.tools);
+            setTools(data.tools.map((t: any) => ({ ...t, available: true })));
+          } else {
+            setTools([]);
+          }
+        } catch (directErr) {
+          console.error('Direct fetch also failed:', directErr);
+          setTools([]);
         }
       } finally {
         setLoading(false);
@@ -93,7 +101,6 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettings
     };
   }, [isOpen, onClose]);
 
-  const { hiddenCompanies, hiddenTools, toggleTool } = useToolVisibilityStore();
 
   if (!isOpen) return null;
 
@@ -106,14 +113,22 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettings
           : 'bottom-full mb-2'
       }`}
     >
-      {/* Available Tools Section */}
-      <div className="mb-3 space-y-3">
-        <div className="text-xs text-warm-600 mb-1 px-1 font-medium">Available</div>
+      {loading ? (
+        <div className="flex items-center justify-center py-8">
+          <div className="text-sm text-warm-600">Loading tools...</div>
+        </div>
+      ) : tools.length === 0 ? (
+        <div className="flex items-center justify-center py-8">
+          <div className="text-sm text-warm-600">No tools available</div>
+        </div>
+      ) : (
+        <>
+          {/* Available Tools Section */}
+          <div className="mb-3 space-y-3">
+            <div className="text-xs text-warm-600 mb-1 px-1 font-medium">Available for Experimentation</div>
         {Object.entries(
           tools
             .filter(t => 
-              !hiddenCompanies.has(t.providerId) && 
-              !hiddenTools.has(t.name) &&
               t.available && // Only show available tools
               t.name !== 'setup' // Exclude setup tool from selection
             )
@@ -142,22 +157,18 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettings
                         <div className="text-xs text-warm-600">{tool.description}</div>
                       </div>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!hiddenTools.has(tool.name)}
-                        onChange={() => toggleTool(tool.name)}
-                        className="sr-only peer"
-                      />
-                      <div className="w-8 h-4 bg-[#2b2b2e] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[0px] after:left-[0px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-accent-yellow"></div>
-                    </label>
+                    <div className="text-xs text-warm-500 capitalize px-2 py-1 rounded bg-warm-100">
+                      {tool.category}
+                    </div>
                   </div>
                 );
               })}
             </div>
           );
         })}
-      </div>
+          </div>
+        </>
+      )}
 
       {/* Settings Section */}
       {onSettingsClick && (

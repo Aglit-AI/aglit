@@ -117,7 +117,7 @@ export class MCPIntegrationService {
 
   // Tool Discovery
   async getAllTools(agentId?: string): Promise<MCPTool[]> {
-    const path = agentId ? `/mcp/tools/${encodeURIComponent(agentId)}` : '/tools';
+    const path = agentId ? `/mcp/agents/${encodeURIComponent(agentId)}` : '/tools';
     const response = await this.makeRequest(path);
     return response.tools;
   }

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Settings, Bot, ChevronRight, Home, Bug, Wrench } from 'lucide-react';
+import { Settings, Bot, ChevronRight, Home, Bug, Wrench, Plus } from 'lucide-react';
 import { View, useChatStore } from '../stores/chatStore';
+import { useAgentStore } from '../stores/agentStore';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -10,13 +11,17 @@ interface SidebarProps {
 
 export function Sidebar({ onNavigate, currentView = 'home', className = '' }: SidebarProps) {
   const { chats, createChat, selectChat, setCurrentView } = useChatStore();
+  const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
 
   const isActiveView = (view: View) => currentView === view;
 
   return (
     <aside className={`h-full w-72 px-4 py-6 border-r border-warm-300 dark:border-dark-surface-400 bg-cream-100/80 dark:bg-dark-surface-200/80 backdrop-blur ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      
+      {/* Navigation - including New Agent */}
 
-      <nav className="mt-4 space-y-1">
+      <nav className="space-y-1 pt-4">
+
         <button
           onClick={() => onNavigate?.('home')}
           className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('home') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
@@ -25,18 +30,18 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           Home
         </button>
         <button
-          onClick={() => onNavigate?.('tools')}
-          className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('tools') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
-        >
-          <Wrench size={16} />
-          Tools
-        </button>
-        <button
           onClick={() => onNavigate?.('agents')}
           className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('agents') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
         >
           <Bot size={16} />
           Agents
+        </button>
+        <button
+          onClick={() => onNavigate?.('tools')}
+          className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('tools') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
+        >
+          <Wrench size={16} />
+          Tools
         </button>
         <button
           onClick={() => onNavigate?.('debug')}

@@ -1,10 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, SlidersHorizontal, ArrowUp, Paperclip, Wrench, Bot } from 'lucide-react';
+import { ArrowUp, Paperclip, Bot, ChevronDown, Plus, Zap } from 'lucide-react';
 import { Provider } from './types';
-import { ToolsDropdown } from './ToolsDropdown';
-import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 import { useAgentStore } from '../stores/agentStore';
-import { CreateAgentModal } from './CreateAgentModal';
+import { useModelStore } from '../stores/modelStore';
+import { mcpIntegrationService } from '../services/mcpIntegrationService';
 
 interface ChatInputProps {
   onSendMessage: (_message: string) => void;
@@ -15,25 +14,33 @@ interface ChatInputProps {
   position?: 'top' | 'bottom';
   onSettingsClick?: () => void;
   onMakeAgentClick?: () => void;
+  onAgentToolsOverride?: (_tools: string[]) => void;
+  onNavigateToAgents?: () => void;
 }
 
 export function ChatInput({ 
   onSendMessage, 
   provider, 
   onProviderChange,
-  placeholder = "How can I help you today?",
+  placeholder = "I can help you test your tool. I struggle a bit to plan multi step tasks but can assist with testing for your agent.",
   className = "",
   position = "bottom",
-  onSettingsClick
+  onSettingsClick,
+  onAgentToolsOverride,
+  onNavigateToAgents
 }: ChatInputProps) {
   const [input, setInput] = useState("");
-  const [showToolsDropdown, setShowToolsDropdown] = useState(false);
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
-  const { createAgent, setAgentTools } = useAgentStore();
-  const [showCreateAgent, setShowCreateAgent] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
+  const { getAvailableModels, getCurrentModel, setSelectedModel } = useModelStore();
+  const [showAgentSelector, setShowAgentSelector] = useState(false);
+  const [showModelSelector, setShowModelSelector] = useState(false);
+  const agentSelectorRef = useRef<HTMLDivElement>(null);
+  const modelSelectorRef = useRef<HTMLDivElement>(null);
+  
+  const availableModels = getAvailableModels();
+  const currentModel = getCurrentModel();
 
   const handleSendMessage = () => {
     const content = input.trim();
@@ -66,17 +73,50 @@ export function ChatInput({
     setAttachedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleCreateAgent = () => setShowCreateAgent(true);
 
-  // Blackout background and disable scroll when modal is open
+  // Close dropdowns when clicking outside
   useEffect(() => {
-    if (showCreateAgent) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
+    const handleClickOutside = (event: MouseEvent) => {
+      if (agentSelectorRef.current && !agentSelectorRef.current.contains(event.target as Element)) {
+        setShowAgentSelector(false);
+      }
+      if (modelSelectorRef.current && !modelSelectorRef.current.contains(event.target as Element)) {
+        setShowModelSelector(false);
+      }
+    };
+
+    if (showAgentSelector || showModelSelector) {
+      document.addEventListener('mousedown', handleClickOutside);
     }
-    return () => { document.body.style.overflow = ''; };
-  }, [showCreateAgent]);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [showAgentSelector, showModelSelector]);
+
+  // Handle agent selection - this will override current tools
+  const handleAgentSelect = async (agentId: string) => {
+    setCurrentAgent(agentId);
+    setShowAgentSelector(false);
+    
+    try {
+      // Load the agent's tools and override the current chat context
+      const agentTools = await mcpIntegrationService.getAgentTools(agentId);
+      console.log(`Switched to agent: ${agentId}, tools:`, agentTools);
+      
+      // Notify parent component about the tool override
+      if (onAgentToolsOverride) {
+        onAgentToolsOverride(agentTools);
+      }
+      
+      // Show a brief notification to user
+      const agentName = agents.find(a => a.id === agentId)?.name || 'Unknown';
+      console.log(`Agent "${agentName}" loaded with ${agentTools.length} tools`);
+      
+    } catch (error) {
+      console.error('Failed to load agent tools:', error);
+    }
+  };
 
   return (
     <div className={`relative rounded-[28px] border border-black/10 dark:border-dark-surface-400 bg-white/80 dark:bg-dark-surface-200/90 backdrop-blur shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
@@ -118,32 +158,116 @@ export function ChatInput({
           >
             <Paperclip size={16} />
           </button>
-          <div className="relative">
-            <button 
-              onClick={() => setShowToolsDropdown(!showToolsDropdown)}
-              className="rounded-xl border border-warm-300 p-2 text-sm text-warm-700 hover:bg-warm-200" 
-              title="Tools"
-            >
-              <Wrench size={16} />
-            </button>
-            <ToolsDropdown
-              isOpen={showToolsDropdown}
-              onClose={() => setShowToolsDropdown(false)}
-              position={position}
-              onSettingsClick={onSettingsClick}
-            />
-          </div>
-          {/* New Agent: shared modal trigger */}
+
+          {/* Agent Selector - only show if agents exist */}
+          {agents.length > 0 && (
+            <div className="relative" ref={agentSelectorRef}>
+              <button
+                onClick={() => setShowAgentSelector(!showAgentSelector)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md border border-warm-300 hover:bg-warm-200 transition-colors text-warm-900 bg-white/70"
+                title="Select an existing agent"
+              >
+                <Bot size={16} className="text-warm-700" />
+                <span className="text-[13px] font-medium">
+                  {currentAgentId ? 
+                    agents.find(a => a.id === currentAgentId)?.name || 'Select Agent' : 
+                    'Select Agent'
+                  }
+                </span>
+                <ChevronDown size={14} className={`text-warm-600 transition-transform ${showAgentSelector ? 'rotate-180' : ''}`} />
+              </button>
+              
+              {showAgentSelector && (
+                <div className="absolute left-0 top-full mt-2 bg-white border border-warm-300 rounded-lg shadow-xl p-2 min-w-[200px] max-h-[200px] overflow-y-auto z-20">
+                  <div className="text-xs text-warm-600 px-2 py-1 font-medium uppercase tracking-wide">
+                    Switch Agent
+                  </div>
+                  {agents.map(agent => (
+                    <button
+                      key={agent.id}
+                      onClick={() => handleAgentSelect(agent.id)}
+                      className={`w-full text-left px-3 py-2 rounded hover:bg-warm-100 transition-colors text-sm ${
+                        currentAgentId === agent.id ? 'bg-warm-100 text-warm-900 font-medium' : 'text-warm-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Bot size={14} className="text-warm-600" />
+                        <span className="truncate">{agent.name}</span>
+                        {currentAgentId === agent.id && (
+                          <div className="w-2 h-2 bg-accent-yellow rounded-full ml-auto"></div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          
+          {/* Create Agent Button */}
           <button
-            onClick={handleCreateAgent}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 hover:bg-warm-200 transition-colors text-warm-900"
-            title="Create a new agent with selected tools"
+            onClick={() => onNavigateToAgents?.()}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 text-[13px] text-warm-900 hover:from-warm-200 hover:to-cream-300 transition"
+            title="Create new agent"
           >
-            <Bot size={16} className="text-warm-700" />
-            <span className="text-[13px] font-medium">New Agent</span>
+            <Plus size={14} />
+            New Agent
           </button>
         </div>
+        
         <div className="flex items-center gap-2">
+          {/* Model Selector */}
+          {availableModels.length > 0 && (
+            <div className="relative" ref={modelSelectorRef}>
+              <button
+                onClick={() => setShowModelSelector(!showModelSelector)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md hover:bg-warm-200 transition-colors text-warm-900 bg-white/70"
+                title="Select model"
+              >
+                <span className="text-[13px] font-medium">
+                  {currentModel ? currentModel.model.name : 'Select Model'}
+                </span>
+                <ChevronDown size={14} className={`text-warm-600 transition-transform ${showModelSelector ? 'rotate-180' : ''}`} />
+              </button>
+              
+              {showModelSelector && (
+                <div className="absolute right-0 top-full mt-2 bg-white border border-warm-300 rounded-lg shadow-xl p-2 min-w-[250px] max-h-[300px] overflow-y-auto z-20">
+                  <div className="text-xs text-warm-600 px-2 py-1 font-medium uppercase tracking-wide">
+                    Select Model
+                  </div>
+                  {availableModels.map(model => (
+                    <button
+                      key={`${model.provider}-${model.id}`}
+                      onClick={() => {
+                        setSelectedModel(model.provider, model.id);
+                        setShowModelSelector(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded hover:bg-warm-100 transition-colors text-sm ${
+                        currentModel?.model.id === model.id && currentModel?.provider.id === model.provider 
+                          ? 'bg-warm-100 text-warm-900 font-medium' 
+                          : 'text-warm-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="font-medium">{model.name}</div>
+                          <div className="text-xs text-warm-600 capitalize">{model.provider}</div>
+                          {model.pricing && (
+                            <div className="text-xs text-warm-500">
+                              {model.pricing.input} in • {model.pricing.output} out
+                            </div>
+                          )}
+                        </div>
+                        {currentModel?.model.id === model.id && currentModel?.provider.id === model.provider && (
+                          <div className="w-2 h-2 bg-accent-yellow rounded-full"></div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <button 
             onClick={handleSendMessage} 
             className="grid place-items-center rounded-full bg-accent-yellow hover:bg-accent-yellow/80 w-9 h-9 text-warm-900 shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-accent-yellow" 
@@ -164,7 +288,6 @@ export function ChatInput({
         accept="*/*"
       />
 
-      <CreateAgentModal open={showCreateAgent} onClose={() => setShowCreateAgent(false)} />
     </div>
   );
 }

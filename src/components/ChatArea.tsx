@@ -10,6 +10,8 @@ interface ChatAreaProps {
   onProviderChange: (_provider: Provider) => void;
   className?: string;
   position?: 'top' | 'bottom';
+  onAgentToolsOverride?: (_tools: string[]) => void;
+  onNavigateToAgents?: () => void;
 }
 
 export function ChatArea({ 
@@ -18,7 +20,9 @@ export function ChatArea({
   provider, 
   onProviderChange, 
   className = "",
-  position = "bottom"
+  position = "bottom",
+  onAgentToolsOverride,
+  onNavigateToAgents
 }: ChatAreaProps) {
   return (
     <div className={className}>
@@ -37,6 +41,8 @@ export function ChatArea({
         onProviderChange={onProviderChange}
         className="mt-6"
         position={position}
+        onAgentToolsOverride={onAgentToolsOverride}
+        onNavigateToAgents={onNavigateToAgents}
       />
     </div>
   );

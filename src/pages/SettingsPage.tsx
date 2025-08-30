@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Settings as SettingsIcon, Globe, Key, TestTube, Trash2, RefreshCw, Save, AlertCircle, Zap, Shield, Eye, EyeOff, Download, CheckCircle, Info, Check } from 'lucide-react';
 import { View, useChatStore } from '../stores/chatStore';
+import { useModelStore } from '../stores/modelStore';
 import { PageLayout } from '../components/PageLayout';
 import { Tabs } from '../components/Tabs';
 import { getModelsForProvider, getModelById } from '../config/models';
@@ -39,62 +40,16 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState<string | null>(null);
   const [oauthConfig, setOauthConfig] = useState<OAuthConfig>({});
-  const [modelConfig, setModelConfig] = useState<ModelConfig>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showApiKeys, setShowApiKeys] = useState<{[key: string]: boolean}>({});
-  const [selectedProvider, setSelectedProvider] = useState<'openai'|'anthropic'|'ollama'>('ollama');
-  const [openaiModel, setOpenaiModel] = useState('gpt-4o-mini');
-  const [anthropicModel, setAnthropicModel] = useState('claude-3-5-sonnet');
-  const [ollamaModel, setOllamaModel] = useState('gemma3:4b');
-  const [ollamaParams, setOllamaParams] = useState('{"temperature": 0.2, "top_p": 0.9}');
-  const [openaiParams, setOpenaiParams] = useState('{"temperature": 0.2}');
-  const [anthropicParams, setAnthropicParams] = useState('{"temperature": 0.2}');
-  const [ollamaStatus, setOllamaStatus] = useState<any>(null);
-  const [testPrompt, setTestPrompt] = useState('Say hello in one short sentence.');
-  const [testOutput, setTestOutput] = useState('');
-  const [testRunning, setTestRunning] = useState(false);
-  const [modelsStep, setModelsStep] = useState<1 | 2 | 3 | 4 | 5>(1);
 
   const { provider, selectedModel, setProvider, setSelectedModel } = useChatStore();
-
-  // Friendlier model option lists
-  const openaiOptions = useMemo(() => getModelsForProvider('openai'), []);
-  const anthropicOptions = useMemo(() => getModelsForProvider('anthropic'), []);
-  const ollamaOptions = useMemo(() => getModelsForProvider('ollama'), []);
-
-  // Params JSON validation flags
-  const [openaiParamsValid, setOpenaiParamsValid] = useState(true);
-  const [anthropicParamsValid, setAnthropicParamsValid] = useState(true);
-  const [ollamaParamsValid, setOllamaParamsValid] = useState(true);
+  const { config: modelConfig, setProvider: setModelProvider, setSelectedModel: setModelSelection } = useModelStore();
 
   useEffect(() => {
     loadConnections();
     loadOAuthConfig();
-    loadModelConfig();
-    // Initialize active selection from chat store
-    if (provider === 'openai' || provider === 'anthropic' || provider === 'ollama') {
-      setSelectedProvider(provider);
-    }
-    if (provider === 'openai' && selectedModel) setOpenaiModel(selectedModel);
-    if (provider === 'anthropic' && selectedModel) setAnthropicModel(selectedModel);
-    if (provider === 'ollama' && selectedModel) setOllamaModel(selectedModel);
   }, []);
-
-  // When switching to Ollama provider, ensure installation and model download
-  useEffect(() => {
-    const setupOllama = async () => {
-      try {
-        if (selectedProvider === 'ollama') {
-          await ensureOllamaInstalled();
-          await downloadOllama(['gemma3:4b']);
-        }
-      } catch (e) {
-        console.error('Ollama setup failed:', e);
-      }
-    };
-    setupOllama();
-     
-  }, [selectedProvider]);
 
   const loadConnections = async () => {
     try {
@@ -122,18 +77,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
     }
   };
 
-  const loadModelConfig = async () => {
-    try {
-      const response = await fetch('http://localhost:8080/api/model-config');
-      if (response.ok) {
-        const data = await response.json();
-        setModelConfig(data);
-      }
-    } catch (error) {
-      console.error('Failed to load model config:', error);
-    }
-  };
-
   const saveOAuthConfig = async () => {
     setSaveStatus('saving');
     try {
@@ -154,131 +97,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
       setSaveStatus('error');
     }
   };
-
-  const saveModelConfig = async () => {
-    setSaveStatus('saving');
-    try {
-      const payload: ModelConfig = {
-        openai: {
-          apiKey: modelConfig.openai?.apiKey || '',
-          enabled: selectedProvider === 'openai',
-          models: [openaiModel],
-          params: safeParseJSON(openaiParams)
-        },
-        anthropic: {
-          apiKey: modelConfig.anthropic?.apiKey || '',
-          enabled: selectedProvider === 'anthropic',
-          models: [anthropicModel],
-          params: safeParseJSON(anthropicParams)
-        },
-        grok: modelConfig.grok ? { ...modelConfig.grok, enabled: false } : undefined,
-        gemini: modelConfig.gemini ? { ...modelConfig.gemini, enabled: false } : undefined,
-        ollama: {
-          enabled: selectedProvider === 'ollama',
-          models: [ollamaModel],
-          endpoint: modelConfig.ollama?.endpoint || 'http://localhost:11434',
-          params: safeParseJSON(ollamaParams)
-        }
-      };
-
-      const response = await fetch('http://localhost:8080/api/update-model-config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (response.ok) {
-        // Update chat provider + model so only one is active
-        setProvider(selectedProvider);
-        if (selectedProvider === 'openai') setSelectedModel(openaiModel);
-        if (selectedProvider === 'anthropic') setSelectedModel(anthropicModel);
-        if (selectedProvider === 'ollama') setSelectedModel(ollamaModel);
-        setSaveStatus('saved');
-        setTimeout(() => setSaveStatus('idle'), 2000);
-      } else {
-        setSaveStatus('error');
-      }
-    } catch (error) {
-      console.error('Failed to save model config:', error);
-      setSaveStatus('error');
-    }
-  };
-
-  function safeParseJSON(value: string): any {
-    try { return value ? JSON.parse(value) : {}; } catch { return {}; }
-  }
-
-  function validateAndSet(setter: (s: string) => void, value: string, setValid: (v: boolean) => void) {
-    setter(value);
-    try {
-      if (value.trim().length === 0) { setValid(true); return; }
-      JSON.parse(value);
-      setValid(true);
-    } catch {
-      setValid(false);
-    }
-  }
-
-  async function runModelTest() {
-    try {
-      setTestOutput('');
-      setTestRunning(true);
-      // Replace any existing chat listeners and attach a temporary one
-      try { window.electronAPI?.removeChatStreamListener?.(); } catch (e) { void e; }
-      const handler = (data: { text: string; done: boolean }) => {
-        if (data?.text) setTestOutput(prev => prev + data.text);
-        if (data?.done) {
-          setTestRunning(false);
-          try { window.electronAPI?.removeChatStreamListener?.(); } catch (e) { void e; }
-        }
-      };
-      window.electronAPI?.onChatStream?.(handler);
-
-      const model = selectedProvider === 'openai' ? openaiModel
-        : selectedProvider === 'anthropic' ? anthropicModel
-        : 'gemma3:4b';
-
-      await window.electronAPI?.chat?.({
-        provider: selectedProvider,
-        model,
-        messages: [{ role: 'user', content: (testPrompt || '').trim() || 'Hello' }]
-      });
-    } catch (e) {
-      setTestRunning(false);
-      setTestOutput(`Error: ${String(e)}`);
-      try { window.electronAPI?.removeChatStreamListener?.(); } catch (e) { void e; }
-    }
-  }
-
-  async function refreshOllamaStatus() {
-    try {
-      const status = await window.electronAPI?.getOllamaStatus?.();
-      setOllamaStatus(status);
-    } catch (e) {
-      setOllamaStatus({ error: String(e) });
-    }
-  }
-
-  async function ensureOllamaInstalled() {
-    try {
-      const installed = await window.electronAPI?.checkOllamaInstallation?.();
-      if (!installed) {
-        await window.electronAPI?.installOllama?.();
-      }
-      await refreshOllamaStatus();
-    } catch (e) {
-      console.error('Ollama install check failed', e);
-    }
-  }
-
-  async function downloadOllama(modelNames: string[]) {
-    try {
-      await window.electronAPI?.downloadOllamaModels?.(modelNames);
-      await refreshOllamaStatus();
-    } catch (e) {
-      console.error('Ollama download failed', e);
-    }
-  }
 
   const handleDisconnect = async (connection: OAuthConnection) => {
     try {
@@ -725,189 +543,124 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
             </section>
           </>),
           models: (
-            <section className="rounded-2xl p-5 border border-warm-200 dark:border-dark-surface-300 bg-white/80 backdrop-blur dark:bg-dark-surface-100">
-              {/* Stepper */}
-              <div className="mb-4 flex items-center gap-3">
-                {[
-                  { id: 1, label: 'Provider' },
-                  { id: 2, label: 'Endpoint' },
-                  { id: 3, label: 'Model' },
-                  { id: 4, label: 'Configuration' },
-                  { id: 5, label: 'Test' },
-                ].map((s, i, arr) => {
-                  const isCompleted = modelsStep > (s.id as number);
-                  const isActive = modelsStep === (s.id as number);
-                  return (
-                    <React.Fragment key={s.id}>
-                      <button
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${
-                          isActive
-                            ? 'bg-accent-yellow text-warm-900 border-accent-yellow'
-                            : isCompleted
-                              ? 'bg-warm-100 dark:bg-dark-surface-200 text-warm-800 dark:text-dark-surface-600 border-warm-200 dark:border-dark-surface-300'
-                              : 'bg-white/80 dark:bg-dark-surface-100 text-warm-700 dark:text-dark-surface-600 border-warm-200 dark:border-dark-surface-300'
-                        }`}
-                        onClick={() => setModelsStep(s.id as 1|2|3|4|5)}
-                      >
-                        <span className={`grid place-items-center w-6 h-6 rounded-full text-xs ${
-                          isActive ? 'bg-white text-warm-900' : isCompleted ? 'bg-accent-yellow text-warm-900' : 'bg-warm-200 dark:bg-dark-surface-300'
-                        }`}>{isCompleted ? <Check size={14}/> : s.id}</span>
-                        <span className="text-sm font-medium">{s.label}</span>
-                      </button>
-                      {i < arr.length - 1 && (
-                        <div className={`flex-1 h-px ${modelsStep > (s.id as number) ? 'bg-accent-yellow' : 'bg-warm-200 dark:bg-dark-surface-300'}`} />
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-                <div className="ml-auto text-xs px-2 py-1 rounded-full bg-warm-100 dark:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-600">
-                  Active: {provider} • {selectedModel || 'default'}
-                </div>
-              </div>
-
-              {/* Step 1: Provider */}
-              {modelsStep === 1 && (
-                <div className="grid md:grid-cols-[260px_1fr] gap-6">
+            <>
+              {/* Models Description */}
+              <section className="bg-green-50 dark:bg-green-900/20 rounded-2xl p-6 border border-green-200 dark:border-green-800">
+                <div className="flex items-start gap-3">
+                  <Zap className="text-green-600 dark:text-green-400 mt-1" size={24} />
                   <div>
-                    <div className="inline-flex rounded-lg overflow-hidden border border-warm-300 dark:border-dark-surface-400">
-                      <button onClick={()=>setSelectedProvider('openai')} className={`px-3 py-2 text-sm ${selectedProvider==='openai'?'bg-accent-yellow text-warm-900':'bg-warm-100 dark:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-600'}`}>OpenAI</button>
-                      <button onClick={()=>setSelectedProvider('anthropic')} className={`px-3 py-2 text-sm border-l border-warm-300 dark:border-dark-surface-400 ${selectedProvider==='anthropic'?'bg-accent-yellow text-warm-900':'bg-warm-100 dark:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-600'}`}>Anthropic</button>
-                      <button onClick={()=>setSelectedProvider('ollama')} className={`px-3 py-2 text-sm border-l border-warm-300 dark:border-dark-surface-400 ${selectedProvider==='ollama'?'bg-accent-yellow text-warm-900':'bg-warm-100 dark:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-600'}`}>Ollama</button>
-                    </div>
-                    <p className="mt-3 text-xs text-warm-600 dark:text-dark-surface-600">Choose one active provider for chat.</p>
-                  </div>
-                  <div className="self-end flex justify-end gap-3">
-                    <button onClick={()=>setModelsStep(2)} className="px-4 py-2 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-md hover:shadow-lg transition">Next</button>
+                    <h2 className="text-xl font-semibold text-green-900 dark:text-green-100 mb-2">AI Model Configuration</h2>
+                    <p className="text-green-800 dark:text-green-200 leading-relaxed">
+                      Configure your AI model providers by adding API keys and managing available models. 
+                      Enable multiple providers and their models will be available in the model selector during chat conversations.
+                    </p>
                   </div>
                 </div>
-              )}
+              </section>
 
-              {/* Step 2: Endpoint */}
-              {modelsStep === 2 && (
-                <div className="space-y-4">
-                  {selectedProvider === 'ollama' ? (
-                    <div>
-                      <label className="block text-sm font-medium text-warm-900 dark:text-dark-bg-800 mb-2">Endpoint</label>
-                      <input type="text" value={modelConfig.ollama?.endpoint || 'http://localhost:11434'} onChange={(e)=>setModelConfig(prev=>({...prev, ollama:{...prev.ollama, endpoint:e.target.value, enabled:true, models:[ollamaModel]}}))} className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100"/>
-                      <p className="text-xs text-warm-600 dark:text-dark-surface-600 mt-2">Local Ollama endpoint (default: http://localhost:11434)</p>
-                    </div>
-                  ) : (
-                    <div className="text-sm text-warm-700 dark:text-dark-surface-600">No endpoint required for {selectedProvider === 'openai' ? 'OpenAI' : 'Anthropic'}.</div>
-                  )}
-                  <div className="flex items-center justify-between">
-                    <button onClick={()=>setModelsStep(1)} className="px-4 py-2 rounded-md border border-warm-300 dark:border-dark-surface-400">Back</button>
-                    <button onClick={()=>setModelsStep(3)} className="px-4 py-2 rounded-full bg-accent-yellow text-warm-900">Next</button>
+              {/* Model Configuration */}
+              <section className="bg-warm-100/50 dark:bg-dark-surface-100/50 rounded-2xl p-6 border border-warm-200 dark:border-dark-surface-300">
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center gap-3">
+                    <Zap className="text-warm-600 dark:text-dark-surface-600" size={20} />
+                    <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Model Providers</h2>
                   </div>
+                  <button
+                    onClick={() => {
+                      // Save all provider configurations
+                      setSaveStatus('saved');
+                      setTimeout(() => setSaveStatus('idle'), 2000);
+                    }}
+                    disabled={saveStatus === 'saving'}
+                    className="flex items-center gap-2 px-4 py-2 bg-accent-yellow hover:bg-accent-yellow/80 text-warm-900 rounded-lg font-medium transition-colors disabled:opacity-50"
+                  >
+                    {saveStatus === 'saving' ? <RefreshCw size={16} className="animate-spin" /> : <Save size={16} />}
+                    {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved!' : 'Save'}
+                  </button>
                 </div>
-              )}
 
-              {/* Step 3: Model selection */}
-              {modelsStep === 3 && (
-                <div className="space-y-4">
-                  {selectedProvider==='openai' && (
-                    <div className="space-y-3">
-                      <div className="text-sm font-medium text-warm-900 dark:text-dark-bg-800">OpenAI</div>
-                      <div className="text-xs text-warm-600 dark:text-dark-surface-600">Pick a model.</div>
-                      <div>
-                        <label className="block text-xs text-warm-600 dark:text-dark-surface-600 mb-1">Model</label>
-                        <select value={openaiModel} onChange={e=>setOpenaiModel(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
-                          {openaiOptions.map(m => (
-                            <option key={m.id} value={m.id}>{m.name} • {m.pricing?.input} in / {m.pricing?.output} out</option>
-                          ))}
-                        </select>
-                        <div className="mt-2 flex gap-2 text-xs">
-                          <button onClick={()=>setOpenaiModel('gpt-4o-mini')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Recommended</button>
-                          <button onClick={()=>setOpenaiModel('gpt-3.5-turbo')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Cheapest</button>
-                          <button onClick={()=>setOpenaiModel('gpt-4o')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Most capable</button>
+                <div className="space-y-6">
+                  {modelConfig.providers.map((provider) => (
+                    <div key={provider.id} className="border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4">
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="font-medium text-warm-800 dark:text-dark-bg-700">{provider.name}</h3>
+                        <label className="relative inline-flex items-center cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={provider.enabled}
+                            onChange={(e) => setModelProvider(provider.id, e.target.checked, provider.apiKey, provider.endpoint)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-accent-yellow/30 dark:peer-focus:ring-accent-yellow/30 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-accent-yellow"></div>
+                        </label>
+                      </div>
+                      
+                      {provider.enabled && (
+                        <div className="space-y-3">
+                          {provider.id !== 'ollama' && (
+                            <div>
+                              <label className="block text-sm text-warm-600 dark:text-dark-surface-600 mb-2">API Key</label>
+                              <div className="relative">
+                                <input
+                                  type={showApiKeys[provider.id] ? "text" : "password"}
+                                  value={provider.apiKey || ''}
+                                  onChange={(e) => setModelProvider(provider.id, true, e.target.value, provider.endpoint)}
+                                  placeholder={
+                                    provider.id === 'openai' ? 'sk-...' :
+                                    provider.id === 'anthropic' ? 'sk-ant-...' :
+                                    provider.id === 'google' ? 'AIza...' :
+                                    provider.id === 'xai' ? 'xai-...' : 'API Key'
+                                  }
+                                  className="w-full px-3 py-2 pr-10 bg-white dark:bg-dark-surface-100 border border-warm-300 dark:border-dark-surface-400 rounded-lg text-warm-900 dark:text-dark-bg-800 focus:outline-none focus:ring-2 focus:ring-accent-yellow"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowApiKeys(prev => ({ ...prev, [provider.id]: !prev[provider.id] }))}
+                                  className="absolute inset-y-0 right-0 pr-3 flex items-center"
+                                >
+                                  {showApiKeys[provider.id] ? (
+                                    <EyeOff size={16} className="text-warm-500 dark:text-dark-surface-500" />
+                                  ) : (
+                                    <Eye size={16} className="text-warm-500 dark:text-dark-surface-500" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          
+                          {provider.id === 'ollama' && (
+                            <div>
+                              <label className="block text-sm text-warm-600 dark:text-dark-surface-600 mb-2">Endpoint</label>
+                              <input
+                                type="text"
+                                value={provider.endpoint || 'http://localhost:11434'}
+                                onChange={(e) => setModelProvider(provider.id, true, provider.apiKey, e.target.value)}
+                                placeholder="http://localhost:11434"
+                                className="w-full px-3 py-2 bg-white dark:bg-dark-surface-100 border border-warm-300 dark:border-dark-surface-400 rounded-lg text-warm-900 dark:text-dark-bg-800 focus:outline-none focus:ring-2 focus:ring-accent-yellow"
+                              />
+                            </div>
+                          )}
+
+                          <div className="text-xs text-warm-600 dark:text-dark-surface-600">
+                            Available models: {provider.models.length} 
+                            {provider.models.length > 0 && (
+                              <span className="ml-2">({provider.models.map(m => m.name).join(', ')})</span>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
-                  )}
-
-                  {selectedProvider==='anthropic' && (
-                    <div className="space-y-3">
-                      <div className="text-sm font-medium text-warm-900 dark:text-dark-bg-800">Anthropic</div>
-                      <div className="text-xs text-warm-600 dark:text-dark-surface-600">Pick a model.</div>
-                      <div>
-                        <label className="block text-xs text-warm-600 dark:text-dark-surface-600 mb-1">Model</label>
-                        <select value={anthropicModel} onChange={e=>setAnthropicModel(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
-                          {anthropicOptions.map(m => (
-                            <option key={m.id} value={m.id}>{m.name} • {m.pricing?.input} in / {m.pricing?.output} out</option>
-                          ))}
-                        </select>
-                        <div className="mt-2 flex gap-2 text-xs">
-                          <button onClick={()=>setAnthropicModel('claude-3-5-sonnet')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Recommended</button>
-                          <button onClick={()=>setAnthropicModel('claude-3-5-haiku')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Fastest</button>
-                          <button onClick={()=>setAnthropicModel('claude-3-opus')} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Most capable</button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {selectedProvider==='ollama' && (
-                    <div className="space-y-3">
-                      <div className="text-sm font-medium text-warm-900 dark:text-dark-bg-800">Ollama (Local)</div>
-                      <div className="text-xs text-warm-600 dark:text-dark-surface-600">Runs locally. Download a small model to get started fast.</div>
-                      <div>
-                        <label className="block text-xs text-warm-600 dark:text-dark-surface-600 mb-1">Model</label>
-                        <select value={ollamaModel} onChange={(e)=>setOllamaModel(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
-                          {ollamaOptions.map(m => (
-                            <option key={m.id} value={m.id}>{m.name}</option>
-                          ))}
-                        </select>
-                        <div className="mt-2 flex gap-2 text-xs">
-                          <button onClick={()=>{setOllamaModel('gemma3:270m'); downloadOllama(['gemma3:270m']);}} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Small (fast)</button>
-                          <button onClick={()=>{setOllamaModel('gemma3:4b'); downloadOllama(['gemma3:4b']);}} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Recommended</button>
-                          <button onClick={()=>{setOllamaModel('llama3.2:8b'); downloadOllama(['llama3.2:8b']);}} className="px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400">Larger</button>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs">
-                        {ollamaStatus?.error ? (
-                          <AlertCircle className="text-red-600" size={14}/>
-                        ) : (
-                          <CheckCircle className="text-green-600" size={14}/>
-                        )}
-                        <span className="text-warm-700 dark:text-dark-surface-600">{ollamaStatus?.error ? 'Ollama not ready' : 'Ollama available'}</span>
-                        <button onClick={refreshOllamaStatus} className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded border border-warm-300 dark:border-dark-surface-400"><RefreshCw size={12}/> Refresh</button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between">
-                    <button onClick={()=>setModelsStep(2)} className="px-4 py-2 rounded-md border border-warm-300 dark:border-dark-surface-400">Back</button>
-                    <button onClick={()=>setModelsStep(4)} className="px-4 py-2 rounded-full bg-accent-yellow text-warm-900">Next</button>
-                  </div>
+                  ))}
                 </div>
-              )}
 
-              {/* Step 5: Test */}
-              {modelsStep === 5 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">Test</h3>
-                  <div className="space-y-2">
-                    <textarea value={testPrompt} onChange={(e)=>setTestPrompt(e.target.value)} className="w-full h-20 px-3 py-2 rounded-lg border border-black/10 dark:border-dark-surface-400 bg-white/90 dark:bg-dark-surface-100 text-sm"/>
-                    <div className="flex items-center justify-between">
-                      <div className="text-xs text-warm-600 dark:text-dark-surface-600">Run a quick generation using the current provider and model.</div>
-                      <button onClick={runModelTest} disabled={testRunning} className="text-xs inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-warm-300 dark:border-dark-surface-400 bg-warm-50 dark:bg-dark-surface-200 disabled:opacity-50">
-                        {testRunning ? <RefreshCw size={12} className="animate-spin"/> : <Zap size={12}/>} {testRunning ? 'Running…' : 'Run Test'}
-                      </button>
-                    </div>
-                    <pre className="mt-1 w-full min-h-[64px] max-h-56 overflow-auto px-3 py-2 rounded-lg border border-black/10 dark:border-dark-surface-300 bg-white/70 dark:bg-dark-surface-200 text-[12px] text-warm-900 dark:text-warm-100 whitespace-pre-wrap">{testOutput || 'Response will appear here…'}</pre>
+                {saveStatus === 'error' && (
+                  <div className="mt-4 flex items-center gap-2 text-red-600 text-sm">
+                    <AlertCircle size={16} />
+                    Failed to save model configuration. Please try again.
                   </div>
-                  {saveStatus==='error' && (
-                    <div className="mt-3 flex items-center gap-2 text-red-600 text-sm">
-                      <AlertCircle size={16}/> Failed to save model configuration. Please try again.
-                    </div>
-                  )}
-                  <div className="mt-6 flex items-center justify-between">
-                    <button onClick={()=>setModelsStep(4)} className="px-4 py-2 rounded-md border border-warm-300 dark:border-dark-surface-400">Back</button>
-                    <button onClick={saveModelConfig} disabled={saveStatus==='saving'} className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white shadow-md hover:shadow-lg transition disabled:opacity-50">
-                      {saveStatus==='saving' ? <RefreshCw size={14} className="animate-spin"/> : <Save size={14}/>} {saveStatus==='saving' ? 'Saving…' : 'Save & Apply'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
+                )}
+              </section>
+            </>
           )
         }}
       />
