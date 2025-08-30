@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useCallback, useMemo } from "react";
 import { Background, Sidebar } from "./components";
 import { AgentsPage } from './pages/AgentsPage';
 import { SettingsPage, ChatPage, AgentsDebugPage, ToolsPage } from "./pages";
@@ -26,12 +26,21 @@ export default function EnterpriseDesktopHome() {
   }, []);
 
   // Handle sidebar navigation
-  const handleSidebarClick = (view: View) => {
-    console.log('Navigating to:', view);
+  const handleSidebarClick = useCallback((view: View) => {
     setCurrentView(view);
-  };
+  }, [setCurrentView]);
 
-  console.log('Current view:', currentView);
+  // Memoize the home page send message handler
+  const handleHomeSendMessage = useCallback(async (message: string) => {
+    try {
+      const chatId = createChat(message);
+      selectChat(chatId);
+      setCurrentView('chat');
+      await sendMessage(message, chatId);
+    } catch (error) {
+      console.error('Error in onSendMessage:', error);
+    }
+  }, [createChat, selectChat, setCurrentView, sendMessage]);
   
 
   
@@ -61,27 +70,7 @@ export default function EnterpriseDesktopHome() {
 
         {currentView === 'home' && (
           <HomePage 
-            onSendMessage={async (message) => {
-              try {
-                console.log('Creating chat with message:', message);
-                const chatId = createChat(message);
-                console.log('Created chat with ID:', chatId);
-                
-                selectChat(chatId);
-                console.log('Selected chat');
-                
-                setCurrentView('chat');
-                console.log('Set view to chat');
-                
-                // Send the message to get AI response
-                console.log('Sending message to get AI response');
-                await sendMessage(message, chatId);
-                console.log('Message sent successfully');
-              } catch (error) {
-                console.error('Error in onSendMessage:', error);
-                // Don't re-throw to prevent crash
-              }
-            }}
+            onSendMessage={handleHomeSendMessage}
             provider="ollama"
             onProviderChange={(provider) => console.log('Provider changed:', provider)}
             onNavigateToAgents={() => handleSidebarClick('agents')}

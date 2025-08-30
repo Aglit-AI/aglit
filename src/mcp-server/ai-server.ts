@@ -141,6 +141,7 @@ export class AIMCPServer {
         const googleTools = new GoogleToolsProvider(googleAuth);
         await this.toolRegistry.registerProvider(googleTools);
         console.log('Google provider initialized successfully');
+
       } else {
         console.log('Google provider not configured - skipping initialization');
       }
@@ -158,11 +159,16 @@ export class AIMCPServer {
         const microsoftTools = new MicrosoftToolsProvider(microsoftAuth);
         await this.toolRegistry.registerProvider(microsoftTools);
         console.log('Microsoft provider initialized successfully');
+
       } else {
         console.log('Microsoft provider not configured - skipping initialization');
       }
 
       console.log('Provider initialization completed');
+      
+      // Log all available tools
+      const allTools = await this.toolRegistry.getAllTools();
+
     } catch (error) {
       console.error('Failed to initialize providers:', error);
       throw error;
@@ -182,9 +188,11 @@ export class AIMCPServer {
       let availableTools: any[] = [];
       try {
         availableTools = await this.toolRegistry.getAllTools();
+
         if (agentId && this.agentTools.has(agentId)) {
           const allowed = new Set(this.agentTools.get(agentId));
           availableTools = availableTools.filter(tool => allowed.has(tool.name));
+
         }
       } catch (error) {
         console.warn('Failed to load tools:', error);
