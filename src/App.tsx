@@ -1,36 +1,19 @@
 import React, { useEffect } from "react";
-import {
-  Background,
-  Sidebar,
-  Provider,
-  Chat
-} from "./components";
-import { HomePage, ChatListPage, ChatPage, ToolsPage, TasksPage, SettingsPage } from "./pages";
+import { Background, Sidebar } from "./components";
+import { AgentsPage } from './pages/AgentsPage';
+import { SettingsPage, ChatPage } from "./pages";
+import { ChatListPage } from './pages/ChatListPage';
 import { useChatStore } from "./stores/chatStore";
-import { useToolsStore } from "./stores/toolsStore";
 import { View } from "./stores/chatStore";
+import { HomePage } from './pages/HomePage';
 
 // Window typings are declared in src/electron.d.ts
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
-  const {
-    chats,
-    currentChatId,
-    currentView,
-    provider,
-    selectedModel,
-    createChat,
-    sendMessage,
-    setCurrentView,
-    setProvider,
-    setSelectedModel,
-    selectChat
-  } = useChatStore();
+  const { currentView, setCurrentView, chats, selectChat, createChat, sendMessage, currentChatId } = useChatStore();
 
-  const { initializeFromConfig } = useToolsStore();
-
-  // Clean up any lingering browser views on app start and initialize tools config
+  // Clean up any lingering browser views on app start
   useEffect(() => {
     if (window.electronAPI?.destroyAllBrowserViews) {
       console.log('🧹 Cleaning up any lingering browser views...');
@@ -39,32 +22,12 @@ export default function EnterpriseDesktopHome() {
       });
     }
 
-    // Initialize tools configuration from environment
-    initializeFromConfig();
-  }, [initializeFromConfig]);
-
-  // Get current chat
-  const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : null;
+  }, []);
 
   // Handle sidebar navigation
   const handleSidebarClick = (view: View) => {
     console.log('Navigating to:', view);
     setCurrentView(view);
-  };
-
-  // Handle chat selection
-  const handleSelectChat = (chatId: string) => {
-    selectChat(chatId);
-  };
-
-  // Handle back from chat
-  const handleBackFromChat = () => {
-    setCurrentView('chat-list');
-  };
-
-  // Handle sending message from home page
-  const handleSendMessageFromHome = (message: string) => {
-    createChat(message);
   };
 
   console.log('Current view:', currentView);
@@ -91,59 +54,81 @@ export default function EnterpriseDesktopHome() {
         <div className="absolute top-8 left-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
         <div className="absolute top-8 right-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
         
+                                
+
+
+
         {currentView === 'home' && (
-          <div className="h-full">
-          <HomePage
-            onSendMessage={handleSendMessageFromHome}
-            provider={provider}
-            onProviderChange={setProvider}
+          <HomePage 
+            onSendMessage={async (message) => {
+              try {
+                console.log('Creating chat with message:', message);
+                const chatId = createChat(message);
+                console.log('Created chat with ID:', chatId);
+                
+                selectChat(chatId);
+                console.log('Selected chat');
+                
+                setCurrentView('chat');
+                console.log('Set view to chat');
+                
+                // Send the message to get AI response
+                console.log('Sending message to get AI response');
+                await sendMessage(message, chatId);
+                console.log('Message sent successfully');
+              } catch (error) {
+                console.error('Error in onSendMessage:', error);
+                // Don't re-throw to prevent crash
+              }
+            }}
+            provider="ollama"
+            onProviderChange={(provider) => console.log('Provider changed:', provider)}
           />
-          </div>
         )}
-
         {currentView === 'chat-list' && (
-          <div className="h-full">
-            <ChatListPage
-              chats={chats}
-              onSelectChat={handleSelectChat}
-              onCreateNewChat={createChat}
-            />
-          </div>
+          <ChatListPage
+            chats={chats}
+            onSelectChat={(chatId) => {
+              selectChat(chatId);
+              setCurrentView('chat');
+            }}
+            onCreateNewChat={() => {
+              const id = createChat();
+              selectChat(id);
+              setCurrentView('chat');
+            }}
+          />
         )}
-
-        {currentView === 'chat' && currentChat && (
-          <div className="h-full">
-            <ChatPage
-              chat={currentChat}
-              onSendMessage={sendMessage}
-              onBack={handleBackFromChat}
-              provider={provider}
-              onProviderChange={setProvider}
-            />
-          </div>
-        )}
-
-        {currentView === 'tools' && (
-          <div className="h-full">
-            <ToolsPage onNavigate={handleSidebarClick} />
-          </div>
-        )}
-
-
-
-
-
-        {currentView === 'tasks' && (
-          <div className="h-full">
-            <TasksPage onNavigate={handleSidebarClick} />
-          </div>
-        )}
-
         {currentView === 'settings' && (
           <div className="h-full">
             <SettingsPage onNavigate={handleSidebarClick} />
           </div>
         )}
+        {currentView === 'agents' && (
+          <AgentsPage />
+        )}
+        {currentView === 'chat' && (() => {
+          if (!currentChatId) return <div>No chat selected</div>;
+          const currentChat = chats.find(c => c.id === currentChatId);
+          if (!currentChat) return <div>Loading chat...</div>;
+          
+          return (
+            <ChatPage 
+              chat={currentChat}
+              onSendMessage={async (message) => {
+                try {
+                  await sendMessage(message, currentChat.id);
+                } catch (error) {
+                  console.error('Error sending message:', error);
+                }
+              }}
+              onBack={() => setCurrentView('chat-list')}
+              provider="ollama"
+              onProviderChange={(provider) => console.log('Provider changed:', provider)}
+            />
+          );
+        })()}
+
       </main>
     </div>
   );

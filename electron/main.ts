@@ -5,10 +5,6 @@ import * as dotenv from 'dotenv'
 import 'reflect-metadata'
 import { container } from 'tsyringe'
 import { SimpleIPCService } from './core/ipc-service.js'
-import { SimpleBrowserAgent } from './agents/simple-browser-agent.js'
-
-import { ToolExecutor } from './tools/tool-executor.js'
-import { ToolRegistry } from './tools/tool-registry.js'
 
 import { LLMService } from './core/llm-service.js'
 import { ModelService } from './core/model-service.js'
@@ -23,8 +19,6 @@ const isDev = process.env.NODE_ENV !== 'production'
 
 let mainWindow: BrowserWindow | null = null
 let ipcService: SimpleIPCService | null = null
-let browserAgent: SimpleBrowserAgent | null = null
-let toolExecutor: ToolExecutor | null = null
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -73,15 +67,6 @@ async function createWindow() {
     const ollamaClient = container.resolve(OllamaClient)
     console.log('✅ LLM clients initialized')
     
-    // Initialize tool executor
-    toolExecutor = container.resolve(ToolExecutor)
-    await toolExecutor.initialize()
-    console.log('✅ Tool executor initialized')
-    
-    // Initialize browser agent
-    browserAgent = container.resolve(SimpleBrowserAgent)
-    await browserAgent.initialize()
-    console.log('✅ Browser agent initialized')
 
     // Initialize LLM service
     const llmService = container.resolve(LLMService)
@@ -109,10 +94,6 @@ async function createWindow() {
 
   mainWindow.on('closed', () => { 
     mainWindow = null 
-    // Cleanup services
-    if (toolExecutor) {
-      toolExecutor.cleanup()
-    }
     if (ipcService) {
       ipcService.cleanup()
     }

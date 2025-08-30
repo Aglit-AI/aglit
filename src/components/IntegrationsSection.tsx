@@ -21,7 +21,7 @@ export function IntegrationsSection({
   return (
     <div className={className}>
       <h2 className="mt-12 mb-4 text-sm font-semibold text-accent-yellow-dark tracking-wide uppercase">
-        Create new tools for your agents
+        Integrations
       </h2>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         {integrations.map((integration) => {
