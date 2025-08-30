@@ -9,7 +9,7 @@ export interface OllamaRequest extends LLMRequest {
 @singleton()
 export class OllamaClient extends BaseLLMClient {
   protected baseUrl = 'http://localhost:11434';
-  protected model = 'gemma3:270m';
+  protected model = 'gemma3:4b';
 
   constructor() {
     super();
@@ -57,7 +57,7 @@ export class OllamaClient extends BaseLLMClient {
       model: request.model || this.model,
       prompt: prompt,
       temperature: request.temperature || 0.1,
-      num_predict: Math.min(request.max_tokens || 1000, 1000), // Reduced for gemma3:270m
+      num_predict: Math.min(request.max_tokens || 1000, 1000), // Reduced for gemma3:4b
       stream: request.stream || false,
       top_k: 40, // Reduced for smaller model
       top_p: 0.9, // Slightly reduced

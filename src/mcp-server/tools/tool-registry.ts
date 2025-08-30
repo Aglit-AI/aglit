@@ -96,16 +96,19 @@ export class ToolRegistry extends EventEmitter {
   async executeTool(
     toolName: string, 
     args: Record<string, any>, 
-    userId: string
+    userId: string,
+    providerId?: string
   ): Promise<any> {
     const tool = this.getAllTools().find(t => t.name === toolName);
     if (!tool) {
       throw new Error(`Tool '${toolName}' not found`);
     }
 
-    const provider = this.providers.get(tool.providerId);
+    // Use provided providerId if specified, otherwise use the tool's default providerId
+    const targetProviderId = providerId || tool.providerId;
+    const provider = this.providers.get(targetProviderId);
     if (!provider) {
-      throw new Error(`Provider '${tool.providerId}' not found`);
+      throw new Error(`Provider '${targetProviderId}' not found`);
     }
 
     // Check authentication if required
@@ -135,7 +138,7 @@ export class ToolRegistry extends EventEmitter {
     const execution: ToolExecution = {
       id: executionId,
       toolName,
-      providerId: tool.providerId,
+      providerId: targetProviderId,
       userId,
       arguments: args,
       executedAt: new Date(),

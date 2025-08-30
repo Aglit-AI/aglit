@@ -92,11 +92,39 @@ async function createWindow() {
     // Start MCP Integration Server as a child Node process
     try {
       const entry = path.join(__dirname, 'mcp-server', 'index.js')
+      console.log('🚀 Starting MCP Integration Server...')
+      
       mcpProcess = spawn(process.execPath, [entry], {
         env: process.env,
-        stdio: 'ignore',
+        stdio: ['ignore', 'pipe', 'pipe'], // Capture stdout and stderr
         detached: false,
       })
+      
+      // Forward MCP server logs to main process console
+      if (mcpProcess.stdout) {
+        mcpProcess.stdout.on('data', (data) => {
+          console.log(`[MCP Server] ${data.toString().trim()}`)
+        })
+      }
+      
+      if (mcpProcess.stderr) {
+        mcpProcess.stderr.on('data', (data) => {
+          console.error(`[MCP Server Error] ${data.toString().trim()}`)
+        })
+      }
+      
+      mcpProcess.on('error', (error) => {
+        console.error('❌ MCP Integration Server failed to start:', error)
+      })
+      
+      mcpProcess.on('exit', (code, signal) => {
+        if (code !== null) {
+          console.log(`[MCP Server] Process exited with code ${code}`)
+        } else if (signal !== null) {
+          console.log(`[MCP Server] Process killed with signal ${signal}`)
+        }
+      })
+      
       console.log('✅ MCP Integration Server process spawned')
     } catch (err) {
       console.error('⚠️ Failed to spawn MCP Integration Server:', err)

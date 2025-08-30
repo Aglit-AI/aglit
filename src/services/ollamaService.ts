@@ -64,7 +64,7 @@ class OllamaService {
    */
   async startAutomaticModelDownload(): Promise<void> {
     try {
-      const priorityModels = ['gemma3:270m', 'gemma3:4b'];
+      const priorityModels = ['gemma3:4b', 'gemma3:4b'];
       console.log('📥 Starting automatic model download...');
       
       await window.electronAPI.downloadOllamaModels(priorityModels);
@@ -84,7 +84,7 @@ class OllamaService {
       return null;
     }
 
-    const preferredModels = ['gemma3:4b', 'gemma3:2b', 'gemma3:270m'];
+    const preferredModels = ['gemma3:4b', 'gemma3:2b', 'gemma3:4b'];
     
     for (const model of preferredModels) {
       if (this.installationStatus.models.includes(model)) {
@@ -132,7 +132,7 @@ class OllamaService {
         // If download is complete, check for better models
         if (!status.downloading && status.models.length > 0) {
           const bestModel = this.getBestAvailableModel();
-          if (bestModel && bestModel !== 'gemma3:270m') {
+          if (bestModel && bestModel !== 'gemma3:4b') {
             console.log(`🎉 Better model available: ${bestModel}`);
             // You could emit an event here to notify the UI
           }

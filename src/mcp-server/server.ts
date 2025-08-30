@@ -125,38 +125,40 @@ export class MCPIntegrationServer {
 
   private async initializeProviders(): Promise<void> {
     try {
-      // Always initialize Google provider (tools will show as unavailable if not configured)
-      const googleAuth = new GoogleAuthProvider(
-        this.config.google?.clientId || '',
-        this.config.google?.clientSecret || '',
-        this.config.google?.redirectUri || 'http://localhost:8080/auth/google/callback'
-      );
-      
-      // Only register OAuth provider if credentials are provided
-      if (this.config.google) {
+      // Initialize Google provider only if credentials are provided
+      if (this.config.google?.clientId && this.config.google?.clientSecret) {
+        const googleAuth = new GoogleAuthProvider(
+          this.config.google.clientId,
+          this.config.google.clientSecret,
+          this.config.google.redirectUri || 'http://localhost:8080/auth/google/callback'
+        );
+        
         this.oauthManager.registerProvider(googleAuth);
+        const googleTools = new GoogleToolsProvider(googleAuth);
+        await this.toolRegistry.registerProvider(googleTools);
+        console.log('Google provider initialized successfully');
+      } else {
+        console.log('Google provider not configured - skipping initialization');
       }
-      
-      const googleTools = new GoogleToolsProvider(googleAuth);
-      await this.toolRegistry.registerProvider(googleTools);
 
-      // Always initialize Microsoft provider (tools will show as unavailable if not configured)
-      const microsoftAuth = new MicrosoftAuthProvider(
-        this.config.microsoft?.clientId || '',
-        this.config.microsoft?.clientSecret || '',
-        this.config.microsoft?.redirectUri || 'http://localhost:8080/auth/microsoft/callback',
-        this.config.microsoft?.tenantId || 'common'
-      );
-      
-      // Only register OAuth provider if credentials are provided
-      if (this.config.microsoft) {
+      // Initialize Microsoft provider only if credentials are provided
+      if (this.config.microsoft?.clientId && this.config.microsoft?.clientSecret) {
+        const microsoftAuth = new MicrosoftAuthProvider(
+          this.config.microsoft.clientId,
+          this.config.microsoft.clientSecret,
+          this.config.microsoft.redirectUri || 'http://localhost:8080/auth/microsoft/callback',
+          this.config.microsoft.tenantId || 'common'
+        );
+        
         this.oauthManager.registerProvider(microsoftAuth);
+        const microsoftTools = new MicrosoftToolsProvider(microsoftAuth);
+        await this.toolRegistry.registerProvider(microsoftTools);
+        console.log('Microsoft provider initialized successfully');
+      } else {
+        console.log('Microsoft provider not configured - skipping initialization');
       }
-      
-      const microsoftTools = new MicrosoftToolsProvider(microsoftAuth);
-      await this.toolRegistry.registerProvider(microsoftTools);
 
-      console.log('All providers initialized successfully');
+      console.log('Provider initialization completed');
     } catch (error) {
       console.error('Failed to initialize providers:', error);
       throw error;
@@ -378,7 +380,7 @@ export class MCPIntegrationServer {
 
   private async handleExecuteTool(req: express.Request, res: express.Response): Promise<void> {
     try {
-      const { toolName, arguments: args, userId, agentId } = req.body;
+      const { toolName, arguments: args, userId, agentId, provider } = req.body;
       
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
@@ -393,7 +395,8 @@ export class MCPIntegrationServer {
         }
       }
 
-      const result = await this.toolRegistry.executeTool(toolName, args || {}, userId);
+      // If provider is specified, use it directly; otherwise let the tool registry find it
+      const result = await this.toolRegistry.executeTool(toolName, args || {}, userId, provider);
       res.json({ success: true, result });
     } catch (error) {
       console.error('Tool execution error:', error);

@@ -36,7 +36,48 @@ export class SimpleIPCService {
   }
 
   private setupChatHandlers() {
-    // Chat handler using the LLM service
+    // AI Chat handler with tool support
+    ipcMain.handle('sendChatMessage', async (event, args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) => {
+      try {
+        const { messages, provider = 'ollama', model = 'gemma3:4b' } = args;
+        
+        console.log('🤖 AI Chat request:', { provider, model, messageCount: messages.length });
+        
+        // For Ollama, use direct API call
+        if (provider === 'ollama') {
+          return await this.handleOllamaChat(messages, model, event.sender);
+        }
+        
+        // For other providers, use existing LLM service
+        const request = {
+          provider: provider as 'openai'|'anthropic'|'ollama',
+          model: model,
+          messages: messages,
+          temperature: 0.7,
+          max_tokens: 2048
+        };
+
+        const result = await this.llmService.generateStreamingResponse(request, event.sender);
+        return result;
+      } catch (error) {
+        console.error('AI Chat error:', error);
+        throw error;
+      }
+    });
+
+    // Chat stream listener setup
+    ipcMain.handle('onChatStream', (event, callback) => {
+      // This is handled by the streaming response methods
+      return true;
+    });
+
+    // Chat stream listener cleanup
+    ipcMain.handle('removeChatStreamListener', (event) => {
+      // This is handled by the streaming response methods
+      return true;
+    });
+
+    // Legacy chat handler using the LLM service
     ipcMain.handle('chat:send', async (event, args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => {
       const request = {
         provider: args.provider,
@@ -385,5 +426,74 @@ export class SimpleIPCService {
     }
     this.browserViews.clear();
     console.log('✅ All browser views destroyed');
+  }
+
+  private async handleOllamaChat(messages: {role:'user'|'assistant'|'system', content:string}[], model: string, sender: Electron.WebContents) {
+    try {
+      // Format messages for Ollama
+      const formattedMessages = messages.map(msg => ({
+        role: msg.role,
+        content: msg.content
+      }));
+
+      // Add tool information to the system message
+      let systemMessage = formattedMessages.find(m => m.role === 'system');
+      if (!systemMessage) {
+        systemMessage = { role: 'system', content: 'You are a helpful assistant.' };
+        formattedMessages.unshift(systemMessage);
+      }
+
+      // Add basic tool information (we can enhance this later)
+      if (systemMessage) {
+        systemMessage.content += `\n\nYou can help with various tasks. Use clear, helpful responses.`;
+      }
+
+      console.log('📤 Sending to Ollama:', { model, messageCount: formattedMessages.length });
+
+      // Call Ollama API
+      const response = await fetch('http://localhost:11434/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: formattedMessages,
+          stream: false,
+          options: {
+            temperature: 0.7,
+            num_predict: 2048
+          }
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`Ollama API error: ${response.status} ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      const content = data.message.content;
+      
+      console.log('📥 Received from Ollama:', { contentLength: content.length });
+
+      // Simulate streaming by sending the response in chunks
+      const words = content.split(' ');
+      for (let i = 0; i < words.length; i++) {
+        sender.send('chat-stream', { 
+          text: words[i] + (i < words.length - 1 ? ' ' : ''), 
+          done: i === words.length - 1 
+        });
+        
+        // Small delay to simulate streaming
+        if (i < words.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+      }
+
+      return { success: true, content };
+    } catch (error) {
+      console.error('Ollama chat failed:', error);
+      throw error;
+    }
   }
 }

@@ -81,7 +81,8 @@ export class MCPIntegrationService {
       if (!response.ok) {
         const body = await tryParse();
         const serverMsg = body && (body.error || body.message || body.technical_details);
-        const err = new Error(`HTTP ${response.status}: ${response.statusText}${serverMsg ? ` - ${serverMsg}` : ''}`);
+        // Preserve the server's error message instead of wrapping it
+        const err = new Error(serverMsg || `HTTP ${response.status}: ${response.statusText}`);
         (err as any).details = body || null;
         throw err;
       }
@@ -174,16 +175,22 @@ export class MCPIntegrationService {
   }
 
   // Tool Execution (via HTTP endpoint)
-  async executeTool(toolName: string, args: Record<string, any>, userId: string, agentId?: string): Promise<any> {
+  async executeTool(toolName: string, args: Record<string, any>, userId: string, agentId?: string, provider?: string): Promise<any> {
+    const requestBody = {
+      toolName,
+      arguments: args,
+      userId,
+      agentId,
+      provider
+    };
+    console.log(`🔍 MCP executeTool request:`, requestBody);
+    
     const response = await this.makeRequest('/tools/execute', {
       method: 'POST',
-      body: JSON.stringify({
-        toolName,
-        arguments: args,
-        userId,
-        agentId
-      })
+      body: JSON.stringify(requestBody)
     });
+    
+    console.log(`🔍 MCP executeTool response:`, response);
     
     if (response.success) {
       return response.result;

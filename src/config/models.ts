@@ -158,8 +158,8 @@ export const AVAILABLE_MODELS: Model[] = [
 
   // Ollama Models
   {
-    id: 'gemma3:270m',
-    name: 'Gemma 3 270M',
+    id: 'gemma3:4b',
+    name: 'Gemma 3 4b',
     provider: 'ollama',
     company: 'Google',
     description: 'Small, fast local model',
@@ -169,7 +169,7 @@ export const AVAILABLE_MODELS: Model[] = [
       source: 'ollama',
       version: '3',
       architecture: 'Gemma',
-      parameters: '270M'
+      parameters: '4b'
     }
   },
   {
@@ -248,9 +248,9 @@ export function getDefaultModelForProvider(provider: 'openai' | 'anthropic' | 'o
       case 'anthropic':
         return 'claude-3-5-sonnet';
       case 'ollama':
-        return 'gemma3:270m';
+        return 'gemma3:4b';
       default:
-        return 'gemma3:270m';
+        return 'gemma3:4b';
     }
   }
   return models[0].id;

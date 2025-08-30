@@ -2,15 +2,17 @@ import React, { useEffect } from "react";
 import { Background, Sidebar } from "./components";
 import { AgentsPage } from './pages/AgentsPage';
 import { SettingsPage, ChatPage, AgentsDebugPage, ToolsPage } from "./pages";
-import { useChatStore } from "./stores/chatStore";
-import { View } from "./stores/chatStore";
+import { useChatStateStore, View } from "./stores/chatStateStore";
+import { useMessageStore } from "./stores/messageStore";
 import { HomePage } from './pages/HomePage';
+import { AIChatPage } from './pages/AIChatPage';
 
 // Window typings are declared in src/electron.d.ts
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
-  const { currentView, setCurrentView, chats, selectChat, createChat, sendMessage, currentChatId } = useChatStore();
+  const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId } = useChatStateStore();
+  const { sendMessage } = useMessageStore();
 
   // Clean up any lingering browser views on app start
   useEffect(() => {
