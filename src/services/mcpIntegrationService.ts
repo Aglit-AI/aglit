@@ -116,8 +116,9 @@ export class MCPIntegrationService {
   }
 
   // Tool Discovery
-  async getAllTools(): Promise<MCPTool[]> {
-    const response = await this.makeRequest('/tools');
+  async getAllTools(agentId?: string): Promise<MCPTool[]> {
+    const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
+    const response = await this.makeRequest(`/tools${query}`);
     return response.tools;
   }
 
@@ -168,13 +169,14 @@ export class MCPIntegrationService {
   }
 
   // Tool Execution (via HTTP endpoint)
-  async executeTool(toolName: string, args: Record<string, any>, userId: string): Promise<any> {
+  async executeTool(toolName: string, args: Record<string, any>, userId: string, agentId?: string): Promise<any> {
     const response = await this.makeRequest('/tools/execute', {
       method: 'POST',
       body: JSON.stringify({
         toolName,
         arguments: args,
-        userId
+        userId,
+        agentId
       })
     });
     

@@ -8,6 +8,7 @@ interface ChatPageProps {
   onBack: () => void;
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
+  onSettingsClick?: () => void;
 }
 
 export function ChatPage({
@@ -16,6 +17,7 @@ export function ChatPage({
   onBack,
   provider,
   onProviderChange,
+  onSettingsClick,
 }: ChatPageProps) {
   return (
     <div className="flex flex-col h-full p-8">
@@ -28,6 +30,7 @@ export function ChatPage({
         provider={provider}
         onProviderChange={onProviderChange}
         isBrowserActive={chat.isBrowserActive}
+        onSettingsClick={onSettingsClick}
       />
     </div>
   );
