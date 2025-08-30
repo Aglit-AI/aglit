@@ -121,6 +121,19 @@ export class MCPIntegrationService {
     return response.tools;
   }
 
+  async setAgentTools(agentId: string, toolNames: string[]): Promise<boolean> {
+    const response = await this.makeRequest(`/agents/${agentId}/tools`, {
+      method: 'POST',
+      body: JSON.stringify({ tools: toolNames })
+    });
+    return !!response?.success;
+  }
+
+  async getAgentTools(agentId: string): Promise<string[]> {
+    const response = await this.makeRequest(`/agents/${agentId}/tools`);
+    return response.tools || [];
+  }
+
   async getAvailableTools(userId: string): Promise<{
     available: MCPTool[];
     unavailable: Array<MCPTool & { reason: string }>;

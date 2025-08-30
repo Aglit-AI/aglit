@@ -6,7 +6,7 @@ import { mcpIntegrationService } from '../services/mcpIntegrationService';
 import { ToolExecutionData } from '../components/ToolExecution';
 import { ProposedAction, ApprovedAction } from '../components/ActionProposal';
 
-export type View = 'home' | 'chat-list' | 'chat' | 'tools' | 'tasks' | 'settings';
+export type View = 'home' | 'agents' | 'settings' | 'chat' | 'chat-list';
 
 interface ChatState {
   // State
@@ -557,17 +557,11 @@ export const useChatStore = create<ChatState>()(
 
     set(state => ({
       chats: [newChat, ...state.chats],
-      currentChatId: newChat.id,
-      currentView: 'chat'
+      currentChatId: newChat.id
     }));
 
-    // If there's an initial message, send it immediately
-    if (initialMessage) {
-      // Use setTimeout to ensure state is updated before sending
-      setTimeout(() => {
-        get().sendMessage(initialMessage, newChat.id);
-      }, 0);
-    }
+    // Don't automatically send the message here - let the caller handle it
+    // This avoids race conditions and duplicate sends
 
     return newChat.id;
   },
@@ -633,8 +627,8 @@ export const useChatStore = create<ChatState>()(
     // Cancel any in-flight stream before starting a new one
     get().cancelActiveStream();
 
-    // Add empty assistant message for streaming
-    const assistantMessage: Message = { role: "assistant", content: "" };
+    // Add empty assistant message for streaming with loading state
+    const assistantMessage: Message = { role: "assistant", content: "", isLoading: true };
     set(state => ({
       chats: state.chats.map(chat => {
         if (chat.id === targetChatId) {
@@ -686,7 +680,8 @@ export const useChatStore = create<ChatState>()(
               if (lastMessage && lastMessage.role === 'assistant') {
                 updatedMessages[updatedMessages.length - 1] = {
                   ...lastMessage,
-                  content: lastMessage.content + chunk
+                  content: lastMessage.content + chunk,
+                  isLoading: false // Remove loading state when first content arrives
                 };
               }
               return { ...chat, messages: updatedMessages, updatedAt: new Date() };
@@ -1187,6 +1182,8 @@ Notes:
   },
 
   setCurrentView: (view: View) => {
+    // Constrain to supported views only
+    // @ts-ignore allow narrowing
     set({ currentView: view });
   },
 
@@ -1201,19 +1198,21 @@ Notes:
 
 
   selectChat: (chatId: string) => {
-    set({ currentChatId: chatId, currentView: 'chat' });
+    // Deprecated navigation (no chat UI): no-op
+    set({ currentChatId: chatId });
   },
 
   deleteChat: (chatId: string) => {
     set(state => ({
       chats: state.chats.filter(chat => chat.id !== chatId),
       currentChatId: state.currentChatId === chatId ? null : state.currentChatId,
-      currentView: state.currentChatId === chatId ? 'chat-list' : state.currentView
+      // Deprecated
+      currentView: state.currentView
     }));
   },
 
   clearChats: () => {
-    set({ chats: [], currentChatId: null, currentView: 'home' });
+    set({ chats: [], currentChatId: null, currentView: 'agents' });
   },
 
   initializeExampleChats: () => {

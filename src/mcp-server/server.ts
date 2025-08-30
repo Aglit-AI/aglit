@@ -23,6 +23,7 @@ export class MCPIntegrationServer {
   private toolRegistry: ToolRegistry;
   private expressApp: express.Application;
   private httpServer: any;
+  private agentTools: Map<string, string[]> = new Map();
 
   constructor(
     private config: {
@@ -89,6 +90,18 @@ export class MCPIntegrationServer {
     
     // Tool execution endpoint
     this.expressApp.post('/tools/execute', this.handleExecuteTool.bind(this));
+
+    // Agent tool configuration
+    this.expressApp.get('/agents/:agentId/tools', (req, res) => {
+      const { agentId } = req.params;
+      res.json({ success: true, tools: this.agentTools.get(agentId) || [] });
+    });
+    this.expressApp.post('/agents/:agentId/tools', (req, res) => {
+      const { agentId } = req.params;
+      const tools = Array.isArray(req.body?.tools) ? req.body.tools : [];
+      this.agentTools.set(agentId, tools);
+      res.json({ success: true, tools });
+    });
     
     // Health check
     this.expressApp.get('/health', this.handleHealthCheck.bind(this));
@@ -307,7 +320,12 @@ export class MCPIntegrationServer {
   }
 
   private handleListTools(req: express.Request, res: express.Response): void {
-    const tools = this.toolRegistry.getAllTools();
+    const agentId = (req.query?.agentId as string) || undefined;
+    let tools = this.toolRegistry.getAllTools();
+    if (agentId && this.agentTools.has(agentId)) {
+      const allowed = new Set(this.agentTools.get(agentId));
+      tools = tools.filter(t => allowed.has(t.name));
+    }
     res.json({ tools });
   }
 
@@ -340,11 +358,19 @@ export class MCPIntegrationServer {
 
   private async handleExecuteTool(req: express.Request, res: express.Response): Promise<void> {
     try {
-      const { toolName, arguments: args, userId } = req.body;
+      const { toolName, arguments: args, userId, agentId } = req.body;
       
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
         return;
+      }
+
+      if (agentId && this.agentTools.has(agentId)) {
+        const allowed = new Set(this.agentTools.get(agentId));
+        if (!allowed.has(toolName)) {
+          res.status(400).json({ error: `Unknown tool: ${toolName}` });
+          return;
+        }
       }
 
       const result = await this.toolRegistry.executeTool(toolName, args || {}, userId);

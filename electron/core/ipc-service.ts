@@ -3,7 +3,6 @@ import { singleton, inject } from 'tsyringe';
 import { LLMService } from './llm-service.js';
 import { ModelService } from './model-service.js';
 import { OllamaInstaller } from './ollama-installer.js';
-import { SimpleBrowserAgent } from '../agents/simple-browser-agent.js';
 
 @singleton()
 export class SimpleIPCService {
@@ -14,8 +13,7 @@ export class SimpleIPCService {
   constructor(
     @inject(LLMService) private llmService: LLMService,
     @inject(ModelService) private modelService: ModelService,
-    @inject(OllamaInstaller) private ollamaInstaller: OllamaInstaller,
-    @inject(SimpleBrowserAgent) private browserAgent: SimpleBrowserAgent
+    @inject(OllamaInstaller) private ollamaInstaller: OllamaInstaller
   ) {
     console.log('✅ SimpleIPCService constructed with injected LLM service');
   }
@@ -59,29 +57,6 @@ export class SimpleIPCService {
 
 
 
-    // Browser agent handler for web automation tasks
-    ipcMain.handle('browser-agent:execute', async (event, args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => {
-      console.log('🤖 Browser agent IPC handler called with:', args);
-      console.log('🤖 Browser agent instance:', this.browserAgent);
-      try {
-        // Execute the browser agent
-        const result = await this.browserAgent.execute(
-          args.userRequest,
-          args.conversationHistory || [],
-          (data: any) => {
-            // Send streaming data back to the renderer
-            console.log('🤖 Browser agent streaming data:', data);
-            event.sender.send('browser-agent:stream', data);
-          }
-        );
-        
-        console.log('🤖 Browser agent execution completed:', result);
-        return result;
-      } catch (error) {
-        console.error('Browser agent error:', error);
-        throw error;
-      }
-    });
 
     // Legacy handlers for backward compatibility
     ipcMain.handle('llm-request', async (event, request: any) => {
