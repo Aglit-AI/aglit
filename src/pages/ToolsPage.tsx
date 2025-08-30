@@ -16,7 +16,7 @@ interface ToolsPageProps {
 }
 
 export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
-  const [tab, setTab] = useState<'company'|'browser'|'api'>('company');
+  const [tab, setTab] = useState<'enterprise'|'third'|'local'>('enterprise');
   const [showNewToolModal, setShowNewToolModal] = useState(false);
   const [newToolType, setNewToolType] = useState<'mcp' | 'browser' | null>(null);
   const [googleClientId, setGoogleClientId] = useState('');
@@ -103,8 +103,17 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
     return acc;
   }, {} as Record<string, MCPTool[]>);
 
-  const browserList: MCPTool[] = tools.filter(t => (t.category || '').toLowerCase().includes('browser'));
-  const apiList: MCPTool[] = tools.filter(t => (t.category || '').toLowerCase().includes('api'));
+  const isEnterpriseProvider = (pid: string) => ['google','microsoft'].includes((pid||'').toLowerCase());
+  const enterpriseGrouped = Object.fromEntries(
+    Object.entries(groupedByProvider).filter(([pid]) => isEnterpriseProvider(pid))
+  );
+  const localList: MCPTool[] = tools.filter(t => {
+    const cat = (t.category || '').toLowerCase();
+    const pid = (t.providerId || '').toLowerCase();
+    const n = (t.name || '').toLowerCase();
+    return pid === 'local' || cat.includes('local') || n.includes('local');
+  });
+  const thirdList: MCPTool[] = tools.filter(t => !isEnterpriseProvider(t.providerId) && !localList.find(x=>x.name===t.name));
 
   // Load OAuth connections
   const loadConnections = async () => {
@@ -201,13 +210,14 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
   return (
     <PageLayout title="Tools" Icon={BrandIcon as any}>
       <Tabs
-        items={[{value:'company',label:'Company'},{value:'browser',label:'Browser'},{value:'api',label:'API'}]}
+        items={[{value:'enterprise',label:'Enterprise'},{value:'third',label:'3rd Party'},{value:'local',label:'Local'}]}
         value={tab}
         onChange={(v)=>setTab(v as typeof tab)}
         panels={{
-          company: (
+          enterprise: (
             <section className="mt-2 space-y-4">
-              {Object.entries(groupedByProvider).map(([providerId, items]) => (
+              <div className="text-xs text-warm-700">Browser automations here run in the cloud.</div>
+              {Object.entries(enterpriseGrouped).map(([providerId, items]) => (
                 <div key={providerId} className="border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                   <div className="flex items-center justify-between px-3 py-2 bg-white/70 backdrop-blur rounded-t-lg">
                     <div className="flex items-center gap-2">
@@ -234,9 +244,10 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
               ))}
             </section>
           ),
-          browser: (
+          local: (
             <section className="mt-2 space-y-2">
-              {browserList.map(tool => (
+              <div className="text-xs text-warm-700">Local tools only run on localhost.</div>
+              {localList.map(tool => (
                 <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                   <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                   <label className="text-xs flex items-center gap-2 cursor-pointer">
@@ -247,9 +258,9 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
               ))}
             </section>
           ),
-          api: (
+          third: (
             <section className="mt-2 space-y-2">
-              {apiList.map(tool => (
+              {thirdList.map(tool => (
                 <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                   <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                   <label className="text-xs flex items-center gap-2 cursor-pointer">
@@ -263,10 +274,10 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
         }}
       />
 
-        {/* Company tab */}
-        {tab==='company' && (
+        {/* Enterprise tab */}
+        {tab==='enterprise' && (
           <section className="mt-4 space-y-4">
-            {Object.entries(groupedByProvider).map(([providerId, items]) => (
+            {Object.entries(enterpriseGrouped).map(([providerId, items]) => (
               <div key={providerId} className="border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                 <div className="flex items-center justify-between px-3 py-2 bg-white/70 backdrop-blur rounded-t-lg">
                   <div className="flex items-center gap-2">
@@ -301,10 +312,10 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           </div>
         )}
 
-        {/* API tab */}
-        {tab==='api' && (
+        {/* 3rd Party tab */}
+        {tab==='third' && (
           <section className="mt-4 space-y-2">
-            {apiList.map(tool => (
+            {thirdList.map(tool => (
               <div key={tool.name} className="flex items-center justify-between px-3 py-2 border border-black/10 rounded-lg bg-white/70 backdrop-blur">
                 <div className="text-sm text-warm-800">{getFriendlyName(tool.name)}</div>
                 <label className="text-xs flex items-center gap-2 cursor-pointer">

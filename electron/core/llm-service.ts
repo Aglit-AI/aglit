@@ -100,22 +100,25 @@ export class LLMService {
     try {
       console.log('🤖 Initializing LLM service...');
       
-      // If using Ollama, ensure the required model is installed
+      // If using Ollama, ensure the service is running and the required model is available
       if (!this.hasOpenAI() && this.ollamaClient) {
-        const requiredModel = await this.getModel();
-        console.log(`📦 Ensuring Ollama model '${requiredModel}' is installed...`);
-        
-        try {
-          const modelReady = await this.ollamaClient.ensureModel(requiredModel);
-          if (!modelReady) {
-            console.warn(`⚠️ Failed to install model '${requiredModel}'`);
-            // Continue initialization even if model installation fails
-          } else {
-            console.log(`✅ Model '${requiredModel}' is ready`);
+        // Ensure the Ollama daemon is running (install/start if needed)
+        const running = await this.ollamaInstaller.ensureRunning();
+        if (!running) {
+          console.warn('⚠️ Ollama service is not running and could not be started.');
+        } else {
+          const requiredModel = await this.getModel();
+          console.log(`📦 Ensuring Ollama model '${requiredModel}' is installed...`);
+          try {
+            const modelReady = await this.ollamaClient.ensureModel(requiredModel);
+            if (!modelReady) {
+              console.warn(`⚠️ Failed to install model '${requiredModel}'`);
+            } else {
+              console.log(`✅ Model '${requiredModel}' is ready`);
+            }
+          } catch (error) {
+            console.warn(`⚠️ Model installation check failed:`, error);
           }
-        } catch (error) {
-          console.warn(`⚠️ Model installation check failed:`, error);
-          // Continue initialization even if model installation fails
         }
       }
       
@@ -170,6 +173,9 @@ export class LLMService {
         
         return await this.anthropicClient.generateResponse(anthropicRequest);
       } else if (provider === 'ollama' && this.ollamaClient) {
+        // Ensure service is up (retry on-demand) and model available
+        try { await this.ollamaInstaller.ensureRunning(); } catch {}
+        try { await this.ollamaClient.ensureModel(model); } catch {}
         // Ollama request
         const ollamaRequest: OllamaRequest = {
           prompt: request.prompt,
@@ -245,6 +251,9 @@ export class LLMService {
         (anthropicRequest as any)._signal = controller.signal;
         return await this.anthropicClient.generateStreamingResponse(anthropicRequest, sender);
       } else if (provider === 'ollama' && this.ollamaClient) {
+        // Ensure service is up (retry on-demand) and model available
+        try { await this.ollamaInstaller.ensureRunning(); } catch {}
+        try { await this.ollamaClient.ensureModel(model); } catch {}
         // Ollama streaming
         const ollamaRequest: OllamaRequest = {
           prompt: request.prompt,

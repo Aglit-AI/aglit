@@ -24,6 +24,7 @@ export class MCPIntegrationServer {
   private expressApp: express.Application;
   private httpServer: any;
   private agentTools: Map<string, string[]> = new Map();
+  private agentContexts: Map<string, Record<string, string>> = new Map();
 
   constructor(
     private config: {
@@ -84,6 +85,15 @@ export class MCPIntegrationServer {
     
     // Tool discovery routes
     this.expressApp.get('/tools', this.handleListTools.bind(this));
+    // Path-form agent filter (alias for query-form). Keeps backward compatibility.
+    this.expressApp.get('/mcp/tools/:agentId', (req, res) => {
+      (req as any).query = { ...(req as any).query, agentId: req.params.agentId };
+      this.handleListTools(req, res);
+    });
+    this.expressApp.get('/tools/agent/:agentId', (req, res) => {
+      (req as any).query = { ...(req as any).query, agentId: req.params.agentId };
+      this.handleListTools(req, res);
+    });
     this.expressApp.get('/tools/available/:userId', this.handleListAvailableTools.bind(this));
     this.expressApp.get('/tools/categories', this.handleGetToolCategories.bind(this));
     this.expressApp.get('/providers', this.handleListProviders.bind(this));
@@ -99,8 +109,14 @@ export class MCPIntegrationServer {
     this.expressApp.post('/agents/:agentId/tools', (req, res) => {
       const { agentId } = req.params;
       const tools = Array.isArray(req.body?.tools) ? req.body.tools : [];
+      const contexts = (req.body?.contexts && typeof req.body.contexts === 'object') ? req.body.contexts : {};
       this.agentTools.set(agentId, tools);
-      res.json({ success: true, tools });
+      this.agentContexts.set(agentId, contexts);
+      res.json({ success: true, tools, contexts });
+    });
+    this.expressApp.get('/agents/:agentId/contexts', (req, res) => {
+      const { agentId } = req.params;
+      res.json({ success: true, contexts: this.agentContexts.get(agentId) || {} });
     });
     
     // Health check

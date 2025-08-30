@@ -2,7 +2,6 @@ import React, { useEffect } from "react";
 import { Background, Sidebar } from "./components";
 import { AgentsPage } from './pages/AgentsPage';
 import { SettingsPage, ChatPage, AgentsDebugPage } from "./pages";
-import { ChatListPage } from './pages/ChatListPage';
 import { useChatStore } from "./stores/chatStore";
 import { View } from "./stores/chatStore";
 import { HomePage } from './pages/HomePage';
@@ -85,20 +84,6 @@ export default function EnterpriseDesktopHome() {
             onProviderChange={(provider) => console.log('Provider changed:', provider)}
           />
         )}
-        {currentView === 'chat-list' && (
-          <ChatListPage
-            chats={chats}
-            onSelectChat={(chatId) => {
-              selectChat(chatId);
-              setCurrentView('chat');
-            }}
-            onCreateNewChat={() => {
-              const id = createChat();
-              selectChat(id);
-              setCurrentView('chat');
-            }}
-          />
-        )}
         {currentView === 'settings' && (
           <div className="h-full">
             <SettingsPage onNavigate={handleSidebarClick} />
@@ -107,7 +92,7 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'agents' && (
           <AgentsPage />
         )}
-        {currentView === 'agents-debug' && (
+        {currentView === 'debug' && (
           <AgentsDebugPage />
         )}
         {currentView === 'chat' && (() => {
@@ -125,7 +110,7 @@ export default function EnterpriseDesktopHome() {
                   console.error('Error sending message:', error);
                 }
               }}
-              onBack={() => setCurrentView('chat-list')}
+              onBack={() => setCurrentView('home')}
               provider="ollama"
               onProviderChange={(provider) => console.log('Provider changed:', provider)}
               onSettingsClick={() => setCurrentView('settings')}

@@ -5,6 +5,7 @@ import * as dotenv from 'dotenv'
 import 'reflect-metadata'
 import { container } from 'tsyringe'
 import { SimpleIPCService } from './core/ipc-service.js'
+import { spawn, ChildProcess } from 'child_process'
 
 import { LLMService } from './core/llm-service.js'
 import { ModelService } from './core/model-service.js'
@@ -19,6 +20,7 @@ const isDev = process.env.NODE_ENV !== 'production'
 
 let mainWindow: BrowserWindow | null = null
 let ipcService: SimpleIPCService | null = null
+let mcpProcess: ChildProcess | null = null
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -86,6 +88,19 @@ async function createWindow() {
     ipcService.setMainWindow(mainWindow)
     await ipcService.setupHandlers()
     console.log('✅ IPC service initialized')
+
+    // Start MCP Integration Server as a child Node process
+    try {
+      const entry = path.join(__dirname, 'mcp-server', 'index.js')
+      mcpProcess = spawn(process.execPath, [entry], {
+        env: process.env,
+        stdio: 'ignore',
+        detached: false,
+      })
+      console.log('✅ MCP Integration Server process spawned')
+    } catch (err) {
+      console.error('⚠️ Failed to spawn MCP Integration Server:', err)
+    }
     
     console.log('✅ All services initialized successfully')
   } catch (error) {
@@ -108,4 +123,13 @@ app.on('window-all-closed', () => {
 
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow()
+})
+
+app.on('before-quit', async () => {
+  try {
+    if (mcpProcess) {
+      try { mcpProcess.kill(); } catch {}
+      mcpProcess = null
+    }
+  } catch {}
 })

@@ -76,6 +76,22 @@ export class SimpleIPCService {
         return { success: false, error: String(error) };
       }
     });
+
+    // Lightweight Browser Agent handler to avoid "no handler" errors
+    ipcMain.handle('browser-agent:execute', async (event, args: { userRequest: string, conversationHistory?: Array<{ role: string; content: string }> }) => {
+      try {
+        // Emit a couple of progress messages to the renderer so the UI shows activity
+        event.sender.send('browser-agent:stream', { text: 'Planning browser steps…', done: false });
+        event.sender.send('browser-agent:stream', { text: 'No browser automation configured. Skipping.', done: false });
+        // Final signal
+        event.sender.send('browser-agent:stream', { text: '', done: true });
+
+        return { success: true, result: { status: 'skipped', reason: 'No browser agent configured', request: args?.userRequest || '' } };
+      } catch (error) {
+        console.error('browser-agent:execute error:', error);
+        return { success: false, error: String(error) };
+      }
+    });
   }
 
   private setupModelHandlers() {
