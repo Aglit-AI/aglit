@@ -5,6 +5,7 @@ import { ProposedAction } from './ActionProposal';
 export interface Message {
   role: "user" | "assistant";
   content: string;
+  rawContent?: string; // Raw unprocessed content from AI model
   toolExecutions?: ToolExecutionData[];
   proposedActions?: ProposedAction[];
   confidence?: number; // Confidence level for automatic execution (0-1)

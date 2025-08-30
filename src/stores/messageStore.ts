@@ -109,11 +109,49 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         }
       };
 
-      const streamHandler = async (data: { text: string, done: boolean }) => {
+      const streamHandler = async (data: { text: string, done: boolean, toolCalls?: any[], error?: string, message?: string, rawContent?: string }) => {
         // Ignore updates from stale streams
         if (get().activeStreamId !== myStreamId) return;
         
 
+        // Check for error responses that require regeneration
+        if (data.error === 'INVALID_TOOL_FORMAT') {
+          console.log('🔄 Tool format error detected, requesting regeneration');
+          
+          // Add error message to chat
+          const currentChats = useChatStateStore.getState().chats;
+          const chatForError = currentChats.find(chat => chat.id === targetChatId);
+          if (chatForError) {
+            const updatedMessages = [...chatForError.messages];
+            const lastMessageIndex = updatedMessages.length - 1;
+            if (updatedMessages[lastMessageIndex]) {
+              updatedMessages[lastMessageIndex] = {
+                ...updatedMessages[lastMessageIndex],
+                content: data.message || 'Please regenerate your response using the correct tool format.',
+                role: 'assistant'
+              };
+            }
+            useChatStateStore.getState().updateChat(targetChatId, {
+              messages: updatedMessages,
+              updatedAt: new Date()
+            });
+          }
+          
+          // Request regeneration
+          setTimeout(() => {
+            const currentChats = useChatStateStore.getState().chats;
+            const chatForRegeneration = currentChats.find(chat => chat.id === targetChatId);
+            if (chatForRegeneration) {
+              const lastUserMessage = chatForRegeneration.messages[chatForRegeneration.messages.length - 2];
+              if (lastUserMessage && lastUserMessage.role === 'user') {
+                // Send the same user message again to trigger regeneration
+                get().sendMessage(lastUserMessage.content, targetChatId);
+              }
+            }
+          }, 1000);
+          return;
+        }
+        
         // Buffer short fragments to reduce flicker
         streamBuffer += data.text || '';
         const shouldFlush = data.done || streamBuffer.length >= 48 || /[.!?\n]/.test(streamBuffer);
@@ -124,8 +162,64 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           flushTimer = setTimeout(() => { flush(); flushTimer = null; }, 200);
         }
 
-        // When streaming is done, check for tool calls in AI response
+        // When streaming is done, check for tool calls in AI response and store rawContent
         if (data.done) {
+          // Store raw content if provided
+          if (data.rawContent) {
+            const currentChats = useChatStateStore.getState().chats;
+            const chatForRawContent = currentChats.find(chat => chat.id === targetChatId);
+            if (chatForRawContent) {
+              const updatedMessages = [...chatForRawContent.messages];
+              const messageIndex = updatedMessages.length - 1;
+              if (updatedMessages[messageIndex]) {
+                updatedMessages[messageIndex] = {
+                  ...updatedMessages[messageIndex],
+                  rawContent: data.rawContent
+                };
+                useChatStateStore.getState().updateChat(targetChatId, {
+                  messages: updatedMessages,
+                  updatedAt: new Date()
+                });
+              }
+            }
+          }
+          // Check if we have tool calls in the stream data
+                      if (data.toolCalls && data.toolCalls.length > 0) {
+              console.log('🔍 Found tool calls in stream data:', data.toolCalls);
+              console.log('🔍 Creating action proposals for chat:', targetChatId);
+            
+            // Create action proposals from the tool calls
+            for (const toolCall of data.toolCalls) {
+              const action = {
+                id: `${Date.now()}_${toolCall.name}`,
+                tool: toolCall.name,
+                arguments: toolCall.arguments || {},
+                description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
+              };
+              
+              // Set initial action status to pending
+              useToolStore.getState().setActionStatus(action.id, 'pending');
+              
+              // Add action to the message
+              const currentChats = useChatStateStore.getState().chats;
+              const chatForActionUpdate = currentChats.find(chat => chat.id === targetChatId);
+              if (chatForActionUpdate) {
+                const updatedMessages = [...chatForActionUpdate.messages];
+                const messageIndex = updatedMessages.length - 1;
+                if (updatedMessages[messageIndex]) {
+                  updatedMessages[messageIndex] = {
+                    ...updatedMessages[messageIndex],
+                    proposedActions: [...(updatedMessages[messageIndex].proposedActions || []), action]
+                  };
+                }
+                useChatStateStore.getState().updateChat(targetChatId, {
+                  messages: updatedMessages,
+                  updatedAt: new Date()
+                });
+                console.log('🔍 Added action proposal to message:', action);
+              }
+            }
+          }
           if (get().activeStreamId !== myStreamId) return;
           try {
             if (window.electronAPI?.removeChatStreamListener) {
@@ -147,12 +241,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               console.log('🔍 AI response completed, checking for tools in:', lastMessage.content);
               console.log('🔍 Full AI response:', JSON.stringify(lastMessage.content, null, 2));
               
-              // Execute tools in the AI response
-              try {
-                await useToolStore.getState().executeToolsInMessage(targetChatId, chatForToolCheck.messages.length - 1, lastMessage.content);
-              } catch (error) {
-                console.error('Error executing tools:', error);
-              }
+              // Tool calls are already handled from stream data above
+              // No need to call executeToolsInMessage again
               
               // Clean tool_use tags from the displayed message content
               const cleanContent = lastMessage.content.replace(/<tool_use>[\s\S]*?<\/tool_use>/gi, '').trim();

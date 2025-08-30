@@ -4,12 +4,14 @@ import { ProposedAction, ApprovedAction } from '../components/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
 import { mcpIntegrationService } from '../services/mcpIntegrationService';
 import { useAgentStore } from './agentStore';
+import { useMessageStore } from './messageStore';
 
 interface ToolState {
   // Action proposal state
   proposedActions: { [chatId: string]: ProposedAction[] };
   sessionApprovals: { [tool: string]: boolean }; // Tools approved for the entire session
   executingActions: { [chatId: string]: ApprovedAction[] };
+  actionHistory: { [actionId: string]: 'approved' | 'rejected' | 'pending' }; // Track approval/rejection history
   
   // Actions
   executeToolsInMessage: (chatId: string, messageIndex: number, aiResponse: string) => Promise<void>;
@@ -17,6 +19,8 @@ interface ToolState {
   approveAction: (chatId: string, actionId: string, approvalType: 'once' | 'session') => Promise<void>;
   rejectAction: (chatId: string, actionId: string, feedback?: string) => void;
   clearProposedActions: (chatId: string) => void;
+  getActionStatus: (actionId: string) => 'approved' | 'rejected' | 'pending';
+  setActionStatus: (actionId: string, status: 'approved' | 'rejected' | 'pending') => void;
 }
 
 // Helper function to determine if a tool needs OAuth authentication
@@ -37,7 +41,7 @@ const getProviderIdForTool = (toolName: string): string => {
   if (t.startsWith('outlook_') || t.includes('outlook') || t.startsWith('onedrive_') || t.includes('onedrive') || t.includes('microsoft')) {
     return 'microsoft';
   }
-  if (t.startsWith('gmail_') || t.includes('gmail') || t.startsWith('calendar_') || (t.includes('calendar') && !t.includes('outlook')) || t.startsWith('drive_') || t.includes('drive') || t.includes('google')) {
+  if (t.startsWith('gmail_') || t.includes('gmail') || t.startsWith('calendar_') || (t.includes('calendar') && !t.includes('outlook')) || t.startsWith('drive_') || t.includes('drive') || t.includes('google') || t.startsWith('contacts_')) {
     return 'google';
   }
   return 'unknown';
@@ -63,11 +67,19 @@ const parseToolArgumentsFromMessage = async (aiResponse: string, toolName: strin
   return args;
 };
 
+// Helper function to continue conversation with tool result
+const continueConversationWithResult = async (chatId: string, toolName: string, result: any) => {
+  const { sendMessage } = useMessageStore.getState();
+  const resultMessage = `Tool ${toolName} completed successfully. Result: ${JSON.stringify(result)}`;
+  await sendMessage(resultMessage, chatId);
+};
+
 export const useToolStore = create<ToolState>((set, get) => ({
   // State
   proposedActions: {},
   sessionApprovals: {},
   executingActions: {},
+  actionHistory: {},
   
   // Actions
   executeToolsInMessage: async (chatId: string, messageIndex: number, aiResponse: string) => {
@@ -398,9 +410,35 @@ export const useToolStore = create<ToolState>((set, get) => ({
   },
 
   approveAction: async (chatId: string, actionId: string, approvalType: 'once' | 'session') => {
+    // Update action history
+    set(state => ({
+      actionHistory: {
+        ...state.actionHistory,
+        [actionId]: 'approved'
+      }
+    }));
+    
+    // First try to find the action in the store's proposed actions
     const { proposedActions, executingActions } = get();
     const actions = proposedActions[chatId] || [];
-    const action = actions.find(a => a.id === actionId);
+    let action = actions.find(a => a.id === actionId);
+    
+    // If not found in store, try to find it in the message's proposed actions
+    if (!action) {
+      const { chats } = useChatStateStore.getState();
+      const chat = chats.find(c => c.id === chatId);
+      if (chat) {
+        for (const message of chat.messages) {
+          if (message.proposedActions) {
+            const messageAction = message.proposedActions.find(a => a.id === actionId);
+            if (messageAction) {
+              action = messageAction;
+              break;
+            }
+          }
+        }
+      }
+    }
     
     if (!action) {
       console.error('Action not found:', actionId);
@@ -411,8 +449,7 @@ export const useToolStore = create<ToolState>((set, get) => ({
     const executingAction: ApprovedAction = {
       ...action,
       status: 'executing',
-      startTime: new Date(),
-      approvalType
+      startTime: new Date()
     };
 
     set(state => ({
@@ -452,6 +489,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
         }
       }));
       
+      // Continue the conversation with the tool result
+      await continueConversationWithResult(chatId, action.tool, result);
+      
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
       console.error('Action execution failed:', errMsg);
@@ -459,13 +499,37 @@ export const useToolStore = create<ToolState>((set, get) => ({
       // If auth is required, start OAuth and retry automatically
       if (/authentication required/i.test(errMsg) || /oauth/i.test(errMsg)) {
         const providerId = getProviderIdForTool(action.tool);
+        
+        // Check if we have a valid provider
+        if (providerId === 'unknown') {
+          console.error('Unknown provider for tool:', action.tool);
+          set(state => ({
+            executingActions: {
+              ...state.executingActions,
+              [chatId]: state.executingActions[chatId]?.map(a => 
+                a.id === actionId ? { 
+                  ...a, 
+                  status: 'failed', 
+                  error: `Unknown provider for tool: ${action.tool}`,
+                  endTime: new Date() 
+                } : a
+              ) || []
+            }
+          }));
+          return;
+        }
+        
         try {
+          console.log(`🔐 Starting OAuth for provider: ${providerId}`);
           const authUrl = await mcpIntegrationService.startAuth(providerId, 'default-user');
+          console.log(`🔐 Auth URL received: ${authUrl}`);
+          
           if (window.electronAPI?.openExternal) {
             await window.electronAPI.openExternal(authUrl);
           } else {
             window.open(authUrl, '_blank');
           }
+          
           const start = Date.now();
           const timeoutMs = 5 * 60 * 1000;
           const poll = async (): Promise<void> => {
@@ -473,14 +537,18 @@ export const useToolStore = create<ToolState>((set, get) => ({
               const conns = await mcpIntegrationService.getUserConnections('default-user');
               const ok = conns.some(c => c.providerId === providerId);
               if (ok) {
+                console.log(`✅ OAuth completed for ${providerId}, retrying action`);
                 // Retry
                 setTimeout(() => {
                   get().approveAction(chatId, actionId, approvalType);
                 }, 500);
                 return;
               }
-            } catch (e) { void e; }
+            } catch (e) { 
+              console.error('Error checking connections:', e);
+            }
             if (Date.now() - start > timeoutMs) {
+              console.log(`⏰ OAuth timeout for ${providerId}`);
               // Update to failed
               set(state => ({
                 executingActions: {
@@ -502,6 +570,7 @@ export const useToolStore = create<ToolState>((set, get) => ({
           poll();
           return;
         } catch (e) {
+          console.error('Error starting OAuth:', e);
           // fall through to failed
         }
       }
@@ -520,16 +589,35 @@ export const useToolStore = create<ToolState>((set, get) => ({
           ) || []
         }
       }));
+      
+      // Continue the conversation with failure feedback to trigger new actions
+      if (!/authentication required|oauth|setup/i.test(errMsg)) {
+        const { sendMessage } = useMessageStore.getState();
+        const errorMessage = `The ${action.tool} action failed: ${errMsg}. Please suggest an alternative approach to complete the original request.`;
+        await sendMessage(errorMessage, chatId);
+      }
     }
   },
 
-  rejectAction: (chatId: string, actionId: string, feedback?: string) => {
+  rejectAction: async (chatId: string, actionId: string, feedback?: string) => {
+    // Update action history
     set(state => ({
+      actionHistory: {
+        ...state.actionHistory,
+        [actionId]: 'rejected'
+      },
       proposedActions: {
         ...state.proposedActions,
         [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || []
       }
     }));
+    
+    // Continue the conversation with rejection feedback
+    const { sendMessage } = useMessageStore.getState();
+    const rejectionMessage = feedback 
+      ? `Action rejected. Feedback: ${feedback}`
+      : 'Action rejected.';
+    await sendMessage(rejectionMessage, chatId);
   },
 
   clearProposedActions: (chatId: string) => {
@@ -537,6 +625,20 @@ export const useToolStore = create<ToolState>((set, get) => ({
       proposedActions: {
         ...state.proposedActions,
         [chatId]: []
+      }
+    }));
+  },
+
+  getActionStatus: (actionId: string) => {
+    const { actionHistory } = get();
+    return actionHistory[actionId] || 'pending';
+  },
+
+  setActionStatus: (actionId: string, status: 'approved' | 'rejected' | 'pending') => {
+    set(state => ({
+      actionHistory: {
+        ...state.actionHistory,
+        [actionId]: status
       }
     }));
   }

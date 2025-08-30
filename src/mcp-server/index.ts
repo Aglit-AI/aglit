@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 
 import { config } from 'dotenv';
-import { AIMCPServer } from './ai-server.js';
+import { CompletionServer } from './completion-server.js';
 
 // Load environment variables
 config();
 
 async function main() {
   try {
-    const server = new AIMCPServer({
+    const server = new CompletionServer({
       google: {
         clientId: process.env.GOOGLE_CLIENT_ID || '',
         clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
@@ -25,7 +25,7 @@ async function main() {
     });
 
     await server.start();
-    console.log('🚀 AI MCP Integration Server started successfully!');
+    console.log('🚀 Completion Server started successfully!');
     console.log('Available integrations:');
     
     // Log available providers
@@ -43,19 +43,19 @@ async function main() {
 
     // Handle graceful shutdown
     process.on('SIGINT', async () => {
-      console.log('\n🛑 Shutting down AI MCP server...');
+      console.log('\n🛑 Shutting down Completion Server...');
       await server.stop();
       process.exit(0);
     });
 
     process.on('SIGTERM', async () => {
-      console.log('\n🛑 Shutting down AI MCP server...');
+      console.log('\n🛑 Shutting down Completion Server...');
       await server.stop();
       process.exit(0);
     });
 
   } catch (error) {
-    console.error('❌ Failed to start AI MCP server:', error);
+    console.error('❌ Failed to start Completion Server:', error);
     process.exit(1);
   }
 }

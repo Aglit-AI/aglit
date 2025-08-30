@@ -1,14 +1,23 @@
 import { AuthProvider, AuthState, UserConnection, TokenData } from '../types/auth.js';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
+import fs from 'fs';
+import path from 'path';
 
 export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();
   private providers: Map<string, AuthProvider> = new Map();
+  private storagePath: string;
 
   constructor() {
     super();
+    // Set storage path for tokens
+    this.storagePath = path.join(process.cwd(), 'oauth-tokens.json');
+    
+    // Load existing tokens on startup
+    this.loadTokens();
+    
     // Clean up expired auth states every 5 minutes
     setInterval(() => this.cleanupExpiredStates(), 5 * 60 * 1000);
   }
@@ -87,6 +96,9 @@ export class OAuthManager extends EventEmitter {
       filteredConnections.push(connection);
       this.userConnections.set(connection.userId, filteredConnections);
 
+      // Save tokens to persistent storage
+      this.saveTokens();
+
       // Clean up auth state
       this.authStates.delete(state);
 
@@ -129,6 +141,9 @@ export class OAuthManager extends EventEmitter {
       connection.tokens = newTokens;
       connection.updatedAt = new Date();
       
+      // Save tokens to persistent storage
+      this.saveTokens();
+      
       this.emit('connection:refreshed', connection);
       console.log(`Refreshed tokens for user ${userId} with provider ${provider.name}`);
       
@@ -146,6 +161,10 @@ export class OAuthManager extends EventEmitter {
     if (filteredConnections.length === connections.length) return false;
 
     this.userConnections.set(userId, filteredConnections);
+    
+    // Save tokens to persistent storage
+    this.saveTokens();
+    
     this.emit('connection:revoked', { userId, providerId });
     console.log(`Revoked connection for user ${userId} with provider ${providerId}`);
     
@@ -183,4 +202,72 @@ export class OAuthManager extends EventEmitter {
 
     return connection.tokens;
   }
+
+  // Load tokens from file
+  private loadTokens(): void {
+    try {
+      // First try to load from oauth-tokens.json
+      if (fs.existsSync(this.storagePath)) {
+        const data = fs.readFileSync(this.storagePath, 'utf8');
+        const tokens = JSON.parse(data);
+        
+        // Convert stored tokens back to UserConnection objects
+        for (const [userId, connections] of Object.entries(tokens)) {
+          const userConnections = (connections as any[]).map((conn: any) => ({
+            ...conn,
+            createdAt: new Date(conn.createdAt),
+            updatedAt: new Date(conn.updatedAt)
+          }));
+          this.userConnections.set(userId, userConnections);
+        }
+        
+        console.log(`✅ Loaded ${this.userConnections.size} user connections from oauth-tokens.json`);
+      } else {
+        // Fallback: try to load from existing token.json
+        const legacyTokenPath = path.join(process.cwd(), 'token.json');
+        if (fs.existsSync(legacyTokenPath)) {
+          const tokenData = JSON.parse(fs.readFileSync(legacyTokenPath, 'utf8'));
+          
+          // Convert legacy token format to UserConnection
+          const connection: UserConnection = {
+            id: crypto.randomUUID(),
+            userId: 'default',
+            providerId: 'google',
+            providerName: 'Google',
+            tokens: {
+              access_token: tokenData.access_token || '',
+              refresh_token: tokenData.refresh_token || '',
+              expires_at: tokenData.expires_at || undefined,
+              token_type: 'Bearer'
+            },
+            metadata: {},
+            createdAt: new Date(),
+            updatedAt: new Date()
+          };
+          
+          this.userConnections.set('default', [connection]);
+          console.log('✅ Loaded legacy token.json and converted to UserConnection');
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to load tokens from storage:', error);
+    }
+  }
+
+  // Save tokens to file
+  private saveTokens(): void {
+    try {
+      const data: Record<string, UserConnection[]> = {};
+      for (const [userId, connections] of this.userConnections.entries()) {
+        data[userId] = connections;
+      }
+      
+      fs.writeFileSync(this.storagePath, JSON.stringify(data, null, 2));
+      console.log(`💾 Saved ${this.userConnections.size} user connections to storage`);
+    } catch (error) {
+      console.error('Failed to save tokens to storage:', error);
+    }
+  }
+
+
 }

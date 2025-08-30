@@ -45,6 +45,7 @@ export class GoogleToolsProvider implements ToolProvider {
           }
         }
       },
+
       // Gmail Tools
       {
         name: 'gmail_list_messages',
@@ -191,6 +192,7 @@ export class GoogleToolsProvider implements ToolProvider {
       case 'contacts_find_person':
       case 'contacts_list':
         return this.findGoogleContact(auth, args);
+
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
@@ -198,17 +200,56 @@ export class GoogleToolsProvider implements ToolProvider {
 
   private async findGoogleContact(auth: any, args: any) {
     const people = google.people({ version: 'v1', auth });
-    const { data } = await (people.people as any).searchContacts({
-      query: args.query,
-      pageSize: args.pageSize || 5,
-      readMask: 'names,emailAddresses'
-    });
-    const results = (data.results || []).map((r: any) => {
-      const name = r.person?.names?.[0]?.displayName;
-      const emails = r.person?.emailAddresses?.map((e: any) => e.value) || [];
-      return { name, emails };
-    });
-    return { count: results.length, results };
+    const results: any[] = [];
+    
+    try {
+      // First, search contacts (prioritized)
+      const contactsData = await (people.people as any).searchContacts({
+        query: args.query,
+        pageSize: args.pageSize || 5,
+        readMask: 'names,emailAddresses'
+      });
+      
+      const contactResults = (contactsData.data.results || []).map((r: any) => {
+        const name = r.person?.names?.[0]?.displayName;
+        const emails = r.person?.emailAddresses?.map((e: any) => e.value) || [];
+        return { name, emails, source: 'contacts' };
+      });
+      
+      results.push(...contactResults);
+      
+      // If we don't have enough results, also search the global directory
+      if (results.length < (args.pageSize || 5)) {
+        try {
+          const directory = google.admin({ version: 'directory_v1', auth });
+          const directoryData = await directory.users.list({
+            query: `name:${args.query} OR email:${args.query}`,
+            maxResults: (args.pageSize || 5) - results.length,
+            orderBy: 'email'
+          });
+          
+          const directoryResults = (directoryData.data.users || []).map((user: any) => ({
+            name: user.name?.fullName || user.primaryEmail,
+            emails: [user.primaryEmail],
+            source: 'directory'
+          }));
+          
+          results.push(...directoryResults);
+        } catch (directoryError) {
+          console.log('Directory search failed, continuing with contacts only:', directoryError);
+        }
+      }
+      
+    } catch (error) {
+      console.error('Error searching contacts:', error);
+      throw error;
+    }
+    
+    return { 
+      count: results.length, 
+      results,
+      sources: results.map(r => r.source)
+    };
   }
 
   private async listGmailMessages(auth: any, args: any) {

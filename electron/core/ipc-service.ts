@@ -429,8 +429,9 @@ export class SimpleIPCService {
 
       const data = await response.json();
       const content = data.content;
+      const rawContent = data.rawContent || data.content; // Fallback to content if rawContent not available
       
-      console.log('📥 Received from MCP server:', { contentLength: content.length });
+      console.log('📥 Received from MCP server:', { contentLength: content.length, hasRawContent: !!data.rawContent });
 
 
       // Simulate streaming by sending the response in chunks
@@ -442,10 +443,14 @@ export class SimpleIPCService {
           break;
         }
         
-        sender.send('chat-stream', { 
-          text: words[i] + (i < words.length - 1 ? ' ' : ''), 
-          done: i === words.length - 1 
-        });
+                  // Send content chunk
+          sender.send('chat-stream', { 
+            text: words[i] + (i < words.length - 1 ? ' ' : ''), 
+            done: i === words.length - 1,
+            toolCalls: i === words.length - 1 ? data.toolCalls : undefined, // Send tool calls with final chunk
+            confidence: i === words.length - 1 ? data.confidence : undefined, // Send confidence with final chunk
+            rawContent: i === words.length - 1 ? rawContent : undefined // Send raw content with final chunk
+          });
         
         // Small delay to simulate streaming
         if (i < words.length - 1) {
