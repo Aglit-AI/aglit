@@ -1,13 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { useAgentStore } from '../stores/agentStore';
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
-import { Plus, Trash2, Save } from 'lucide-react';
+import { Plus, Trash2, Save, ChevronDown } from 'lucide-react';
+import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
+import { getFriendlyName, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
+import { CreateAgentModal } from '../components/CreateAgentModal';
 
 export function AgentsPage() {
   const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools } = useAgentStore();
   const [allTools, setAllTools] = useState<MCPTool[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
+  const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
+  const [contexts, setContexts] = useState<Record<string, string>>({});
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [collapsedProviders, setCollapsedProviders] = useState<Record<string, boolean>>({});
+
+  // Shared New Agent modal
+  const [showCreateAgent, setShowCreateAgent] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -26,28 +36,86 @@ export function AgentsPage() {
     const map: Record<string, boolean> = {};
     current.toolNames.forEach(t => map[t] = true);
     setSelected(map);
-  }, [currentAgentId, agents.length]);
+    // initialize default contexts for visible tools
+    const ctx: Record<string, string> = {};
+    for (const t of allTools) {
+      ctx[t.name] = t.description || '';
+    }
+    // Load contexts from server and overlay
+    (async () => {
+      try {
+        const remote = await mcpIntegrationService.getAgentContexts(current.id);
+        setContexts({ ...ctx, ...remote });
+      } catch {
+        setContexts(ctx);
+      }
+    })();
+  }, [currentAgentId, agents.length, allTools.length]);
+
+  const openCreateAgentModal = () => setShowCreateAgent(true);
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
   const handleSave = async () => {
     if (!current) return;
+    setSaveStatus('saving');
     const names = allTools.filter(t => selected[t.name]).map(t => t.name);
     setAgentTools(current.id, names);
     try {
-      await mcpIntegrationService.setAgentTools(current.id, names);
+      const contextsToSave: Record<string, string> = {};
+      for (const n of names) { contextsToSave[n] = contexts[n] || ''; }
+      await mcpIntegrationService.setAgentTools(current.id, names, contextsToSave);
+      // persist in local store as well
+      useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {
       void e;
+      setSaveStatus('idle');
     }
   };
 
+  const handleRevert = async () => {
+    if (!current) return;
+    try {
+      const [names, ctx] = await Promise.all([
+        mcpIntegrationService.getAgentTools(current.id),
+        mcpIntegrationService.getAgentContexts(current.id)
+      ]);
+      const sel: Record<string, boolean> = {};
+      names.forEach(n => sel[n] = true);
+      setSelected(sel);
+      setContexts(prev => ({ ...prev, ...ctx }));
+      setSaveStatus('idle');
+    } catch {
+      // ignore
+    }
+  };
+
+  const clearProvider = (tools: MCPTool[]) => {
+    setSelected(prev => {
+      const next = { ...prev };
+      for (const t of tools) {
+        delete next[t.name];
+      }
+      return next;
+    });
+  };
+
+  const toggleProvider = (pid: string) => setCollapsedProviders(s => ({ ...s, [pid]: !s[pid] }));
+
+  const grouped: Record<string, MCPTool[]> = allTools.reduce((acc, t) => {
+    (acc[t.providerId] ||= []).push(t);
+    return acc;
+  }, {} as Record<string, MCPTool[]>);
+
   return (
-    <div className="h-full flex">
+    <div className="h-full flex min-h-0">
       {/* Agents list */}
-      <div className="w-72 border-r border-warm-300 dark:border-dark-surface-400 p-4 space-y-2">
+      <div className="pt-8 w-72 border-r border-warm-300 dark:border-dark-surface-400 p-4 space-y-2">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">Agents</div>
-          <button onClick={() => createAgent('New Agent')} className="inline-flex items-center gap-1 px-2 py-1 rounded bg-black text-white text-xs">
-            <Plus size={14} /> New
+          <button onClick={openCreateAgentModal} className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 text-[12px] text-warm-900">
+            <Plus size={14} /> New Agent
           </button>
         </div>
         <div className="space-y-1">
@@ -61,36 +129,121 @@ export function AgentsPage() {
         </div>
       </div>
       {/* Agent detail */}
-      <div className="flex-1 p-6 space-y-4">
+      <div className="flex-1 pt-6 px-6 pb-6 space-y-4 min-h-0 flex flex-col">
         {current ? (
           <>
             <div className="flex items-center gap-2">
               <input className="px-3 py-2 border rounded w-80" value={current.name} onChange={e=>renameAgent(current.id, e.target.value)} />
-              <div className="text-xs text-warm-600">Agent ID: <span className="font-mono">{current.id}</span></div>
             </div>
-            <div>
+            <div className="flex items-center text-xs text-warm-700 mb-3">
+              <span className="mr-2 whitespace-nowrap">MCP Endpoint:</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="font-mono bg-warm-100 px-2 py-1 rounded border border-warm-300 truncate max-w-[520px]"
+                  title={`http://localhost:8080/mcp/tools/${current.id}`}
+                >
+                  {`http://localhost:8080/mcp/tools/${current.id}`}
+                </span>
+                <button
+                  onClick={() => navigator.clipboard.writeText(`http://localhost:8080/mcp/tools/${current.id}`)}
+                  className="px-2 py-1 rounded bg-accent-yellow hover:bg-accent-yellow/80 text-warm-900 border border-accent-yellow whitespace-nowrap"
+                  title="Copy endpoint"
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 flex flex-col">
               <div className="text-sm font-medium mb-2">Select tools for this agent</div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {allTools.map(t => (
-                  <label key={t.name} className="flex items-start gap-2 px-3 py-2 rounded border hover:bg-warm-200/40">
-                    <input type="checkbox" className="mt-1" checked={!!selected[t.name]} onChange={()=>handleToggle(t.name)} />
-                    <div>
-                      <div className="text-sm font-medium">{t.name}</div>
-                      <div className="text-xs text-warm-600">{t.description}</div>
+            <div className="flex-1 min-h-0 overflow-auto pr-2 pb-16">
+              <div className="space-y-3">
+                {Object.entries(grouped).map(([pid, tools]) => (
+                    <div key={pid} className="rounded border border-warm-300">
+                    <div className="flex items-center justify-between px-3 py-2 bg-white/70">
+                      <div className="flex items-center gap-2">
+                        {(() => { const Icon = getCompanyIcon(pid); return <Icon/> })()}
+                        <div className="text-sm font-medium">{getCompanyName(pid)}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => clearProvider(tools)} className="px-2 py-1 text-xs rounded bg-white border border-warm-300 hover:bg-warm-100">Clear</button>
+                        <button
+                          onClick={() => toggleProvider(pid)}
+                          className="p-1 rounded border border-warm-300 hover:bg-warm-100"
+                          title={collapsedProviders[pid] ? 'Expand' : 'Collapse'}
+                          aria-label={collapsedProviders[pid] ? 'Expand group' : 'Collapse group'}
+                        >
+                          <ChevronDown size={14} className={`transition-transform ${collapsedProviders[pid] ? '-rotate-90' : 'rotate-0'}`} />
+                        </button>
+                      </div>
                     </div>
-                  </label>
+                    {!collapsedProviders[pid] && (
+                      <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {tools.map(t => (
+                          <div key={t.name} className="px-3 py-3 rounded border hover:bg-warm-200/40">
+                            <label className="flex items-start gap-2">
+                              <input type="checkbox" className="mt-1" checked={!!selected[t.name]} onChange={()=>handleToggle(t.name)} />
+                              <div className="flex-1">
+                                <div className="text-sm font-medium">{t.name}</div>
+                              </div>
+                            </label>
+                            {selected[t.name] && (
+                              <div className="mt-3">
+                                <label className="block text-xs text-warm-700 mb-1">Context</label>
+                                <input
+                                  value={contexts[t.name] ?? ''}
+                                  onChange={(e)=>setContexts(prev => ({ ...prev, [t.name]: e.target.value }))}
+                                  className="w-full px-3 py-2 border rounded bg-white border-warm-300 text-sm"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
-              <button onClick={handleSave} className="mt-3 inline-flex items-center gap-2 px-3 py-2 rounded bg-black text-white text-sm"><Save size={16}/> Save Tools</button>
             </div>
-            <div className="text-xs text-warm-600">
-              MCP Endpoint: <span className="font-mono">http://localhost:8080/mcp/tools?agentId={current.id}</span>
+              <div className="sticky bottom-0 z-10 py-2 mt-2">
+                <div className="flex justify-between">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={handleRevert}
+                      disabled={saveStatus === 'saving'}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-white hover:bg-warm-100 text-warm-900 border border-warm-300 text-sm"
+                    >
+                      Revert
+                    </button>
+                  </div>
+                  <button
+                    onClick={handleSave}
+                    disabled={saveStatus === 'saving'}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-accent-yellow hover:bg-accent-yellow/80 disabled:opacity-60 text-warm-900 border border-accent-yellow text-sm"
+                  >
+                    {saveStatus === 'saving' ? (
+                      <>
+                        <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>
+                        Saving...
+                      </>
+                    ) : saveStatus === 'saved' ? (
+                      <>
+                        <Save size={16} /> Saved
+                      </>
+                    ) : (
+                      <>
+                        <Save size={16} /> Save Tools
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
+            
           </>
-        ) : (
-          <div className="text-sm text-warm-700">Select or create an agent to configure tools.</div>
-        )}
+        ) : null}
       </div>
+
+      <CreateAgentModal open={showCreateAgent} onClose={() => setShowCreateAgent(false)} />
     </div>
   );
 }

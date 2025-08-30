@@ -50,7 +50,7 @@ export function ChatView({
           onClick={onBack}
           className="text-warm-600 hover:text-warm-900 transition-colors"
         >
-          All Chats
+          Home
         </button>
         <span className="text-warm-500">/</span>
         <span className="text-warm-900 font-medium">{title}</span>

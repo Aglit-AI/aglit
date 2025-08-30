@@ -31,13 +31,56 @@ export class OllamaInstaller {
   }
 
   /**
+   * Ensure Ollama is installed and the service is running.
+   * - If binary missing, installs Ollama and starts the service.
+   * - If binary present but service down, starts the service and waits until ready.
+   */
+  async ensureRunning(): Promise<boolean> {
+    try {
+      const status = await this.checkInstallation();
+      if (status.installed) {
+        // Service appears up
+        return true;
+      }
+
+      // Try starting service if binary exists
+      try {
+        await this.startOllamaService();
+        await this.waitForOllamaReady();
+        this.installationStatus.installed = true;
+        this.installationStatus.version = await this.getOllamaVersion();
+        return true;
+      } catch {
+        // Fall through to install if start failed
+      }
+
+      // Install fresh copy
+      const installed = await this.installOllama();
+      return installed;
+    } catch (error) {
+      console.error('❌ ensureRunning failed:', error);
+      return false;
+    }
+  }
+
+  /**
    * Check if Ollama is installed and running
    */
   async checkInstallation(): Promise<OllamaInstallationStatus> {
     try {
-      // Check if Ollama binary exists
+      // Check if Ollama binary exists (handle multiple locations and PATH)
       const ollamaPath = this.getOllamaPath();
-      const binaryExists = existsSync(ollamaPath);
+      let binaryExists = false;
+      try {
+        if (existsSync(ollamaPath)) {
+          binaryExists = true;
+        } else {
+          const { stdout } = await execAsync('which ollama');
+          binaryExists = !!stdout?.toString().trim();
+        }
+      } catch {
+        binaryExists = false;
+      }
       
       if (!binaryExists) {
         this.installationStatus.installed = false;
@@ -144,14 +187,18 @@ export class OllamaInstaller {
       
       // Make sure binary is executable (Unix systems)
       if (platform() !== 'win32') {
-        chmodSync(ollamaPath, '755');
+        try { chmodSync(ollamaPath, '755'); } catch {}
       }
       
-      // Start Ollama in background
-      spawn(ollamaPath, ['serve'], {
+      // Start Ollama in background; support both absolute path and PATH lookup
+      const useShell = !existsSync(ollamaPath) || ollamaPath === 'ollama';
+      const cmd = ollamaPath || 'ollama';
+      const child = spawn(cmd, ['serve'], {
         detached: true,
-        stdio: 'ignore'
+        stdio: 'ignore',
+        shell: useShell
       });
+      try { child.unref(); } catch {}
       
       console.log('🚀 Ollama service started');
     } catch (error) {
@@ -163,7 +210,7 @@ export class OllamaInstaller {
    * Wait for Ollama to be ready
    */
   private async waitForOllamaReady(): Promise<void> {
-    const maxAttempts = 30;
+    const maxAttempts = 60;
     const delay = 1000; // 1 second
     
     for (let i = 0; i < maxAttempts; i++) {

@@ -117,15 +117,15 @@ export class MCPIntegrationService {
 
   // Tool Discovery
   async getAllTools(agentId?: string): Promise<MCPTool[]> {
-    const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-    const response = await this.makeRequest(`/tools${query}`);
+    const path = agentId ? `/mcp/tools/${encodeURIComponent(agentId)}` : '/tools';
+    const response = await this.makeRequest(path);
     return response.tools;
   }
 
-  async setAgentTools(agentId: string, toolNames: string[]): Promise<boolean> {
+  async setAgentTools(agentId: string, toolNames: string[], contextsByTool?: Record<string, string>): Promise<boolean> {
     const response = await this.makeRequest(`/agents/${agentId}/tools`, {
       method: 'POST',
-      body: JSON.stringify({ tools: toolNames })
+      body: JSON.stringify({ tools: toolNames, contexts: contextsByTool || {} })
     });
     return !!response?.success;
   }
@@ -133,6 +133,11 @@ export class MCPIntegrationService {
   async getAgentTools(agentId: string): Promise<string[]> {
     const response = await this.makeRequest(`/agents/${agentId}/tools`);
     return response.tools || [];
+  }
+
+  async getAgentContexts(agentId: string): Promise<Record<string, string>> {
+    const response = await this.makeRequest(`/agents/${agentId}/contexts`);
+    return response.contexts || {};
   }
 
   async getAvailableTools(userId: string): Promise<{

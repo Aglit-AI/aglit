@@ -6,7 +6,7 @@ import { mcpIntegrationService } from '../services/mcpIntegrationService';
 import { ToolExecutionData } from '../components/ToolExecution';
 import { ProposedAction, ApprovedAction } from '../components/ActionProposal';
 
-export type View = 'home' | 'agents' | 'settings' | 'chat' | 'chat-list' | 'agents-debug';
+export type View = 'home' | 'agents' | 'settings' | 'chat' | 'debug';
 
 interface ChatState {
   // State
