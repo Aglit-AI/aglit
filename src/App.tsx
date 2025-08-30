@@ -5,7 +5,7 @@ import { SettingsPage, ChatPage, AgentsDebugPage, ToolsPage } from "./pages";
 import { useChatStateStore, View } from "./stores/chatStateStore";
 import { useMessageStore } from "./stores/messageStore";
 import { HomePage } from './pages/HomePage';
-import { AIChatPage } from './pages/AIChatPage';
+
 
 // Window typings are declared in src/electron.d.ts
 
@@ -90,28 +90,15 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'tools' && (
           <ToolsPage />
         )}
-        {currentView === 'chat' && (() => {
-          if (!currentChatId) return <div>No chat selected</div>;
-          const currentChat = chats.find(c => c.id === currentChatId);
-          if (!currentChat) return <div>Loading chat...</div>;
-          
-          return (
-            <ChatPage 
-              chat={currentChat}
-              onSendMessage={async (message) => {
-                try {
-                  await sendMessage(message, currentChat.id);
-                } catch (error) {
-                  console.error('Error sending message:', error);
-                }
-              }}
-              onBack={() => setCurrentView('home')}
-              provider="ollama"
-              onProviderChange={(provider) => console.log('Provider changed:', provider)}
-              onSettingsClick={() => setCurrentView('settings')}
-            />
-          );
-        })()}
+        {currentView === 'chat' && currentChatId && (
+          <ChatPage
+            chat={chats.find(c => c.id === currentChatId)!}
+            onSendMessage={(message) => sendMessage(message, currentChatId)}
+            onBack={() => setCurrentView('home')}
+            provider="ollama"
+            onProviderChange={(provider) => console.log('Provider changed:', provider)}
+          />
+        )}
 
       </main>
     </div>

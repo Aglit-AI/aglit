@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Settings as SettingsIcon, Globe, Key, TestTube, Trash2, RefreshCw, Save, AlertCircle, Zap, Shield, Eye, EyeOff, Download, CheckCircle, Info, Check } from 'lucide-react';
-import { View, useChatStore } from '../stores/chatStore';
+import { View, useChatStateStore } from '../stores/chatStateStore';
 import { useModelStore } from '../stores/modelStore';
 import { PageLayout } from '../components/PageLayout';
 import { Tabs } from '../components/Tabs';
@@ -43,7 +43,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showApiKeys, setShowApiKeys] = useState<{[key: string]: boolean}>({});
 
-  const { provider, selectedModel, setProvider, setSelectedModel } = useChatStore();
+  const { provider, selectedModel, setProvider, setSelectedModel } = useChatStateStore();
   const { config: modelConfig, setProvider: setModelProvider, setSelectedModel: setModelSelection } = useModelStore();
 
   useEffect(() => {

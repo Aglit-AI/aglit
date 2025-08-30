@@ -3,7 +3,7 @@ import { Message, Provider } from './types';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
 import { ActionProposal, ExecutingActions } from './ActionProposal';
-import { useChatStore } from '../stores/chatStore';
+import { useToolStore } from '../stores/toolStore';
 
 interface ChatViewProps {
   chatId: string;
@@ -31,7 +31,7 @@ export function ChatView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   
   // Get proposed and executing actions from store
-  const { proposedActions, executingActions, approveAction, rejectAction } = useChatStore();
+  const { proposedActions, executingActions, approveAction, rejectAction } = useToolStore();
   const currentProposedActions = proposedActions[chatId] || [];
   const currentExecutingActions = executingActions[chatId] || [];
 
@@ -55,10 +55,9 @@ export function ChatView({
               <ChatMessage 
                 key={index} 
                 message={message} 
+                chatId={chatId}
                 isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
                 toolExecutions={message.toolExecutions || []}
-                onApproveAction={(actionId) => approveAction(chatId, actionId, 'once')}
-                onRejectAction={(actionId, feedback) => rejectAction(chatId, actionId, feedback)}
               />
             ))
           )}
