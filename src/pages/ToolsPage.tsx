@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Server, Monitor, X, Link } from 'lucide-react';
 import { BrandIcon } from '../components/BrandIcon';
-import { IntegrationCard } from '../components/IntegrationCard';
 import { OAuthManager } from '../components/OAuthManager';
 import { PageLayout } from '../components/PageLayout';
 import { GoogleSuiteLogo, DatadogLogo, LinearLogo } from '../components/IntegrationLogos';
@@ -330,14 +329,20 @@ export function ToolsPage({ onNavigate, className = "" }: ToolsPageProps) {
           
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             {customTools.map((tool) => (
-              <IntegrationCard
+              <button
                 key={tool.key}
-                title={tool.title}
-                desc={tool.desc}
-                Logo={BrandIcon as any} // Placeholder logo
                 onClick={() => console.log(`Clicked ${tool.title}`)}
-                className="h-32" // Fixed height for consistent sizing
-              />
+                className="h-32 text-left rounded-[22px] bg-[#141418]/90 shadow-lg px-5 py-6 hover:bg-[#1c1c1f] transition flex items-center gap-4 border border-[#2b2b2e]"
+              >
+                <div className="rounded-full bg-[#1a1a1d] p-3">
+                  {/* Placeholder icon to replace IntegrationCard logo */}
+                  <BrandIcon className="w-6 h-6 text-zinc-300" />
+                </div>
+                <div>
+                  <div className="text-[15px] font-semibold text-zinc-100">{tool.title}</div>
+                  <div className="text-sm text-zinc-400">{tool.desc}</div>
+                </div>
+              </button>
             ))}
             
             {/* Create New Tool Button - Same size as other cards */}

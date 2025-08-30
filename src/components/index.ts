@@ -6,7 +6,6 @@ export { ChatMessage } from './ChatMessage';
 export { ChatView } from './ChatView';
 export { IntegrationCard } from './IntegrationCard';
 export { GoogleSuiteLogo, DatadogLogo, LinearLogo } from './IntegrationLogos';
-export { IntegrationsSection } from './IntegrationsSection';
 export { OAuthManager } from './OAuthManager';
 export { RailButton } from './RailButton';
 export { Sidebar } from './Sidebar';

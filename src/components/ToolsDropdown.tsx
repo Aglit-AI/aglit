@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Calendar, Users, Database, Code, MessageSquare, Bell, Activity, Search, Mail, Wrench } from 'lucide-react';
+import { Calendar, Users, Database, Code, MessageSquare, Bell, Activity, Search, Mail, Wrench, Settings } from 'lucide-react';
 // Using visibility store for persistence of on/off per tool
 import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
 import { getFriendlyName, getToolIcon, getCompanyIcon, getCompanyName } from '../utils/toolsDisplay';
@@ -9,11 +9,12 @@ interface ToolsDropdownProps {
   isOpen: boolean;
   onClose: () => void;
   position?: 'top' | 'bottom';
+  onSettingsClick?: () => void;
 }
 
 type UITool = MCPTool & { available: boolean; reason?: string; icon?: string };
 
-export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDropdownProps) {
+export function ToolsDropdown({ isOpen, onClose, position = 'bottom', onSettingsClick }: ToolsDropdownProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
   // moved toggling to visibility store (persisted)
   const [tools, setTools] = useState<UITool[]>([]);
@@ -56,12 +57,9 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
     setLoading(true);
     (async () => {
       try {
-        const { available, unavailable } = await mcpIntegrationService.getAvailableTools('default-user');
-        const merged: UITool[] = [
-          ...available.map(t => ({ ...t, available: true })),
-          ...unavailable.map(t => ({ ...t, available: false, reason: (t as any).reason }))
-        ];
-        setTools(merged);
+        const { available } = await mcpIntegrationService.getAvailableTools('default-user');
+        // Only show available tools - don't show unavailable/mocked tools
+        setTools(available.map(t => ({ ...t, available: true })));
       } catch (err) {
         console.error('Failed to fetch tools:', err);
         try {
@@ -111,7 +109,12 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
         <div className="text-xs text-warm-600 mb-1 px-1 font-medium">Available</div>
         {Object.entries(
           tools
-            .filter(t => !hiddenCompanies.has(t.providerId) && !hiddenTools.has(t.name))
+            .filter(t => 
+              !hiddenCompanies.has(t.providerId) && 
+              !hiddenTools.has(t.name) &&
+              t.available && // Only show available tools
+              t.name !== 'setup' // Exclude setup tool from selection
+            )
             .reduce<Record<string, UITool[]>>((acc, t) => {
               const k = t.providerId || 'other';
               if (!acc[k]) acc[k] = [];
@@ -153,6 +156,25 @@ export function ToolsDropdown({ isOpen, onClose, position = 'bottom' }: ToolsDro
           );
         })}
       </div>
+
+      {/* Settings Section */}
+      {onSettingsClick && (
+        <div className="border-t border-warm-300 pt-3 mt-3">
+          <button
+            onClick={() => {
+              onSettingsClick();
+              onClose();
+            }}
+            className="w-full flex items-center gap-3 px-2 py-2 rounded-md hover:bg-warm-200 transition-colors text-left"
+          >
+            <Settings size={16} className="text-warm-600" />
+            <div>
+              <div className="text-sm text-warm-900 font-medium">Settings</div>
+              <div className="text-xs text-warm-600">Configure providers and preferences</div>
+            </div>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

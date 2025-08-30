@@ -14,6 +14,7 @@ interface ChatViewProps {
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
   isBrowserActive?: boolean;
+  onSettingsClick?: () => void;
 }
 
 export function ChatView({
@@ -24,7 +25,8 @@ export function ChatView({
   onBack,
   provider,
   onProviderChange,
-  isBrowserActive
+  isBrowserActive,
+  onSettingsClick
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   
@@ -91,6 +93,7 @@ export function ChatView({
           provider={provider}
           onProviderChange={onProviderChange}
           position="bottom"
+          onSettingsClick={onSettingsClick}
         />
       </div>
     </div>

@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { Background, Sidebar } from "./components";
 import { AgentsPage } from './pages/AgentsPage';
-import { SettingsPage, ChatPage } from "./pages";
+import { SettingsPage, ChatPage, AgentsDebugPage } from "./pages";
 import { ChatListPage } from './pages/ChatListPage';
 import { useChatStore } from "./stores/chatStore";
 import { View } from "./stores/chatStore";
@@ -107,6 +107,9 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'agents' && (
           <AgentsPage />
         )}
+        {currentView === 'agents-debug' && (
+          <AgentsDebugPage />
+        )}
         {currentView === 'chat' && (() => {
           if (!currentChatId) return <div>No chat selected</div>;
           const currentChat = chats.find(c => c.id === currentChatId);
@@ -125,6 +128,7 @@ export default function EnterpriseDesktopHome() {
               onBack={() => setCurrentView('chat-list')}
               provider="ollama"
               onProviderChange={(provider) => console.log('Provider changed:', provider)}
+              onSettingsClick={() => setCurrentView('settings')}
             />
           );
         })()}

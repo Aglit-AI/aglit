@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessagesSquare, Settings, Bot, ChevronRight, Home } from 'lucide-react';
+import { MessagesSquare, Settings, Bot, ChevronRight, Home, Bug } from 'lucide-react';
 import { View, useChatStore } from '../stores/chatStore';
 
 interface SidebarProps {
@@ -40,6 +40,13 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
         >
           <Bot size={16} />
           Agents
+        </button>
+        <button
+          onClick={() => onNavigate?.('agents-debug')}
+          className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('agents-debug' as any) ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
+        >
+          <Bug size={16} />
+          Agents Debug
         </button>
         <button
           onClick={() => onNavigate?.('settings')}
