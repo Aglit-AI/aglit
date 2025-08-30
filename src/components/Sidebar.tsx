@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings, Bot, ChevronRight, Home, Bug } from 'lucide-react';
+import { Settings, Bot, ChevronRight, Home, Bug, Wrench } from 'lucide-react';
 import { View, useChatStore } from '../stores/chatStore';
 
 interface SidebarProps {
@@ -23,6 +23,13 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
         >
           <Home size={16} />
           Home
+        </button>
+        <button
+          onClick={() => onNavigate?.('tools')}
+          className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('tools') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
+        >
+          <Wrench size={16} />
+          Tools
         </button>
         <button
           onClick={() => onNavigate?.('agents')}
