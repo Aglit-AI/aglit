@@ -1,6 +1,6 @@
 import React from 'react';
 import { Settings, Bot, Home, Bug, Wrench, Plus, MessageSquare, Clock } from 'lucide-react';
-import { View, useChatStore } from '../stores/chatStore';
+import { View, useChatStateStore } from '../stores/chatStateStore';
 import { useAgentStore } from '../stores/agentStore';
 
 interface SidebarProps {
@@ -10,10 +10,10 @@ interface SidebarProps {
 }
 
 export function Sidebar({ onNavigate, currentView = 'home', className = '' }: SidebarProps) {
-  const { chats, currentChatId, createChat, selectChat, setCurrentView } = useChatStore();
+  const { chats, currentChatId, createChat, selectChat, setCurrentView } = useChatStateStore();
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
 
-  const isActiveView = (view: View) => currentView === view;
+  const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
 
   // Helper to format relative time similar to previous implementation
   const formatRelativeTime = (date: Date | string | number | undefined) => {
@@ -81,7 +81,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
             chats.map((c) => {
               const updatedAt = (c as any).updatedAt || (c as any).lastUpdated || (c as any).createdAt;
               const messageCount = (c as any).messageCount ?? ((c as any).messages?.length ?? 0);
-              const isSelected = currentChatId === c.id;
+              const isSelected = currentChatId === c.id && currentView === 'chat';
               return (
                 <button
                   key={c.id}

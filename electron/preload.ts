@@ -2,10 +2,13 @@ import { contextBridge, ipcRenderer, shell } from 'electron'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
+  sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) =>
+    ipcRenderer.invoke('sendChatMessage', args),
   chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),
   onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
     // Listen for both event names for compatibility
+    ipcRenderer.on('chat-stream', (_event, data) => callback(data))
     ipcRenderer.on('chat:stream', (_event, data) => callback(data))
     ipcRenderer.on('llm-stream-chunk', (_event, data) => {
       // Convert llm-stream-chunk format to chat:stream format
@@ -13,6 +16,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     })
   },
   removeChatStreamListener: () => {
+    ipcRenderer.removeAllListeners('chat-stream')
     ipcRenderer.removeAllListeners('chat:stream')
     ipcRenderer.removeAllListeners('llm-stream-chunk')
   },

@@ -75,7 +75,7 @@ export function ChatView({
         </div>
 
         {/* Input */}
-        <div className="px-4 pb-4">
+        <div className="p-4">
           <ChatInput
             onSendMessage={onSendMessage}
             provider={provider}

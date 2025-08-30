@@ -61,8 +61,8 @@ export function getDefaultModelForProvider(provider: 'openai' | 'anthropic' | 'o
     case 'anthropic':
       return 'claude-3-5-sonnet';
     case 'ollama':
-      return 'gemma3:270m';
+      return 'gemma3:4b';
     default:
-      return 'gemma3:270m';
+      return 'gemma3:4b';
   }
 }

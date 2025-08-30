@@ -182,7 +182,7 @@ export class ModelService {
   }
 
   private formatModelName(name: string): string {
-    // Convert "gemma3:270m" to "Gemma 3 270M"
+    // Convert "gemma3:4b" to "Gemma 3 4b"
     return name
       .replace(/^(\w+)(\d+):(\d+)(\w+)$/, '$1 $2 $3$4')
       .replace(/^(\w+)(\d+):(\d+)$/, '$1 $2 $3')
