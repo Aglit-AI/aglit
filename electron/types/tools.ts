@@ -30,13 +30,7 @@ export enum ToolCategory {
   FILESYSTEM = 'filesystem'
 }
 
-export interface ToolRegistry {
-  registerTool(tool: Tool): void;
-  getTool(name: string): Tool | undefined;
-  getAllTools(): Tool[];
-  getToolsByCategory(category: ToolCategory): Tool[];
-  toPrompt(): string;
-}
+
 
 export interface ToolService {
   initialize(): Promise<void>;

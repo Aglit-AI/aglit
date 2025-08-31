@@ -5,7 +5,7 @@
   "main": "dist-electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "tsc -p tsconfig.electron.json && tsc -p tsconfig.mcp.json && concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"tsc -p tsconfig.mcp.json --watch\" \"wait-on tcp:5173 && electron dist-electron/main.js\"",
+    "dev": "tsc -p tsconfig.electron.json && tsc -p tsconfig.mcp.json && concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"tsc -p tsconfig.mcp.json --watch\" \"wait-on tcp:5173 && node dist-electron/mcp-server/index.js\" \"wait-on tcp:5173 && electron dist-electron/main.js\"",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:ui && npm run build:electron && npm run build:mcp",
