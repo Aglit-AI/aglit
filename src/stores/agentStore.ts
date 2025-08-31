@@ -8,6 +8,7 @@ export interface Agent {
   toolNames: string[];
   contextsByTool?: Record<string, string>;
   systemPrompt?: string;
+  model?: string; // Add model configuration for the agent
 }
 
 interface AgentState {
@@ -20,19 +21,14 @@ interface AgentState {
   setAgentTools: (id: string, toolNames: string[]) => void;
   setAgentContexts: (id: string, contexts: Record<string, string>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
+  setAgentModel: (id: string, model: string) => void;
 }
 
-// Define Google tools for Executive Assistant
-const GOOGLE_EXECUTIVE_TOOLS = [
-  'gmail_list_messages',
-  'gmail_get_message',
-  'gmail_send_message',
-  'calendar_list_events',
-  'calendar_create_event',
-  'drive_list_files',
-  'drive_get_file',
-  'contacts_find_person',
-  'contacts_list'
+// Define available tools for Executive Assistant (using actual tool names from providers)
+const EXECUTIVE_ASSISTANT_TOOLS = [
+  'google_calendar_list',
+  'google_drive_list', 
+  'google_gmail_list'
 ];
 
 // Create the default Executive Assistant agent
@@ -41,13 +37,13 @@ const createExecutiveAssistantAgent = (): Agent => {
   return {
     id,
     name: 'Executive Assistant',
-    toolNames: GOOGLE_EXECUTIVE_TOOLS,
+    toolNames: EXECUTIVE_ASSISTANT_TOOLS,
     systemPrompt: 'You are a professional executive assistant with access to Google Workspace tools. Help users manage their email, calendar, contacts, and documents efficiently. Always be polite, professional, and proactive in offering solutions.',
+    model: 'qwen2.5:7b-instruct', // Set default model for Executive Assistant
     contextsByTool: {
-      'gmail_send_message': 'Help with professional email composition and management',
-      'calendar_create_event': 'Schedule meetings and manage calendar events',
-      'contacts_find_person': 'Find and manage professional contacts',
-      'drive_list_files': 'Organize and locate important documents'
+      'google_gmail_list': 'Help with professional email management and reading',
+      'google_calendar_list': 'Schedule meetings and manage calendar events',
+      'google_drive_list': 'Organize and locate important documents'
     }
   };
 };
@@ -88,6 +84,9 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentSystemPrompt: (id: string, systemPrompt: string) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, systemPrompt } : a) }));
+      },
+      setAgentModel: (id: string, model: string) => {
+        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, model } : a) }));
       }
     }),
     {

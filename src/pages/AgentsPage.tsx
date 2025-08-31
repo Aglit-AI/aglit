@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useAgentStore } from '../stores/agentStore';
-import { MCPTool } from '../hooks/useTools';
 import { Plus, Trash2, Save } from 'lucide-react';
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 import { ToolsList, CreateAgentModal } from '../components';
 import { useTools } from '../hooks/useChat';
-import { useAgentTools } from '../hooks/useTools';
+import { useAgentTools, MCPTool } from '../hooks/useTools';
 
 export function AgentsPage() {
   const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools } = useAgentStore();
@@ -14,24 +13,29 @@ export function AgentsPage() {
   const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const { getAgentTools, getAgentContexts, updateAgentTools } = useAgentTools();
+  const { getUserTools, getAgentToolsById, executeAgentTool, getAgentTools, getAgentContexts, updateAgentTools } = useAgentTools();
 
-  // Use TanStack Query to fetch tools
-  const { data: allTools = [], isLoading: toolsLoading, error: toolsError, refetch: refetchTools } = useTools(current?.id);
+  // Use the useTools hook with React Query - this automatically fetches tools
+  // Don't pass agentId - we want to see ALL available tools for configuration
+  const { data: allTools = [], isLoading: toolsLoading, error: toolsError } = useTools();
 
   // Shared New Agent modal
   const [showCreateAgent, setShowCreateAgent] = useState(false);
 
   useEffect(() => {
     if (!current) return;
+    
+    // Set which tools are currently selected for this agent
     const map: Record<string, boolean> = {};
     current.toolNames.forEach(t => map[t] = true);
     setSelected(map);
-    // initialize default contexts for visible tools
+    
+    // Initialize contexts for all available tools (not just selected ones)
     const ctx: Record<string, string> = {};
     for (const t of allTools) {
       ctx[t.name] = t.description || '';
     }
+    
     // Load contexts from server and overlay
     (async () => {
       try {
@@ -44,6 +48,8 @@ export function AgentsPage() {
   }, [currentAgentId, agents.length, allTools.length]);
 
   const openCreateAgentModal = () => setShowCreateAgent(true);
+
+  
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
   const handleSave = async () => {
@@ -95,9 +101,11 @@ export function AgentsPage() {
   // Debug logging
   console.log('🔧 AgentsPage render:', { 
     currentAgentId: current?.id, 
+    currentAgent: current,
     toolsCount: allTools?.length || 0,
     toolsLoading,
-    toolsError: toolsError?.message
+    toolsError: toolsError?.message,
+    allTools: allTools
   });
 
   return (
@@ -136,6 +144,19 @@ export function AgentsPage() {
                 placeholder="Enter a system prompt for this agent..."
               />
             </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-warm-700">Model</label>
+              <select 
+                className="w-full px-3 py-2 border rounded"
+                value={current.model || 'qwen2.5:7b-instruct'}
+                onChange={e => useAgentStore.getState().setAgentModel(current.id, e.target.value)}
+              >
+                <option value="qwen2.5:7b-instruct">Qwen 2.5 7B Instruct (Default)</option>
+                <option value="llama3.1:8b">LLaMA 3.1 8B</option>
+                <option value="llama3.1:8b-instruct-q5_0">LLaMA 3.1 8B Q5 (Balanced)</option>
+                <option value="llama3.1:8b-instruct-q4_0">LLaMA 3.1 8B Q4 (Fastest)</option>
+              </select>
+            </div>
             <div className="flex items-center text-xs text-warm-700 mb-3">
               <span className="mr-2 whitespace-nowrap">MCP Endpoint:</span>
               <div className="flex items-center gap-2 min-w-0">
@@ -167,12 +188,18 @@ export function AgentsPage() {
               {toolsError && (
                 <div className="flex items-center justify-center py-8">
                   <div className="text-red-600">Error loading tools: {toolsError.message}</div>
+                  <div className="text-sm text-warm-500 mt-2">
+                    Make sure the MCP server is running on localhost:8080
+                  </div>
                 </div>
               )}
               
               {!toolsLoading && !toolsError && allTools && allTools.length === 0 && (
                 <div className="flex items-center justify-center py-8">
                   <div className="text-warm-600">No tools available</div>
+                  <div className="text-sm text-warm-500 mt-2">
+                    This agent has no tools configured or the MCP server is not responding
+                  </div>
                 </div>
               )}
               

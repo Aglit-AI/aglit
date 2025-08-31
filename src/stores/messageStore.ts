@@ -32,23 +32,16 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     const newMessage: Message = { role: "user", content };
     
-    // Check if the message is already in the chat
+    // Always add the new message to the chat
     const currentChat = chats.find(chat => chat.id === targetChatId);
     if (!currentChat) return;
     
-    const messageAlreadyExists = currentChat.messages.some(m => m.role === 'user' && m.content === content);
-    
-    if (!messageAlreadyExists) {
-      // Update chat with new message
-      const currentChat = chats.find(chat => chat.id === targetChatId);
-      if (currentChat) {
-        const updatedMessages = [...currentChat.messages, newMessage];
-        useChatStateStore.getState().updateChat(targetChatId, {
-          messages: updatedMessages,
-          updatedAt: new Date()
-        });
-      }
-    }
+    // Update chat with new message
+    const updatedMessages = [...currentChat.messages, newMessage];
+    useChatStateStore.getState().updateChat(targetChatId, {
+      messages: updatedMessages,
+      updatedAt: new Date()
+    });
 
     // Cancel any in-flight stream before starting a new one
     get().cancelActiveStream();
@@ -69,8 +62,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       const targetChat = updatedChats.find(chat => chat.id === targetChatId);
       if (!targetChat) return;
 
-      // Get all messages including the new one (if it wasn't already added)
-      const allMessages = messageAlreadyExists ? targetChat.messages : [...targetChat.messages, newMessage];
+      // Get all messages including the new one
+      const allMessages = targetChat.messages;
       
       // Create a new stream session id and store it
       const myStreamId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -179,17 +172,17 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                   ...updatedMessages[messageIndex],
                   rawContent: data.rawContent
                 };
-                useChatStateStore.getState().updateChat(targetChatId, {
-                  messages: updatedMessages,
-                  updatedAt: new Date()
-                });
               }
+              useChatStateStore.getState().updateChat(targetChatId, {
+                messages: updatedMessages,
+                updatedAt: new Date()
+              });
             }
           }
           // Check if we have tool calls in the stream data (only process once per stream)
           if (data.toolCalls && data.toolCalls.length > 0 && data.done) {
-            console.log('🔍 Found tool calls in stream data:', data.toolCalls);
-            console.log('🔍 Creating action proposals for chat:', targetChatId);
+            // Reduced logging - only log essential info
+            console.log(`🔍 Found ${data.toolCalls.length} tool calls in stream data`);
             
             const actions: ProposedAction[] = [];
             
@@ -227,7 +220,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                 messages: updatedMessages,
                 updatedAt: new Date()
               });
-              console.log('🔍 Added action proposals to message and toolStore:', actions);
+              // Reduced logging - only log essential info
+              console.log(`🔍 Added ${actions.length} action proposals to message and toolStore`);
             }
           } else {
             // Also check for tool calls in the AI response text if not in stream data
@@ -257,7 +251,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                 
                 // Create actions from parsed tool calls
                 if (parsedToolCalls.length > 0) {
-                  console.log('🔍 Found tool calls in AI response text:', parsedToolCalls);
+                  // Reduced logging - only log essential info
+                  console.log(`🔍 Found ${parsedToolCalls.length} tool calls in AI response text`);
                   
                   const actions: ProposedAction[] = [];
                   
@@ -289,7 +284,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     messages: updatedMessages,
                     updatedAt: new Date()
                   });
-                  console.log('🔍 Added action proposals from AI response text:', actions);
+                  // Reduced logging - only log essential info
+                  console.log(`🔍 Added ${actions.length} action proposals from AI response text`);
                 }
               }
             }
@@ -312,8 +308,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           if (chatForToolCheck) {
             const lastMessage = chatForToolCheck.messages[chatForToolCheck.messages.length - 1];
             if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
-              console.log('🔍 AI response completed, checking for tools in:', lastMessage.content);
-              console.log('🔍 Full AI response:', JSON.stringify(lastMessage.content, null, 2));
+              // Reduced logging - only log essential info
+              console.log(`🔍 AI response completed, checking for tools`);
               
               // Tool calls are handled by the backend via Vercel AI SDK
               // No need to manually parse and execute tools
@@ -353,15 +349,38 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         console.warn('Failed to set up chat stream listener:', e);
       }
 
-            // Send the message to the backend via Electron IPC
+      // Send the message to the backend via Electron IPC
       try {
         if (window.electronAPI?.sendChatMessage) {
-          // Get the selected model from the model store
-          const currentModel = useModelStore.getState().getCurrentModel();
-          const provider = currentModel?.provider?.id || 'ollama';
-          const model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
+          // Get the model from the current agent, fallback to global model store
+          let provider = 'ollama';
+          let model = 'qwen2.5:7b-instruct';
+          const agentId = 'executive-assistant-default'; // Default agent
+          const userId = 'default-user'; // Default user
           
-          console.log('🔧 Sending chat message with model:', { provider, model, currentModel });
+          if (agentId) {
+            const currentAgent = useAgentStore.getState().agents.find(a => a.id === agentId);
+            if (currentAgent?.model) {
+              // Use agent's configured model
+              model = currentAgent.model;
+              console.log('🔧 Using agent configured model:', model);
+            } else {
+              // Fallback to global model store
+              const currentModel = useModelStore.getState().getCurrentModel();
+              provider = currentModel?.provider?.id || 'ollama';
+              model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
+              console.log('🔧 Using global model store fallback:', { provider, model });
+            }
+          } else {
+            // No agent specified, use global model store
+            const currentModel = useModelStore.getState().getCurrentModel();
+            provider = currentModel?.provider?.id || 'ollama';
+            model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
+            console.log('🔧 Using global model store (no agent):', { provider, model });
+          }
+          
+          // Reduced logging - only log essential info
+          console.log('🔧 Sending chat message with model:', model);
           
           // Get system prompt from current agent or frontend settings
           let systemPrompt = '';
@@ -373,13 +392,37 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             systemPrompt = localStorage.getItem('systemPrompt') || '';
           }
           
-          await window.electronAPI.sendChatMessage({
+          // Send the message and wait for streaming to complete
+          const result = await window.electronAPI.sendChatMessage({
             messages: allMessages,
             provider,
             model,
             systemPrompt,
-            agentId
+            agentId,
+            userId
           });
+          
+          // For streaming responses, we need to wait for the done event
+          if (result.streaming) {
+            console.log('🔧 Waiting for streaming to complete...');
+            // Wait for the streaming to complete by checking if the last message is no longer loading
+            return new Promise<void>((resolve) => {
+              const checkStreamingComplete = () => {
+                const currentChat = useChatStateStore.getState().chats.find(chat => chat.id === targetChatId);
+                if (currentChat) {
+                  const lastMessage = currentChat.messages[currentChat.messages.length - 1];
+                  if (lastMessage && lastMessage.role === 'assistant' && !lastMessage.isLoading) {
+                    console.log('🔧 Streaming completed, resolving promise');
+                    resolve();
+                    return;
+                  }
+                }
+                // Check again in 100ms
+                setTimeout(checkStreamingComplete, 100);
+              };
+              checkStreamingComplete();
+            });
+          }
         } else {
           // Fallback: simulate a response
           setTimeout(() => {

@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, shell } from 'electron'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) =>
+  sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string, agentId?: string, userId?: string }) =>
     ipcRenderer.invoke('sendChatMessage', args),
   chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),

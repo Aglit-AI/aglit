@@ -21,7 +21,25 @@ export function ChatArea({
   const [pendingMessage, setPendingMessage] = useState<string>('');
 
   const handleCreateNewChat = () => {
+    console.log('🔧 ChatArea: handleCreateNewChat called with pendingMessage:', pendingMessage);
     if (onCreateNewChat && pendingMessage.trim()) {
+      console.log('🔧 ChatArea: Calling onCreateNewChat with message:', pendingMessage.trim());
+      onCreateNewChat(pendingMessage.trim());
+      setPendingMessage('');
+      console.log('🔧 ChatArea: onCreateNewChat completed, pendingMessage cleared');
+    } else {
+      console.log('🔧 ChatArea: onCreateNewChat not called - missing callback or empty message');
+    }
+  };
+
+  const handleInputChange = (value: string) => {
+    console.log('🔧 ChatArea: Input changed to:', value);
+    setPendingMessage(value);
+  };
+
+  const handleSubmit = () => {
+    console.log('🔧 ChatArea: Submit triggered with pendingMessage:', pendingMessage);
+    if (pendingMessage.trim() && onCreateNewChat) {
       onCreateNewChat(pendingMessage.trim());
       setPendingMessage('');
     }
@@ -42,8 +60,9 @@ export function ChatArea({
         className="mt-6"
         position={position}
         onNavigateToAgents={onNavigateToAgents}
-        onMakeAgentClick={onCreateNewChat ? handleCreateNewChat : undefined}
-        onInputChange={setPendingMessage}
+        onMakeAgentClick={handleSubmit}
+        onInputChange={handleInputChange}
+        value={pendingMessage}
       />
     </div>
   );

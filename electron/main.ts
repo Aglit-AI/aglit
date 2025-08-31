@@ -66,9 +66,37 @@ async function createWindow() {
     const ollamaInstaller = new OllamaInstaller()
     console.log('✅ Ollama installer initialized')
 
-    // Start MCP Service and Express server directly in main process
+    // Start MCP Service immediately (don't wait for Express server)
     try {
-      console.log('🚀 Starting MCP Service and Express Server...')
+      console.log('🚀 Starting MCP Service immediately...')
+      
+      // Create and mount the MCP router with configuration
+      mcpRouter = createMCPRouter({
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID || '',
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback'
+        },
+        microsoft: {
+          clientId: process.env.MICROSOFT_CLIENT_ID || '',
+          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
+          redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/mcp/auth/microsoft/callback',
+          tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
+        }
+      });
+
+      // Start the MCP server immediately
+      await mcpRouter.startMCPServer();
+      console.log('✅ MCP Server started successfully');
+
+      // Create and mount the agent router
+      const agentRouter = createAgentRouter({
+        oauthManager: mcpRouter.getOAuthManager(),
+        toolRegistry: mcpRouter.getToolRegistry()
+      }) as any; // Type as any to access the exposed methods
+
+      // Now start the Express server
+      console.log('🚀 Starting Express Server...')
       
       // Create Express app
       const express = require('express');
@@ -88,27 +116,6 @@ async function createWindow() {
       expressApp.use(express.json());
       expressApp.use(express.urlencoded({ extended: true }));
 
-      // Create and mount the MCP router with configuration
-      mcpRouter = createMCPRouter({
-        google: {
-          clientId: process.env.GOOGLE_CLIENT_ID || '',
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback'
-        },
-        microsoft: {
-          clientId: process.env.MICROSOFT_CLIENT_ID || '',
-          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
-          redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/mcp/auth/microsoft/callback',
-          tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
-        }
-      });
-
-      // Create and mount the agent router
-      const agentRouter = createAgentRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry()
-      });
-
 
 
       // Create and mount the model router
@@ -118,6 +125,16 @@ async function createWindow() {
 
       // Create and mount the chat router
       const chatRouter = createChatRouter({});
+
+      // Add health check endpoint
+      expressApp.get('/health', (req: any, res: any) => {
+        res.json({ 
+          status: 'ok', 
+          timestamp: new Date().toISOString(),
+          mcpServer: 'running',
+          services: ['mcp', 'agents', 'models', 'chat']
+        });
+      });
 
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
@@ -132,10 +149,9 @@ async function createWindow() {
       
       expressApp.listen(port, host, () => {
         console.log(`🚀 Express Server running on http://${host}:${port}`);
-        console.log(`📊 Health check: http://${host}:${port}/mcp/health`);
+        console.log(`📊 Health check: http://${host}:${port}/health`);
         console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
         console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
-
         console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
         console.log(`💬 Chat endpoints: http://${host}:${port}/chat/*`);
 
@@ -143,20 +159,35 @@ async function createWindow() {
         console.log('🔧 Setting up IPC-to-REST adapter...');
         const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`);
         console.log('✅ IPC-to-REST adapter created successfully');
-        console.log('🔌 IPC handlers created for: sendChatMessage, getChatModels, getChatHealth, getAgentTools, executeTool');
 
         // Add a simple test IPC handler to verify basic functionality
         ipcMain.handle('testIPC', async (event, args) => {
-          console.log('🔧 Test IPC handler called with:', args);
           return { success: true, message: 'IPC is working!', args };
         });
-        console.log('✅ Test IPC handler registered');
+
+        console.log('🎉 MCP Server and Express Server are now ready!');
       });
 
-      // Start the MCP server
-      await mcpRouter.startMCPServer();
-      
-      console.log('✅ MCP Service and Express Server started successfully');
+        // Initialize the Executive Assistant agent with default tools
+        try {
+          const executiveAgentId = 'executive-assistant-default';
+          const defaultTools = [
+            'google_calendar_list',
+            'google_drive_list', 
+            'google_gmail_list'
+          ];
+          
+          // Wait a bit for tool registration to complete
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          
+          agentRouter.setAgentTools(executiveAgentId, defaultTools);
+          console.log('✅ Executive Assistant agent initialized with default tools');
+          
+        } catch (error) {
+          console.warn('⚠️ Failed to initialize Executive Assistant agent:', error);
+        }
+        
+        console.log('✅ MCP Service and Express Server started successfully');
       
       console.log('Available integrations:');
       

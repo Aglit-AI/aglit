@@ -12,6 +12,276 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   const agentTools = new Map<string, string[]>();
   const agentContexts = new Map<string, Record<string, string>>();
 
+  // 1. /users/tools - Get all possible tools for a user
+  router.get('/users/tools', async (req: Request, res: Response) => {
+    try {
+      const { userId } = req.query;
+      
+      if (!userId) {
+        res.status(400).json({ error: 'userId query parameter is required' });
+        return;
+      }
+
+      const allTools = deps.toolRegistry.getAllTools();
+      const availableTools: any[] = [];
+      const unavailableTools: Array<any & { reason: string }> = [];
+      
+      for (const tool of allTools) {
+        if (tool.requiresAuth) {
+          const connection = deps.oauthManager.getConnection(userId as string, tool.providerId || '');
+          if (connection) {
+            availableTools.push(tool);
+          } else {
+            unavailableTools.push({ ...tool, reason: 'Authentication required' });
+          }
+        } else {
+          availableTools.push(tool);
+        }
+      }
+      
+      res.json({ 
+        availableTools, 
+        unavailableTools,
+        total: allTools.length,
+        available: availableTools.length,
+        unavailable: unavailableTools.length
+      });
+    } catch (error) {
+      console.error('Get user tools error:', error);
+      res.status(500).json({ error: 'Failed to get user tools' });
+    }
+  });
+
+  // 2. /agents/{agent_id}/tools - Get tools registered on a specific agent
+  router.get('/:agentId/tools', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const toolNames = agentTools.get(agentId) || [];
+      const allTools = deps.toolRegistry.getAllTools();
+      
+      // Get the actual tool objects for the agent's registered tools
+      const agentToolsList = allTools.filter(tool => toolNames.includes(tool.name));
+      
+      // Also get the contexts for these tools
+      const contexts = agentContexts.get(agentId) || {};
+      
+      res.json({ 
+        tools: agentToolsList,
+        contexts,
+        total: agentToolsList.length,
+        agentId
+      });
+    } catch (error) {
+      console.error('Get agent tools error:', error);
+      res.status(500).json({ error: 'Failed to get agent tools' });
+    }
+  });
+
+  // 3. /agents/{agent_id}/execute - Execute a tool based on agent configuration
+  router.post('/:agentId/execute', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { toolName, arguments: args, userId } = req.body;
+      
+      if (!toolName || !userId) {
+        res.status(400).json({ error: 'toolName and userId are required' });
+        return;
+      }
+      
+      // Check if agent has access to this tool
+      const agentToolNames = agentTools.get(agentId) || [];
+      if (!agentToolNames.includes(toolName)) {
+        res.status(403).json({ 
+          error: `Agent ${agentId} does not have access to tool: ${toolName}`,
+          availableTools: agentToolNames
+        });
+        return;
+      }
+      
+      // Execute the tool
+      const result = await deps.toolRegistry.executeTool(toolName, args, userId);
+      res.json({ success: true, result });
+    } catch (error) {
+      console.error('Execute tool error:', error);
+      res.status(500).json({ error: 'Failed to execute tool' });
+    }
+  });
+
+  // 4. /agents/{agent_id}/send - Send a chat message with agent tools
+  router.post('/:agentId/send', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { messages, userId, provider = 'ollama', model = 'qwen2.5:7b-instruct', systemPrompt } = req.body;
+
+      if (!messages || !Array.isArray(messages) || messages.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid messages array'
+        });
+      }
+
+      if (!userId) {
+        return res.status(400).json({
+          success: false,
+          error: 'userId is required'
+        });
+      }
+
+      // Check if client wants streaming
+      const wantsStreaming = req.headers.accept?.includes('text/event-stream') || 
+                            req.headers['x-streaming'] === 'true';
+
+      // Get agent's tools
+      const agentToolNames = agentTools.get(agentId) || [];
+      const allTools = deps.toolRegistry.getAllTools();
+      const agentToolsList = allTools.filter(tool => agentToolNames.includes(tool.name));
+
+      console.log(`🔧 Agent ${agentId} has ${agentToolsList.length} tools:`, agentToolsList.map(t => t.name));
+
+      // Convert tools to Vercel AI format
+      const vercelTools = agentToolsList.map(tool => ({
+        type: 'function' as const,
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.inputSchema || {
+            type: 'object',
+            properties: {},
+            required: []
+          }
+        }
+      }));
+
+      console.log(`🔧 Converted ${vercelTools.length} tools to Vercel AI format:`, vercelTools.map(t => t.function.name));
+
+      // Create system prompt
+      const defaultSystemPrompt = 'You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses.';
+      const fullSystemPrompt = systemPrompt || defaultSystemPrompt;
+
+      if (wantsStreaming) {
+        // Set up SSE headers
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          'Connection': 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Cache-Control'
+        });
+
+        // Use Ollama with specified model
+        const { createOllama } = await import('ollama-ai-provider');
+        const { streamText } = await import('ai');
+        
+        const ollama = createOllama({
+          baseURL: 'http://localhost:11434/api',
+        });
+
+        // Prepare messages for the AI model
+        const aiMessages = messages.map(msg => ({
+          role: msg.role,
+          content: msg.content
+        }));
+
+        // Add system prompt if provided
+        if (fullSystemPrompt) {
+          aiMessages.unshift({
+            role: 'system',
+            content: fullSystemPrompt
+          });
+        }
+
+        try {
+          console.log(`🔧 Starting AI streaming with ${aiMessages.length} messages and ${vercelTools.length} tools...`);
+          console.log(`🔧 System prompt:`, fullSystemPrompt);
+          console.log(`🔧 Tools:`, vercelTools);
+          
+          // Stream the response with tools
+          const result = await streamText({
+            model: ollama(model) as any,
+            messages: aiMessages,
+            // Temporarily disable tools to test basic integration
+            // tools: vercelTools.length > 0 ? vercelTools as any : undefined,
+            temperature: 0.7
+          });
+
+          console.log(`🔧 Stream result:`, result);
+
+          // Stream each chunk
+          for await (const chunk of result.textStream) {
+            const data = JSON.stringify({ text: chunk, done: false });
+            res.write(`data: ${data}\n\n`);
+          }
+
+          // Send final done event
+          const doneData = JSON.stringify({ text: '', done: true });
+          res.write(`data: ${doneData}\n\n`);
+          res.end();
+          
+          console.log(`🔧 Streaming completed successfully`);
+        } catch (streamError) {
+          console.error('Streaming failed:', streamError);
+          const errorData = JSON.stringify({ 
+            text: 'Sorry, I encountered an error while processing your request. Please try again.',
+            done: true,
+            error: streamError instanceof Error ? streamError.message : 'Unknown error'
+          });
+          res.write(`data: ${errorData}\n\n`);
+          res.end();
+        }
+      } else {
+        // Non-streaming response for compatibility
+        const { createOllama } = await import('ollama-ai-provider');
+        const { streamText } = await import('ai');
+        
+        const ollama = createOllama({
+          baseURL: 'http://localhost:11434/api',
+        });
+
+        // Prepare messages for the AI model
+        const aiMessages = messages.map(msg => ({
+          role: msg.role,
+          content: msg.content
+        }));
+
+        // Add system prompt if provided
+        if (fullSystemPrompt) {
+          aiMessages.unshift({
+            role: 'system',
+            content: fullSystemPrompt
+          });
+        }
+
+        const result = await streamText({
+          model: ollama(model) as any,
+          messages: aiMessages,
+          // Temporarily disable tools to test basic integration
+          // tools: vercelTools.length > 0 ? vercelTools as any : undefined,
+          temperature: 0.7
+        });
+
+        console.log(`🔧 Non-streaming result type:`, typeof result);
+        console.log(`🔧 Non-streaming result keys:`, Object.keys(result));
+
+        // Get the final text content
+        const content = await result.text;
+        console.log(`🔧 Final content:`, content);
+
+        res.json({
+          success: true,
+          content: content,
+          tools: agentToolsList
+        });
+      }
+
+    } catch (error) {
+      console.error('Agent send error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
   // Tool discovery routes
   router.get('/tools', async (req: Request, res: Response) => {
     try {
@@ -149,7 +419,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   });
   
   // Agent management routes
-  router.get('/agents/:userId', async (req: Request, res: Response) => {
+  router.get('/:userId', async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
       // For now, return mock agents - this would be replaced with actual agent storage
@@ -165,23 +435,22 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
-  router.get('/agents/:agentId/tools', async (req: Request, res: Response) => {
+  router.get('/:agentId/contexts', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const toolNames = agentTools.get(agentId) || [];
-      const tools = deps.toolRegistry.getAllTools().filter(tool => toolNames.includes(tool.name));
+      const contexts = getAgentContext(agentId);
       
-      res.json({ tools });
+      res.json({ contexts });
     } catch (error) {
-      console.error('Get agent tools error:', error);
-      res.status(500).json({ error: 'Failed to get agent tools' });
+      console.error('Get agent contexts error:', error);
+      res.status(500).json({ error: 'Failed to get agent contexts' });
     }
   });
 
-  router.put('/agents/:agentId/tools', async (req: Request, res: Response) => {
+  router.put('/:agentId/tools', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const { toolNames } = req.body;
+      const { toolNames, contexts } = req.body;
       
       if (!Array.isArray(toolNames)) {
         res.status(400).json({ error: 'toolNames must be an array' });
@@ -189,6 +458,12 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       }
       
       agentTools.set(agentId, toolNames);
+      
+      // Store contexts if provided
+      if (contexts && typeof contexts === 'object') {
+        setAgentContext(agentId, contexts);
+      }
+      
       res.json({ success: true });
     } catch (error) {
       console.error('Set agent tools error:', error);
@@ -196,7 +471,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
-  router.delete('/agents/:agentId/tools', async (req: Request, res: Response) => {
+  router.delete('/:agentId/tools', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
       const success = agentTools.delete(agentId);
@@ -237,3 +512,4 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
   return router;
 }
+

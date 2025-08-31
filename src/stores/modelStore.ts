@@ -60,7 +60,7 @@ export const useModelStore = create<ModelState>()(
       config: {
         providers: defaultProviders,
         selectedProvider: 'ollama',
-        selectedModel: 'llama3.1:8b-instruct-q4_0'
+        selectedModel: 'qwen2.5:7b-instruct'
       },
       
       setProvider: (providerId: string, enabled: boolean, apiKey?: string, endpoint?: string) => {

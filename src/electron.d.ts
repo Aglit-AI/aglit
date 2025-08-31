@@ -12,6 +12,7 @@ interface ElectronAPI {
     model?: string;
     systemPrompt?: string;
     agentId?: string;
+    userId?: string;
   }) => Promise<any>;
   onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
   removeChatStreamListener: () => void;

@@ -58,6 +58,9 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       const wantsStreaming = req.headers.accept?.includes('text/event-stream') || 
                             req.headers['x-streaming'] === 'true';
 
+      // Reduced logging - only log essential info
+      console.log(`🔧 Chat request - ${messages.length} messages, streaming: ${wantsStreaming}, model: ${model}`);
+
       if (wantsStreaming) {
         // Set up SSE headers
         res.writeHead(200, {
@@ -68,13 +71,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
           'Access-Control-Allow-Headers': 'Cache-Control'
         });
 
-        // Use Ollama with Qwen2.5:7b-instruct model
+        // Use Ollama with specified model
         const ollama = createOllama({
           baseURL: 'http://localhost:11434/api',
         });
-
-        console.log(`🔧 Using ${provider} with model ${model} for streaming chat`);
-        console.log(`🔧 Messages:`, messages.length);
 
         // Prepare messages for the AI model
         const aiMessages = messages.map(msg => ({
@@ -91,6 +91,9 @@ export function createChatRouter(deps: ChatRouterDependencies) {
         }
 
         try {
+          // Reduced logging - only log start and completion
+          console.log(`🔧 Starting AI streaming with ${aiMessages.length} messages...`);
+          
           // Stream the response
           const result = await streamText({
             model: ollama(model) as any,
@@ -108,6 +111,8 @@ export function createChatRouter(deps: ChatRouterDependencies) {
           const doneData = JSON.stringify({ text: '', done: true });
           res.write(`data: ${doneData}\n\n`);
           res.end();
+          
+          console.log(`🔧 Streaming completed successfully`);
         } catch (streamError) {
           console.error('Streaming failed:', streamError);
           const errorData = JSON.stringify({ 
@@ -120,13 +125,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
         }
       } else {
         // Non-streaming response for compatibility
-        // Use Ollama with Qwen2.5:7b-instruct model
+        // Use Ollama with specified model
         const ollama = createOllama({
           baseURL: 'http://localhost:11434/api',
         });
-
-        console.log(`🔧 Using ${provider} with model ${model} for non-streaming chat`);
-        console.log(`🔧 Messages:`, messages.length);
 
         // Prepare messages for the AI model
         const aiMessages = messages.map(msg => ({
