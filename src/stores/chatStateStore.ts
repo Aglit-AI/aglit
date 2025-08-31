@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 
-export type View = 'home' | 'agents' | 'settings' | 'chat' | 'debug' | 'tools';
+export type View = 'home' | 'agents' | 'chat';
 
 interface ChatState {
   // Basic state

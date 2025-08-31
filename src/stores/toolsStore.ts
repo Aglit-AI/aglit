@@ -32,10 +32,12 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
 
   initializeFromConfig: async () => {
     try {
-      const response = await fetch('http://localhost:8080/api/tools-config');
+      const response = await fetch('http://localhost:8080/tools/available');
       if (response.ok) {
         const data = await response.json();
-        set({ enabledTools: new Set(data.defaultEnabledTools) });
+        // Use all available tools as default enabled tools
+        const allToolNames = data.tools?.map((tool: any) => tool.name) || [];
+        set({ enabledTools: new Set(allToolNames) });
       }
     } catch (error) {
       console.warn('Failed to load tools config, using defaults:', error);

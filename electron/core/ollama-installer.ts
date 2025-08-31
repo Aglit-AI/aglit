@@ -1,384 +1,232 @@
 import { singleton } from 'tsyringe';
 import { spawn, exec } from 'child_process';
 import { platform } from 'os';
+import { access, constants } from 'fs/promises';
 import { join } from 'path';
 import { homedir } from 'os';
-import { existsSync, chmodSync } from 'fs';
-import { promisify } from 'util';
 
-const execAsync = promisify(exec);
-
-export interface OllamaInstallationStatus {
-  installed: boolean;
+export interface OllamaStatus {
+  isInstalled: boolean;
+  isRunning: boolean;
   version?: string;
-  models: string[];
-  downloading: boolean;
-  downloadProgress: Record<string, { progress: number; status: string }>;
+  models?: string[];
 }
 
 @singleton()
 export class OllamaInstaller {
-  private baseUrl = 'http://localhost:11434';
-  private installationStatus: OllamaInstallationStatus = {
-    installed: false,
-    models: [],
-    downloading: false,
-    downloadProgress: {}
-  };
+  private ollamaPath: string;
+  private isInstalling = false;
 
   constructor() {
-    this.checkInstallation();
+    this.ollamaPath = this.getOllamaPath();
   }
 
-  /**
-   * Ensure Ollama is installed and the service is running.
-   * - If binary missing, installs Ollama and starts the service.
-   * - If binary present but service down, starts the service and waits until ready.
-   */
-  async ensureRunning(): Promise<boolean> {
-    try {
-      const status = await this.checkInstallation();
-      if (status.installed) {
-        // Service appears up
-        return true;
-      }
-
-      // Try starting service if binary exists
-      try {
-        await this.startOllamaService();
-        await this.waitForOllamaReady();
-        this.installationStatus.installed = true;
-        this.installationStatus.version = await this.getOllamaVersion();
-        return true;
-      } catch {
-        // Fall through to install if start failed
-      }
-
-      // Install fresh copy
-      const installed = await this.installOllama();
-      return installed;
-    } catch (error) {
-      console.error('❌ ensureRunning failed:', error);
-      return false;
+  private getOllamaPath(): string {
+    const os = platform();
+    if (os === 'darwin') {
+      return join(homedir(), '.local', 'bin', 'ollama');
+    } else if (os === 'win32') {
+      return join(homedir(), 'AppData', 'Local', 'Programs', 'ollama', 'ollama.exe');
+    } else {
+      return join(homedir(), '.local', 'bin', 'ollama');
     }
   }
 
-  /**
-   * Check if Ollama is installed and running
-   */
-  async checkInstallation(): Promise<OllamaInstallationStatus> {
-    try {
-      // Check if Ollama binary exists (handle multiple locations and PATH)
-      const ollamaPath = this.getOllamaPath();
-      let binaryExists = false;
-      try {
-        if (existsSync(ollamaPath)) {
-          binaryExists = true;
-        } else {
-          const { stdout } = await execAsync('which ollama');
-          binaryExists = !!stdout?.toString().trim();
-        }
-      } catch {
-        binaryExists = false;
-      }
-      
-      if (!binaryExists) {
-        this.installationStatus.installed = false;
-        return this.installationStatus;
-      }
-
-      // Check if Ollama is running
-      const response = await fetch(`${this.baseUrl}/api/tags`);
-      if (response.ok) {
-        const data = await response.json();
-        this.installationStatus.installed = true;
-        this.installationStatus.models = data.models?.map((m: any) => m.name) || [];
-        this.installationStatus.version = await this.getOllamaVersion();
-      } else {
-        // Binary exists but service not running
-        this.installationStatus.installed = false;
-      }
-    } catch (error) {
-      this.installationStatus.installed = false;
-    }
-
-    return this.installationStatus;
-  }
-
-  /**
-   * Install Ollama if not present
-   */
-  async installOllama(): Promise<boolean> {
-    try {
-      const currentPlatform = platform();
-      console.log(`🔧 Installing Ollama for ${currentPlatform}...`);
-
-      let installCommand: string;
-
-      switch (currentPlatform) {
-        case 'darwin':
-          installCommand = 'curl -fsSL https://ollama.ai/install.sh | sh';
-          break;
-        case 'linux':
-          installCommand = 'curl -fsSL https://ollama.ai/install.sh | sh';
-          break;
-        case 'win32':
-          // For Windows, we'll need to download the installer
-          return await this.installOllamaWindows();
-        default:
-          throw new Error(`Unsupported platform: ${currentPlatform}`);
-      }
-
-      const { stdout, stderr } = await execAsync(installCommand);
-      console.log('✅ Ollama installation completed');
-      
-      // Start Ollama service
-      await this.startOllamaService();
-      
-      // Wait for service to be ready
-      await this.waitForOllamaReady();
-      
-      this.installationStatus.installed = true;
-      this.installationStatus.version = await this.getOllamaVersion();
-      
-      return true;
-    } catch (error) {
-      console.error('❌ Ollama installation failed:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Install Ollama on Windows
-   */
-  private async installOllamaWindows(): Promise<boolean> {
-    try {
-      // Download Windows installer
-      const installerUrl = 'https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.msi';
-      const installerPath = join(homedir(), 'Downloads', 'ollama-installer.msi');
-      
-      console.log('📥 Downloading Ollama Windows installer...');
-      const response = await fetch(installerUrl);
-      const buffer = await response.arrayBuffer();
-      
-      // Write installer to disk
-      const fs = await import('fs/promises');
-      await fs.writeFile(installerPath, Buffer.from(buffer));
-      
-      // Run installer silently
-      const { stdout, stderr } = await execAsync(`msiexec /i "${installerPath}" /quiet`);
-      
-      // Start Ollama service
-      await this.startOllamaService();
-      
-      return true;
-    } catch (error) {
-      console.error('❌ Windows Ollama installation failed:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Start Ollama service
-   */
-  private async startOllamaService(): Promise<void> {
-    try {
-      const ollamaPath = this.getOllamaPath();
-      
-      // Make sure binary is executable (Unix systems)
-      if (platform() !== 'win32') {
-        try { chmodSync(ollamaPath, '755'); } catch {}
-      }
-      
-      // Start Ollama in background; support both absolute path and PATH lookup
-      const useShell = !existsSync(ollamaPath) || ollamaPath === 'ollama';
-      const cmd = ollamaPath || 'ollama';
-      const child = spawn(cmd, ['serve'], {
-        detached: true,
-        stdio: 'ignore',
-        shell: useShell
-      });
-      try { child.unref(); } catch {}
-      
-      console.log('🚀 Ollama service started');
-    } catch (error) {
-      console.error('❌ Failed to start Ollama service:', error);
-    }
-  }
-
-  /**
-   * Wait for Ollama to be ready
-   */
-  private async waitForOllamaReady(): Promise<void> {
-    const maxAttempts = 60;
-    const delay = 1000; // 1 second
-    
-    for (let i = 0; i < maxAttempts; i++) {
-      try {
-        const response = await fetch(`${this.baseUrl}/api/tags`);
-        if (response.ok) {
-          console.log('✅ Ollama is ready');
-          return;
-        }
-      } catch (error) {
-        // Service not ready yet
-      }
-      
-      await new Promise(resolve => setTimeout(resolve, delay));
-    }
-    
-    throw new Error('Ollama service failed to start within 30 seconds');
-  }
-
-  /**
-   * Download models with priority (fast model first, then better model)
-   */
-      async downloadModels(priorityModels: string[] = ['gemma3:4b-it-qat']): Promise<void> {
-    if (this.installationStatus.downloading) {
-      console.log('⏳ Model download already in progress');
+  async install(): Promise<void> {
+    if (this.isInstalling) {
+      console.log('🔄 Ollama installation already in progress...');
       return;
     }
 
-    this.installationStatus.downloading = true;
+    this.isInstalling = true;
     
     try {
-      for (const model of priorityModels) {
-        if (this.installationStatus.models.includes(model)) {
-          console.log(`✅ Model ${model} already available`);
-          continue;
-        }
-
-        console.log(`📥 Downloading model: ${model}`);
-        this.installationStatus.downloadProgress[model] = { progress: 0, status: 'Starting download...' };
-        
-        await this.downloadModel(model);
-        
-        this.installationStatus.models.push(model);
-        this.installationStatus.downloadProgress[model] = { progress: 100, status: 'Download complete' };
-        
-        console.log(`✅ Model ${model} downloaded successfully`);
+      console.log('🔧 Checking Ollama installation...');
+      
+      // Check if already installed
+      if (await this.isInstalled()) {
+        console.log('✅ Ollama is already installed');
+        await this.start();
+        return;
       }
+
+      console.log('📥 Installing Ollama...');
+      
+      const os = platform();
+      if (os === 'darwin') {
+        await this.installOnMac();
+      } else if (os === 'win32') {
+        await this.installOnWindows();
+      } else {
+        await this.installOnLinux();
+      }
+
+      console.log('✅ Ollama installation completed');
+      await this.start();
+      
+    } catch (error) {
+      console.error('❌ Ollama installation failed:', error);
+      throw error;
     } finally {
-      this.installationStatus.downloading = false;
+      this.isInstalling = false;
     }
   }
 
-  /**
-   * Download a specific model with progress tracking
-   */
-  private async downloadModel(model: string): Promise<void> {
+  private async installOnMac(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const ollamaPath = this.getOllamaPath();
-      const process = spawn(ollamaPath, ['pull', model]);
+      const curl = spawn('curl', ['-fsSL', 'https://ollama.ai/install.sh']);
       
-      let output = '';
-      
-      process.stdout?.on('data', (data) => {
-        const chunk = data.toString();
-        output += chunk;
-        
-        // Parse progress from output
-        const progressMatch = chunk.match(/(\d+(?:\.\d+)?)%/);
-        if (progressMatch) {
-          const progress = parseFloat(progressMatch[1]);
-          this.installationStatus.downloadProgress[model] = { 
-            progress, 
-            status: `Downloading... ${progress.toFixed(1)}%` 
-          };
-        }
+      curl.stdout.on('data', (data) => {
+        console.log(`📥 Downloading: ${data.toString()}`);
       });
       
-      process.stderr?.on('data', (data) => {
-        const chunk = data.toString();
-        output += chunk;
-        
-        // Update status with error info
-        if (chunk.includes('error')) {
-          this.installationStatus.downloadProgress[model] = { 
-            progress: this.installationStatus.downloadProgress[model]?.progress || 0, 
-            status: `Error: ${chunk.trim()}` 
-          };
-        }
+      curl.stderr.on('data', (data) => {
+        console.error(`❌ Error: ${data.toString()}`);
       });
       
-      process.on('close', (code) => {
+      curl.on('close', (code) => {
         if (code === 0) {
           resolve();
         } else {
-          reject(new Error(`Model download failed with code ${code}: ${output}`));
+          reject(new Error(`Installation failed with code ${code}`));
         }
-      });
-      
-      process.on('error', (error) => {
-        reject(error);
       });
     });
   }
 
-  /**
-   * Get the best available model (prefer larger models if available)
-   */
-  getBestAvailableModel(): string | null {
-    const preferredModels = ['gemma3:4b-it-qat'];
-    
-    for (const model of preferredModels) {
-      if (this.installationStatus.models.includes(model)) {
-        return model;
-      }
-    }
-    
-    return null;
+  private async installOnWindows(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const winget = spawn('winget', ['install', 'ollama.ollama']);
+      
+      winget.stdout.on('data', (data) => {
+        console.log(`📥 Installing: ${data.toString()}`);
+      });
+      
+      winget.stderr.on('data', (data) => {
+        console.error(`❌ Error: ${data.toString()}`);
+      });
+      
+      winget.on('close', (code) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(`Installation failed with code ${code}`));
+        }
+      });
+    });
   }
 
-  /**
-   * Get Ollama version
-   */
-  private async getOllamaVersion(): Promise<string | undefined> {
+  private async installOnLinux(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const curl = spawn('curl', ['-fsSL', 'https://ollama.ai/install.sh']);
+      
+      curl.stdout.on('data', (data) => {
+        console.log(`📥 Downloading: ${data.toString()}`);
+      });
+      
+      curl.stderr.on('data', (data) => {
+        console.error(`❌ Error: ${data.toString()}`);
+      });
+      
+      curl.on('close', (code) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(`Installation failed with code ${code}`));
+        }
+      });
+    });
+  }
+
+  private async isInstalled(): Promise<boolean> {
     try {
-      const ollamaPath = this.getOllamaPath();
-      const { stdout } = await execAsync(`"${ollamaPath}" --version`);
-      return stdout.trim();
+      await access(this.ollamaPath, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async start(): Promise<void> {
+    try {
+      console.log('🚀 Starting Ollama service...');
+      
+      // Check if Ollama is already running
+      const isRunning = await this.checkIfRunning();
+      if (isRunning) {
+        console.log('✅ Ollama is already running');
+        return;
+      }
+
+      // Start Ollama in the background
+      const ollama = spawn(this.ollamaPath, ['serve'], {
+        detached: true,
+        stdio: 'ignore'
+      });
+
+      ollama.unref();
+      
+      // Wait a bit for Ollama to start
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      
+      console.log('✅ Ollama service started');
+      
     } catch (error) {
-      return undefined;
+      console.error('❌ Failed to start Ollama service:', error);
+      throw error;
     }
   }
 
-  /**
-   * Get Ollama binary path
-   */
-  private getOllamaPath(): string {
-    const currentPlatform = platform();
-    
-    switch (currentPlatform) {
-      case 'darwin':
-        return '/usr/local/bin/ollama';
-      case 'linux':
-        return '/usr/local/bin/ollama';
-      case 'win32':
-        return 'C:\\Program Files\\Ollama\\ollama.exe';
-      default:
-        throw new Error(`Unsupported platform: ${currentPlatform}`);
+  private async checkIfRunning(): Promise<boolean> {
+    try {
+      const response = await fetch('http://localhost:11434/api/tags');
+      return response.ok;
+    } catch {
+      return false;
     }
   }
 
-  /**
-   * Get current installation status
-   */
-  getStatus(): OllamaInstallationStatus {
-    return { ...this.installationStatus };
-  }
-
-  /**
-   * Check if a specific model is available
-   */
-  isModelAvailable(model: string): boolean {
-    return this.installationStatus.models.includes(model);
-  }
-
-  /**
-   * Get download progress for a model
-   */
-  getDownloadProgress(model: string): { progress: number; status: string } | null {
-    return this.installationStatus.downloadProgress[model] || null;
+  async getStatus(): Promise<OllamaStatus> {
+    try {
+      const isInstalled = await this.isInstalled();
+      const isRunning = await this.checkIfRunning();
+      
+      let version: string | undefined;
+      let models: string[] | undefined;
+      
+      if (isRunning) {
+        try {
+          // Get version
+          const versionResponse = await fetch('http://localhost:11434/api/version');
+          if (versionResponse.ok) {
+            const versionData = await versionResponse.json();
+            version = versionData.version;
+          }
+          
+          // Get models
+          const modelsResponse = await fetch('http://localhost:11434/api/tags');
+          if (modelsResponse.ok) {
+            const modelsData = await modelsResponse.json();
+            models = modelsData.models?.map((m: any) => m.name) || [];
+          }
+        } catch (error) {
+          console.error('Error fetching Ollama status:', error);
+        }
+      }
+      
+      return {
+        isInstalled,
+        isRunning,
+        version,
+        models
+      };
+      
+    } catch (error) {
+      console.error('Error getting Ollama status:', error);
+      return {
+        isInstalled: false,
+        isRunning: false
+      };
+    }
   }
 }

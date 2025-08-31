@@ -6,13 +6,13 @@ declare global {
     chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => Promise<any>;
     onChatStream: (callback: (data: { text: string, done: boolean, toolCalls?: any[], confidence?: number, error?: string, message?: string }) => void) => void;
     removeChatStreamListener: () => void;
-    fetchModels: () => Promise<any>;
+  
     browserAgent: {
       execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => Promise<any>;
       onStream: (callback: (data: any) => void) => void;
       removeStreamListener: () => void;
     };
-    checkOllamaStatus: () => Promise<any>;
+  
     checkOllamaInstallation: () => Promise<any>;
     installOllama: () => Promise<any>;
     downloadOllamaModels: (priorityModels: string[]) => Promise<any>;

@@ -1,8 +1,8 @@
 import React from 'react';
 import { Wrench, Mail, Calendar as CalendarIcon, Database, Users, Search } from 'lucide-react';
 import { SiGoogle, SiMicrosoft, SiGoogledrive, SiGooglecalendar, SiGmail } from 'react-icons/si';
-import { GmailLogo, GoogleCalendarLogo, GoogleDriveLogo, OutlookLogo, OneDriveLogo } from '../components/BrandToolIcons';
-import { GoogleSuiteLogo, DatadogLogo, LinearLogo, MicrosoftLogo } from '../components/IntegrationLogos';
+import { GmailLogo, GoogleCalendarLogo, GoogleDriveLogo, OutlookLogo, OneDriveLogo } from '../components/universal/BrandToolIcons';
+import { GoogleSuiteLogo, DatadogLogo, LinearLogo, MicrosoftLogo } from '../components/universal/IntegrationLogos';
 
 export function getFriendlyName(toolName: string): string {
   const n = toolName || '';

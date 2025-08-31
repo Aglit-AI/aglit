@@ -1,6 +1,6 @@
 import React from 'react';
-import { ToolExecutionData } from './ToolExecution';
-import { ProposedAction } from './ActionProposal';
+import { ToolExecutionData } from './chat/ToolExecution';
+import { ProposedAction } from './chat/ActionProposal';
 
 export interface Message {
   role: "user" | "assistant";

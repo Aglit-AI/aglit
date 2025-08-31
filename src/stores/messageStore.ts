@@ -1,15 +1,17 @@
 import { create } from 'zustand';
 import { Message } from '../components/types';
+import { ProposedAction } from '../components/chat/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
 import { useToolStore } from './toolStore';
 import { useModelStore } from './modelStore';
+import { useAgentStore } from './agentStore';
 
 interface MessageState {
   // Streaming state
   activeStreamId: string | null;
   
   // Actions
-  sendMessage: (content: string, chatId?: string) => Promise<void>;
+  sendMessage: (content: string, chatId?: string, agentId?: string) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
   cancelActiveStream: () => void;
 }
@@ -19,7 +21,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   activeStreamId: null,
   
   // Actions
-  sendMessage: async (content: string, chatId?: string) => {
+  sendMessage: async (content: string, chatId?: string, agentId?: string) => {
     const { currentChatId, chats } = useChatStateStore.getState();
     const targetChatId = chatId || currentChatId;
     
@@ -146,7 +148,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               const lastUserMessage = chatForRegeneration.messages[chatForRegeneration.messages.length - 2];
               if (lastUserMessage && lastUserMessage.role === 'user') {
                 // Send the same user message again to trigger regeneration
-                get().sendMessage(lastUserMessage.content, targetChatId);
+                get().sendMessage(lastUserMessage.content, targetChatId, undefined);
               }
             }
           }, 1000);
@@ -184,40 +186,111 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               }
             }
           }
-          // Check if we have tool calls in the stream data
-          if (data.toolCalls && data.toolCalls.length > 0) {
-              console.log('🔍 Found tool calls in stream data:', data.toolCalls);
-              console.log('🔍 Creating action proposals for chat:', targetChatId);
+          // Check if we have tool calls in the stream data (only process once per stream)
+          if (data.toolCalls && data.toolCalls.length > 0 && data.done) {
+            console.log('🔍 Found tool calls in stream data:', data.toolCalls);
+            console.log('🔍 Creating action proposals for chat:', targetChatId);
+            
+            const actions: ProposedAction[] = [];
             
             // Create action proposals from the tool calls
             for (const toolCall of data.toolCalls) {
               const action = {
-                id: `${Date.now()}_${toolCall.name}`,
+                id: `${toolCall.name}_${Math.random().toString(36).substr(2, 6)}`,
                 tool: toolCall.name,
                 arguments: toolCall.arguments || {},
                 description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
               };
               
+              actions.push(action);
+              
               // Set initial action status to pending
               useToolStore.getState().setActionStatus(action.id, 'pending');
-              
-              // Add action to the message
-              const currentChats = useChatStateStore.getState().chats;
-              const chatForActionUpdate = currentChats.find(chat => chat.id === targetChatId);
-              if (chatForActionUpdate) {
-                const updatedMessages = [...chatForActionUpdate.messages];
-                const messageIndex = updatedMessages.length - 1;
-                if (updatedMessages[messageIndex]) {
-                  updatedMessages[messageIndex] = {
-                    ...updatedMessages[messageIndex],
-                    proposedActions: [...(updatedMessages[messageIndex].proposedActions || []), action]
-                  };
+            }
+            
+            // Add all actions to the toolStore
+            useToolStore.getState().proposeActions(targetChatId, actions);
+            
+            // Add actions to the message (replace any existing ones to prevent duplicates)
+            const currentChats = useChatStateStore.getState().chats;
+            const chatForActionUpdate = currentChats.find(chat => chat.id === targetChatId);
+            if (chatForActionUpdate) {
+              const updatedMessages = [...chatForActionUpdate.messages];
+              const messageIndex = updatedMessages.length - 1;
+              if (updatedMessages[messageIndex]) {
+                updatedMessages[messageIndex] = {
+                  ...updatedMessages[messageIndex],
+                  proposedActions: actions // Replace instead of append to prevent duplicates
+                };
+              }
+              useChatStateStore.getState().updateChat(targetChatId, {
+                messages: updatedMessages,
+                updatedAt: new Date()
+              });
+              console.log('🔍 Added action proposals to message and toolStore:', actions);
+            }
+          } else {
+            // Also check for tool calls in the AI response text if not in stream data
+            const currentChats = useChatStateStore.getState().chats;
+            const chatForToolParsing = currentChats.find(chat => chat.id === targetChatId);
+            if (chatForToolParsing) {
+              const lastMessage = chatForToolParsing.messages[chatForToolParsing.messages.length - 1];
+              if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
+                // Parse tool calls from the AI response
+                const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
+                let match;
+                const parsedToolCalls: any[] = [];
+                
+                while ((match = toolCallPattern.exec(lastMessage.content)) !== null) {
+                  try {
+                    const toolCall = JSON.parse(match[1].trim());
+                    if (toolCall.name && toolCall.arguments) {
+                      parsedToolCalls.push({
+                        name: toolCall.name,
+                        arguments: toolCall.arguments
+                      });
+                    }
+                  } catch (e) {
+                    console.log('Failed to parse tool call from message:', match[1]);
+                  }
                 }
-                useChatStateStore.getState().updateChat(targetChatId, {
-                  messages: updatedMessages,
-                  updatedAt: new Date()
-                });
-                console.log('🔍 Added action proposal to message:', action);
+                
+                // Create actions from parsed tool calls
+                if (parsedToolCalls.length > 0) {
+                  console.log('🔍 Found tool calls in AI response text:', parsedToolCalls);
+                  
+                  const actions: ProposedAction[] = [];
+                  
+                  for (const toolCall of parsedToolCalls) {
+                    const action = {
+                      id: `${toolCall.name}_${Math.random().toString(36).substr(2, 6)}`,
+                      tool: toolCall.name,
+                      arguments: toolCall.arguments || {},
+                      description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
+                    };
+                    
+                    actions.push(action);
+                    useToolStore.getState().setActionStatus(action.id, 'pending');
+                  }
+                  
+                  // Add all actions to the toolStore
+                  useToolStore.getState().proposeActions(targetChatId, actions);
+                  
+                  // Add actions to the message
+                  const updatedMessages = [...chatForToolParsing.messages];
+                  const messageIndex = updatedMessages.length - 1;
+                  if (updatedMessages[messageIndex]) {
+                    updatedMessages[messageIndex] = {
+                      ...updatedMessages[messageIndex],
+                      proposedActions: actions
+                    };
+                  }
+                  useChatStateStore.getState().updateChat(targetChatId, {
+                    messages: updatedMessages,
+                    updatedAt: new Date()
+                  });
+                  console.log('🔍 Added action proposals from AI response text:', actions);
+                }
               }
             }
           }
@@ -290,10 +363,22 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           
           console.log('🔧 Sending chat message with model:', { provider, model, currentModel });
           
+          // Get system prompt from current agent or frontend settings
+          let systemPrompt = '';
+          if (agentId) {
+            const currentAgent = useAgentStore.getState().agents.find(a => a.id === agentId);
+            systemPrompt = currentAgent?.systemPrompt || '';
+          }
+          if (!systemPrompt) {
+            systemPrompt = localStorage.getItem('systemPrompt') || '';
+          }
+          
           await window.electronAPI.sendChatMessage({
             messages: allMessages,
             provider,
-            model
+            model,
+            systemPrompt,
+            agentId
           });
         } else {
           // Fallback: simulate a response

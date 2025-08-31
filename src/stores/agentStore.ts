@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { mcpIntegrationService } from '../services/mcpIntegrationService';
+// Note: toolsInvocationService is deprecated, use hooks in components instead
 
 export interface Agent {
   id: string;
   name: string;
   toolNames: string[];
   contextsByTool?: Record<string, string>;
+  systemPrompt?: string;
 }
 
 interface AgentState {
@@ -18,6 +19,7 @@ interface AgentState {
   setCurrentAgent: (id: string | null) => void;
   setAgentTools: (id: string, toolNames: string[]) => void;
   setAgentContexts: (id: string, contexts: Record<string, string>) => void;
+  setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
 }
 
 // Define Google tools for Executive Assistant
@@ -40,6 +42,7 @@ const createExecutiveAssistantAgent = (): Agent => {
     id,
     name: 'Executive Assistant',
     toolNames: GOOGLE_EXECUTIVE_TOOLS,
+    systemPrompt: 'You are a professional executive assistant with access to Google Workspace tools. Help users manage their email, calendar, contacts, and documents efficiently. Always be polite, professional, and proactive in offering solutions.',
     contextsByTool: {
       'gmail_send_message': 'Help with professional email composition and management',
       'calendar_create_event': 'Schedule meetings and manage calendar events',
@@ -52,8 +55,8 @@ const createExecutiveAssistantAgent = (): Agent => {
 // Sync Executive Assistant with MCP server
 const syncExecutiveAssistantWithMCP = async (agent: Agent) => {
   try {
-    await mcpIntegrationService.setAgentTools(agent.id, agent.toolNames, agent.contextsByTool || {});
-    console.log('Executive Assistant synced with MCP server:', agent.toolNames.length, 'tools');
+    // Note: toolsInvocationService is deprecated, use hooks in components instead
+    console.log('Executive Assistant sync is deprecated in this store, use hooks in components instead');
   } catch (error) {
     console.error('Failed to sync Executive Assistant with MCP server:', error);
   }
@@ -82,6 +85,9 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentContexts: (id: string, contexts: Record<string, string>) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, contextsByTool: { ...(a.contextsByTool || {}), ...contexts } } : a) }));
+      },
+      setAgentSystemPrompt: (id: string, systemPrompt: string) => {
+        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, systemPrompt } : a) }));
       }
     }),
     {

@@ -1,0 +1,66 @@
+import { UserConnection } from './auth.js';
+
+export interface ExtendedTool {
+  name: string;
+  description: string;
+  category: string;
+  providerId: string;
+  requiresAuth: boolean;
+  inputSchema?: ToolInputSchema;
+  outputSchema?: ToolOutputSchema;
+}
+
+export interface ToolInputSchema {
+  type: 'object';
+  properties: Record<string, ToolProperty>;
+  required?: string[];
+}
+
+export interface ToolProperty {
+  type: 'string' | 'number' | 'boolean' | 'array' | 'object';
+  description?: string;
+  enum?: any[];
+  items?: ToolProperty;
+  properties?: Record<string, ToolProperty>;
+}
+
+export interface ToolOutputSchema {
+  type: 'object';
+  properties: Record<string, ToolProperty>;
+}
+
+export interface ToolProvider {
+  name: string;
+  requiresAuth: boolean;
+  authProviderId?: string;
+  getTools(): ExtendedTool[];
+  executeTool(toolName: string, args: Record<string, any>, userConnection?: UserConnection): Promise<any>;
+  initialize?(): Promise<void>;
+}
+
+export interface ToolExecutionRequest {
+  toolName: string;
+  arguments: Record<string, any>;
+  userId: string;
+  agentId?: string;
+  provider?: string;
+}
+
+export interface ToolExecutionResponse {
+  success: boolean;
+  result?: any;
+  error?: string;
+}
+
+export interface ToolExecution {
+  id: string;
+  toolName: string;
+  userId: string;
+  arguments: Record<string, any>;
+  status: 'running' | 'completed' | 'failed';
+  startedAt: Date;
+  completedAt?: Date;
+  result?: any;
+  error?: string;
+  metadata: Record<string, any>;
+}
