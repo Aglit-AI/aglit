@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { AVAILABLE_MODELS, getModelsForProvider, getDefaultModelForProvider } from '../config/models';
 
 export interface ModelProvider {
   id: string;
@@ -43,9 +44,13 @@ const defaultProviders: ModelProvider[] = [
     name: 'Ollama (Local)',
     enabled: true,
     endpoint: 'http://localhost:11434',
-    models: [
-      { id: 'gemma3:4b-it-qat', name: 'Gemma 3 4B IT QAT (Quantized)', provider: 'ollama', description: 'Tool-enabled Gemma3 4B model with native tool calling support, quantized for 4GB memory' }
-    ]
+    models: AVAILABLE_MODELS.map(model => ({
+      id: model.id,
+      name: model.name,
+      provider: model.provider,
+      description: model.description,
+      contextWindow: model.maxTokens
+    }))
   }
 ];
 
@@ -55,7 +60,7 @@ export const useModelStore = create<ModelState>()(
       config: {
         providers: defaultProviders,
         selectedProvider: 'ollama',
-        selectedModel: 'gemma3:4b-it-qat'
+        selectedModel: 'llama3.1:8b'
       },
       
       setProvider: (providerId: string, enabled: boolean, apiKey?: string, endpoint?: string) => {
@@ -85,11 +90,7 @@ export const useModelStore = create<ModelState>()(
         const { providers } = get().config;
         return providers
           .filter(provider => provider.enabled)
-          .flatMap(provider => provider.models)
-          .filter(model => 
-            model.id.includes('tools') || 
-            model.description?.toLowerCase().includes('tool')
-          );
+          .flatMap(provider => provider.models);
       },
       
       getEnabledProviders: () => {

@@ -103,7 +103,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
     for (const pattern of toolCallPatterns) {
       let match;
       while ((match = pattern.exec(aiResponse)) !== null) {
-        const toolName = match[1] || match[2]; // Different capture groups for different patterns
+        // For markdown tool code pattern, tool name is in match[1]
+        // For other patterns, tool name is in match[1]
+        const toolName = match[1];
         if (toolName && toolName.includes('_')) {
           console.log(`🎯 Detected tool call: ${toolName} from AI response`);
           detectedTools.add(toolName);

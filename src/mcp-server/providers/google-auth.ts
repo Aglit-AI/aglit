@@ -23,7 +23,8 @@ export class GoogleAuthProvider implements AuthProvider {
         'https://www.googleapis.com/auth/calendar.events',
         'https://www.googleapis.com/auth/drive.readonly',
         'https://www.googleapis.com/auth/drive.file',
-        'https://www.googleapis.com/auth/contacts.readonly'
+        'https://www.googleapis.com/auth/contacts.readonly',
+        'https://www.googleapis.com/auth/admin.directory.user.readonly'
       ],
       authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
       tokenUrl: 'https://oauth2.googleapis.com/token'

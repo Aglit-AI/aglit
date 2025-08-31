@@ -34,7 +34,7 @@
     "helmet": "^8.1.0",
     "lucide-react": "^0.454.0",
     "node-fetch": "^3.3.2",
-    "ollama-ai-provider": "^0.15.0",
+    "ollama-ai-provider": "^1.2.0",
     "open": "^10.2.0",
     "openai": "^4.59.0",
     "playwright": "^1.55.0",

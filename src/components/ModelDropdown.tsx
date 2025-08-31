@@ -23,10 +23,8 @@ export function ModelDropdown({
   
   const { getAvailableModels, getCurrentModel, setSelectedModel } = useModelStore();
   
-  // Only show tool-enabled models
-  const availableModels = getAvailableModels().filter(model => 
-    model.id.includes('tools') || model.description?.toLowerCase().includes('tool')
-  );
+  // Show all available models (we assume all models we add support tools)
+  const availableModels = getAvailableModels();
   
   const currentModel = getCurrentModel()?.model;
 
