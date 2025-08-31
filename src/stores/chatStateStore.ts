@@ -131,7 +131,17 @@ export const useChatStateStore = create<ChatState>()(
         currentView: state.currentView,
         provider: state.provider,
         selectedModel: state.selectedModel
-      })
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          // Convert string dates back to Date objects after rehydration
+          state.chats = state.chats.map(chat => ({
+            ...chat,
+            createdAt: new Date(chat.createdAt),
+            updatedAt: new Date(chat.updatedAt)
+          }));
+        }
+      }
     }
   )
 );
