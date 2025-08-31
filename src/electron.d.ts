@@ -6,15 +6,22 @@ interface ElectronAPI {
     messages: { role: 'user' | 'assistant' | 'system'; content: string }[]; 
     model?: string 
   }) => Promise<any>;
+  sendChatMessage: (args: {
+    messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+    provider?: string;
+    model?: string;
+    systemPrompt?: string;
+    agentId?: string;
+  }) => Promise<any>;
   onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
   removeChatStreamListener: () => void;
-  fetchModels: () => Promise<any>;
+
   browserAgent: {
     execute: (args: { userRequest: string; conversationHistory?: Array<{ role: string; content: string }> }) => Promise<any>;
     onStream: (callback: (data: any) => void) => void;
     removeStreamListener: () => void;
   };
-  checkOllamaStatus: () => Promise<any>;
+
   checkOllamaInstallation: () => Promise<any>;
   installOllama: () => Promise<any>;
   downloadOllamaModels: (priorityModels: string[]) => Promise<any>;

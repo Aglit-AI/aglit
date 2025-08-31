@@ -1,0 +1,372 @@
+import { useState, useCallback, useEffect } from 'react';
+
+// Types moved from the tools service
+export interface MCPConnection {
+  id: string;
+  providerId: string;
+  providerName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MCPTool {
+  name: string;
+  description: string;
+  providerId: string;
+  category: string;
+  requiredScopes?: string[];
+}
+
+export interface MCPProvider {
+  id: string;
+  name: string;
+  scopes: string[];
+}
+
+// Base configuration
+const BASE_URL = 'http://localhost:8080';
+
+// Utility function for making requests
+async function makeRequest(endpoint: string, options: any = {}): Promise<any> {
+  const url = `${BASE_URL}${endpoint}`;
+  
+  try {
+    const response = await window.fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+      },
+      ...options
+    });
+
+    const tryParse = async () => {
+      try { return await response.json(); } catch { return null; }
+    };
+
+    if (!response.ok) {
+      const body = await tryParse();
+      const serverMsg = body && (body.error || body.message || body.technical_details);
+      const err = new Error(serverMsg || `HTTP ${response.status}: ${response.statusText}`);
+      (err as any).details = body || null;
+      throw err;
+    }
+
+    const data = await tryParse();
+    return data;
+  } catch (error) {
+    console.error(`MCP API request failed: ${endpoint}`, error);
+    throw error;
+  }
+}
+
+// Hook for OAuth management
+export function useOAuth() {
+  const [connections, setConnections] = useState<MCPConnection[]>([]);
+  const [providers, setProviders] = useState<MCPProvider[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadConnections = useCallback(async (userId: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest(`/auth/connections/${userId}`);
+      setConnections(response.connections);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadProviders = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest('/providers');
+      setProviders(response.providers);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const startAuth = useCallback(async (providerId: string, userId: string): Promise<string> => {
+    try {
+      setError(null);
+      const response = await makeRequest(`/auth/${providerId}/start?userId=${userId}`);
+      const authUrl = response.authUrl;
+      
+      // Open the auth URL in a new window/tab
+      if (typeof window !== 'undefined') {
+        window.open(authUrl, '_blank', 'width=600,height=700');
+      }
+      
+      return authUrl;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  const revokeConnection = useCallback(async (userId: string, providerId: string): Promise<boolean> => {
+    try {
+      setError(null);
+      const response = await makeRequest(`/auth/connections/${userId}/${providerId}`, {
+        method: 'DELETE'
+      });
+      return response.success;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  return {
+    connections,
+    providers,
+    loading,
+    error,
+    loadConnections,
+    loadProviders,
+    startAuth,
+    revokeConnection
+  };
+}
+
+// Hook for tool discovery and management
+export function useTools() {
+  const [tools, setTools] = useState<MCPTool[]>([]);
+  const [categories, setCategories] = useState<Array<{ category: string; count: number }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const getAllTools = useCallback(async (agentId?: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const path = agentId ? `/agents/${encodeURIComponent(agentId)}/tools` : '/tools';
+      const response = await makeRequest(path);
+      // Handle both old and new response formats
+      const tools = response.tools || response.availableTools || [];
+      setTools(tools);
+      return tools;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const getToolCategories = useCallback(async () => {
+    try {
+      setError(null);
+      const response = await makeRequest('/tools/categories');
+      setCategories(response.categories);
+      return response.categories;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  const getAvailableTools = useCallback(async (userId: string) => {
+    try {
+      setError(null);
+      const response = await makeRequest(`/tools/available`);
+      return {
+        available: response.tools || response.availableTools || [],
+        unavailable: response.unavailableTools || []
+      };
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  return {
+    tools,
+    categories,
+    loading,
+    error,
+    getAllTools,
+    getToolCategories,
+    getAvailableTools
+  };
+}
+
+// Hook for agent tool management
+export function useAgentTools() {
+  const [agentTools, setAgentTools] = useState<string[]>([]);
+  const [agentContexts, setAgentContexts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const getAgentTools = useCallback(async (agentId: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest(`/agents/${agentId}/tools`);
+      const tools = response.tools || [];
+      setAgentTools(tools);
+      return tools;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const getAgentContexts = useCallback(async (agentId: string) => {
+    try {
+      setError(null);
+      const response = await makeRequest(`/agents/${agentId}/contexts`);
+      const contexts = response.contexts || {};
+      setAgentContexts(contexts);
+      return contexts;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  const updateAgentTools = useCallback(async (agentId: string, toolNames: string[], contextsByTool?: Record<string, string>) => {
+    try {
+      setError(null);
+      const response = await makeRequest(`/agents/${agentId}/tools`, {
+        method: 'PUT',
+        body: JSON.stringify({ tools: toolNames, contexts: contextsByTool || {} })
+      });
+      return !!response?.success;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    }
+  }, []);
+
+  return {
+    agentTools,
+    agentContexts,
+    loading,
+    error,
+    getAgentTools,
+    getAgentContexts,
+    updateAgentTools
+  };
+}
+
+// Hook for tool execution
+export function useToolExecution() {
+  const [executing, setExecuting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const executeTool = useCallback(async (
+    toolName: string, 
+    args: Record<string, any>, 
+    userId: string, 
+    agentId?: string, 
+    provider?: string
+  ) => {
+    try {
+      setExecuting(true);
+      setError(null);
+      
+      const requestBody = {
+        toolName,
+        arguments: args,
+        userId,
+        agentId,
+        provider
+      };
+      
+      console.log(`🔍 MCP executeTool request:`, requestBody);
+      
+      const response = await makeRequest('/tools/execute', {
+        method: 'POST',
+        body: JSON.stringify(requestBody)
+      });
+      
+      console.log(`🔍 MCP executeTool response:`, response);
+      
+      if (response.success) {
+        return response.result;
+      } else {
+        throw new Error(response.error || 'Tool execution failed');
+      }
+    } catch (error: any) {
+      // Check if this is a scope-related error from the server
+      if (error.details && error.details.error === 'SCOPE_REQUIRED') {
+        const scopeError = new Error('SCOPE_REQUIRED');
+        (scopeError as any).scopeError = {
+          requiredScope: error.details.requiredScope,
+          providerId: error.details.providerId,
+          authUrl: error.details.authUrl,
+          message: error.details.message
+        };
+        throw scopeError;
+      }
+      
+      // Also check if the error message itself contains SCOPE_REQUIRED
+      if (error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
+        const requiredScope = error.message.split(':')[1];
+        const scopeError = new Error('SCOPE_REQUIRED');
+        (scopeError as any).scopeError = {
+          requiredScope,
+          providerId: 'google', // Default to google for now
+          authUrl: '', // Will be generated by the frontend
+          message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`
+        };
+        throw scopeError;
+      }
+      
+      setError(error.message);
+      throw error;
+    } finally {
+      setExecuting(false);
+    }
+  }, []);
+
+  return {
+    executing,
+    error,
+    executeTool
+  };
+}
+
+// Hook for health checking
+export function useHealthCheck() {
+  const [health, setHealth] = useState<{
+    status: string;
+    totalProviders: number;
+    totalTools: number;
+    activeConnections: number;
+    recentExecutions: number;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const checkHealth = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest('/health');
+      setHealth(response);
+      return response;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  return {
+    health,
+    loading,
+    error,
+    checkHealth
+  };
+}

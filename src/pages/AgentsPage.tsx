@@ -1,33 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { useAgentStore } from '../stores/agentStore';
-import { mcpIntegrationService, MCPTool } from '../services/mcpIntegrationService';
+import { MCPTool } from '../hooks/useTools';
 import { Plus, Trash2, Save } from 'lucide-react';
 import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 import { ToolsList, CreateAgentModal } from '../components';
+import { useTools } from '../hooks/useChat';
+import { useAgentTools } from '../hooks/useTools';
 
 export function AgentsPage() {
   const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools } = useAgentStore();
-  const [allTools, setAllTools] = useState<MCPTool[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
   const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const { getAgentTools, getAgentContexts, updateAgentTools } = useAgentTools();
+
+  // Use TanStack Query to fetch tools
+  const { data: allTools = [], isLoading: toolsLoading, error: toolsError, refetch: refetchTools } = useTools(current?.id);
 
   // Shared New Agent modal
   const [showCreateAgent, setShowCreateAgent] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const tools = await mcpIntegrationService.getAllTools();
-        setAllTools(tools);
-      } catch (e) {
-        void e;
-        setAllTools([]);
-      }
-    })();
-  }, []);
 
   useEffect(() => {
     if (!current) return;
@@ -42,7 +35,7 @@ export function AgentsPage() {
     // Load contexts from server and overlay
     (async () => {
       try {
-        const remote = await mcpIntegrationService.getAgentContexts(current.id);
+        const remote = await getAgentContexts(current.id);
         setContexts({ ...ctx, ...remote });
       } catch {
         setContexts(ctx);
@@ -61,7 +54,7 @@ export function AgentsPage() {
     try {
       const contextsToSave: Record<string, string> = {};
       for (const n of names) { contextsToSave[n] = contexts[n] || ''; }
-      await mcpIntegrationService.setAgentTools(current.id, names, contextsToSave);
+      await updateAgentTools(current.id, names, contextsToSave);
       // persist in local store as well
       useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
       setSaveStatus('saved');
@@ -76,8 +69,8 @@ export function AgentsPage() {
     if (!current) return;
     try {
       const [names, ctx] = await Promise.all([
-        mcpIntegrationService.getAgentTools(current.id),
-        mcpIntegrationService.getAgentContexts(current.id)
+        getAgentTools(current.id),
+        getAgentContexts(current.id)
       ]);
       const sel: Record<string, boolean> = {};
       names.forEach(n => sel[n] = true);
@@ -99,6 +92,13 @@ export function AgentsPage() {
     });
   };
 
+  // Debug logging
+  console.log('🔧 AgentsPage render:', { 
+    currentAgentId: current?.id, 
+    toolsCount: allTools?.length || 0,
+    toolsLoading,
+    toolsError: toolsError?.message
+  });
 
   return (
     <div className="h-full flex min-h-0">
@@ -127,6 +127,15 @@ export function AgentsPage() {
             <div className="flex items-center gap-2">
               <input className="px-3 py-2 border rounded w-80" value={current.name} onChange={e=>renameAgent(current.id, e.target.value)} />
             </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-warm-700">System Prompt</label>
+              <textarea 
+                className="w-full px-3 py-2 border rounded min-h-[100px] resize-y"
+                value={current.systemPrompt || ''}
+                onChange={e => useAgentStore.getState().setAgentSystemPrompt(current.id, e.target.value)}
+                placeholder="Enter a system prompt for this agent..."
+              />
+            </div>
             <div className="flex items-center text-xs text-warm-700 mb-3">
               <span className="mr-2 whitespace-nowrap">MCP Endpoint:</span>
               <div className="flex items-center gap-2 min-w-0">
@@ -147,17 +156,39 @@ export function AgentsPage() {
             </div>
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="text-sm font-medium mb-2">Select tools for this agent</div>
-            <div className="flex-1 min-h-0 overflow-auto pr-2 pb-16">
-              <ToolsList
-                tools={allTools}
-                selectedTools={selected}
-                contexts={contexts}
-                onToggleTool={handleToggle}
-                onContextChange={(toolName, context) => setContexts(prev => ({ ...prev, [toolName]: context }))}
-                onClearProvider={clearProvider}
-                showContextInputs={true}
-              />
-            </div>
+              
+              {/* Loading and error states */}
+              {toolsLoading && (
+                <div className="flex items-center justify-center py-8">
+                  <div className="text-warm-600">Loading tools...</div>
+                </div>
+              )}
+              
+              {toolsError && (
+                <div className="flex items-center justify-center py-8">
+                  <div className="text-red-600">Error loading tools: {toolsError.message}</div>
+                </div>
+              )}
+              
+              {!toolsLoading && !toolsError && allTools && allTools.length === 0 && (
+                <div className="flex items-center justify-center py-8">
+                  <div className="text-warm-600">No tools available</div>
+                </div>
+              )}
+              
+              {!toolsLoading && !toolsError && allTools && allTools.length > 0 && (
+                <div className="flex-1 min-h-0 overflow-auto pr-2 pb-16">
+                  <ToolsList
+                    tools={allTools}
+                    selectedTools={selected}
+                    contexts={contexts}
+                    onToggleTool={handleToggle}
+                    onContextChange={(toolName, context) => setContexts(prev => ({ ...prev, [toolName]: context }))}
+                    onClearProvider={clearProvider}
+                    showContextInputs={true}
+                  />
+                </div>
+              )}
               <div className="sticky bottom-0 z-10 py-2 mt-2">
                 <div className="flex justify-between">
                   <div className="flex items-center gap-2">

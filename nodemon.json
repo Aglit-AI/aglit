@@ -1,0 +1,9 @@
+{
+  "watch": ["dist-electron/mcp-server/**/*"],
+  "ext": "js",
+  "ignore": ["node_modules/**/*"],
+  "delay": 1000,
+  "env": {
+    "NODE_ENV": "development"
+  }
+}

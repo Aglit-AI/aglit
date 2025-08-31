@@ -4,23 +4,18 @@ import * as url from 'url'
 import * as dotenv from 'dotenv'
 import 'reflect-metadata'
 import { container } from 'tsyringe'
-import { SimpleIPCService } from './core/ipc-service.js'
-import { spawn, ChildProcess } from 'child_process'
-
-import { LLMService } from './core/llm-service.js'
-import { ModelService } from './core/model-service.js'
+import { MCPService } from './core/mcp-service.js'
+import { createMCPRouter } from './routers/mcp-router/index.js'
+import { createIPCRouter } from './routers/ipc-router.js'
 import { OllamaInstaller } from './core/ollama-installer.js'
-import { OpenAIClient } from './llm/openai-client.js'
-import { AnthropicClient } from './llm/anthropic-client.js'
-import { OllamaClient } from './llm/ollama-client.js'
 
 dotenv.config()
 
 const isDev = process.env.NODE_ENV !== 'production'
 
 let mainWindow: BrowserWindow | null = null
-let ipcService: SimpleIPCService | null = null
-let mcpProcess: ChildProcess | null = null
+let mcpService: MCPService | null = null
+let expressApp: any = null
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -59,87 +54,112 @@ async function createWindow() {
     await mainWindow.loadURL(indexPath)
   }
 
-  // Initialize services with dependency injection
+  // Initialize services
   try {
     console.log('🔧 Initializing services...')
     
-    // Initialize LLM clients first
-    const openaiClient = container.resolve(OpenAIClient)
-    const anthropicClient = container.resolve(AnthropicClient)
-    const ollamaClient = container.resolve(OllamaClient)
-    console.log('✅ LLM clients initialized')
-    
-
-    // Initialize LLM service
-    const llmService = container.resolve(LLMService)
-    await llmService.initialize()
-    console.log('✅ LLM service initialized')
-    
-    // Initialize Model service
-    const modelService = container.resolve(ModelService)
-    console.log('✅ Model service initialized')
-    
     // Initialize Ollama installer
-    const ollamaInstaller = container.resolve(OllamaInstaller)
+    const ollamaInstaller = new OllamaInstaller()
     console.log('✅ Ollama installer initialized')
-    
-    // Initialize IPC service
-    ipcService = container.resolve(SimpleIPCService)
-    ipcService.setMainWindow(mainWindow)
-    await ipcService.setupHandlers()
-    console.log('✅ IPC service initialized')
 
-    // Start MCP Integration Server as a child Node process
+    // Start MCP Service and Express server directly in main process
     try {
-      const entry = path.join(__dirname, 'mcp-server', 'index.js')
-      console.log('🚀 Starting MCP Integration Server...')
+      console.log('🚀 Starting MCP Service and Express Server...')
       
-      mcpProcess = spawn(process.execPath, [entry], {
-        env: process.env,
-        stdio: ['ignore', 'pipe', 'pipe'], // Capture stdout and stderr
-        detached: false,
-      })
-      
-      // Forward MCP server logs to main process console
-      if (mcpProcess.stdout) {
-        mcpProcess.stdout.on('data', (data) => {
-          console.log(`[MCP Server] ${data.toString().trim()}`)
-        })
-      }
-      
-      if (mcpProcess.stderr) {
-        mcpProcess.stderr.on('data', (data) => {
-          console.error(`[MCP Server Error] ${data.toString().trim()}`)
-        })
-      }
-      
-      mcpProcess.on('error', (error) => {
-        console.error('❌ MCP Integration Server failed to start:', error)
-      })
-      
-      mcpProcess.on('exit', (code, signal) => {
-        if (code !== null) {
-          console.log(`[MCP Server] Process exited with code ${code}`)
-        } else if (signal !== null) {
-          console.log(`[MCP Server] Process killed with signal ${signal}`)
+      // Initialize MCP Service
+      mcpService = new MCPService({
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID || '',
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback'
+        },
+        microsoft: {
+          clientId: process.env.MICROSOFT_CLIENT_ID || '',
+          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
+          redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/mcp/auth/microsoft/callback',
+          tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
         }
-      })
+      });
+
+      // Initialize the MCP service
+      await mcpService.initialize();
+
+      // Create Express app
+      const express = require('express');
+      const cors = require('cors');
+      const helmet = require('helmet');
       
-      console.log('✅ MCP Integration Server process spawned')
+      expressApp = express();
+      
+      // Setup middleware
+      expressApp.use(helmet({
+        contentSecurityPolicy: false // We need to disable this for OAuth redirects
+      }));
+      expressApp.use(cors({
+        origin: ['http://localhost:5173', 'http://localhost:3000'],
+        credentials: true
+      }));
+      expressApp.use(express.json());
+      expressApp.use(express.urlencoded({ extended: true }));
+
+      // Create and mount the MCP router
+      const mcpRouter = createMCPRouter({
+        oauthManager: mcpService.getOAuthManager(),
+        toolRegistry: mcpService.getToolRegistry(),
+        mcpServer: mcpService.getMCPServer()
+      });
+
+      // Create and mount the IPC router
+      const ipcRouter = createIPCRouter({
+        mainWindow,
+        ollamaInstaller
+      });
+
+      // Mount routers
+      expressApp.use('/mcp', mcpRouter);
+      expressApp.use('/ipc', ipcRouter);
+
+      // Start the Express server
+      const port = parseInt(process.env.SERVER_PORT || '8080');
+      const host = process.env.SERVER_HOST || 'localhost';
+      
+      expressApp.listen(port, host, () => {
+        console.log(`🚀 Express Server running on http://${host}:${port}`);
+        console.log(`📊 Health check: http://${host}:${port}/mcp/health`);
+        console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
+        console.log(`🔌 IPC endpoints: http://${host}:${port}/ipc/*`);
+      });
+
+      // Start the MCP server
+      await mcpService.startMCPServer();
+      
+      console.log('✅ MCP Service and Express Server started successfully');
+      
+      console.log('Available integrations:');
+      
+      // Log available providers
+      if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+        console.log('  ✅ Google Workspace');
+      } else {
+        console.log('  ⚠️  Google Workspace (not configured)');
+      }
+      
+      if (process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET) {
+        console.log('  ✅ Microsoft 365');
+      } else {
+        console.log('  ⚠️  Microsoft 365 (not configured)');
+      }
+      
+      console.log('✅ All services initialized successfully')
     } catch (err) {
-      console.error('⚠️ Failed to spawn MCP Integration Server:', err)
+      console.error('⚠️ Failed to start MCP Service and Express Server:', err)
     }
-    
-    console.log('✅ All services initialized successfully')
   } catch (error) {
     console.error('❌ Failed to initialize services:', error)
   }
 
   mainWindow.on('closed', () => { 
     mainWindow = null 
-    if (ipcService) {
-      ipcService.cleanup()
-    }
   })
 }
 
@@ -155,9 +175,14 @@ app.on('activate', () => {
 
 app.on('before-quit', async () => {
   try {
-    if (mcpProcess) {
-      try { mcpProcess.kill(); } catch {}
-      mcpProcess = null
+    if (mcpService) {
+      await mcpService.stopMCPServer();
+      mcpService = null;
+    }
+    if (expressApp) {
+      // Close the Express server
+      expressApp.close();
+      expressApp = null;
     }
   } catch {}
 })
