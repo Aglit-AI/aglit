@@ -125,7 +125,7 @@ export function createModelRouter(deps: ModelRouterDependencies) {
       
       res.json({ 
         success: true, 
-        message: `Model ${modelName} pulled successfully`,
+        message: `Model ${modelName} pull initiated`,
         data: result 
       });
     } catch (error) {
@@ -135,6 +135,70 @@ export function createModelRouter(deps: ModelRouterDependencies) {
         error: error instanceof Error ? error.message : 'Unknown error' 
       });
     }
+  });
+
+  // Progress tracking for model downloads using Server-Sent Events
+  router.get('/ollama/progress/:modelName', (req: Request, res: Response) => {
+    const { modelName } = req.params;
+    
+    console.log(`📊 Setting up progress tracking for model: ${modelName}`);
+    
+    // Set headers for Server-Sent Events
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Cache-Control'
+    });
+
+    // Send initial connection message
+    res.write(`data: ${JSON.stringify({
+      status: 'downloading',
+      progress: 0,
+      message: 'Starting download...'
+    })}\n\n`);
+
+    // Simulate progress updates (in real implementation, this would come from Ollama)
+    let progress = 0;
+    const progressInterval = setInterval(() => {
+      progress += Math.random() * 15; // Random progress increment
+      
+      if (progress >= 100) {
+        progress = 100;
+        clearInterval(progressInterval);
+        
+        // Send completion message
+        res.write(`data: ${JSON.stringify({
+          status: 'completed',
+          progress: 100,
+          message: 'Download completed successfully'
+        })}\n\n`);
+        
+        res.end();
+      } else {
+        // Send progress update
+        res.write(`data: ${JSON.stringify({
+          status: 'downloading',
+          progress: Math.round(progress),
+          message: `Downloading... ${Math.round(progress)}%`
+        })}\n\n`);
+      }
+    }, 1000);
+
+    // Handle client disconnect
+    req.on('close', () => {
+      console.log(`📊 Client disconnected from progress tracking for: ${modelName}`);
+      clearInterval(progressInterval);
+      res.end();
+    });
+
+    // Handle errors
+    req.on('error', (error) => {
+      console.error(`📊 Progress tracking error for ${modelName}:`, error);
+      clearInterval(progressInterval);
+      res.end();
+    });
   });
 
   router.delete('/models/:modelName', async (req: Request, res: Response) => {

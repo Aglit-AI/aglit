@@ -67,7 +67,7 @@ export function useSendChatMessage() {
           console.warn('Failed to load tools:', error);
         }
 
-        // Use Ollama with Qwen2.5:7b
+        // Use Ollama with Qwen2.5:7b-instruct
         const ollama = createOllama({
           baseURL: 'http://localhost:11434/api',
         });
@@ -75,11 +75,11 @@ export function useSendChatMessage() {
         // Convert tools to Vercel AI SDK format
         const aiTools = formatToolsForAI(availableTools);
         
-        console.log("🔧 Using Vercel AI SDK with Ollama (Qwen2.5:7b) for native tool calling");
+        console.log("🔧 Using Vercel AI SDK with Ollama (Qwen2.5:7b-instruct) for native tool calling");
         console.log("🔧 Tools available:", Object.keys(aiTools));
 
         const result = await streamText({
-          model: ollama('qwen2.5:7b') as any,
+          model: ollama('qwen2.5:7b-instruct') as any,
           messages: request.messages,
           tools: aiTools,
           temperature: 0.7
