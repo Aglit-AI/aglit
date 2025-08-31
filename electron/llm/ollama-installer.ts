@@ -233,7 +233,7 @@ export class OllamaInstaller {
   /**
    * Download models with priority (fast model first, then better model)
    */
-      async downloadModels(priorityModels: string[] = ['gemma3:4b-it-qat']): Promise<void> {
+      async downloadModels(priorityModels: string[] = ['qwen2.5:7b-instruct']): Promise<void> {
     if (this.installationStatus.downloading) {
       console.log('⏳ Model download already in progress');
       return;
@@ -319,7 +319,7 @@ export class OllamaInstaller {
    * Get the best available model (prefer larger models if available)
    */
   getBestAvailableModel(): string | null {
-    const preferredModels = ['gemma3:4b-it-qat'];
+    const preferredModels = ['qwen2.5:7b-instruct'];
     
     for (const model of preferredModels) {
       if (this.installationStatus.models.includes(model)) {

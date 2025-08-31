@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
 import { Message } from '../types';
@@ -18,6 +18,15 @@ export function ChatArea({
   onNavigateToAgents,
   onCreateNewChat
 }: ChatAreaProps) {
+  const [pendingMessage, setPendingMessage] = useState<string>('');
+
+  const handleCreateNewChat = () => {
+    if (onCreateNewChat && pendingMessage.trim()) {
+      onCreateNewChat(pendingMessage.trim());
+      setPendingMessage('');
+    }
+  };
+
   return (
     <div className={className}>
 
@@ -33,7 +42,8 @@ export function ChatArea({
         className="mt-6"
         position={position}
         onNavigateToAgents={onNavigateToAgents}
-        onMakeAgentClick={onCreateNewChat ? () => onCreateNewChat("") : undefined}
+        onMakeAgentClick={onCreateNewChat ? handleCreateNewChat : undefined}
+        onInputChange={setPendingMessage}
       />
     </div>
   );

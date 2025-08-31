@@ -6,9 +6,12 @@ import 'reflect-metadata'
 import { container } from 'tsyringe'
 import { createMCPRouter } from './routers/mcp-router.js'
 import { createAgentRouter } from './routers/agent-router.js'
-import { createBrowserRouter } from './routers/browser-router.js'
+
 import { createModelRouter } from './routers/model-router.js'
+import { createChatRouter } from './routers/chat-router.js'
 import { OllamaInstaller } from './llm/ollama-installer.js'
+import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js'
+import { ipcMain } from 'electron'
 
 dotenv.config()
 
@@ -106,21 +109,22 @@ async function createWindow() {
         toolRegistry: mcpRouter.getToolRegistry()
       });
 
-      // Create and mount the browser router
-      const browserRouter = createBrowserRouter({
-        mainWindow
-      });
+
 
       // Create and mount the model router
       const modelRouter = createModelRouter({
         ollamaInstaller
       });
 
+      // Create and mount the chat router
+      const chatRouter = createChatRouter({});
+
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
       expressApp.use('/agents', agentRouter);
-      expressApp.use('/browser', browserRouter);
+
       expressApp.use('/models', modelRouter);
+      expressApp.use('/chat', chatRouter);
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '8080');
@@ -131,8 +135,22 @@ async function createWindow() {
         console.log(`📊 Health check: http://${host}:${port}/mcp/health`);
         console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
         console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
-        console.log(`🌐 Browser endpoints: http://${host}:${port}/browser/*`);
+
         console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
+        console.log(`💬 Chat endpoints: http://${host}:${port}/chat/*`);
+
+        // Create IPC handlers AFTER the server is listening
+        console.log('🔧 Setting up IPC-to-REST adapter...');
+        const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`);
+        console.log('✅ IPC-to-REST adapter created successfully');
+        console.log('🔌 IPC handlers created for: sendChatMessage, getChatModels, getChatHealth, getAgentTools, executeTool');
+
+        // Add a simple test IPC handler to verify basic functionality
+        ipcMain.handle('testIPC', async (event, args) => {
+          console.log('🔧 Test IPC handler called with:', args);
+          return { success: true, message: 'IPC is working!', args };
+        });
+        console.log('✅ Test IPC handler registered');
       });
 
       // Start the MCP server

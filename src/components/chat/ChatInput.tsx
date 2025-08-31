@@ -1,10 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ArrowUp, Paperclip, Bot, ChevronDown, Plus, Zap } from 'lucide-react';
 import { useAgentStore } from '../../stores/agentStore';
-import { useModelStore } from '../../stores/modelStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useAgentTools } from '../../hooks/useTools';
+import { useChatRouter } from '../../router/chat-router';
+import { ModelDownloadPopup } from './ModelDownloadPopup';
+import { Model } from '../../config/models';
 
 interface ChatInputProps {
   placeholder?: string;
@@ -13,6 +15,7 @@ interface ChatInputProps {
   onSettingsClick?: () => void;
   onMakeAgentClick?: () => void;
   onNavigateToAgents?: () => void;
+  onInputChange?: (value: string) => void;
 }
 
 export function ChatInput({ 
@@ -20,27 +23,74 @@ export function ChatInput({
   className = "",
   position = "bottom",
   onSettingsClick,
-  onNavigateToAgents
+  onMakeAgentClick,
+  onNavigateToAgents,
+  onInputChange
 }: ChatInputProps) {
   const [input, setInput] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { getAvailableModels, getCurrentModel, setSelectedModel } = useModelStore();
   const { sendMessage } = useMessageStore();
   const { currentChatId } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
+  const chatRouter = useChatRouter();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const [showModelSelector, setShowModelSelector] = useState(false);
+  const [showDownloadPopup, setShowDownloadPopup] = useState(false);
+  const [selectedModelForDownload, setSelectedModelForDownload] = useState<string>('');
+  const [availableModels, setAvailableModels] = useState<Model[]>([]);
+  const [currentModel, setCurrentModel] = useState<Model | null>(null);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
   const modelSelectorRef = useRef<HTMLDivElement>(null);
-  
-  const availableModels = getAvailableModels();
-  const currentModel = getCurrentModel();
+
+  // Load available models from chat-router
+  useEffect(() => {
+    const models = chatRouter.getAllAvailableModels();
+    setAvailableModels(models);
+    
+    // Set current model
+    const currentModelId = chatRouter.getSelectedModel();
+    if (currentModelId) {
+      const model = models.find(m => m.id === currentModelId);
+      setCurrentModel(model || null);
+    }
+  }, []);
 
   const handleSendMessage = async () => {
     const content = input.trim();
     if (!content && attachedFiles.length === 0) return;
+
+    // If there's no current chat ID, create a new chat instead of sending a message
+    if (!currentChatId) {
+      // Call the onCreateNewChat callback to create a new chat
+      if (onMakeAgentClick) {
+        onMakeAgentClick();
+        // The message will be handled by the chat creation flow
+        setInput("");
+        setAttachedFiles([]);
+        return;
+      }
+      return;
+    }
+
+    // Validate model before sending message
+    const currentModelId = chatRouter.getSelectedModel();
+    if (currentModelId) {
+      try {
+        const validation = await chatRouter.validateModelForUse(currentModelId);
+        
+        if (!validation.isValid && validation.needsDownload) {
+          // Show download popup
+          setSelectedModelForDownload(currentModelId);
+          setShowDownloadPopup(true);
+          return;
+        }
+      } catch (error) {
+        console.error('Model validation failed:', error);
+        // Continue with message sending even if validation fails
+      }
+    }
 
     // Include attachment filenames inline so downstream parsing can pick them up
     const attachmentNote = attachedFiles.length > 0
@@ -73,6 +123,38 @@ export function ChatInput({
     setAttachedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
+  const handleModelSelect = async (model: Model) => {
+    // Validate model before selecting
+    try {
+      const validation = await chatRouter.validateModelForUse(model.id);
+      
+      if (!validation.isValid && validation.needsDownload) {
+        // Show download popup
+        setSelectedModelForDownload(model.id);
+        setShowDownloadPopup(true);
+        return;
+      }
+      
+      // Model is ready, select it
+      chatRouter.setSelectedModel(model.id);
+      setCurrentModel(model);
+      setShowModelSelector(false);
+    } catch (error) {
+      console.error('Model validation failed:', error);
+      // Still select the model even if validation fails
+      chatRouter.setSelectedModel(model.id);
+      setCurrentModel(model);
+      setShowModelSelector(false);
+    }
+  };
+
+  const handleDownloadComplete = () => {
+    setShowDownloadPopup(false);
+    // Try to send the message again after download
+    setTimeout(() => {
+      handleSendMessage();
+    }, 1000);
+  };
 
   // Close dropdowns when clicking outside
   useEffect(() => {
@@ -145,7 +227,10 @@ export function ChatInput({
         placeholder={placeholder}
         className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-warm-600 dark:placeholder:text-dark-surface-500 bg-transparent text-warm-900 dark:text-dark-bg-800"
         value={input}
-        onChange={(e) => setInput(e.target.value)}
+        onChange={(e) => {
+          setInput(e.target.value);
+          onInputChange?.(e.target.value);
+        }}
         onKeyDown={handleKeyDown}
       />
       
@@ -225,7 +310,7 @@ export function ChatInput({
                 title="Select model"
               >
                 <span className="text-[13px] font-medium">
-                  {currentModel ? currentModel.model.name : 'Select Model'}
+                  {currentModel ? currentModel.name : 'Select Model'}
                 </span>
                 <ChevronDown size={14} className={`text-warm-600 transition-transform ${showModelSelector ? 'rotate-180' : ''}`} />
               </button>
@@ -237,13 +322,10 @@ export function ChatInput({
                   </div>
                   {availableModels.map(model => (
                     <button
-                      key={`${model.provider}-${model.id}`}
-                      onClick={() => {
-                        setSelectedModel(model.provider, model.id);
-                        setShowModelSelector(false);
-                      }}
+                      key={model.id}
+                      onClick={() => handleModelSelect(model)}
                       className={`w-full text-left px-3 py-2 rounded hover:bg-warm-100 transition-colors text-sm ${
-                        currentModel?.model.id === model.id && currentModel?.provider.id === model.provider 
+                        currentModel?.id === model.id 
                           ? 'bg-warm-100 text-warm-900 font-medium' 
                           : 'text-warm-800'
                       }`}
@@ -254,13 +336,14 @@ export function ChatInput({
                             {model.name}
                           </div>
                           <div className="text-xs text-warm-600 capitalize">{model.provider}</div>
-                          {model.pricing && (
+                          {model.metadata.features && (
                             <div className="text-xs text-warm-500">
-                              {model.pricing.input} in • {model.pricing.output} out
+                              {model.metadata.features.slice(0, 2).join(', ')}
+                              {model.metadata.features.length > 2 && '...'}
                             </div>
                           )}
                         </div>
-                        {currentModel?.model.id === model.id && currentModel?.provider.id === model.provider && (
+                        {currentModel?.id === model.id && (
                           <div className="w-2 h-2 bg-accent-yellow rounded-full"></div>
                         )}
                       </div>
@@ -289,6 +372,16 @@ export function ChatInput({
         className="hidden"
         accept="*/*"
       />
+
+      {/* Model Download Popup */}
+      {showDownloadPopup && (
+        <ModelDownloadPopup
+          modelId={selectedModelForDownload}
+          isOpen={showDownloadPopup}
+          onClose={() => setShowDownloadPopup(false)}
+          onDownloadComplete={handleDownloadComplete}
+        />
+      )}
 
     </div>
   );

@@ -23,6 +23,19 @@ interface ChatState {
   deleteChat: (chatId: string) => void;
   clearChats: () => void;
   initializeExampleChats: () => void;
+  
+  // Additional utility methods
+  addMessageToChat: (chatId: string, message: Message) => void;
+  getChatById: (chatId: string) => Chat | undefined;
+  getCurrentChat: () => Chat | undefined;
+  searchChats: (query: string) => Chat[];
+  getChatStats: () => {
+    totalChats: number;
+    totalMessages: number;
+    averageMessagesPerChat: number;
+    oldestChat: Date | null;
+    newestChat: Date | null;
+  };
 }
 
 // Helper function to generate chat title
@@ -39,7 +52,7 @@ export const useChatStateStore = create<ChatState>()(
       currentChatId: null,
       currentView: 'home',
       provider: 'ollama',
-      selectedModel: 'gemma3:4b-it-qat',
+      selectedModel: 'qwen2.5:7b-instruct',
       
       // Actions
       createChat: (initialMessage?: string) => {
@@ -121,6 +134,69 @@ export const useChatStateStore = create<ChatState>()(
         ];
         
         set({ chats: exampleChats });
+      },
+      
+      // Additional utility methods
+      addMessageToChat: (chatId: string, message: Message) => {
+        set(state => {
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) return state;
+          
+          const updatedChat = {
+            ...state.chats[chatIndex],
+            messages: [...state.chats[chatIndex].messages, message],
+            updatedAt: new Date()
+          };
+          
+          const newChats = [...state.chats];
+          newChats.splice(chatIndex, 1);
+          newChats.unshift(updatedChat);
+          
+          return { chats: newChats };
+        });
+      },
+      
+      getChatById: (chatId: string) => {
+        return get().chats.find(chat => chat.id === chatId);
+      },
+      
+      getCurrentChat: () => {
+        const { currentChatId, chats } = get();
+        if (!currentChatId) return undefined;
+        return chats.find(chat => chat.id === currentChatId);
+      },
+      
+      searchChats: (query: string) => {
+        const { chats } = get();
+        const lowerQuery = query.toLowerCase();
+        return chats.filter(chat => 
+          chat.title.toLowerCase().includes(lowerQuery) ||
+          chat.messages.some(msg => msg.content.toLowerCase().includes(lowerQuery))
+        );
+      },
+      
+      getChatStats: () => {
+        const { chats } = get();
+        if (chats.length === 0) {
+          return {
+            totalChats: 0,
+            totalMessages: 0,
+            averageMessagesPerChat: 0,
+            oldestChat: null,
+            newestChat: null
+          };
+        }
+
+        const totalMessages = chats.reduce((sum, chat) => sum + chat.messages.length, 0);
+        const dates = chats.map(chat => chat.createdAt);
+        
+        return {
+          totalChats: chats.length,
+          totalMessages,
+          averageMessagesPerChat: totalMessages / chats.length,
+          oldestChat: new Date(Math.min(...dates.map(d => d.getTime()))),
+          newestChat: new Date(Math.max(...dates.map(d => d.getTime())))
+        };
       }
     }),
     {

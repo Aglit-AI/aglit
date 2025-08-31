@@ -36,6 +36,38 @@ export interface Model {
 }
 
 export const AVAILABLE_MODELS: Model[] = [
+  // Qwen 2.5 7B Instruct - Default model for excellent tool calling and reasoning
+  {
+    id: 'qwen2.5:7b-instruct',
+    name: 'Qwen 2.5 7B Instruct',
+    provider: 'ollama',
+    company: 'Alibaba',
+    description: 'Alibaba Qwen 2.5 7B Instruct model with excellent tool calling and instruction following',
+    maxTokens: 131072, // 128K context window
+    metadata: {
+      type: 'local',
+      source: 'ollama',
+      version: '2.5',
+      architecture: 'Qwen',
+      parameters: '7B',
+      features: ['tools', 'function-calling', 'reasoning', 'code', 'multimodal']
+    },
+    ollamaParams: {
+      temperature: 0.7,
+      num_predict: 512,        // Balanced response length
+      num_ctx: 8192,           // Medium context window
+      num_thread: -1,          // Use all CPU threads
+      top_k: 40,               // Balanced sampling
+      top_p: 0.9,              // Good token diversity
+      repeat_penalty: 1.1,     // Standard repetition penalty
+      seed: -1,                // Random seed for variety
+      tfs_z: 1.0,             // Tail-free sampling
+      typical_p: 1.0,          // Typical sampling
+      mirostat: 0,             // Disable mirostat for speed
+      mirostat_eta: 0.1,       
+      mirostat_tau: 5.0
+    }
+  },
   // LLaMA 3.1 8B - Excellent for tool calling and reasoning
   {
     id: 'llama3.1:8b',
@@ -134,7 +166,6 @@ export const AVAILABLE_MODELS: Model[] = [
 ];
 
 export function getModelsForProvider(provider: 'openai' | 'anthropic' | 'ollama'): Model[] {
-  // Only return models for ollama, and only the tool-enabled one
   if (provider === 'ollama') {
     return AVAILABLE_MODELS;
   }
@@ -142,11 +173,10 @@ export function getModelsForProvider(provider: 'openai' | 'anthropic' | 'ollama'
 }
 
 export function getDefaultModelForProvider(provider: 'openai' | 'anthropic' | 'ollama'): string {
-  // Default to LLaMA 3.1 8B Q4 for balanced performance
   if (provider === 'ollama') {
-    return 'llama3.1:8b-instruct-q4_0';
+    return 'qwen2.5:7b-instruct';
   }
-  return 'llama3.1:8b-instruct-q4_0';
+  return 'qwen2.5:7b-instruct';
 }
 
 export function getModelById(id: string): Model | undefined {

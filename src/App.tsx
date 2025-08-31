@@ -10,23 +10,17 @@ import { HomePage } from './pages/HomePage';
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
 export default function EnterpriseDesktopHome() {
-  const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId } = useChatStateStore();
+  const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId, getCurrentChat } = useChatStateStore();
 
-  // Clean up any lingering browser views on app start
-  useEffect(() => {
-    if (window.electronAPI?.destroyAllBrowserViews) {
-      console.log('🧹 Cleaning up any lingering browser views...');
-      window.electronAPI.destroyAllBrowserViews().catch(err => {
-        console.error('Failed to destroy browser views:', err);
-      });
-    }
-
-  }, []);
+  // Browser view cleanup removed - functionality not currently needed
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback((view: View) => {
     setCurrentView(view);
   }, [setCurrentView]);
+
+  // Get the current chat object
+  const currentChat = getCurrentChat();
 
   return (
     <div
@@ -56,13 +50,21 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'agents' && (
           <AgentsPage />
         )}
-        {currentView === 'chat' && currentChatId && (
+        {currentView === 'chat' && currentChat && (
           <ChatPage 
-            chatId={currentChatId}
+            chat={currentChat}
+            onSendMessage={(message: string) => {
+              // TODO: Implement message sending
+              console.log('Sending message:', message);
+            }}
             onBack={() => setCurrentView('home')}
+            provider="ollama"
+            onProviderChange={(provider) => {
+              // TODO: Implement provider change
+              console.log('Changing provider to:', provider);
+            }}
           />
         )}
-
       </main>
     </div>
   );

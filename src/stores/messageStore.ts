@@ -359,7 +359,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           // Get the selected model from the model store
           const currentModel = useModelStore.getState().getCurrentModel();
           const provider = currentModel?.provider?.id || 'ollama';
-          const model = currentModel?.model?.id || 'gemma3:4b-it-qat';
+          const model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
           
           console.log('🔧 Sending chat message with model:', { provider, model, currentModel });
           

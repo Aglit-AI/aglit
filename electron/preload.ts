@@ -44,29 +44,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadOllamaModels: (priorityModels: string[]) => ipcRenderer.invoke('ollama:download-models', priorityModels),
   getOllamaStatus: () => ipcRenderer.invoke('ollama:get-status'),
   getBestOllamaModel: () => ipcRenderer.invoke('ollama:get-best-model'),
-  // BrowserView API methods
-  createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) =>
-    ipcRenderer.invoke('browser-view:create', options),
-  destroyBrowserView: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:destroy', viewId),
-  setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) =>
-    ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
-  loadURL: (viewId: string, url: string) =>
-    ipcRenderer.invoke('browser-view:load-url', viewId, url),
-  destroyAllBrowserViews: () =>
-    ipcRenderer.invoke('browser-view:destroy-all'),
+  // BrowserView API methods - DISABLED (not currently needed)
+  // createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number } }) =>
+  //   ipcRenderer.invoke('browser-view:create', options),
+  // destroyBrowserView: (viewId: string) =>
+  //   ipcRenderer.invoke('browser-view:destroy', viewId),
+  // setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) =>
+  //   ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
+  // loadURL: (viewId: string, url: string) =>
+  //   ipcRenderer.invoke('browser-view:load-url', viewId, url),
+  // destroyAllBrowserViews: () =>
+  //   ipcRenderer.invoke('browser-view:destroy-all'),
   
-  // Text selection API
-  startTextSelection: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:start-selection', viewId),
-  stopTextSelection: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:stop-selection', viewId),
-  onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => {
-    ipcRenderer.on('browser-view:text-selected', (_event, data) => callback(data));
-  },
-  removeTextSelectionListener: () => {
-    ipcRenderer.removeAllListeners('browser-view:text-selected');
-  },
+  // Text selection API - DISABLED (not currently needed)
+  // startTextSelection: (viewId: string) =>
+  //   ipcRenderer.invoke('browser-view:start-selection', viewId),
+  // stopTextSelection: (viewId: string) =>
+  //   ipcRenderer.invoke('browser-view:stop-selection', viewId),
+  // onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => {
+  //   ipcRenderer.on('browser-view:text-selected', (_event, data) => callback(data));
+  // },
+  // removeTextSelectionListener: () => {
+  //   ipcRenderer.removeAllListeners('browser-view:text-selected');
+  // },
   
   // OAuth and external URL support
   openExternal: (url: string) => shell.openExternal(url)
