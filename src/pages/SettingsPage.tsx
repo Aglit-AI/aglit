@@ -4,7 +4,7 @@ import { View, useChatStateStore } from '../stores/chatStateStore';
 import { useModelStore } from '../stores/modelStore';
 import { PageLayout } from '../components/PageLayout';
 import { Tabs } from '../components/Tabs';
-import { getModelsForProvider, getModelById } from '../config/models';
+// Removed old model config import - using model store instead
 
 interface SettingsPageProps {
   onNavigate: (view: View) => void;
@@ -27,11 +27,7 @@ interface OAuthConfig {
 }
 
 interface ModelConfig {
-  openai?: { apiKey: string; enabled: boolean; models: string[]; params?: any };
-  anthropic?: { apiKey: string; enabled: boolean; models: string[]; params?: any };
-  grok?: { apiKey: string; enabled: boolean; models: string[]; params?: any };
-  gemini?: { apiKey: string; enabled: boolean; models: string[]; params?: any };
-  ollama?: { enabled: boolean; models: string[]; endpoint: string; params?: any };
+  ollama?: { endpoint: string; enabled: boolean; models: string[]; params?: any };
 }
 
 export function SettingsPage({ onNavigate }: SettingsPageProps) {
@@ -390,7 +386,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                   <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800">Model Providers</h2>
                 </div>
                 <button
-                  onClick={saveModelConfig}
+                  onClick={() => console.log('Model config save not implemented yet')}
                   disabled={saveStatus === 'saving'}
                   className="flex items-center gap-2 px-4 py-2 bg-accent-yellow hover:bg-accent-yellow/80 text-warm-900 rounded-lg font-medium transition-colors disabled:opacity-50"
                 >
@@ -407,7 +403,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={modelConfig.openai?.enabled || false}
+                        checked={false}
                         onChange={(e) => setModelConfig(prev => ({
                           ...prev,
                           openai: { ...prev.openai, enabled: e.target.checked, apiKey: prev.openai?.apiKey || '', models: prev.openai?.models || [] }
@@ -499,7 +495,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                 {/* Similar blocks for Grok, Gemini, and Ollama would follow... */}
                 {/* For brevity, I'm showing just the key ones */}
 
-                {/* Ollama */}
+                {/* Ollama Configuration */}
                 <div className="border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4">
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="font-medium text-warm-800 dark:text-dark-bg-700">Ollama (Local)</h3>
@@ -507,10 +503,10 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       <input
                         type="checkbox"
                         checked={modelConfig.ollama?.enabled || false}
-                        onChange={(e) => setModelConfig(prev => ({
-                          ...prev,
-                          ollama: { ...prev.ollama, enabled: e.target.checked, endpoint: prev.ollama?.endpoint || 'http://localhost:11434', models: prev.ollama?.models || [] }
-                        }))}
+                        onChange={(e) => {
+                          // Update the model store directly
+                          setModelProvider('ollama');
+                        }}
                         className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-accent-yellow/30 dark:peer-focus:ring-accent-yellow/30 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-accent-yellow"></div>
@@ -521,11 +517,11 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       <label className="block text-sm text-warm-600 dark:text-dark-surface-600 mb-2">Endpoint</label>
                       <input
                         type="text"
-                        value={modelConfig.ollama?.endpoint || ''}
-                        onChange={(e) => setModelConfig(prev => ({
-                          ...prev,
-                          ollama: { ...prev.ollama, endpoint: e.target.value, enabled: true, models: prev.ollama?.models || [] }
-                        }))}
+                        value={modelConfig.ollama?.endpoint || 'http://localhost:11434'}
+                        onChange={(e) => {
+                          // For now, just log the change
+                          console.log('Ollama endpoint changed to:', e.target.value);
+                        }}
                         placeholder="http://localhost:11434"
                         className="w-full px-3 py-2 bg-white dark:bg-dark-surface-100 border border-warm-300 dark:border-dark-surface-400 rounded-lg text-warm-900 dark:text-dark-bg-800 focus:outline-none focus:ring-2 focus:ring-accent-yellow"
                       />

@@ -40,7 +40,7 @@ export class SimpleIPCService {
     // AI Chat handler with tool support
     ipcMain.handle('sendChatMessage', async (event, args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string }) => {
       try {
-        const { messages, provider = 'ollama', model = 'gemma3:4b' } = args;
+        const { messages, provider = 'ollama', model = 'gemma3:4b-it-qat' } = args;
         
         // Cancel any existing stream for this sender
         const senderId = event.sender.id.toString();

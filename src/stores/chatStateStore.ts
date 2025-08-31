@@ -39,7 +39,7 @@ export const useChatStateStore = create<ChatState>()(
       currentChatId: null,
       currentView: 'home',
       provider: 'ollama',
-      selectedModel: 'gemma3:4b',
+      selectedModel: 'gemma3:4b-it-qat',
       
       // Actions
       createChat: (initialMessage?: string) => {

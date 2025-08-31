@@ -45,24 +45,11 @@ export async function getAvailableModels(): Promise<AvailableModel[]> {
 
 
 export function getBestAvailableProvider(): 'openai' | 'anthropic' | 'ollama' {
-  if (process.env.OPENAI_API_KEY) {
-    return 'openai';
-  }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return 'anthropic';
-  }
+  // Only use Ollama with the tool-enabled model
   return 'ollama';
 }
 
 export function getDefaultModelForProvider(provider: 'openai' | 'anthropic' | 'ollama'): string {
-  switch (provider) {
-    case 'openai':
-      return 'gpt-4o-mini';
-    case 'anthropic':
-      return 'claude-3-5-sonnet';
-    case 'ollama':
-      return 'gemma3:4b';
-    default:
-      return 'gemma3:4b';
-  }
+  // Always return the tool-enabled Gemma3 model regardless of provider
+  return 'gemma3:4b-it-qat';
 }

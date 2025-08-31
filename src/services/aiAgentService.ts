@@ -1,4 +1,5 @@
 import { generateText, streamText } from 'ai';
+import { createOllama } from 'ollama-ai-provider';
 import { openai } from '@ai-sdk/openai';
 import { anthropic } from '@ai-sdk/anthropic';
 import { mcpIntegrationService } from './mcpIntegrationService';
@@ -69,40 +70,66 @@ class AIAgentService {
       console.warn('Failed to load tools:', error);
     }
 
-    // Create system message with tool instructions
-    const systemMessage = this.createSystemMessage(availableTools);
+    // Select model and provider - default to Ollama for Gemma3
+    const provider = options?.provider || 'ollama';
+    const model = options?.model || this.getDefaultModel(provider);
 
-    // Prepare messages for AI
-    const aiMessages = [
-      { role: 'system' as const, content: systemMessage },
-      ...session.messages.map(msg => ({
-        role: msg.role as 'user' | 'assistant',
-        content: msg.content
-      }))
-    ];
+    try {
+      let result;
+      
+      if (provider === 'ollama') {
+        // Use Ollama with Vercel AI SDK for native tool calling
+        const ollama = createOllama({
+          baseURL: 'http://localhost:11434/api',
+        });
 
-              // Select model and provider
-          const provider = options?.provider || 'ollama';
-          const model = options?.model || this.getDefaultModel(provider);
+        // Convert tools to Vercel AI SDK format
+        const aiTools = this.formatToolsForAI(availableTools);
+        
+        console.log("🔧 Using Vercel AI SDK with Ollama for native tool calling");
+        console.log("🔧 Tools available:", Object.keys(aiTools));
 
-                try {
-              // Generate response with tool calling
-              const modelConfig = this.getModel(provider, model);
-              
-              if (modelConfig.provider === 'ollama') {
-                // Use custom Ollama client
-                const result = await this.generateTextWithOllama(modelConfig.model, aiMessages, availableTools);
-                return result;
-              } else {
-                // Use Vercel AI SDK for other providers
-                const result = await generateText({
-                  model: modelConfig,
-                  messages: aiMessages,
-                  tools: this.formatToolsForAI(availableTools),
-                  temperature: 0.7
-                });
-                return result;
-              }
+        result = await generateText({
+          model: ollama(model) as any,
+          messages: session.messages.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })),
+          tools: aiTools,
+          temperature: 0.7
+        });
+      } else if (provider === 'openai') {
+        // Use OpenAI with native tool calling
+        console.log("🔧 Using OpenAI with native tool calling");
+        console.log("🔧 Tools available:", Object.keys(this.formatToolsForAI(availableTools)));
+
+        result = await generateText({
+          model: openai(model),
+          messages: session.messages.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })),
+          tools: this.formatToolsForAI(availableTools),
+          temperature: 0.7
+        });
+      } else if (provider === 'anthropic') {
+        // Use Anthropic with native tool calling
+        console.log("🔧 Using Anthropic with native tool calling");
+        console.log("🔧 Tools available:", Object.keys(this.formatToolsForAI(availableTools)));
+
+        result = await generateText({
+          model: anthropic(model),
+          messages: session.messages.map(msg => ({
+            role: msg.role,
+            content: msg.content
+          })),
+          tools: this.formatToolsForAI(availableTools),
+          temperature: 0.7
+        });
+      } else {
+        // Unsupported provider
+        throw new Error(`Provider '${provider}' is not currently supported. Supported providers: ollama, openai, anthropic`);
+      }
 
       const assistantMessage: AgentMessage = {
         id: `msg_${Date.now()}`,
@@ -110,7 +137,7 @@ class AIAgentService {
         content: result.text,
         toolCalls: result.toolCalls?.map(call => ({
           name: call.toolName,
-          arguments: call.args
+          arguments: (call as any).args || (call as any).arguments || {}
         })),
         timestamp: new Date()
       };
@@ -122,7 +149,7 @@ class AIAgentService {
         content: result.text,
         toolCalls: result.toolCalls?.map(call => ({
           name: call.toolName,
-          arguments: (call as any).args || {}
+          arguments: (call as any).args || (call as any).arguments || {}
         }))
       };
 
@@ -189,47 +216,51 @@ class AIAgentService {
       console.warn('Failed to load tools:', error);
     }
 
-    const systemMessage = this.createSystemMessage(availableTools);
-    const provider = options?.provider || 'openai';
+    const provider = options?.provider || 'ollama';
     const model = options?.model || this.getDefaultModel(provider);
 
-    const aiMessages = [
-      { role: 'system' as const, content: systemMessage },
-      ...session.messages.map(msg => ({
-        role: msg.role as 'user' | 'assistant',
-        content: msg.content
-      }))
-    ];
+    const aiMessages = session.messages.map(msg => ({
+      role: msg.role as 'user' | 'assistant',
+      content: msg.content
+    }));
 
     try {
-      const result = streamText({
-        model: this.getModel(provider, model),
-        messages: aiMessages,
-        tools: this.formatToolsForAI(availableTools),
-        maxTokens: 4000,
-        temperature: 0.7
-      });
+      let result;
+      
+      if (provider === 'ollama') {
+        // Use Ollama with Vercel AI SDK for streaming
+        const ollama = createOllama({
+          baseURL: 'http://localhost:11434/api',
+        });
 
-      return result.toUIMessageStreamResponse();
+        const aiTools = this.formatToolsForAI(availableTools);
+        
+        result = await streamText({
+          model: ollama(model) as any,
+          messages: aiMessages,
+          tools: aiTools,
+          temperature: 0.7
+        });
+      } else {
+        // Use other providers with Vercel AI SDK
+        const modelConfig = this.getModel(provider, model);
+        result = await streamText({
+          model: modelConfig,
+          messages: aiMessages,
+          tools: this.formatToolsForAI(availableTools),
+          temperature: 0.7
+        });
+      }
+
+      return result;
     } catch (error) {
-      console.error('Streaming failed:', error);
+      console.error('AI streaming failed:', error);
       throw error;
     }
   }
 
   getSession(sessionId: string): AgentSession | undefined {
     return this.sessions.get(sessionId);
-  }
-
-  private createSystemMessage(tools: any[]): string {
-    let systemMessage = `You are an intelligent assistant that can help with various tasks.`;
-
-    if (tools.length > 0) {
-      const toolList = tools.slice(0, 5).map(tool => `- ${tool.name}: ${tool.description}`).join('\n');
-      systemMessage += `\n\nAvailable tools:\n${toolList}\n\nUse tools when appropriate to help the user.`;
-    }
-
-    return systemMessage;
   }
 
   private formatToolsForAI(tools: any[]): Record<string, any> {
@@ -245,139 +276,35 @@ class AIAgentService {
     return toolSet;
   }
 
-            private getModel(provider: string, model: string) {
-            switch (provider) {
-              case 'openai':
-                return openai(model);
-              case 'anthropic':
-                return anthropic(model);
-              case 'ollama':
-                // For Ollama, we'll use a simple HTTP client approach
-                return { provider: 'ollama', model };
-              default:
-                return { provider: 'ollama', model: 'gemma3:4b' };
-            }
-          }
-        
-          private getDefaultModel(provider: string): string {
-            switch (provider) {
-              case 'openai':
-                return 'gpt-4o';
-              case 'anthropic':
-                return 'claude-3-5-sonnet-20241022';
-              case 'ollama':
-                return 'gemma3:4b';
-              default:
-                return 'gemma3:4b';
-            }
-          }
+  private getModel(provider: string, model: string) {
+    switch (provider) {
+      case 'openai':
+        return openai(model);
+      case 'anthropic':
+        return anthropic(model);
+      default:
+        return openai(model);
+    }
+  }
 
-            private async generateTextWithOllama(model: string, messages: any[], tools: any[]): Promise<any> {
-            try {
-              // Format messages for Ollama
-              const formattedMessages = messages.map(msg => ({
-                role: msg.role,
-                content: msg.content
-              }));
+  private getDefaultModel(provider: string): string {
+    switch (provider) {
+      case 'openai':
+        return 'gpt-4o';
+      case 'anthropic':
+        return 'claude-3-5-sonnet-20241022';
+      case 'ollama':
+        return 'gemma3:4b-it-qat'; // Updated to use the tool-enabled Gemma3 model
+      default:
+        return 'gemma3:4b-it-qat';
+    }
+  }
 
-              // Add tool information to the system message
-              let systemMessage = formattedMessages.find(m => m.role === 'system');
-              if (!systemMessage) {
-                systemMessage = { role: 'system', content: 'You are a helpful assistant.' };
-                formattedMessages.unshift(systemMessage);
-              }
-
-              if (tools.length > 0) {
-                const toolList = tools.slice(0, 5).map(tool => `- ${tool.name}: ${tool.description}`).join('\n');
-                systemMessage.content += `\n\nAvailable tools:\n${toolList}\n\nUse tools when appropriate to help the user.`;
-              }
-
-              // Call Ollama API
-              const response = await fetch('http://localhost:11434/api/chat', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  model,
-                  messages: formattedMessages,
-                  stream: false,
-                  options: {
-                    temperature: 0.7,
-                    num_predict: 2048
-                  }
-                })
-              });
-
-              if (!response.ok) {
-                throw new Error(`Ollama API error: ${response.status} ${response.statusText}`);
-              }
-
-              const data = await response.json();
-              
-              // Parse tool calls from the response
-              const toolCalls = this.parseToolCallsFromResponse(data.message.content, tools);
-              
-              return {
-                text: data.message.content,
-                toolCalls
-              };
-            } catch (error) {
-              console.error('Ollama generation failed:', error);
-              throw error;
-            }
-          }
-
-          private parseToolCallsFromResponse(content: string, tools: any[]): any[] {
-            // Simple tool call parsing - look for patterns like "I'll use the [tool_name] tool"
-            const toolCalls: any[] = [];
-            
-            for (const tool of tools) {
-              const toolPattern = new RegExp(`I'll use the ${tool.name} tool|I'll use ${tool.name}|using ${tool.name}`, 'i');
-              if (toolPattern.test(content)) {
-                // Extract arguments from the content
-                const args = this.extractToolArguments(content, tool);
-                if (Object.keys(args).length > 0) {
-                  toolCalls.push({
-                    toolName: tool.name,
-                    args
-                  });
-                }
-              }
-            }
-            
-            return toolCalls;
-          }
-
-          private extractToolArguments(content: string, tool: any): Record<string, any> {
-            const args: Record<string, any> = {};
-            
-            // Simple argument extraction based on tool type
-            if (tool.name.includes('email') || tool.name.includes('send_message')) {
-              // Extract email arguments
-              const toMatch = content.match(/to\s+([^\s,]+@[^\s,]+)/i);
-              if (toMatch) args.to = toMatch[1];
-              
-              const subjectMatch = content.match(/subject[:\s]+([^.\n]+)/i);
-              if (subjectMatch) args.subject = subjectMatch[1].trim();
-              
-              const bodyMatch = content.match(/body[:\s]+([^.\n]+)/i);
-              if (bodyMatch) args.body = bodyMatch[1].trim();
-            }
-            
-            return args;
-          }
-
-          private getProviderForTool(toolName: string): string {
-            const t = toolName.toLowerCase();
-            if (t.startsWith('outlook_') || t.includes('outlook') || t.startsWith('onedrive_') || t.includes('onedrive') || t.includes('microsoft')) {
-              return 'microsoft';
-            }
-            if (t.startsWith('gmail_') || t.includes('gmail') || t.startsWith('calendar_') || (t.includes('calendar') && !t.includes('outlook')) || t.startsWith('drive_') || t.includes('drive') || t.startsWith('contacts_') || t.includes('contacts') || t.includes('google')) {
-              return 'google';
-            }
-            return 'unknown';
-          }
+  private getProviderForTool(toolName: string): string | undefined {
+    // This is a simplified implementation - you might want to enhance this
+    // based on your tool registry structure
+    return undefined;
+  }
 }
 
 export const aiAgentService = new AIAgentService();

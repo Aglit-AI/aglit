@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChevronDown, Check, Zap } from 'lucide-react';
 import { Provider } from './types';
-import { Model, getModelsForProvider, getModelById } from '../config/models';
-import { getAvailableModels, AvailableModel } from '../services/modelService';
+import { useModelStore } from '../stores/modelStore';
 
 interface ModelDropdownProps {
   provider: Provider;
@@ -20,16 +19,16 @@ export function ModelDropdown({
   position = "bottom"
 }: ModelDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [availableModelsData, setAvailableModelsData] = useState<AvailableModel[]>([]);
   const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const availableModels = getModelsForProvider(provider);
-  const currentModel = availableModelsData.find(am => am.id === selectedModel) || getModelById(selectedModel);
-
-  // Fetch available models on component mount
-  useEffect(() => {
-    getAvailableModels().then(setAvailableModelsData);
-  }, [provider]);
+  
+  const { getAvailableModels, getCurrentModel, setSelectedModel } = useModelStore();
+  
+  // Only show tool-enabled models
+  const availableModels = getAvailableModels().filter(model => 
+    model.id.includes('tools') || model.description?.toLowerCase().includes('tool')
+  );
+  
+  const currentModel = getCurrentModel()?.model;
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -44,6 +43,8 @@ export function ModelDropdown({
   }, []);
 
   const handleModelSelect = (modelId: string) => {
+    // Use the store's setSelectedModel method
+    setSelectedModel(provider, modelId);
     onModelChange(modelId);
     setIsOpen(false);
   };
@@ -77,27 +78,22 @@ export function ModelDropdown({
             ? 'top-full mt-1' 
             : 'bottom-full mb-1'
         }`}>
-          {availableModels.map((model) => {
-            const availability = availableModelsData.find(am => am.id === model.id);
-            const isAvailable = availability?.available ?? true;
-            
-            return (
-              <button
-                key={model.id}
-                onClick={() => isAvailable && handleModelSelect(model.id)}
-                disabled={!isAvailable}
-                className={`w-full flex items-start justify-between p-3 text-left transition-colors ${
-                  selectedModel === model.id ? 'bg-warm-200' : ''
-                } ${isAvailable ? 'hover:bg-warm-200' : 'opacity-50 cursor-not-allowed'}`}
-              >
-                              <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-warm-900 truncate">
-                      {model.name}
-                    </span>
-                    {selectedModel === model.id && (
-                      <Check size={14} className="text-green-400 flex-shrink-0" />
-                    )}
+          {availableModels.map((model) => (
+            <button
+              key={model.id}
+              onClick={() => handleModelSelect(model.id)}
+              className={`w-full flex items-start justify-between p-3 text-left transition-colors ${
+                selectedModel === model.id ? 'bg-warm-200' : ''
+              } hover:bg-warm-200`}
+            >
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-warm-900 truncate">
+                    {model.name}
+                  </span>
+                  {selectedModel === model.id && (
+                    <Check size={14} className="text-green-400 flex-shrink-0" />
+                  )}
                   </div>
                 {model.description && (
                   <p className="text-xs text-warm-600 mt-1 line-clamp-2">

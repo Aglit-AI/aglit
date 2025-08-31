@@ -60,7 +60,7 @@ export class LLMService {
         console.warn('Failed to get best available model, using default:', error);
       }
       
-      return this.mapModelName(process.env.OLLAMA_MODEL || 'gemma3:4b');
+      return this.mapModelName(process.env.OLLAMA_MODEL || 'gemma3:4b-it-qat');
     }
   }
 
@@ -69,7 +69,7 @@ export class LLMService {
    */
   private mapModelName(modelName: string): string {
     const modelMap: Record<string, string> = {
-      'gemma-3-4b': 'gemma3:4b',
+      'gemma-3-4b': 'gemma3:4b-it-qat',
       'gemma-3-2b': 'gemma3:2b',
       'llama3.2:3b': 'llama3.2:3b',
       'llama3.2:8b': 'llama3.2:8b'

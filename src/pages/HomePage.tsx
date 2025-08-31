@@ -5,8 +5,8 @@ import { useModelStore } from '../stores/modelStore';
 
 interface HomePageProps {
   onSendMessage: (message: string) => void;
-  provider: 'openai' | 'anthropic' | 'ollama';
-  onProviderChange: (provider: 'openai' | 'anthropic' | 'ollama') => void;
+  provider: 'ollama';
+  onProviderChange: (provider: 'ollama') => void;
   onNavigateToAgents?: () => void;
 }
 
