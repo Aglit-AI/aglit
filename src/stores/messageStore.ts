@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { Message } from '../components/types';
 import { useChatStateStore } from './chatStateStore';
 import { useToolStore } from './toolStore';
+import { useModelStore } from './modelStore';
 
 interface MessageState {
   // Streaming state
@@ -241,8 +242,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               console.log('🔍 AI response completed, checking for tools in:', lastMessage.content);
               console.log('🔍 Full AI response:', JSON.stringify(lastMessage.content, null, 2));
               
-              // Tool calls are already handled from stream data above
-              // No need to call executeToolsInMessage again
+              // Tool calls are handled by the backend via Vercel AI SDK
+              // No need to manually parse and execute tools
               
               // Clean tool_use tags from the displayed message content
               const cleanContent = lastMessage.content.replace(/<tool_use>[\s\S]*?<\/tool_use>/gi, '').trim();
@@ -282,10 +283,17 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             // Send the message to the backend via Electron IPC
       try {
         if (window.electronAPI?.sendChatMessage) {
+          // Get the selected model from the model store
+          const currentModel = useModelStore.getState().getCurrentModel();
+          const provider = currentModel?.provider?.id || 'ollama';
+          const model = currentModel?.model?.id || 'gemma3:4b-it-qat';
+          
+          console.log('🔧 Sending chat message with model:', { provider, model, currentModel });
+          
           await window.electronAPI.sendChatMessage({
             messages: allMessages,
-            provider: useChatStateStore.getState().provider,
-            model: useChatStateStore.getState().selectedModel
+            provider,
+            model
           });
         } else {
           // Fallback: simulate a response
