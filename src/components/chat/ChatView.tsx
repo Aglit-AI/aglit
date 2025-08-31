@@ -4,6 +4,7 @@ import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
 import { ActionProposal, ExecutingActions } from './ActionProposal';
 import { useToolStore } from '../../stores/toolStore';
+import { useChatStateStore } from '../../stores/chatStateStore';
 
 interface ChatViewProps {
   chatId: string;
@@ -23,11 +24,17 @@ export function ChatView({
   onSettingsClick
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const { setCurrentChat } = useChatStateStore();
   
   // Get proposed and executing actions from store
   const { proposedActions, executingActions, approveAction, rejectAction } = useToolStore();
   const currentProposedActions = proposedActions[chatId] || [];
   const currentExecutingActions = executingActions[chatId] || [];
+
+  // Set the current chat when this component mounts
+  useEffect(() => {
+    setCurrentChat(chatId);
+  }, [chatId, setCurrentChat]);
 
   useEffect(() => {
     const el = scrollContainerRef.current;

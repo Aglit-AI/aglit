@@ -84,6 +84,18 @@ export function CreateAgentModal({ open, onClose }: CreateAgentModalProps) {
                 placeholder="e.g., Sales Ops Assistant"
               />
             </div>
+            <div>
+              <label className="block text-sm text-warm-700 dark:text-dark-surface-600 mb-1">Model</label>
+              <select
+                className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-dark-surface-100 border-warm-300 dark:border-dark-surface-400 text-warm-900 dark:text-dark-bg-800 focus:outline-none focus:ring-2 focus:ring-accent-yellow"
+                defaultValue="qwen2.5:7b-instruct"
+              >
+                <option value="qwen2.5:7b-instruct">Qwen 2.5 7B Instruct (Default)</option>
+                <option value="llama3.1:8b">LLaMA 3.1 8B</option>
+                <option value="llama3.1:8b-instruct-q5_0">LLaMA 3.1 8B Q5 (Balanced)</option>
+                <option value="llama3.1:8b-instruct-q4_0">LLaMA 3.1 8B Q4 (Fastest)</option>
+              </select>
+            </div>
 
             <div>
               <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">Included tools</div>

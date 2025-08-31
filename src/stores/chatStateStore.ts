@@ -80,7 +80,12 @@ export const useChatStateStore = create<ChatState>()(
       },
       
       setCurrentView: (view: View) => {
-        set({ currentView: view });
+        // Clear current chat ID when navigating to home page
+        if (view === 'home') {
+          set({ currentView: view, currentChatId: null });
+        } else {
+          set({ currentView: view });
+        }
       },
       
       setProvider: (provider: Provider) => {

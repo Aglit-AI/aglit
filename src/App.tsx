@@ -53,10 +53,6 @@ export default function EnterpriseDesktopHome() {
         {currentView === 'chat' && currentChat && (
           <ChatPage 
             chat={currentChat}
-            onSendMessage={(message: string) => {
-              // TODO: Implement message sending
-              console.log('Sending message:', message);
-            }}
             onBack={() => setCurrentView('home')}
             provider="ollama"
             onProviderChange={(provider) => {

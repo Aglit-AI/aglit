@@ -146,7 +146,9 @@ export function useTools() {
     try {
       setLoading(true);
       setError(null);
-      const path = agentId ? `/agents/${encodeURIComponent(agentId)}/tools` : '/tools';
+      // Always fetch all available tools for the AgentsPage
+      // The agentId parameter is used to show which tools are currently selected for that agent
+      const path = '/agents/tools';
       const response = await makeRequest(path);
       // Handle both old and new response formats
       const tools = response.tools || response.availableTools || [];
@@ -204,11 +206,74 @@ export function useAgentTools() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 1. Get all possible tools for a user
+  const getUserTools = useCallback(async (userId: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest(`/agents/users/tools?userId=${userId}`);
+      return response;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // 2. Get tools registered on a specific agent
+  const getAgentToolsById = useCallback(async (agentId: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await makeRequest(`/agents/agents/${agentId}/tools`);
+      const tools = response.tools || [];
+      setAgentTools(tools);
+      return response;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // 3. Execute a tool based on agent configuration
+  const executeAgentTool = useCallback(async (
+    agentId: string, 
+    toolName: string, 
+    args: Record<string, any>, 
+    userId: string
+  ) => {
+    try {
+      setLoading(true);
+      setError(null);
+      
+      const requestBody = {
+        toolName,
+        arguments: args,
+        userId
+      };
+      
+      const response = await makeRequest(`/agents/agents/${agentId}/execute`, {
+        method: 'POST',
+        body: JSON.stringify(requestBody)
+      });
+      
+      return response;
+    } catch (err: any) {
+      setError(err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   const getAgentTools = useCallback(async (agentId: string) => {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/agents/${agentId}/tools`);
+      const response = await makeRequest(`/agents/tools/agent/${agentId}`);
       const tools = response.tools || [];
       setAgentTools(tools);
       return tools;
@@ -223,8 +288,9 @@ export function useAgentTools() {
   const getAgentContexts = useCallback(async (agentId: string) => {
     try {
       setError(null);
-      const response = await makeRequest(`/agents/${agentId}/contexts`);
-      const contexts = response.contexts || {};
+      // For now, return empty contexts since this endpoint doesn't exist yet
+      // The contexts are stored in the frontend agent store
+      const contexts = {};
       setAgentContexts(contexts);
       return contexts;
     } catch (err: any) {
@@ -238,7 +304,7 @@ export function useAgentTools() {
       setError(null);
       const response = await makeRequest(`/agents/${agentId}/tools`, {
         method: 'PUT',
-        body: JSON.stringify({ tools: toolNames, contexts: contextsByTool || {} })
+        body: JSON.stringify({ toolNames, contexts: contextsByTool || {} })
       });
       return !!response?.success;
     } catch (err: any) {
@@ -252,6 +318,9 @@ export function useAgentTools() {
     agentContexts,
     loading,
     error,
+    getUserTools,
+    getAgentToolsById,
+    executeAgentTool,
     getAgentTools,
     getAgentContexts,
     updateAgentTools

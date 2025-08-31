@@ -149,13 +149,19 @@ export function useExecuteTool() {
 
 // Hook for getting available tools
 export function useAvailableTools(agentId?: string) {
-  const { getAllTools } = useToolsHook();
-  
   return useQuery({
     queryKey: chatKeys.tools(),
     queryFn: async (): Promise<Tool[]> => {
       try {
-        return await getAllTools(agentId);
+        // Fetch tools directly from the agent router endpoint
+        console.log('🔧 Fetching tools from /agents/tools...');
+        const response = await fetch('http://localhost:8080/agents/tools');
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        const data = await response.json();
+        console.log('🔧 Tools fetched successfully:', data.tools?.length || 0, 'tools');
+        return data.tools || [];
       } catch (error) {
         console.error('Failed to fetch tools:', error);
         return [];

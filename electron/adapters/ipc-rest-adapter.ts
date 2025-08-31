@@ -19,14 +19,15 @@ export class IPCRestAdapter {
    * Create an IPC handler that calls a REST endpoint
    */
   createIPCHandler(ipcChannel: string, restMethod: string, restPath: string, options: { streaming?: boolean } = {}) {
-    console.log(`🔧 Registering IPC handler: ${ipcChannel} -> ${restMethod} ${restPath}${options.streaming ? ' (streaming)' : ''}`);
-    
     if (options.streaming) {
       // Handle streaming responses using Node.js http module for better streaming support
       ipcMain.handle(ipcChannel, async (event, args) => {
         try {
-          const url = `${this.baseURL}${restPath}`;
-          console.log(`🔧 IPC ${ipcChannel} -> ${restMethod} ${url} (streaming)`);
+          // Handle URL parameters (e.g., :agentId)
+          let url = `${this.baseURL}${restPath}`;
+          if (args.agentId && restPath.includes(':agentId')) {
+            url = url.replace(':agentId', args.agentId);
+          }
 
           // Use Node.js http module for streaming support
           const http = require('http');
@@ -56,7 +57,8 @@ export class IPCRestAdapter {
               let buffer = '';
               
               res.on('data', (chunk: Buffer) => {
-                buffer += chunk.toString();
+                const chunkStr = chunk.toString();
+                buffer += chunkStr;
                 
                 // Process Server-Sent Events
                 const lines = buffer.split('\n');
@@ -68,7 +70,7 @@ export class IPCRestAdapter {
                       const data = JSON.parse(line.slice(6));
                       event.sender.send('chat-stream', data);
                     } catch (e) {
-                      console.warn('Failed to parse SSE data:', line);
+                      console.warn('Failed to parse SSE data:', line, e);
                     }
                   }
                 }
@@ -84,7 +86,7 @@ export class IPCRestAdapter {
                         const data = JSON.parse(line.slice(6));
                         event.sender.send('chat-stream', data);
                       } catch (e) {
-                        console.warn('Failed to parse SSE data:', line);
+                        console.warn('Failed to parse remaining SSE data:', line, e);
                       }
                     }
                   }
@@ -95,6 +97,7 @@ export class IPCRestAdapter {
             });
 
             req.on('error', (error: Error) => {
+              console.error(`🔧 HTTP request error:`, error);
               reject(error);
             });
 
@@ -113,8 +116,11 @@ export class IPCRestAdapter {
       // Handle regular REST responses
       ipcMain.handle(ipcChannel, async (event, args) => {
         try {
-          const url = `${this.baseURL}${restPath}`;
-          console.log(`🔧 IPC ${ipcChannel} -> ${restMethod} ${url}`);
+          // Handle URL parameters (e.g., :agentId)
+          let url = `${this.baseURL}${restPath}`;
+          if (args.agentId && restPath.includes(':agentId')) {
+            url = url.replace(':agentId', args.agentId);
+          }
 
           const response = await fetch(url, {
             method: restMethod.toUpperCase(),
@@ -136,8 +142,6 @@ export class IPCRestAdapter {
         }
       });
     }
-    
-    console.log(`✅ IPC handler registered: ${ipcChannel}`);
   }
 
   /**
@@ -159,11 +163,15 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
   // Define common IPC-to-REST mappings. Useful for when we want to expose
   // the same routes on a website or for enterprise use cases.
   const commonRoutes = [
-    { ipc: 'sendChatMessage', method: 'POST', path: '/chat/send', streaming: true },
+    { ipc: 'sendChatMessage', method: 'POST', path: '/agents/:agentId/send', streaming: true },
     { ipc: 'getChatModels', method: 'GET', path: '/chat/models' },
     { ipc: 'getChatHealth', method: 'GET', path: '/chat/health' },
     { ipc: 'getAgentTools', method: 'GET', path: '/agents/tools' },
     { ipc: 'executeTool', method: 'POST', path: '/agents/tools/execute' },
+    // Fixed routes - removed duplicate /agents/agents/
+    { ipc: 'getUserTools', method: 'GET', path: '/agents/users/tools' },
+    { ipc: 'getAgentToolsById', method: 'GET', path: '/agents/:agentId/tools' },
+    { ipc: 'executeAgentTool', method: 'POST', path: '/agents/:agentId/execute' },
   ];
 
   adapter.createHandlers(commonRoutes);

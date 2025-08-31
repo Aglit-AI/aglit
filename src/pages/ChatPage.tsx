@@ -5,7 +5,6 @@ import { Download } from 'lucide-react';
 
 interface ChatPageProps {
   chat: Chat;
-  onSendMessage: (message: string) => void;
   onBack: () => void;
   provider: Provider;
   onProviderChange: (provider: Provider) => void;
@@ -14,7 +13,6 @@ interface ChatPageProps {
 
 export function ChatPage({
   chat,
-  onSendMessage,
   onBack,
   provider,
   onProviderChange,
