@@ -36,7 +36,7 @@ export function HomePage({
                 >
                   <h3 className="font-medium text-warm-900 dark:text-dark-bg-800">{chat.title}</h3>
                   <p className="text-sm text-warm-600 dark:text-dark-surface-600 mt-1">
-                    {chat.messages.length} messages • {chat.updatedAt.toLocaleDateString()}
+                    {chat.messages.length} messages • {new Date(chat.updatedAt).toLocaleDateString()}
                   </p>
                 </button>
               ))}

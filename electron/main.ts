@@ -5,7 +5,9 @@ import * as dotenv from 'dotenv'
 import 'reflect-metadata'
 import { container } from 'tsyringe'
 import { createMCPRouter } from './routers/mcp-router.js'
-import { createIPCRouter } from './routers/ipc-router.js'
+import { createAgentRouter } from './routers/agent-router.js'
+import { createBrowserRouter } from './routers/browser-router.js'
+import { createModelRouter } from './routers/model-router.js'
 import { OllamaInstaller } from './llm/ollama-installer.js'
 
 dotenv.config()
@@ -65,21 +67,6 @@ async function createWindow() {
     try {
       console.log('🚀 Starting MCP Service and Express Server...')
       
-      // Create and mount the MCP router with configuration
-      mcpRouter = createMCPRouter({
-        google: {
-          clientId: process.env.GOOGLE_CLIENT_ID || '',
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback'
-        },
-        microsoft: {
-          clientId: process.env.MICROSOFT_CLIENT_ID || '',
-          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
-          redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/mcp/auth/microsoft/callback',
-          tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
-        }
-      });
-
       // Create Express app
       const express = require('express');
       const cors = require('cors');
@@ -98,15 +85,42 @@ async function createWindow() {
       expressApp.use(express.json());
       expressApp.use(express.urlencoded({ extended: true }));
 
-      // Create and mount the IPC router
-      const ipcRouter = createIPCRouter({
-        mainWindow,
+      // Create and mount the MCP router with configuration
+      mcpRouter = createMCPRouter({
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID || '',
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback'
+        },
+        microsoft: {
+          clientId: process.env.MICROSOFT_CLIENT_ID || '',
+          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
+          redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/mcp/auth/microsoft/callback',
+          tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
+        }
+      });
+
+      // Create and mount the agent router
+      const agentRouter = createAgentRouter({
+        oauthManager: mcpRouter.getOAuthManager(),
+        toolRegistry: mcpRouter.getToolRegistry()
+      });
+
+      // Create and mount the browser router
+      const browserRouter = createBrowserRouter({
+        mainWindow
+      });
+
+      // Create and mount the model router
+      const modelRouter = createModelRouter({
         ollamaInstaller
       });
 
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
-      expressApp.use('/ipc', ipcRouter);
+      expressApp.use('/agents', agentRouter);
+      expressApp.use('/browser', browserRouter);
+      expressApp.use('/models', modelRouter);
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '8080');
@@ -116,7 +130,9 @@ async function createWindow() {
         console.log(`🚀 Express Server running on http://${host}:${port}`);
         console.log(`📊 Health check: http://${host}:${port}/mcp/health`);
         console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
-        console.log(`🔌 IPC endpoints: http://${host}:${port}/ipc/*`);
+        console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
+        console.log(`🌐 Browser endpoints: http://${host}:${port}/browser/*`);
+        console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
       });
 
       // Start the MCP server

@@ -1,12 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { BrowserWindow, BrowserView } from 'electron';
 
-export interface IPCRouterDependencies {
+export interface BrowserRouterDependencies {
   mainWindow: BrowserWindow;
-  ollamaInstaller: any;
 }
 
-export function createIPCRouter(deps: IPCRouterDependencies) {
+export function createBrowserRouter(deps: BrowserRouterDependencies) {
   const router = Router();
   const browserViews = new Map<string, BrowserView>();
 
@@ -109,49 +108,46 @@ export function createIPCRouter(deps: IPCRouterDependencies) {
     }
   });
 
-  // Ollama Installer handlers
-  router.post('/ollama/install', async (req: Request, res: Response) => {
+  router.get('/browser/:viewId/status', async (req: Request, res: Response) => {
     try {
-      await deps.ollamaInstaller.install();
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Ollama install error:', error);
-      res.status(500).json({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
-      });
-    }
-  });
-
-  router.get('/ollama/status', async (req: Request, res: Response) => {
-    try {
-      const status = await deps.ollamaInstaller.getStatus();
-      res.json({ success: true, data: status });
-    } catch (error) {
-      console.error('Ollama status error:', error);
-      res.status(500).json({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
-      });
-    }
-  });
-
-  // Cleanup method for when the app is closing
-  router.post('/cleanup', async (req: Request, res: Response) => {
-    try {
-      // Clean up browser views
-      for (const [viewId, view] of browserViews) {
-        try {
-          deps.mainWindow.removeBrowserView(view);
-        } catch (error) {
-          console.error(`Error cleaning up browser view ${viewId}:`, error);
-        }
-      }
-      browserViews.clear();
+      const { viewId } = req.params;
+      const view = browserViews.get(viewId);
       
-      res.json({ success: true, message: 'Cleanup completed' });
+      if (view) {
+        const isVisible = deps.mainWindow.getBrowserViews().includes(view);
+        res.json({ 
+          success: true, 
+          data: { 
+            viewId, 
+            isVisible,
+            url: view.webContents.getURL(),
+            title: view.webContents.getTitle()
+          } 
+        });
+      } else {
+        res.status(404).json({ success: false, error: 'View not found' });
+      }
     } catch (error) {
-      console.error('Cleanup error:', error);
+      console.error('Get browser view status error:', error);
+      res.status(500).json({ 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Unknown error' 
+      });
+    }
+  });
+
+  router.get('/browser/views', async (req: Request, res: Response) => {
+    try {
+      const views = Array.from(browserViews.entries()).map(([viewId, view]) => ({
+        viewId,
+        url: view.webContents.getURL(),
+        title: view.webContents.getTitle(),
+        isVisible: deps.mainWindow.getBrowserViews().includes(view)
+      }));
+      
+      res.json({ success: true, data: { views } });
+    } catch (error) {
+      console.error('List browser views error:', error);
       res.status(500).json({ 
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error' 

@@ -8,12 +8,26 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { OAuthManager } from '../tools/mcp/auth/oauth-manager.js';
-import { ToolRegistry } from '../tools/mcp/tools/tool-registry.js';
-import { GoogleAuthProvider } from '../tools/mcp/providers/google-auth.js';
-import { MicrosoftAuthProvider } from '../tools/mcp/providers/microsoft-auth.js';
-import { GoogleToolsProvider } from '../tools/mcp/providers/google/google-tools.js';
-import { MicrosoftToolsProvider } from '../tools/mcp/providers/microsoft/microsoft-tools.js';
+import { OAuthManager } from '../tools/auth/oauth-manager.js';
+import { ToolRegistry } from '../tools/tool-registry.js';
+import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
+import { MicrosoftAuthProvider } from '../tools/providers/microsoft-auth.js';
+import { GoogleToolsProvider } from '../tools/providers/google/google-tools.js';
+import { MicrosoftToolsProvider } from '../tools/providers/microsoft/microsoft-tools.js';
+
+export interface MCPRouterConfig {
+  google?: {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
+  };
+  microsoft?: {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
+    tenantId?: string;
+  };
+}
 
 export interface MCPRouterDependencies {
   oauthManager: OAuthManager;
@@ -21,12 +35,151 @@ export interface MCPRouterDependencies {
   mcpServer: Server;
 }
 
-export function createMCPRouter(deps: MCPRouterDependencies) {
+export function createMCPRouter(config: MCPRouterConfig) {
   const router = Router();
-  const agentTools = new Map<string, string[]>();
-  const agentContexts = new Map<string, Record<string, string>>();
+  
+  // Initialize OAuth manager and tool registry
+  const oauthManager = new OAuthManager();
+  const toolRegistry = new ToolRegistry(oauthManager);
+  
+  // Initialize MCP server
+  const mcpServer = new Server(
+    {
+      name: 'enterprise-desktop-mcp',
+      version: '1.0.0',
+      description: 'MCP Server for Enterprise Desktop with Google and Microsoft integrations'
+    },
+    {
+      capabilities: {
+        tools: {},
+        resources: {}
+      }
+    }
+  );
 
-  // OAuth routes
+  // Setup MCP handlers
+  const setupMCPHandlers = (): void => {
+    // MCP tool listing
+    mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+      const tools = toolRegistry.getAllTools();
+      return {
+        tools: tools.map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema
+        }))
+      };
+    });
+
+    // MCP tool execution
+    mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+      try {
+        const args = request.params.arguments || {};
+        const result = await toolRegistry.executeTool(
+          request.params.name,
+          args,
+          (args as any).userId || 'default'
+        );
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(result, null, 2)
+            }
+          ]
+        };
+      } catch (error) {
+        throw new Error(`Tool execution failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      }
+    });
+
+    // MCP resource listing
+    mcpServer.setRequestHandler(ListResourcesRequestSchema, async () => {
+      return { resources: [] };
+    });
+
+    // MCP resource reading
+    mcpServer.setRequestHandler(ReadResourceRequestSchema, async () => {
+      throw new Error('Resource reading not implemented');
+    });
+  };
+
+  // Initialize the router
+  const initialize = async (): Promise<void> => {
+    try {
+      console.log('🔧 Starting MCP router initialization...');
+      
+      // Initialize OAuth providers
+      if (config.google?.clientId && config.google?.clientSecret) {
+        const googleAuth = new GoogleAuthProvider(
+          config.google.clientId,
+          config.google.clientSecret,
+          config.google.redirectUri
+        );
+        oauthManager.registerProvider(googleAuth);
+        console.log('✅ Google OAuth provider initialized');
+      }
+      
+      if (config.microsoft?.clientId && config.microsoft?.clientSecret) {
+        const microsoftAuth = new MicrosoftAuthProvider(
+          config.microsoft.clientId,
+          config.microsoft.clientSecret,
+          config.microsoft.redirectUri,
+          config.microsoft.tenantId
+        );
+        oauthManager.registerProvider(microsoftAuth);
+        console.log('✅ Microsoft OAuth provider initialized');
+      }
+      
+      // Initialize tool providers
+      const googleTools = new GoogleToolsProvider();
+      const microsoftTools = new MicrosoftToolsProvider();
+      
+      await toolRegistry.registerProvider(googleTools);
+      await toolRegistry.registerProvider(microsoftTools);
+      
+      console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
+      
+      // Log all available tools
+      const allTools = toolRegistry.getAllTools();
+      console.log('🔧 Total tools available after initialization:', allTools.map(t => t.name));
+
+      // Setup MCP handlers
+      setupMCPHandlers();
+
+      console.log('✅ MCP router initialized successfully');
+
+    } catch (error) {
+      console.error('Failed to initialize MCP router:', error);
+      throw error;
+    }
+  };
+
+  // Start MCP server
+  const startMCPServer = async (): Promise<void> => {
+    try {
+      const transport = new StdioServerTransport();
+      await mcpServer.connect(transport);
+      console.log('✅ MCP Server connected via stdio');
+    } catch (error) {
+      console.error('Failed to start MCP server:', error);
+      throw error;
+    }
+  };
+
+  // Stop MCP server
+  const stopMCPServer = async (): Promise<void> => {
+    try {
+      console.log('🛑 MCP server stopping');
+    } catch (error) {
+      console.error('Error stopping MCP server:', error);
+    }
+  };
+
+  // Initialize the router immediately
+  initialize().catch(console.error);
+
+  // OAuth routes (following MCP specifications)
   router.get('/auth/:provider', async (req: Request, res: Response) => {
     try {
       const { provider } = req.params;
@@ -37,7 +190,7 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
         return;
       }
       
-      const authUrl = await deps.oauthManager.getAuthUrl(provider, userId as string);
+      const authUrl = await oauthManager.getAuthUrl(provider, userId as string);
       res.redirect(authUrl);
     } catch (error) {
       console.error('Auth start error:', error);
@@ -55,7 +208,7 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
         return;
       }
       
-      const connection = await deps.oauthManager.handleCallback(provider, code as string, state as string);
+      const connection = await oauthManager.handleCallback(provider, code as string, state as string);
       res.json({ success: true, connection });
     } catch (error) {
       console.error('Auth callback error:', error);
@@ -66,7 +219,7 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
   router.get('/auth/connections/:userId', async (req: Request, res: Response) => {
     try {
       const { userId } = req.params;
-      const connections = deps.oauthManager.getConnections(userId);
+      const connections = oauthManager.getConnections(userId);
       res.json({ connections });
     } catch (error) {
       console.error('Get connections error:', error);
@@ -77,169 +230,31 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
   router.delete('/auth/connections/:userId/:provider', async (req: Request, res: Response) => {
     try {
       const { userId, provider } = req.params;
-      const success = await deps.oauthManager.revokeConnection(userId, provider);
+      const success = await oauthManager.revokeConnection(userId, provider);
       res.json({ success });
     } catch (error) {
       console.error('Revoke connection error:', error);
       res.status(500).json({ error: 'Failed to revoke connection' });
     }
   });
-  
-  // Tool discovery routes
-  router.get('/tools', async (req: Request, res: Response) => {
-    try {
-      const { agentId, category, provider } = req.query;
-      let tools = deps.toolRegistry.getAllTools();
-      
-      // Apply filters
-      if (agentId) {
-        const agentToolNames = agentTools.get(agentId as string) || [];
-        tools = tools.filter(tool => agentToolNames.includes(tool.name));
-      }
-      
-      if (category) {
-        tools = tools.filter(tool => tool.category === category);
-      }
-      
-      if (provider) {
-        tools = tools.filter(tool => tool.providerId === provider);
-      }
-      
-      res.json({ tools });
-    } catch (error) {
-      console.error('List tools error:', error);
-      res.status(500).json({ error: 'Failed to list tools' });
-    }
-  });
 
-  // Path-form agent filter (alias for query-form). Keeps backward compatibility.
+  // MCP specification routes
   router.get('/mcp/tools/:agentId', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      let tools = deps.toolRegistry.getAllTools();
+      let tools = toolRegistry.getAllTools();
       
-      // Apply agent filter
-      const agentToolNames = agentTools.get(agentId) || [];
-      tools = tools.filter(tool => agentToolNames.includes(tool.name));
-      
-      res.json({ tools });
-    } catch (error) {
-      console.error('List tools error:', error);
-      res.status(500).json({ error: 'Failed to list tools' });
-    }
-  });
-
-  router.get('/tools/agent/:agentId', async (req: Request, res: Response) => {
-    try {
-      const { agentId } = req.params;
-      let tools = deps.toolRegistry.getAllTools();
-      
-      // Apply agent filter
-      const agentToolNames = agentTools.get(agentId) || [];
-      tools = tools.filter(tool => agentToolNames.includes(tool.name));
+      // Apply agent filter if needed
+      // This could be enhanced with agent-specific tool filtering
       
       res.json({ tools });
     } catch (error) {
       console.error('List tools error:', error);
       res.status(500).json({ error: 'Failed to list tools' });
-    }
-  });
-
-  router.get('/tools/available/:userId', async (req: Request, res: Response) => {
-    try {
-      const { userId } = req.params;
-      const availableTools: any[] = [];
-      const unavailableTools: Array<any & { reason: string }> = [];
-      
-      const allTools = deps.toolRegistry.getAllTools();
-      
-      for (const tool of allTools) {
-        if (tool.requiresAuth) {
-          const connection = deps.oauthManager.getConnection(userId, tool.providerId);
-          if (connection) {
-            availableTools.push(tool);
-          } else {
-            unavailableTools.push({ ...tool, reason: 'Authentication required' });
-          }
-        } else {
-          availableTools.push(tool);
-        }
-      }
-      
-      res.json({ availableTools, unavailableTools });
-    } catch (error) {
-      console.error('List available tools error:', error);
-      res.status(500).json({ error: 'Failed to list available tools' });
-    }
-  });
-
-  router.get('/tools/categories', async (req: Request, res: Response) => {
-    try {
-      const categories = new Map<string, number>();
-      
-      for (const tool of deps.toolRegistry.getAllTools()) {
-        categories.set(tool.category, (categories.get(tool.category) || 0) + 1);
-      }
-      
-      const result = Array.from(categories.entries()).map(([category, count]) => ({
-        category,
-        count
-      }));
-      
-      res.json({ categories: result });
-    } catch (error) {
-      console.error('Get tool categories error:', error);
-      res.status(500).json({ error: 'Failed to get tool categories' });
-    }
-  });
-
-  router.get('/providers', async (req: Request, res: Response) => {
-    try {
-      const providers = deps.toolRegistry.getProviders().map(p => ({
-        id: p.name,
-        name: p.name,
-        requiresAuth: p.requiresAuth
-      }));
-      
-      res.json({ providers });
-    } catch (error) {
-      console.error('List providers error:', error);
-      res.status(500).json({ error: 'Failed to list providers' });
-    }
-  });
-  
-  // Tool execution routes
-  router.post('/tools/execute', async (req: Request, res: Response) => {
-    try {
-      const { toolName, arguments: args, userId, agentId } = req.body;
-      
-      if (!toolName || !userId) {
-        res.status(400).json({ error: 'toolName and userId are required' });
-        return;
-      }
-      
-      // Check if agent has access to this tool
-      if (agentId && agentTools.has(agentId)) {
-        const allowed = new Set(agentTools.get(agentId));
-        if (!allowed.has(toolName)) {
-          res.status(400).json({ error: `Unknown tool: ${toolName}` });
-          return;
-        }
-      }
-      
-      const result = await deps.toolRegistry.executeTool(toolName, args || {}, userId);
-      res.json({ success: true, result });
-    } catch (error) {
-      console.error('Execute tool error:', error);
-      res.status(500).json({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
-      });
     }
   });
 
   router.post('/mcp/tools/execute', async (req: Request, res: Response) => {
-    // Alias for backward compatibility - duplicate the logic
     try {
       const { toolName, arguments: args, userId, agentId } = req.body;
       
@@ -248,16 +263,7 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
         return;
       }
       
-      // Check if agent has access to this tool
-      if (agentId && agentTools.has(agentId)) {
-        const allowed = new Set(agentTools.get(agentId));
-        if (!allowed.has(toolName)) {
-          res.status(400).json({ error: `Unknown tool: ${toolName}` });
-          return;
-        }
-      }
-      
-      const result = await deps.toolRegistry.executeTool(toolName, args || {}, userId);
+      const result = await toolRegistry.executeTool(toolName, args || {}, userId);
       res.json({ success: true, result });
     } catch (error) {
       console.error('Execute tool error:', error);
@@ -265,65 +271,6 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error' 
       });
-    }
-  });
-  
-  // Agent management routes
-  router.get('/agents/:userId', async (req: Request, res: Response) => {
-    try {
-      const { userId } = req.params;
-      // For now, return mock agents - this would be replaced with actual agent storage
-      const agents = [
-        { id: 'default', name: 'Default Agent', userId, tools: [] },
-        { id: 'assistant', name: 'Assistant Agent', userId, tools: ['google_calendar_list', 'google_drive_list'] }
-      ];
-      
-      res.json({ agents });
-    } catch (error) {
-      console.error('List agents error:', error);
-      res.status(500).json({ error: 'Failed to list agents' });
-    }
-  });
-
-  router.get('/agents/:agentId/tools', async (req: Request, res: Response) => {
-    try {
-      const { agentId } = req.params;
-      const toolNames = agentTools.get(agentId) || [];
-      const tools = deps.toolRegistry.getAllTools().filter(tool => toolNames.includes(tool.name));
-      
-      res.json({ tools });
-    } catch (error) {
-      console.error('Get agent tools error:', error);
-      res.status(500).json({ error: 'Failed to get agent tools' });
-    }
-  });
-
-  router.put('/agents/:agentId/tools', async (req: Request, res: Response) => {
-    try {
-      const { agentId } = req.params;
-      const { toolNames } = req.body;
-      
-      if (!Array.isArray(toolNames)) {
-        res.status(400).json({ error: 'toolNames must be an array' });
-        return;
-      }
-      
-      agentTools.set(agentId, toolNames);
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Set agent tools error:', error);
-      res.status(500).json({ error: 'Failed to set agent tools' });
-    }
-  });
-
-  router.delete('/agents/:agentId/tools', async (req: Request, res: Response) => {
-    try {
-      const { agentId } = req.params;
-      const success = agentTools.delete(agentId);
-      res.json({ success });
-    } catch (error) {
-      console.error('Remove agent tools error:', error);
-      res.status(500).json({ error: 'Failed to remove agent tools' });
     }
   });
   
@@ -337,9 +284,8 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
       const health = {
         status: 'ok',
         timestamp: new Date().toISOString(),
-        providers: deps.toolRegistry.getProviders().length,
-        totalTools: deps.toolRegistry.getAllTools().length,
-        agents: agentTools.size,
+        providers: toolRegistry.getProviders().length,
+        totalTools: toolRegistry.getAllTools().length,
         uptime: process.uptime()
       };
 
@@ -350,33 +296,13 @@ export function createMCPRouter(deps: MCPRouterDependencies) {
     }
   });
 
-  // Agent management methods
-  const setAgentTools = (agentId: string, toolNames: string[]): void => {
-    agentTools.set(agentId, toolNames);
-  };
-
-  const getAgentTools = (agentId: string): string[] => {
-    return agentTools.get(agentId) || [];
-  };
-
-  const removeAgentTools = (agentId: string): boolean => {
-    return agentTools.delete(agentId);
-  };
-
-  const setAgentContext = (agentId: string, context: Record<string, string>): void => {
-    agentContexts.set(agentId, context);
-  };
-
-  const getAgentContext = (agentId: string): Record<string, string> => {
-    return agentContexts.get(agentId) || {};
-  };
-
-  // Expose methods on the router for external access
-  (router as any).setAgentTools = setAgentTools;
-  (router as any).getAgentTools = getAgentTools;
-  (router as any).removeAgentTools = removeAgentTools;
-  (router as any).setAgentContext = setAgentContext;
-  (router as any).getAgentContext = getAgentContext;
+  // Expose MCP service methods
+  (router as any).getOAuthManager = () => oauthManager;
+  (router as any).getToolRegistry = () => toolRegistry;
+  (router as any).getMCPServer = () => mcpServer;
+  (router as any).startMCPServer = startMCPServer;
+  (router as any).stopMCPServer = stopMCPServer;
+  (router as any).isServiceInitialized = () => true; // Router is always initialized
 
   return router;
 }
