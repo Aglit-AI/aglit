@@ -410,7 +410,7 @@ export class SimpleIPCService {
       console.log('🔧 Using MCP server for Ollama with tools');
       
       // Call the MCP server's AI chat endpoint
-      const response = await fetch('http://localhost:8080/ai/chat', {
+      const response = await fetch('http://localhost:8080/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -428,8 +428,8 @@ export class SimpleIPCService {
       }
 
       const data = await response.json();
-      const content = data.content;
-      const rawContent = data.rawContent || data.content; // Fallback to content if rawContent not available
+      const content = data.response || data.content || ''; // MCP server returns 'response', fallback to 'content'
+      const rawContent = data.rawContent || content; // Fallback to content if rawContent not available
       
       console.log('📥 Received from MCP server:', { contentLength: content.length, hasRawContent: !!data.rawContent });
 

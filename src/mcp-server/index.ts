@@ -9,6 +9,8 @@ config();
 async function main() {
   try {
     const server = new CompletionServer({
+      port: parseInt(process.env.SERVER_PORT || '8080'),
+      ollamaUrl: process.env.OLLAMA_URL || 'http://localhost:11434',
       google: {
         clientId: process.env.GOOGLE_CLIENT_ID || '',
         clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
@@ -19,9 +21,7 @@ async function main() {
         clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
         redirectUri: process.env.MICROSOFT_REDIRECT_URI || 'http://localhost:8080/auth/microsoft/callback',
         tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
-      },
-      serverPort: parseInt(process.env.SERVER_PORT || '8080'),
-      serverHost: process.env.SERVER_HOST || 'localhost'
+      }
     });
 
     await server.start();
@@ -44,13 +44,11 @@ async function main() {
     // Handle graceful shutdown
     process.on('SIGINT', async () => {
       console.log('\n🛑 Shutting down Completion Server...');
-      await server.stop();
       process.exit(0);
     });
 
     process.on('SIGTERM', async () => {
       console.log('\n🛑 Shutting down Completion Server...');
-      await server.stop();
       process.exit(0);
     });
 

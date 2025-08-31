@@ -185,7 +185,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             }
           }
           // Check if we have tool calls in the stream data
-                      if (data.toolCalls && data.toolCalls.length > 0) {
+          if (data.toolCalls && data.toolCalls.length > 0) {
               console.log('🔍 Found tool calls in stream data:', data.toolCalls);
               console.log('🔍 Creating action proposals for chat:', targetChatId);
             

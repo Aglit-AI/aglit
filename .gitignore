@@ -1,7 +1,8 @@
 node_modules
-oauth_toknes.json
+credentials.json
 dist
 dist-electron
 out
 *.log
 .env
+oauth-tokens.json
