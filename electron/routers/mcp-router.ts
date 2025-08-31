@@ -8,12 +8,12 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { OAuthManager } from '../../core/mcp/auth/oauth-manager.js';
-import { ToolRegistry } from '../../core/mcp/tools/tool-registry.js';
-import { GoogleAuthProvider } from '../../core/mcp/providers/google-auth.js';
-import { MicrosoftAuthProvider } from '../../core/mcp/providers/microsoft-auth.js';
-import { GoogleToolsProvider } from '../../core/mcp/providers/google/google-tools.js';
-import { MicrosoftToolsProvider } from '../../core/mcp/providers/microsoft/microsoft-tools.js';
+import { OAuthManager } from '../tools/mcp/auth/oauth-manager.js';
+import { ToolRegistry } from '../tools/mcp/tools/tool-registry.js';
+import { GoogleAuthProvider } from '../tools/mcp/providers/google-auth.js';
+import { MicrosoftAuthProvider } from '../tools/mcp/providers/microsoft-auth.js';
+import { GoogleToolsProvider } from '../tools/mcp/providers/google/google-tools.js';
+import { MicrosoftToolsProvider } from '../tools/mcp/providers/microsoft/microsoft-tools.js';
 
 export interface MCPRouterDependencies {
   oauthManager: OAuthManager;

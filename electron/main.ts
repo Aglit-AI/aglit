@@ -4,17 +4,16 @@ import * as url from 'url'
 import * as dotenv from 'dotenv'
 import 'reflect-metadata'
 import { container } from 'tsyringe'
-import { MCPService } from './core/mcp-service.js'
-import { createMCPRouter } from './routers/mcp-router/index.js'
+import { createMCPRouter } from './routers/mcp-router.js'
 import { createIPCRouter } from './routers/ipc-router.js'
-import { OllamaInstaller } from './core/ollama-installer.js'
+import { OllamaInstaller } from './llm/ollama-installer.js'
 
 dotenv.config()
 
 const isDev = process.env.NODE_ENV !== 'production'
 
 let mainWindow: BrowserWindow | null = null
-let mcpService: MCPService | null = null
+let mcpRouter: any = null
 let expressApp: any = null
 
 async function createWindow() {
@@ -66,8 +65,8 @@ async function createWindow() {
     try {
       console.log('🚀 Starting MCP Service and Express Server...')
       
-      // Initialize MCP Service
-      mcpService = new MCPService({
+      // Create and mount the MCP router with configuration
+      mcpRouter = createMCPRouter({
         google: {
           clientId: process.env.GOOGLE_CLIENT_ID || '',
           clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
@@ -80,9 +79,6 @@ async function createWindow() {
           tenantId: process.env.MICROSOFT_TENANT_ID || 'common'
         }
       });
-
-      // Initialize the MCP service
-      await mcpService.initialize();
 
       // Create Express app
       const express = require('express');
@@ -101,13 +97,6 @@ async function createWindow() {
       }));
       expressApp.use(express.json());
       expressApp.use(express.urlencoded({ extended: true }));
-
-      // Create and mount the MCP router
-      const mcpRouter = createMCPRouter({
-        oauthManager: mcpService.getOAuthManager(),
-        toolRegistry: mcpService.getToolRegistry(),
-        mcpServer: mcpService.getMCPServer()
-      });
 
       // Create and mount the IPC router
       const ipcRouter = createIPCRouter({
@@ -131,7 +120,7 @@ async function createWindow() {
       });
 
       // Start the MCP server
-      await mcpService.startMCPServer();
+      await mcpRouter.startMCPServer();
       
       console.log('✅ MCP Service and Express Server started successfully');
       
@@ -175,9 +164,9 @@ app.on('activate', () => {
 
 app.on('before-quit', async () => {
   try {
-    if (mcpService) {
-      await mcpService.stopMCPServer();
-      mcpService = null;
+    if (mcpRouter) {
+      await mcpRouter.stopMCPServer();
+      mcpRouter = null;
     }
     if (expressApp) {
       // Close the Express server
