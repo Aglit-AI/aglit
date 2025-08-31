@@ -64,7 +64,7 @@ class OllamaService {
    */
   async startAutomaticModelDownload(): Promise<void> {
     try {
-      const priorityModels = ['gemma3:4b', 'gemma3:4b'];
+      const priorityModels = ['gemma3:4b-it-qat'];
       console.log('📥 Starting automatic model download...');
       
       await window.electronAPI.downloadOllamaModels(priorityModels);
@@ -76,23 +76,46 @@ class OllamaService {
     }
   }
 
+  async downloadPriorityModels(): Promise<boolean> {
+    try {
+      console.log('🔧 Downloading priority models...');
+      const priorityModels = ['gemma3:4b-it-qat'];
+      
+      await window.electronAPI.downloadOllamaModels(priorityModels);
+      console.log('✅ Priority models downloaded successfully');
+      return true;
+    } catch (error) {
+      console.error('❌ Failed to download priority models:', error);
+      return false;
+    }
+  }
+
   /**
    * Get the best available model (prefer larger models if available)
    */
-  getBestAvailableModel(): string | null {
-    if (!this.installationStatus?.models) {
+  async getBestAvailableModel(): Promise<string | null> {
+    try {
+      const status = await this.getStatus();
+      if (!status || !status.models || status.models.length === 0) {
+        return null;
+      }
+
+      // Only prefer the tool-enabled model
+      const preferredModels = ['gemma3:4b-it-qat'];
+      
+      // Find the first available preferred model
+      for (const preferredModel of preferredModels) {
+        if (status.models.includes(preferredModel)) {
+          return preferredModel;
+        }
+      }
+
+      // Fallback to any available model
+      return status.models[0] || null;
+    } catch (error) {
+      console.error('Failed to get best available model:', error);
       return null;
     }
-
-    const preferredModels = ['gemma3:4b', 'gemma3:2b', 'gemma3:4b'];
-    
-    for (const model of preferredModels) {
-      if (this.installationStatus.models.includes(model)) {
-        return model;
-      }
-    }
-    
-    return null;
   }
 
   /**
@@ -119,6 +142,9 @@ class OllamaService {
   /**
    * Start monitoring Ollama status for real-time updates
    */
+  /**
+   * Start monitoring Ollama status for real-time updates
+   */
   startStatusMonitoring(): void {
     if (this.statusCheckInterval) {
       clearInterval(this.statusCheckInterval);
@@ -131,16 +157,31 @@ class OllamaService {
         
         // If download is complete, check for better models
         if (!status.downloading && status.models.length > 0) {
-          const bestModel = this.getBestAvailableModel();
-          if (bestModel && bestModel !== 'gemma3:4b') {
-            console.log(`🎉 Better model available: ${bestModel}`);
-            // You could emit an event here to notify the UI
-          }
+          const bestModel = await this.getBestAvailableModel();
+                  if (bestModel && bestModel !== 'gemma3:4b-it-qat') {
+          console.log(`🎉 Better model available: ${bestModel}`);
+          // You could emit an event here to notify the UI
+        }
         }
       } catch (error) {
         console.error('Failed to update Ollama status:', error);
       }
     }, 2000); // Check every 2 seconds
+  }
+
+  private async updateStatus(): Promise<void> {
+    try {
+      const status = await window.electronAPI.getOllamaStatus();
+      this.installationStatus = status;
+
+      // Check if we need to update the best model
+      const bestModel = await this.getBestAvailableModel();
+                        if (bestModel && bestModel !== 'gemma3:4b-it-qat') {
+          console.log(`🔧 Best available model updated to: ${bestModel}`);
+        }
+    } catch (error) {
+      console.error('Failed to update Ollama status:', error);
+    }
   }
 
   /**

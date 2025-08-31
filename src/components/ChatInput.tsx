@@ -250,7 +250,9 @@ export function ChatInput({
                     >
                       <div className="flex items-center justify-between">
                         <div>
-                          <div className="font-medium">{model.name}</div>
+                          <div className="font-medium">
+                            {model.name}
+                          </div>
                           <div className="text-xs text-warm-600 capitalize">{model.provider}</div>
                           {model.pricing && (
                             <div className="text-xs text-warm-500">

@@ -9,7 +9,6 @@ import {
 import { generateText } from 'ai';
 import { openai } from '@ai-sdk/openai';
 import { anthropic } from '@ai-sdk/anthropic';
-import { createOllama } from 'ollama-ai-provider';
 import { OAuthManager } from './auth/oauth-manager.js';
 import { ToolRegistry } from './tools/tool-registry.js';
 import { GoogleAuthProvider } from './providers/google-auth.js';
@@ -181,7 +180,7 @@ export class CompletionServer {
 
   private async handleAIChat(req: express.Request, res: express.Response): Promise<void> {
     try {
-      const { messages, agentId, provider = 'openai', model } = req.body;
+      const { messages, agentId, provider = 'ollama', model } = req.body;
       
       if (!messages || !Array.isArray(messages)) {
         res.status(400).json({ error: 'messages array is required' });
@@ -203,45 +202,82 @@ export class CompletionServer {
         console.warn('Failed to load tools:', error);
       }
 
-      // Create system message with tool instructions
-      const systemMessage = this.createSystemMessage(availableTools);
-      console.log('🔧 System message created with', availableTools.length, 'tools');
-      console.log('🔧 First few tools:', availableTools.slice(0, 3).map(t => t.name));
-      console.log('🔧 System message preview:', systemMessage.substring(0, 500) + '...');
-      console.log('🔧 System message length:', systemMessage.length);
+      // Select model and provider - default to Ollama for Gemma3
+      const targetProvider = provider || 'ollama';
+      const targetModel = model || this.getDefaultModel(targetProvider);
+      
+      try {
+        let result;
+        
+              if (targetProvider === 'ollama') {
+        // Use direct Ollama API call to avoid provider compatibility issues
+        console.log("🔧 Using direct Ollama API for tool calling");
+        console.log("🔧 Tools available:", Object.keys(this.formatToolsForAI(availableTools)));
 
-      // Prepare messages for AI
-      const aiMessages = [
-        { role: 'system' as const, content: systemMessage },
-        ...messages
-      ];
-
-                              // Select model and provider - default to Ollama
-            const targetProvider = provider || 'ollama';
-            const targetModel = model || this.getDefaultModel(targetProvider);
-            
-            // For Ollama, use a different approach
-            if (targetProvider === 'ollama') {
-              return this.handleOllamaChat(messages, targetModel, availableTools, res);
+        // Call Ollama directly
+        const ollamaResponse = await fetch('http://localhost:11434/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: targetModel,
+            prompt: this.formatMessagesForOllama(messages),
+            stream: false,
+            options: {
+              temperature: 0.7,
+              num_predict: 1000
             }
-
-            try {
-              // Generate response with tool calling for other providers
-              const result = await generateText({
-                model: this.getModel(targetProvider, targetModel),
-                messages: aiMessages,
-                tools: this.formatToolsForAI(availableTools),
-                temperature: 0.7
-              });
-
-        res.json({
-          success: true,
-          content: result.text,
-          toolCalls: result.toolCalls?.map(call => ({
-            name: call.toolName,
-            arguments: (call as any).args || {}
-          }))
+          })
         });
+
+        if (!ollamaResponse.ok) {
+          throw new Error(`Ollama API error: ${ollamaResponse.statusText}`);
+        }
+
+        const ollamaData = await ollamaResponse.json();
+        result = {
+          text: ollamaData.response,
+          toolCalls: [] // For now, no tool calls - we'll implement this later
+        };
+      } else if (targetProvider === 'openai') {
+        // Use OpenAI with native tool calling
+        console.log("🔧 Using OpenAI with native tool calling");
+        console.log("🔧 Tools available:", Object.keys(this.formatToolsForAI(availableTools)));
+
+        result = await generateText({
+          model: openai(targetModel),
+          messages,
+          tools: this.formatToolsForAI(availableTools),
+          temperature: 0.7
+        });
+      } else if (targetProvider === 'anthropic') {
+        // Use Anthropic with native tool calling
+        console.log("🔧 Using Anthropic with native tool calling");
+        console.log("🔧 Tools available:", Object.keys(this.formatToolsForAI(availableTools)));
+
+        result = await generateText({
+          model: anthropic(targetModel),
+          messages,
+          tools: this.formatToolsForAI(availableTools),
+          temperature: 0.7
+        });
+      } else {
+        // Unsupported provider
+        res.status(400).json({
+          success: false,
+          error: `Provider '${targetProvider}' is not currently supported. Supported providers: ollama, openai, anthropic`
+        });
+        return;
+      }
+
+      // Return result with tool calls from all providers
+      res.json({
+        success: true,
+        content: result.text,
+        toolCalls: result.toolCalls?.map(call => ({
+          name: call.toolName,
+          arguments: (call as any).args || (call as any).arguments || {}
+        })) || []
+      });
 
       } catch (error) {
         console.error('AI generation failed:', error);
@@ -260,46 +296,6 @@ export class CompletionServer {
     }
   }
 
-  private createSystemMessage(tools: any[]): string {
-    let systemMessage = `You are an intelligent assistant that can help with various tasks.`;
-
-    if (tools.length > 0) {
-      // Create detailed tool specifications with API schemas
-      const toolSpecs = tools.map(tool => {
-        let spec = `- ${tool.name}: ${tool.description}`;
-        
-        if (tool.inputSchema?.properties) {
-          spec += `\n  Parameters:`;
-          Object.entries(tool.inputSchema.properties).forEach(([paramName, paramSchema]: [string, any]) => {
-            const required = tool.inputSchema.required?.includes(paramName) ? ' (required)' : ' (optional)';
-            spec += `\n    - ${paramName}${required}: ${paramSchema.type} - ${paramSchema.description || 'No description'}`;
-          });
-        }
-        
-        return spec;
-      }).join('\n\n');
-      
-      systemMessage += `\n\nAvailable tools:\n${toolSpecs}\n\nWhen you need to use a tool, respond with the tool call in this exact JSON format:
-{"name": "tool_name", "parameters": {"param_name": "value", ...}}
-
-IMPORTANT RULES:
-1. NEVER provide fake results or made-up data
-2. NEVER pretend you have executed a tool
-3. Only call tools when you have all the required parameters
-4. If information is missing, ask the user for clarification
-5. Use the exact JSON format shown above for tool calls
-
-Example:
-User: "Find Joe Smith"
-You: I'll help you find Joe Smith's contact information.
-{"name": "contacts_find_person", "parameters": {"query": "Joe Smith"}}
-
-The system will automatically detect and execute the tool calls for you.`;
-    }
-
-    return systemMessage;
-  }
-
   private formatToolsForAI(tools: any[]): Record<string, any> {
     const toolSet: Record<string, any> = {};
     tools.forEach(tool => {
@@ -313,202 +309,33 @@ The system will automatically detect and execute the tool calls for you.`;
     return toolSet;
   }
 
-  private getModel(provider: string, model: string) {
-    switch (provider) {
-      case 'openai':
-        return openai(model);
-      case 'anthropic':
-        return anthropic(model);
-      default:
-        return openai(model);
-    }
+  private formatMessagesForOllama(messages: Array<{role: string, content: string}>): string {
+    return messages.map(msg => {
+      if (msg.role === 'system') {
+        return `System: ${msg.content}`;
+      } else if (msg.role === 'user') {
+        return `User: ${msg.content}`;
+      } else if (msg.role === 'assistant') {
+        return `Assistant: ${msg.content}`;
+      }
+      return `${msg.role}: ${msg.content}`;
+    }).join('\n\n');
   }
 
 
-            private async handleOllamaChat(messages: any[], model: string, tools: any[], res: any): Promise<void> {
-            try {
-              // Format messages for Vercel AI SDK
-              const formattedMessages = messages.map(msg => ({
-                role: msg.role,
-                content: msg.content
-              }));
 
-              // Convert tools to Vercel AI SDK format
-              const aiTools = tools.reduce((acc: any, tool: any) => {
-                acc[tool.name] = {
-                  description: tool.description,
-                  parameters: tool.inputSchema || {}
-                };
-                return acc;
-              }, {});
-
-              console.log("🔧 Using Vercel AI SDK with Ollama");
-              console.log("🔧 Tools available:", Object.keys(aiTools));
-              console.log("🔧 Full tool definitions:", JSON.stringify(aiTools, null, 2));
-              console.log("🔧 Messages being sent:", JSON.stringify(formattedMessages, null, 2));
-
-              // Create Ollama provider
-              const ollama = createOllama({
-                baseURL: 'http://localhost:11434/api',
-              });
-
-              // Use Vercel AI SDK generateText - this should handle tools automatically!
-              const result = await generateText({
-                model: ollama(model) as any, // Type assertion for compatibility
-                messages: formattedMessages,
-                tools: aiTools,
-                temperature: 0.7
-              });
-
-              console.log('🔍 Full Vercel AI SDK result:');
-              console.log('  - Text:', result.text.substring(0, 200) + '...');
-              console.log('  - Tool calls count:', result.toolCalls?.length || 0);
-              console.log('  - Raw tool calls:', JSON.stringify(result.toolCalls, null, 2));
-              if (result.toolCalls && result.toolCalls.length > 0) {
-                result.toolCalls.forEach((call, index) => {
-                  console.log(`  - Tool call ${index}:`, {
-                    toolName: call.toolName,
-                    type: typeof call,
-                    keys: Object.keys(call),
-                    args: (call as any).args,
-                    arguments: (call as any).arguments,
-                    fullCall: call
-                  });
-                });
-              }
-
-              // Use native Gemma3 tool calls from Vercel AI SDK
-              const toolCalls = result.toolCalls?.map(call => ({
-                name: call.toolName,
-                arguments: (call as any).args || (call as any).arguments || {}
-              })) || [];
-              
-              // Return result with tool calls for frontend handling
-              res.json({
-                success: true,
-                content: result.text,
-                rawContent: result.text,
-                toolCalls: toolCalls
-              });
-              
-            } catch (error) {
-              console.error('Ollama generation failed:', error);
-              res.status(500).json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Ollama generation failed'
-              });
-            }
-          }
-
-          private extractArgumentsFromText(tool: any, text: string): Record<string, any> {
-            // First, try to parse JSON format tool calls as per Gemma3 best practices
-            const jsonPattern = /\{"name":\s*"([^"]+)",\s*"parameters":\s*(\{[^}]*\})\}/g;
-            const matches = [...text.matchAll(jsonPattern)];
-            
-            for (const match of matches) {
-              if (match[1] === tool.name) {
-                try {
-                  const parameters = JSON.parse(match[2]);
-                  console.log(`🔧 Found JSON tool call for ${tool.name}:`, parameters);
-                  return parameters;
-                } catch (error) {
-                  console.log(`🔧 Failed to parse JSON parameters for ${tool.name}:`, match[2]);
-                }
-              }
-            }
-            
-            // Fallback to text extraction if no JSON found
-            const args: Record<string, any> = {};
-            const schema = tool.inputSchema;
-            
-            if (!schema?.properties) {
-              return args;
-            }
-
-            // Simple but effective argument extraction patterns
-            Object.entries(schema.properties).forEach(([paramName, paramSchema]: [string, any]) => {
-              const paramType = (paramSchema as any).type;
-              
-              if (paramType === 'string') {
-                // Try to find the parameter value in the text
-                let value = null;
-                
-                if (paramName === 'query' || paramName.includes('name')) {
-                  // Look for proper names (capitalized first and last names)
-                  const namePattern = /\b([A-Z][a-z]+\s+[A-Z][a-z]+)\b/g;
-                  const matches = [...text.matchAll(namePattern)];
-                  if (matches.length > 0) {
-                    value = matches[0][1];
-                  }
-                } else if (paramName === 'to' || paramName.includes('email')) {
-                  // Look for email addresses
-                  const emailPattern = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g;
-                  const matches = [...text.matchAll(emailPattern)];
-                  if (matches.length > 0) {
-                    value = matches[0][0];
-                  }
-                } else if (paramName === 'subject') {
-                  // Look for subject after "about", "regarding", etc.
-                  const subjectPattern = /(?:about|regarding|concerning|subject:?)\s+([^.!?]+)/i;
-                  const match = text.match(subjectPattern);
-                  if (match) {
-                    value = match[1].trim();
-                  }
-                } else if (paramName === 'body' || paramName === 'content') {
-                  // Look for message content
-                  const bodyPattern = /(?:message|content|body):?\s*["']([^"']+)["']/i;
-                  const match = text.match(bodyPattern);
-                  if (match) {
-                    value = match[1];
-                  } else {
-                    // Fallback to subject if no explicit body found
-                    const fallbackPattern = /(?:about|regarding|concerning)\s+([^.!?]+)/i;
-                    const fallbackMatch = text.match(fallbackPattern);
-                    if (fallbackMatch) {
-                      value = fallbackMatch[1].trim();
-                    }
-                  }
-                }
-                
-                if (value) {
-                  args[paramName] = value.trim();
-                }
-              }
-            });
-            
-            return args;
-          }
-
-          private cleanContent(content: string): string {
-            return content
-              .replace(/\\n/g, '\n') // Replace literal \n with actual line breaks
-              // Remove various tool call text patterns
-              .replace(/\*\*I'll use the ([a-z_]+) tool to ([^*]+)\*\*/g, '') // Remove bold tool call text
-              .replace(/I'll use the `([a-z_]+)` tool to ([^.]+)\./g, '') // Remove backtick tool call text with period
-              .replace(/I'll use the `([a-z_]+)` tool to ([^.\n]+)/g, '') // Remove backtick tool call text without period
-              .replace(/I'll use the `([a-z_]+)` tool to ([^`]+)`/g, '') // Remove backtick tool call text ending with backtick
-              .replace(/I'll use the ([a-z_]+) tool to ([^.]+)\./g, '') // Remove tool call text without backticks
-              .replace(/I'll use the ([a-z_]+) tool to ([^.\n]+)/g, '') // Remove tool call text without backticks or period
-              .replace(/\n\s*\n/g, '\n') // Remove extra blank lines
-              .replace(/\n\s*\*\*/g, '\n') // Remove trailing **
-              .replace(/\*\*\s*\n/g, '\n') // Remove leading **
-              .trim();
-          }
-
-
-
-          private getDefaultModel(provider: string): string {
-            switch (provider) {
-              case 'openai':
-                return 'gpt-4o';
-              case 'anthropic':
-                return 'claude-3-5-sonnet-20241022';
-              case 'ollama':
-                return 'gemma3:4b';
-              default:
-                return 'gemma3:4b';
-            }
-          }
+  private getDefaultModel(provider: string): string {
+    switch (provider) {
+      case 'openai':
+        return 'gpt-4o';
+      case 'anthropic':
+        return 'claude-3-5-sonnet-20241022';
+      case 'ollama':
+        return 'gemma3:4b-it-qat'; // Updated to use the tool-enabled Gemma3 model
+      default:
+        return 'gemma3:4b-it-qat';
+    }
+  }
 
   // ... rest of the server methods (handleAuthStart, handleExecuteTool, etc.) would be the same as the original server
   // For brevity, I'll include just the essential ones
