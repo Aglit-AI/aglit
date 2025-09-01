@@ -3,7 +3,7 @@ import { CheckCircle, XCircle, Clock, Mail } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
-import { useToolStore } from '../../stores/toolStore';
+import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 
 export interface ProposedAction {
   id: string;
@@ -29,7 +29,7 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
   console.log('🔍 ActionProposal received actions:', actions);
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
-  const { getActionStatus } = useToolStore();
+  const { getActionStatus } = useActionExecutionContext();
 
   // Helper function to generate unique timestamps for actions
   const generateActionTimestamp = (actionId: string) => {
@@ -72,11 +72,6 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
 
   return (
     <div className={`space-y-2 ${className}`}>
-      <div className="flex items-center gap-2 text-sm text-warm-600 dark:text-dark-surface-600">
-        <Clock size={14} className="text-accent-yellow" />
-        <span>Actions available:</span>
-      </div>
-
       {hasAnyEmailOptions && (
         <div className="space-y-2">
           {emailPreview && (

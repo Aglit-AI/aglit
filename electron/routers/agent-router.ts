@@ -186,28 +186,33 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         
         return `${tool.name}(${params}) - ${tool.description}`;
       }).join('\n');
+      
+      
+      const fullSystemPrompt = systemPrompt + `      
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next.
 
-      // Create system prompt with tool instructions for qwen 3
-      const baseSystemPrompt = `
-      You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses. Do not make up tool inputs. Use other tools to get the information you need. You may think internally, but please keep reasoning under 150 tokens.
-      `;
-      
-      const toolPrompt = agentToolsList.length > 0
-        ? `
-      
-      Available tools (ONLY use these exact tool names):
-      ${toolDescriptions}
-      
-      IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
-      \`\`\`tool_call
-      {"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
-      \`\`\`
-      
-      DO NOT make up tool names. Only use the tool names listed above.`
-        : '';
-      
-      const fullSystemPrompt =
-        (systemPrompt ? baseSystemPrompt + systemPrompt : baseSystemPrompt) + toolPrompt;
+Example format:
+<think>
+Let me analyze what the user needs...
+I should first check their calendar, then search for contacts...
+</think>
+
+I'll search for contacts matching your criteria and check your calendar for availability.
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impoosible to proceed should you ask the user for more information. You may think internally, but please keep the think tags under 100 tokens
+
+IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
+
+Available tools (ONLY use these exact tool names):
+${toolDescriptions}
+
+IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
+\`\`\`tool_call
+{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+\`\`\`
+
+DO NOT make up tool names. Only use the tool names listed above.
+`;
       
 
       if (wantsStreaming) {

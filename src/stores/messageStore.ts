@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { Message } from '../components/types';
 import { ProposedAction } from '../components/chat/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
-import { useToolStore } from './toolStore';
+import { useToolStore } from './toolStore'; // DEPRECATED: migrate to ActionExecutionProvider context
 import { useModelStore } from './modelStore';
 import { useAgentStore } from './agentStore';
 
@@ -246,11 +246,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               
               actions.push(action);
               
-              // Set initial action status to pending
+              // DEPRECATED: Set initial action status to pending - migrate to ActionExecutionProvider
               useToolStore.getState().setActionStatus(action.id, 'pending');
             }
             
-            // Add all actions to the toolStore
+            // DEPRECATED: Add all actions to the toolStore - migrate to ActionExecutionProvider
             useToolStore.getState().proposeActions(targetChatId, actions);
             
             // Add actions to the message (replace any existing ones to prevent duplicates)
@@ -314,10 +314,11 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     };
                     
                     actions.push(action);
+                    // DEPRECATED: Set action status - migrate to ActionExecutionProvider
                     useToolStore.getState().setActionStatus(action.id, 'pending');
                   }
                   
-                  // Add all actions to the toolStore
+                  // DEPRECATED: Add actions to toolStore - migrate to ActionExecutionProvider
                   useToolStore.getState().proposeActions(targetChatId, actions);
                   
                   // Add actions to the message

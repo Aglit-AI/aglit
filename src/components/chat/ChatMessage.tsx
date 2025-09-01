@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { Message } from '../types';
 import { ToolExecutionList, ToolExecutionData } from './ToolExecution';
 import { ActionProposal } from './ActionProposal';
-import { useToolStore } from '../../stores/toolStore';
+import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
+import { useChatStateStore } from '../../stores/chatStateStore';
 
 
 // Loading animation component
@@ -17,6 +18,74 @@ function TypingIndicator() {
         <div className="w-2 h-2 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></div>
       </div>
       <span className="text-sm text-warm-500 dark:text-dark-surface-500 ml-2">thinking...</span>
+    </div>
+  );
+}
+
+
+// Expandable thought process component
+function ThoughtProcess({ content, isStreaming = false }: { content: string; isStreaming?: boolean }) {
+  // Always start expanded, and stay expanded when streaming
+  const [isExpanded, setIsExpanded] = React.useState(true);
+
+  // When streaming ends and we have complete content, keep expanded by default
+  React.useEffect(() => {
+    if (!isStreaming && content.trim()) {
+      // Content is complete, keep expanded
+      setIsExpanded(true);
+    }
+  }, [isStreaming, content]);
+
+  if (!content.trim() && !isStreaming) return null;
+
+  // Show "Thoughts" when streaming is done and we have content
+  const showThoughts = !isStreaming && content.trim();
+
+  return (
+    <div className="mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md">
+      <div className="px-3 py-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-1.5">
+            <div className="w-1.5 h-1.5 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-60"></div>
+            <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
+              {showThoughts ? 'Thoughts' : 'Thinking'}
+            </span>
+            {isStreaming && (
+              <div className="flex space-x-0.5 ml-1">
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.15s' }}></div>
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.3s' }}></div>
+              </div>
+            )}
+          </div>
+          {showThoughts && (
+            <button
+              onClick={() => setIsExpanded(!isExpanded)}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path 
+                  d="M4.5 2.5L8 6L4.5 9.5" 
+                  stroke="currentColor" 
+                  strokeWidth="1.5" 
+                  strokeLinecap="round" 
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
+        </div>
+        
+        {(isExpanded || isStreaming) && (
+          <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
+            <div className="text-xs text-warm-600 dark:text-dark-surface-600 whitespace-pre-wrap opacity-80 leading-relaxed">
+              {content.trim() || (isStreaming ? '' : 'No thoughts to display')}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -41,19 +110,78 @@ export function ChatMessage({
   onRejectAction,
   chatId
 }: ChatMessageProps) {
-  const { approveAction, rejectAction } = useToolStore();
+  const { executeAction, getActionStatus, approveAction, rejectAction } = useActionExecutionContext();
+  
+  // Extract think content and summary from message
+  const extractThinkContent = (content: string) => {
+    const thinkRegex = /<think>([\s\S]*?)<\/think>/g;
+    let match;
+    let thinkContent = '';
+    
+    while ((match = thinkRegex.exec(content)) !== null) {
+      thinkContent += match[1].trim() + '\n\n';
+    }
+    
+    // Also handle incomplete think tags (for streaming)
+    const incompleteThinkRegex = /<think>([\s\S]*)$/;
+    const incompleteMatch = incompleteThinkRegex.exec(content);
+    if (incompleteMatch && !content.includes('</think>')) {
+      thinkContent += incompleteMatch[1].trim();
+    }
+    
+    return thinkContent.trim();
+  };
+
+  // Check if message is currently in thinking state (has incomplete think tags OR is loading with no content yet)
+  const isThinking = React.useMemo(() => {
+    if (message.isLoading) {
+      // If we have think tags but they're incomplete, we're thinking
+      if (message.content.includes('<think>') && !message.content.includes('</think>')) {
+        return true;
+      }
+      // If we're loading but have no content yet, assume we'll be thinking
+      if (!message.content.trim()) {
+        return true;
+      }
+    }
+    return false;
+  }, [message.content, message.isLoading]);
+
+  // Get think content
+  const thinkContent = extractThinkContent(message.content);
   
   const handleApproveAction = React.useCallback(async (actionId: string, approvalType: 'once') => {
     const targetChatId = chatId || 'default';
-    await approveAction(targetChatId, actionId, approvalType);
-  }, [chatId, approveAction]);
+    
+    // Mark as approved first
+    approveAction(actionId);
+    
+    // Find the action in the message's proposed actions
+    const action = message.proposedActions?.find(a => a.id === actionId);
+    if (!action) {
+      console.error('Action not found:', actionId);
+      return;
+    }
 
-  const handleRejectAction = React.useCallback(async (actionId: string, feedback?: string) => {
-    const targetChatId = chatId || 'default';
-    await rejectAction(targetChatId, actionId, feedback);
-  }, [chatId, rejectAction]);
+    try {
+      await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
+    } catch (error: any) {
+      console.error('Failed to execute action:', error);
+      // Error handling is done in the hook
+    }
+  }, [chatId, executeAction, approveAction, message.proposedActions]);
+
+  const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
+    // Mark as rejected
+    rejectAction(actionId);
+    
+    if (feedback) {
+      console.log('Action rejected with feedback:', actionId, feedback);
+      // In a full implementation, you might send this feedback to the AI
+    }
+  }, [rejectAction]);
   const isUser = message.role === "user";
-
+  console.log(message.content)
   if (isUser) {
     // Right-aligned black bubble for user messages
     return (
@@ -81,12 +209,27 @@ export function ChatMessage({
         </div>
       )}
 
-      {/* Show loading animation if message is loading */}
-      {message.isLoading ? (
+      {/* Show thought process - expanded when thinking/streaming, collapsible when done */}
+      {(thinkContent || isThinking) && (
+        <ThoughtProcess content={thinkContent} isStreaming={isThinking} />
+      )}
+
+      {/* Show loading animation only if message is loading and we're not showing thinking box */}
+      {message.isLoading && !(thinkContent || isThinking) ? (
         <TypingIndicator />
-      ) : (
+      ) : !message.isLoading ? (
         <div className="markdown-content">
           {(() => {
+            // Clean content by removing think tags and tool_call blocks
+            const cleanContent = message.content
+              .replace(/<think>[\s\S]*?<\/think>/g, '') // Remove complete think tags
+              .replace(/<think>[\s\S]*$/g, '') // Remove incomplete think tags
+              .replace(/<\/think>/g, '') // Remove any lingering closing tags
+              .replace(/```tool_call\s*\n[\s\S]*?\n```/g, '') // Remove tool call blocks
+              .trim();
+            
+            const contentToRender = cleanContent;
+            
             // Always render as regular markdown - no tool parsing
             // Tool calls are handled by action proposals only
             const markdownComponents = {
@@ -105,25 +248,8 @@ export function ChatMessage({
               code: ({ children, className }) => {
                 const isInline = !className;
                 
-                // Helper function to check if content contains tool symbols
-                const containsToolSymbols = (content: any): boolean => {
-                  if (typeof content === 'string') {
-                    return content.includes('🔧') || content.includes('⚙️') || content.includes('🛠️') || 
-                           content.includes('tool') || content.includes('Tool') || content.includes('TOOL');
-                  }
-                  if (Array.isArray(content)) {
-                    return content.some(item => containsToolSymbols(item));
-                  }
-                  return false;
-                };
-                
-                // Filter out ALL tool-related code blocks (by className or content)
-                if (className && (className.includes('tool_call') || className.includes('tool'))) {
-                  return null;
-                }
-                
-                // Filter out code blocks that contain tool symbols in their content
-                if (containsToolSymbols(children)) {
+                // Filter out tool_call code blocks since we handle them as action proposals
+                if (className && className.includes('tool_call')) {
                   return null;
                 }
                 
@@ -149,23 +275,6 @@ export function ChatMessage({
                 );
               },
               pre: ({ children }) => {
-                // Helper function to check if content contains tool symbols
-                const containsToolSymbols = (content: any): boolean => {
-                  if (typeof content === 'string') {
-                    return content.includes('🔧') || content.includes('⚙️') || content.includes('🛠️') || 
-                           content.includes('tool') || content.includes('Tool') || content.includes('TOOL');
-                  }
-                  if (Array.isArray(content)) {
-                    return content.some(item => containsToolSymbols(item));
-                  }
-                  return false;
-                };
-                
-                // Filter out pre blocks that contain tool symbols
-                if (containsToolSymbols(children)) {
-                  return null;
-                }
-                
                 // Filter out empty pre blocks
                 if (!children || 
                     (typeof children === 'string' && children.trim() === '') ||
@@ -208,12 +317,12 @@ export function ChatMessage({
                 remarkPlugins={[remarkGfm]}
                 components={markdownComponents}
               >
-                {message.content}
+                {contentToRender}
               </ReactMarkdown>
             );
             })()}
         </div>
-      )}
+      ) : null}
 
       {/* Show proposed actions if we have them */}
       {message.proposedActions && message.proposedActions.length > 0 && (

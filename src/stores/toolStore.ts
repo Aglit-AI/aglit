@@ -1,10 +1,21 @@
 import { create } from 'zustand';
-import { ProposedAction, ApprovedAction } from '../components/chat/ActionProposal';
+import { ProposedAction } from '../components/chat/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
-// Note: toolsInvocationService is deprecated, use hooks in components instead
+// DEPRECATED: This store is deprecated. Use ActionExecutionProvider context instead.
+// Tool execution functionality has been moved to hooks in components.
 import { useMessageStore } from './messageStore';
 
+// Define ApprovedAction interface locally since it's only used in this deprecated store
+export interface ApprovedAction extends ProposedAction {
+  status: 'executing' | 'completed' | 'failed';
+  startTime: Date;
+  endTime?: Date;
+  result?: any;
+  error?: string;
+}
+
 interface ToolState {
+  // DEPRECATED: Use ActionExecutionProvider context instead
   // Action proposal state
   proposedActions: { [chatId: string]: ProposedAction[] };
   sessionApprovals: { [tool: string]: boolean }; // Tools approved for the entire session
@@ -103,8 +114,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
         }
       }));
 
-      // Note: toolsInvocationService is deprecated, use hooks in components instead
-      const result = { message: 'Tool execution is deprecated in this store, use hooks in components instead' };
+      // Tool execution has been moved to hooks in components - this store only tracks action states now
+      console.warn('Tool execution through toolStore.approveAction is deprecated. Use ActionExecutionProvider context instead.');
+      const result = { message: 'This action was processed by the deprecated store. Please use the new hook-based system.' };
       
       console.log('🔍 Tool execution result:', result);
       
@@ -154,8 +166,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
             await sendMessage(`🔐 Authentication required for ${provider}. Opening browser for authorization...`, chatId, undefined);
 
             // Trigger OAuth flow
-            // Note: toolsInvocationService is deprecated, use hooks in components instead
-            console.log('OAuth flow is deprecated in this store, use hooks in components instead');
+            // OAuth flow has been moved to hooks in components
+            console.warn('OAuth flow through toolStore is deprecated. Use ActionExecutionProvider context instead.');
             
             // Wait a bit for OAuth to complete, then retry
             setTimeout(async () => {
@@ -168,8 +180,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
                   }
                 }));
 
-                // Note: toolsInvocationService is deprecated, use hooks in components instead
-                const retryResult = { message: 'Tool execution is deprecated in this store, use hooks in components instead' };
+                // Tool execution has been moved to hooks in components  
+                console.warn('Tool retry execution through toolStore is deprecated. Use ActionExecutionProvider context instead.');
+                const retryResult = { message: 'This retry was processed by the deprecated store. Please use the new hook-based system.' };
                 
                 // Add success result to chat
                 const { sendMessage } = useMessageStore.getState();
