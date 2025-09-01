@@ -48,7 +48,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         name: 'google_drive_list',
-        description: 'List Google Drive files and search by name, content, or owner. For owner-based searches, use the ownerName parameter for better matching control. For general content/filename searches, use the query parameter with Google Drive search syntax.',
+        description: 'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -59,18 +59,13 @@ export class GoogleToolsProvider implements ToolProvider {
               type: 'string',
               description: 'Folder ID (default: root)'
             },
-            query: {
+            search: {
               type: 'string',
-              description: 'General search query using Google Drive search syntax. Use for content/filename searches: "fullText contains \'text\'" or "name contains \'text\'". Other operators: mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. For owner searches, use ownerName parameter instead.'
+              description: 'Search text to find in file names, content, or metadata. Simple and intuitive - just enter what you want to find.'
             },
             ownerName: {
               type: 'string',
-              description: 'Name of the person who owns the files you want to find. Will search for files owned by people with this name. Use exact names (e.g., "Mike") for stricter matching or partial names (e.g., "Mik") for broader matching.'
-            },
-            exactOwnerMatch: {
-              type: 'boolean',
-              description: 'If true with ownerName, only return files owned by people whose names exactly match the ownerName. If false (default), include partial matches (e.g., "Mike" will match "Mike Smith", "Mike Aboody", etc.)',
-              default: false
+              description: 'Name of the person who owns the files you want to find (e.g., "Mike", "John Smith"). Will prioritize files owned by people with matching names.'
             },
             maxResults: {
               type: 'number',
