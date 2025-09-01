@@ -22,6 +22,16 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   
   // Actions
   sendMessage: async (content: string, chatId?: string, agentId?: string, isHiddenFromUser?: boolean) => {
+    // DEBUG: Log all messages being sent
+    console.log(`📤 [MESSAGE-DEBUG] Sending message:`, {
+      content: content.substring(0, 100) + (content.length > 100 ? '...' : ''),
+      chatId,
+      agentId,
+      isHiddenFromUser,
+      timestamp: new Date().toISOString(),
+      stackTrace: new Error().stack?.split('\n').slice(1, 4).join(' | ')
+    });
+    
     const { currentChatId, chats } = useChatStateStore.getState();
     const targetChatId = chatId || currentChatId;
     

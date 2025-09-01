@@ -2,12 +2,11 @@ import React, { createContext, useContext, useState, useCallback, ReactNode } fr
 import { useToolExecution, useOAuth } from '../hooks/useTools';
 import { useMessageStore } from '../stores/messageStore';
 import { useChatStateStore } from '../stores/chatStateStore';
-import { ProposedAction } from '../components/chat/ActionProposal';
-import { ToolExecutionData } from '../components/chat/ToolExecution';
+import { ActionExecutionData } from '../components/chat/ActionExecution';
 
 interface ActionExecutionContextType {
   executeAction: (
-    action: ProposedAction,
+    action: ActionExecutionData,
     chatId: string,
     userId?: string,
     agentId?: string
@@ -32,7 +31,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   const { sendMessage } = useMessageStore();
   
   // Helper function to find and update an action in messages
-  const updateActionInMessages = useCallback((chatId: string, actionId: string, updates: Partial<ProposedAction>) => {
+  const updateActionInMessages = useCallback((chatId: string, actionId: string, updates: Partial<ActionExecutionData>) => {
     const chatState = useChatStateStore.getState();
     const chat = chatState.chats.find(c => c.id === chatId);
     if (!chat) return;
@@ -54,7 +53,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   }, []);
 
   // Helper function to find an action in messages
-  const findActionInMessages = useCallback((chatId: string, actionId: string): ProposedAction | null => {
+  const findActionInMessages = useCallback((chatId: string, actionId: string): ActionExecutionData | null => {
     const chatState = useChatStateStore.getState();
     const chat = chatState.chats.find(c => c.id === chatId);
     if (!chat) return null;
@@ -69,12 +68,28 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   }, []);
 
   const executeAction = useCallback(async (
-    action: ProposedAction,
+    action: ActionExecutionData,
     chatId: string,
     userId: string = 'default-user',
     agentId?: string
   ) => {
+    const executionId = `${action.id}-${Date.now()}`;
+    console.log(`🔐 [OAUTH-DEBUG] ═══ STARTING EXECUTION ${executionId} for action ${action.id} ═══`);
     const actionId = action.id;
+    
+    // Check if this action is already executing
+    const currentStatus = getActionStatus(actionId, chatId);
+    if (currentStatus === 'executing') {
+      console.log(`🔐 [OAUTH-DEBUG] ⚠️ Action ${actionId} is already executing, skipping duplicate execution`);
+      return;
+    }
+    
+    if (currentStatus === 'completed') {
+      console.log(`🔐 [OAUTH-DEBUG] ⚠️ Action ${actionId} is already completed, skipping duplicate execution`);
+      return;
+    }
+    
+    console.log(`🔐 [OAUTH-DEBUG] Action ${actionId} current status: ${currentStatus} - proceeding with execution`);
     
     // Mark as approved and executing in the message
     updateActionInMessages(chatId, actionId, {
@@ -85,7 +100,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
     const startTime = new Date();
     
     // Create initial tool execution data
-    const toolExecution: ToolExecutionData = {
+    const toolExecution: ActionExecutionData = {
       id: actionId,
       name: action.tool,
       arguments: action.arguments,
@@ -100,6 +115,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       console.log(`🔧 Executing action ${actionId}:`, action);
       
       // Execute the tool using the hook-based approach
+      console.log(`🔐 [OAUTH-DEBUG] About to execute tool ${action.tool} for action ${actionId}`);
       const result = await executeTool(
         action.tool,
         action.arguments,
@@ -107,11 +123,12 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         agentId,
         getProviderForTool(action.tool)
       );
+      console.log(`🔐 [OAUTH-DEBUG] Tool ${action.tool} completed successfully WITHOUT OAuth for action ${actionId}`);
 
       console.log(`✅ Action ${actionId} completed successfully:`, result);
 
       // Update tool execution with result
-      const completedExecution: ToolExecutionData = {
+      const completedExecution: ActionExecutionData = {
         ...toolExecution,
         status: 'completed',
         result,
@@ -126,11 +143,14 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       });
 
       // Send tool result to AI to continue conversation (hidden from user)
+      console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - About to send result to AI for action ${actionId}`);
       const toolResultMessage = formatToolResultForAI(action.tool, action.arguments, result);
       await sendMessage(toolResultMessage, chatId, undefined, true);
+      console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - Result sent to AI for action ${actionId}`);
 
       return result;
     } catch (error: any) {
+      console.log(`🔐 [OAUTH-DEBUG] Tool execution failed for action ${actionId}:`, error.message);
       console.error(`❌ Action ${actionId} failed:`, error);
       console.error('Error details:', { 
         message: error.message, 
@@ -178,7 +198,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
             console.log(`✅ [OAUTH-DEBUG] Action ${actionId} completed successfully after OAuth:`, result);
 
             // Update tool execution with result
-            const completedExecution: ToolExecutionData = {
+            const completedExecution: ActionExecutionData = {
               ...toolExecution,
               status: 'completed',
               result: result,
@@ -205,7 +225,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
             console.error(`❌ Action ${actionId} failed even after OAuth:`, retryError);
             
             // Update as failed
-            const failedExecution: ToolExecutionData = {
+            const failedExecution: ActionExecutionData = {
               ...toolExecution,
               status: 'failed',
               error: `Failed after authentication: ${retryError.message}`,
@@ -232,7 +252,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
           console.log(`🔍 Contact search returned 404, treating as "no results" for ${action.tool}`);
           
           // Update tool execution as completed with no results
-          const completedExecution: ToolExecutionData = {
+          const completedExecution: ActionExecutionData = {
             ...toolExecution,
             status: 'completed',
             result: {
@@ -265,7 +285,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         }
 
         // Update tool execution with error (for non-OAuth errors)
-        const failedExecution: ToolExecutionData = {
+        const failedExecution: ActionExecutionData = {
           ...toolExecution,
           status: 'failed',
           error: error.message,
@@ -289,7 +309,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   }, [executeTool, sendMessage, updateActionInMessages, startAuth]);
 
   // Helper function to add tool execution to the latest message
-  const addToolExecutionToMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
+  const addToolExecutionToMessage = useCallback((chatId: string, execution: ActionExecutionData) => {
     const chatState = useChatStateStore.getState();
     const chat = chatState.chats.find(c => c.id === chatId);
     if (!chat || chat.messages.length === 0) return;
@@ -311,7 +331,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   }, []);
 
   // Helper function to update tool execution in the latest message
-  const updateToolExecutionInMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
+  const updateToolExecutionInMessage = useCallback((chatId: string, execution: ActionExecutionData) => {
     const chatState = useChatStateStore.getState();
     const chat = chatState.chats.find(c => c.id === chatId);
     if (!chat || chat.messages.length === 0) return;

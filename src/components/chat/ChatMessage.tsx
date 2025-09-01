@@ -2,8 +2,7 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message } from '../types';
-import { ToolExecutionList, ToolExecutionData } from './ToolExecution';
-import { ActionProposal } from './ActionProposal';
+import { ActionExecutionList, ActionExecutionData } from './ActionExecution';
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useOAuth } from '../../hooks/useTools';
@@ -98,7 +97,7 @@ interface ChatMessageProps {
   message: Message;
   className?: string;
   isBrowserActive?: boolean;
-  toolExecutions?: ToolExecutionData[];
+  toolExecutions?: ActionExecutionData[];
   onApproveAction?: (actionId: string, approvalType: 'once') => void;
   onRejectAction?: (actionId: string, feedback?: string) => void;
   chatId?: string;
@@ -157,6 +156,8 @@ export function ChatMessage({
   const handleApproveAction = React.useCallback(async (actionId: string, approvalType: 'once') => {
     const targetChatId = chatId || 'default';
     
+    console.log(`🔐 [OAUTH-DEBUG] ═══ USER APPROVED ACTION ${actionId} ═══`);
+    
     // Find the action in the message's proposed actions
     const action = message.proposedActions?.find(a => a.id === actionId);
     if (!action) {
@@ -165,9 +166,11 @@ export function ChatMessage({
     }
 
     try {
+      console.log(`🔐 [OAUTH-DEBUG] About to call executeAction for ${actionId}`);
       // Execute the action directly - this will handle OAuth completion and all state management
       // Do NOT call approveAction() here - let executeAction manage the full lifecycle
       await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
+      console.log(`🔐 [OAUTH-DEBUG] executeAction completed for ${actionId}`);
     } catch (error: any) {
       console.error('Failed to execute action:', error);
       // Error handling and state management is done in the ActionExecutionContext
@@ -353,12 +356,12 @@ export function ChatMessage({
       {/* Show proposed actions if we have them */}
       {message.proposedActions && message.proposedActions.length > 0 && (
         <div className="mt-4">
-          <ActionProposal
+          <ActionExecutionList
             actions={message.proposedActions}
             onApprove={handleApproveAction}
             onReject={handleRejectAction}
-            confidence={message.confidence}
             chatId={chatId}
+            showAsProposals={true}
           />
         </div>
       )}
@@ -366,7 +369,11 @@ export function ChatMessage({
       {/* Show tool executions at the bottom for assistant messages */}
       {toolExecutions.length > 0 && (
         <div className="mt-4">
-          <ToolExecutionList executions={toolExecutions} />
+          <ActionExecutionList 
+            actions={toolExecutions}
+            chatId={chatId}
+            showAsProposals={false}
+          />
         </div>
       )}
     </div>

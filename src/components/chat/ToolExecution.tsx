@@ -2,6 +2,9 @@ import React from 'react';
 import { Loader2, CheckCircle, XCircle, RefreshCw, Settings } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { useOAuth } from '../../hooks/useTools';
+import { GmailMessageList } from '../tools/GmailMessageList';
+import { GmailSendResult } from '../tools/GmailSendResult';
+import { ContactSearchResults } from '../tools/ContactSearchResults';
 
 export interface ToolExecutionData {
   id: string;
@@ -103,6 +106,37 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
   };
 
   const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
+
+  // Helper function to render specialized result components
+  const renderSpecializedResult = (result: any, toolName: string) => {
+    // Debug logging
+    console.log('🔍 Checking specialized result:', { 
+      toolName, 
+      resultType: typeof result, 
+      isArray: Array.isArray(result),
+      resultSample: Array.isArray(result) ? result[0] : result
+    });
+    
+    // Gmail list results
+    if ((toolName === 'google_gmail_list' || toolName.includes('gmail_list')) && Array.isArray(result)) {
+      console.log('✅ Gmail list detected, rendering specialized component');
+      return <GmailMessageList messages={result} />;
+    }
+    
+    // Gmail send results
+    if ((toolName === 'google_gmail_send' || toolName.includes('gmail_send')) && result) {
+      console.log('✅ Gmail send detected, rendering specialized component');
+      return <GmailSendResult result={result} originalArgs={execution.arguments} />;
+    }
+    
+    // Contact search results
+    if ((toolName === 'google_find_contact' || toolName.includes('find_contact')) && result && typeof result === 'object') {
+      console.log('✅ Contact search detected, rendering specialized component');
+      return <ContactSearchResults data={result} />;
+    }
+    
+    return null;
+  };
 
   // Check if this tool execution has a failed result with fix action
   const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
@@ -206,17 +240,33 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
 
             {/* Result */}
             {execution.status === 'completed' && execution.result && !hasFailedResult && (
-              <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-                <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
-                  Result:
-                </div>
-                <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-                  {typeof execution.result === 'string' 
-                    ? execution.result 
-                    : JSON.stringify(execution.result, null, 2)
-                  }
-                </div>
-              </div>
+              (() => {
+                const specializedResult = renderSpecializedResult(execution.result, execution.name);
+                if (specializedResult) {
+                  return (
+                    <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
+                      <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
+                        Result:
+                      </div>
+                      {specializedResult}
+                    </div>
+                  );
+                } else {
+                  return (
+                    <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
+                      <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
+                        Result:
+                      </div>
+                      <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
+                        {typeof execution.result === 'string' 
+                          ? execution.result 
+                          : JSON.stringify(execution.result, null, 2)
+                        }
+                      </div>
+                    </div>
+                  );
+                }
+              })()
             )}
 
             {/* Failed Result - Red box with fix button */}
