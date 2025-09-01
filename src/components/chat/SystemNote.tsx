@@ -41,7 +41,7 @@ export function SystemNote({ message, className = '' }: SystemNoteProps) {
         {isExpanded && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
             <div className="text-xs text-warm-700 dark:text-dark-surface-300 leading-relaxed">
-              <i>The model's response did not use a tool</i>
+              <i>{message}</i>
             </div>
           </div>
         )}

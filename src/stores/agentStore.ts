@@ -68,7 +68,7 @@ const createExecutiveAssistantAgent = (): Agent => {
       'google_gmail_send',
       'google_find_contact'
     ],
-    systemPrompt: `You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents.`,
+    systemPrompt: `You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.`,
     model: 'qwen3:latest', // Set default model for Executive Assistant
     contextsByTool: {} // Use defaults instead of hardcoded contexts
   };

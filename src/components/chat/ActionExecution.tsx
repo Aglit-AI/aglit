@@ -5,7 +5,6 @@ import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useOAuth } from '../../hooks/useTools';
-import { getHumanReadableParameterName, formatParameterValue } from './utils/parameterUtils';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
 import { getActionConfig } from './types/actionTypes';
@@ -252,43 +251,11 @@ export function ActionExecution({
             )}
             
             {/* Action Preview Component */}
-            {actionConfig.previewComponent && shouldShowApprovalUI && (
+            {shouldShowApprovalUI && (
               <>
                 <actionConfig.previewComponent arguments={action.arguments} />
                 <br/>
               </>
-            )}
-
-            {/* Arguments (show when configured or no preview component) */}
-            {Object.keys(action.arguments).length > 0 && (actionConfig.showParametersInPreview || !(actionConfig.previewComponent && shouldShowApprovalUI)) && (
-              <div className="space-y-2">
-                <div className="bg-warm-25 dark:bg-dark-surface-75 border border-warm-200 dark:border-dark-surface-300 rounded p-3 space-y-2">
-                  <div className="flex items-center space-x-2 mb-2">
-                    <Settings className="w-3 h-3 text-warm-600 dark:text-dark-surface-600" />
-                    <span className="text-xs font-medium text-warm-700 dark:text-dark-surface-700">Parameters</span>
-                  </div>
-                  
-                  <div className="space-y-1">
-                    {Object.entries(action.arguments)
-                      .slice(0, 5)
-                      .map(([key, value]) => (
-                          <div key={key} className="flex">
-                            <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-20 flex-shrink-0 uppercase tracking-wide">
-                              {getHumanReadableParameterName(key)}:
-                            </span>
-                            <span className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2">
-                              {formatParameterValue(value)}
-                            </span>
-                          </div>
-                        ))}
-                    {Object.keys(action.arguments).length > 5 && (
-                      <div className="text-xs text-warm-500 dark:text-dark-surface-500 italic">
-                        +{Object.keys(action.arguments).length - 5} more parameters...
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
             )}
 
             {/* Approval UI */}

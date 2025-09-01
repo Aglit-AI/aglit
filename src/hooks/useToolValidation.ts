@@ -23,7 +23,7 @@ export function useToolValidation(chatId: string) {
     const systemNote: Message = {
       id: `system_note_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       role: 'system',
-      content: 'Please use available tools to complete the user\'s request. Every response should include at least one tool call to perform actions, gather information, or indicate completion. If you have fully completed the user\'s request, use the conversation_complete tool.',
+      content: 'Your response did not use the required tool format. Please respond using proper tool calls with the <function_calls> format to complete the user\'s request. Every response must include at least one tool call. If you have fully completed the user\'s request, use the conversation_complete tool.',
       timestamp: new Date().toISOString(),
       isSystemValidation: true
     };
