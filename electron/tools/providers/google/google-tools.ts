@@ -48,7 +48,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         name: 'google_drive_list',
-        description: 'List Google Drive files and search by name, content, or owner. When searching for files by a person (e.g. "Mike"), use owner search syntax: "fullText contains \'Mike\' or name contains \'Mike\' or \'Mike\' in owners" to find files owned by that person AND files containing their name.',
+        description: 'List Google Drive files and search by name, content, or owner. To find files owned by a specific person, you need their email address: use "\'allen@aglit.ai\' in owners". If you only have their name (e.g. "Mike"), use "fullText contains \'Mike\' or name contains \'Mike\'" - this will search file contents and names, then prioritize files actually owned by people named Mike.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -61,7 +61,7 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             query: {
               type: 'string',
-              description: 'Search query using Google Drive search syntax. To find files related to a person, use: "fullText contains \'name\' or name contains \'name\'". Supported operators: name contains \'text\', fullText contains \'text\', mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. Use \'and\' and \'or\' to combine conditions.'
+              description: 'Search query using Google Drive search syntax. For owner searches: "\'allen@aglit.ai\' in owners" (requires exact email). For name-based searches: "fullText contains \'name\' or name contains \'name\'" (searches content and filenames, then prioritizes files owned by matching people). Other operators: mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. Use \'and\' and \'or\' to combine conditions.'
             },
             maxResults: {
               type: 'number',

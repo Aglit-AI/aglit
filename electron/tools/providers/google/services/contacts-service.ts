@@ -8,6 +8,17 @@ export class ContactsService {
       const results: any[] = [];
       const searchMethods: string[] = [];
       let totalCount = 0;
+      
+      // Get current user's email to filter out self
+      let currentUserEmail = '';
+      try {
+        const gmail = google.gmail({ version: 'v1', auth });
+        const profile = await gmail.users.getProfile({ userId: 'me' });
+        currentUserEmail = profile.data.emailAddress?.toLowerCase() || '';
+        console.log('🔍 Current user email:', currentUserEmail);
+      } catch (error) {
+        console.log('Could not get current user email, self-filtering may be incomplete');
+      }
 
       // Gmail message history search (works with gmail.readonly scope)
       try {
@@ -57,8 +68,13 @@ export class ContactsService {
                     if (header?.value) {
                       const contacts = this.parseEmailHeaderContacts(header.value, args.query);
                       contacts.forEach(contact => {
-                        if (contact.email && contact.email !== 'me') { // Skip self
-                          contactMap.set(contact.email.toLowerCase(), {
+                        const contactEmailLower = contact.email.toLowerCase();
+                        // Skip self and invalid emails
+                        if (contact.email && 
+                            contact.email !== 'me' && 
+                            contactEmailLower !== currentUserEmail &&
+                            contactEmailLower !== '') {
+                          contactMap.set(contactEmailLower, {
                             name: contact.name || this.extractNameFromEmail(contact.email),
                             emails: [contact.email],
                             phones: [],

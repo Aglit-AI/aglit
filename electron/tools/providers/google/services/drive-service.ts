@@ -18,15 +18,24 @@ export class DriveService {
         // Fix common invalid patterns
         let processedQuery = originalQuery;
         
-        // Fix "owners contains 'name'", "'name' in owners", or "owner has 'name'" patterns
+        // Handle owner searches
         if (/owners?\s+(contains|has)|in\s+owners?/i.test(processedQuery)) {
-          console.log('📁 Detected owner search, using broader search approach');
-          const nameMatch = processedQuery.match(/'([^']+)'/);
-          if (nameMatch) {
-            const searchTerm = nameMatch[1];
-            // Use a broader search that will catch more files, then filter by owner client-side
-            processedQuery = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
-            console.log('📁 Using broader search for owner filtering:', processedQuery);
+          console.log('📁 Detected owner search in query:', processedQuery);
+          const searchTermMatch = processedQuery.match(/'([^']+)'/);
+          if (searchTermMatch) {
+            const searchTerm = searchTermMatch[1];
+            console.log('📁 Extracted search term:', searchTerm);
+            
+            // Check if it looks like an email address
+            if (searchTerm.includes('@')) {
+              console.log('📁 Email detected, using exact owner search');
+              processedQuery = `'${searchTerm}' in owners`;
+            } else {
+              console.log('📁 Name detected, using broader search with client-side filtering');
+              // Use a broader search that will catch more files, then filter by owner client-side
+              processedQuery = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
+            }
+            console.log('📁 Final processed query:', processedQuery);
           }
         }
         
@@ -96,14 +105,17 @@ export class DriveService {
           const otherFiles: typeof files = [];
           
           files.forEach(file => {
-            const isOwnedByMatchingPerson = file.owners?.some(owner => 
+            const matchingOwners = file.owners?.filter(owner => 
               owner.displayName?.toLowerCase().includes(searchTerm) ||
               owner.emailAddress?.toLowerCase().includes(searchTerm)
             );
+            const isOwnedByMatchingPerson = matchingOwners && matchingOwners.length > 0;
             
             if (isOwnedByMatchingPerson) {
+              console.log(`📁 File "${file.name}" owned by matching person:`, matchingOwners.map(o => `${o.displayName} (${o.emailAddress})`));
               ownedByPerson.push(file);
             } else {
+              console.log(`📁 File "${file.name}" owners:`, file.owners?.map(o => `${o.displayName} (${o.emailAddress})`) || 'No owners');
               otherFiles.push(file);
             }
           });
