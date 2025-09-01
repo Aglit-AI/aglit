@@ -246,8 +246,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               
               actions.push(action);
               
-              // DEPRECATED: Set initial action status to pending - migrate to ActionExecutionProvider
-              useToolStore.getState().setActionStatus(action.id, 'pending');
+              // DISABLED: ToolStore is deprecated - ActionExecutionProvider handles all tool execution
+              // useToolStore.getState().setActionStatus(action.id, 'pending');
             }
             
             // DEPRECATED: Add all actions to the toolStore - migrate to ActionExecutionProvider
@@ -314,8 +314,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     };
                     
                     actions.push(action);
-                    // DEPRECATED: Set action status - migrate to ActionExecutionProvider
-                    useToolStore.getState().setActionStatus(action.id, 'pending');
+                    // DISABLED: ToolStore is deprecated - ActionExecutionProvider handles all tool execution
+                    // useToolStore.getState().setActionStatus(action.id, 'pending');
                   }
                   
                   // DEPRECATED: Add actions to toolStore - migrate to ActionExecutionProvider

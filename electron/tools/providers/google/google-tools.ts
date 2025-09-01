@@ -403,109 +403,134 @@ export class GoogleToolsProvider implements ToolProvider {
         }
       }
       
-      // Method 3: Search Gmail message history for contacts (like Gmail autocomplete)
+      // Method 3: Better Gmail contact search - focus on actual email addresses, not subject lines
       try {
-        console.log('🔍 Searching Gmail message history for contacts...');
+        console.log('🔍 Searching Gmail for actual email contacts (not subjects)...');
         const gmail = google.gmail({ version: 'v1', auth });
         
-        // Search for messages involving the contact name
-        const messageQuery = `from:"${args.query}" OR to:"${args.query}" OR cc:"${args.query}"`;
-        const messagesData = await gmail.users.messages.list({
-          userId: 'me',
-          q: messageQuery,
-          maxResults: 50 // Get more messages to find contact details
-        });
+        // More targeted search queries focusing on email headers, not content
+        const searchQueries = [
+          `from:"${args.query}"`, // Emails from this person (quoted for exact match)
+          `to:"${args.query}"`, // Emails to this person (quoted for exact match)
+          `from:${args.query}`, // From this person (unquoted for partial match)
+          `to:${args.query}`, // To this person (unquoted for partial match)  
+        ];
 
-        if (messagesData.data.messages && messagesData.data.messages.length > 0) {
-          console.log(`📧 Found ${messagesData.data.messages.length} Gmail messages with "${args.query}"`);
-          
-          const contactEmails = new Set<string>();
-          const contactNames = new Set<string>();
-          
-          // Get details from first few messages to extract email addresses
-          for (const message of messagesData.data.messages.slice(0, 10)) {
-            try {
-              const messageDetail = await gmail.users.messages.get({
-                userId: 'me',
-                id: message.id!,
-                format: 'metadata',
-                metadataHeaders: ['From', 'To', 'Cc', 'Subject']
-              });
+        const contactMap = new Map<string, any>(); // Use email as key to avoid duplicates
+        
+        for (const searchQuery of searchQueries) {
+          try {
+            const messagesData = await gmail.users.messages.list({
+              userId: 'me',
+              q: searchQuery,
+              maxResults: 25 // Limit to 25 per query for speed (4 queries = 100 total)
+            });
 
-              const headers = messageDetail.data.payload?.headers || [];
+            if (messagesData.data.messages && messagesData.data.messages.length > 0) {
+              console.log(`📧 Found ${messagesData.data.messages.length} messages for query "${searchQuery}"`);
               
-              ['From', 'To', 'Cc'].forEach(headerName => {
-                const header = headers.find(h => h.name === headerName);
-                if (header?.value) {
-                  const headerValue = header.value;
-                  // Parse email addresses from header (format: "Name <email>" or just "email")
-                  const emailMatches = headerValue.match(/([\\w\\.-]+@[\\w\\.-]+\\.[\\w]+)/g) || [];
-                  const nameMatches = headerValue.match(/([^<>]+?)\\s*<[^<>]+>/g) || [];
+              // Process fewer messages for speed - focus on most recent
+              const messagesToProcess = messagesData.data.messages.slice(0, 5);
+              
+              for (const message of messagesToProcess) {
+                try {
+                  const messageDetail = await gmail.users.messages.get({
+                    userId: 'me',
+                    id: message.id!,
+                    format: 'metadata',
+                    metadataHeaders: ['From', 'To', 'Cc', 'Bcc', 'Reply-To']
+                  });
+
+                  const headers = messageDetail.data.payload?.headers || [];
                   
-                  emailMatches.forEach(email => {
-                    if (email.toLowerCase().includes(args.query.toLowerCase()) || 
-                        headerValue.toLowerCase().includes(args.query.toLowerCase())) {
-                      contactEmails.add(email);
+                  // Extract contacts from all email headers
+                  ['From', 'To', 'Cc', 'Bcc', 'Reply-To'].forEach(headerName => {
+                    const header = headers.find(h => h.name === headerName);
+                    if (header?.value) {
+                      const contacts = this.parseEmailHeaderContacts(header.value, args.query);
+                      contacts.forEach(contact => {
+                        if (contact.email && contact.email !== 'me') { // Skip self
+                          contactMap.set(contact.email.toLowerCase(), {
+                            name: contact.name || args.query,
+                            emails: [contact.email],
+                            phones: [],
+                            organization: '',
+                            source: 'gmail_autocomplete',
+                            score: this.calculateRelevanceScore(contact, args.query)
+                          });
+                        }
+                      });
                     }
                   });
-                  
-                  nameMatches.forEach(nameEmail => {
-                    const name = nameEmail.replace(/<.*>/, '').trim().replace(/['"]/g, '');
-                    if (name.toLowerCase().includes(args.query.toLowerCase())) {
-                      contactNames.add(name);
-                    }
-                  });
+                } catch (msgError: any) {
+                  // Skip individual message errors to avoid breaking the whole search
+                  continue;
                 }
-              });
-            } catch (msgError: any) {
-              // Skip individual message errors
-              console.log('Skipping message due to error:', msgError?.message || msgError);
+              }
             }
+          } catch (queryError: any) {
+            console.log(`Query "${searchQuery}" failed:`, queryError.message);
+            continue; // Try next search query
           }
+        }
 
-          // Create contact results from Gmail history
-          const gmailContacts: any[] = [];
-          
-          // Create results from found email addresses
-          contactEmails.forEach((email) => {
-            gmailContacts.push({
-              name: args.query, // Use search query as name since we found them in Gmail
-              emails: [email],
-              phones: [],
-              organization: '',
-              source: 'gmail_history'
-            });
-          });
-          
-          // Create results from found names (try to match with emails if possible)
-          contactNames.forEach((name) => {
-            const matchingEmails = Array.from(contactEmails).filter(() => 
-              // For now, just include the name without trying to match emails
-              true
-            );
-            
-            gmailContacts.push({
-              name: name,
-              emails: matchingEmails.length > 0 ? Array.from(contactEmails) : [],
-              phones: [],
-              organization: '',
-              source: 'gmail_history'
-            });
-          });
+        // Convert to array and sort by relevance
+        const gmailContacts = Array.from(contactMap.values())
+          .sort((a, b) => (b.score || 0) - (a.score || 0))
+          .slice(0, args.pageSize || 10); // Limit results
 
-          if (gmailContacts.length > 0) {
-            results.push(...gmailContacts);
-            console.log(`✅ Found ${gmailContacts.length} contacts from Gmail message history`);
-          }
+        if (gmailContacts.length > 0) {
+          results.push(...gmailContacts);
+          console.log(`✅ Found ${gmailContacts.length} contacts from Gmail autocomplete search`);
         } else {
-          console.log('No Gmail messages found with this contact');
+          console.log('No contacts found in Gmail autocomplete search');
         }
         
       } catch (gmailError: any) {
-        console.log('Gmail message history search error:', gmailError.message);
+        console.log('Gmail autocomplete search error:', gmailError.message);
       }
 
-      // Method 4: Try Google Directory API (admin-only, but worth trying)
+      // Method 4: Google People API Connections (user's personal contacts)
+      try {
+        console.log('🔍 Trying Google People API connections...');
+        
+        const people = google.people({ version: 'v1', auth });
+        
+        // Try listing connections (user's personal contacts)
+        const connectionsData = await people.people.connections.list({
+          resourceName: 'people/me',
+          pageSize: 100,
+          personFields: 'names,emailAddresses,phoneNumbers,organizations'
+        });
+        
+        if (connectionsData.data.connections && connectionsData.data.connections.length > 0) {
+          const matchingConnections = connectionsData.data.connections
+            .filter((person: any) => {
+              const name = person.names?.[0]?.displayName || '';
+              const emails = person.emailAddresses?.map((e: any) => e.value).join(' ') || '';
+              const queryLower = args.query.toLowerCase();
+              
+              return name.toLowerCase().includes(queryLower) || 
+                     emails.toLowerCase().includes(queryLower);
+            })
+            .map((person: any) => ({
+              name: person.names?.[0]?.displayName || 'Unknown',
+              emails: person.emailAddresses?.map((e: any) => e.value) || [],
+              phones: person.phoneNumbers?.map((p: any) => p.value) || [],
+              organization: person.organizations?.[0]?.name || '',
+              source: 'google_connections'
+            }));
+
+          if (matchingConnections.length > 0) {
+            results.push(...matchingConnections);
+            console.log(`✅ Found ${matchingConnections.length} contacts from Google connections`);
+          }
+        }
+      } catch (connectionsError: any) {
+        console.log('Google Connections search error:', connectionsError.message);
+      }
+
+      // Method 5: Try Google Directory API (admin-only, but worth trying)
       try {
         const directory = google.admin({ version: 'directory_v1', auth });
         const directoryData = await directory.users.list({
@@ -590,5 +615,79 @@ export class GoogleToolsProvider implements ToolProvider {
     
     console.log('🔍 FINAL RESULT for', args.query, ':', JSON.stringify(finalResult, null, 2));
     return finalResult;
+  }
+
+  // Helper method to parse email headers and extract contacts
+  private parseEmailHeaderContacts(headerValue: string, query: string): Array<{name?: string, email: string}> {
+    const contacts: Array<{name?: string, email: string}> = [];
+    
+    // Split on commas to handle multiple recipients
+    const recipients = headerValue.split(',').map(r => r.trim());
+    
+    for (const recipient of recipients) {
+      // Handle formats: "Name <allen@aglit.ai>", "<allen@aglit.ai>", "allen@aglit.ai"
+      const emailMatch = recipient.match(/<(.+?)>/) || recipient.match(/([^\s<>]+@[^\s<>]+)/);
+      if (emailMatch) {
+        const email = emailMatch[1] || emailMatch[0];
+        
+        // Extract name if present
+        let name: string | undefined;
+        const nameMatch = recipient.match(/^([^<]+?)\s*</);
+        if (nameMatch) {
+          name = nameMatch[1].trim().replace(/['"]/g, '');
+        }
+        
+        // Only include if email is relevant to query
+        if (this.isRelevantContact(email, name, query)) {
+          contacts.push({ name, email: email.toLowerCase() });
+        }
+      }
+    }
+    
+    return contacts;
+  }
+
+  // Helper method to check if a contact is relevant to the search query
+  private isRelevantContact(email: string, name: string | undefined, query: string): boolean {
+    const queryLower = query.toLowerCase();
+    const emailLower = email.toLowerCase();
+    const nameLower = name?.toLowerCase() || '';
+    
+    // Check if query matches email or name
+    return emailLower.includes(queryLower) || 
+           nameLower.includes(queryLower) ||
+           queryLower.includes(emailLower.split('@')[0]) || // Check username part
+           queryLower.includes(nameLower);
+  }
+
+  // Helper method to calculate relevance score for sorting
+  private calculateRelevanceScore(contact: {name?: string, email: string}, query: string): number {
+    const queryLower = query.toLowerCase();
+    const emailLower = contact.email.toLowerCase();
+    const nameLower = contact.name?.toLowerCase() || '';
+    
+    let score = 0;
+    
+    // Exact name match gets highest score
+    if (nameLower === queryLower) score += 100;
+    
+    // Name starts with query gets high score
+    if (nameLower.startsWith(queryLower)) score += 80;
+    
+    // Name contains query gets medium score
+    if (nameLower.includes(queryLower)) score += 60;
+    
+    // Email username starts with query gets good score
+    if (emailLower.split('@')[0].startsWith(queryLower)) score += 70;
+    
+    // Email contains query gets lower score
+    if (emailLower.includes(queryLower)) score += 40;
+    
+    // Boost common email domains slightly
+    if (emailLower.includes('@gmail.com') || emailLower.includes('@company.com')) {
+      score += 5;
+    }
+    
+    return score;
   }
 }

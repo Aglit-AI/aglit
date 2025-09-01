@@ -6,3 +6,6 @@ out
 *.log
 .env
 oauth-tokens.json
+
+# Local data directory (contains credentials.json with OAuth tokens)
+.enterprise-desktop/

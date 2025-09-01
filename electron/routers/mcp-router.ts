@@ -208,7 +208,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
         return;
       }
       
-      const connection = await oauthManager.handleCallback(provider, code as string, state as string);
+      const connection = await oauthManager.handleCallbackForProvider(provider, code as string, state as string);
       res.json({ success: true, connection });
     } catch (error) {
       console.error('Auth callback error:', error);

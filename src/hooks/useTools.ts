@@ -70,7 +70,7 @@ export function useOAuth() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/auth/connections/${userId}`);
+      const response = await makeRequest(`/mcp/auth/connections/${userId}`);
       setConnections(response.connections);
     } catch (err: any) {
       setError(err.message);
@@ -95,12 +95,18 @@ export function useOAuth() {
   const startAuth = useCallback(async (providerId: string, userId: string): Promise<string> => {
     try {
       setError(null);
-      const response = await makeRequest(`/auth/${providerId}/start?userId=${userId}`);
-      const authUrl = response.authUrl;
+      // The MCP auth route redirects directly, so we construct the URL and open it
+      const authUrl = `http://localhost:8080/mcp/auth/${providerId}?userId=${userId}`;
       
-      // Open the auth URL in a new window/tab
+      // Open in user's default browser (works in both Electron and web)
       if (typeof window !== 'undefined') {
-        window.open(authUrl, '_blank', 'width=600,height=700');
+        // Check if we're in Electron
+        if ((window as any).electronAPI?.openExternal) {
+          (window as any).electronAPI.openExternal(authUrl);
+        } else {
+          // Fallback for web or if electronAPI is not available
+          window.open(authUrl, '_blank');
+        }
       }
       
       return authUrl;
@@ -110,10 +116,43 @@ export function useOAuth() {
     }
   }, []);
 
+  const waitForAuth = useCallback(async (providerId: string, userId: string, maxWaitTime: number = 120000): Promise<boolean> => {
+    const startTime = Date.now();
+    const pollInterval = 2000; // Check every 2 seconds
+    
+    return new Promise((resolve, reject) => {
+      const checkAuth = async () => {
+        try {
+          const response = await makeRequest(`/mcp/auth/connections/${userId}`);
+          const hasConnection = response.connections?.some((conn: any) => conn.providerId === providerId);
+          
+          if (hasConnection) {
+            resolve(true);
+            return;
+          }
+          
+          // Check if we've exceeded max wait time
+          if (Date.now() - startTime > maxWaitTime) {
+            reject(new Error('Authentication timeout - please complete authentication in the browser and try again'));
+            return;
+          }
+          
+          // Continue polling
+          setTimeout(checkAuth, pollInterval);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      
+      // Start checking after a short delay
+      setTimeout(checkAuth, 3000); // Wait 3 seconds before first check
+    });
+  }, []);
+
   const revokeConnection = useCallback(async (userId: string, providerId: string): Promise<boolean> => {
     try {
       setError(null);
-      const response = await makeRequest(`/auth/connections/${userId}/${providerId}`, {
+      const response = await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
         method: 'DELETE'
       });
       return response.success;
@@ -131,6 +170,7 @@ export function useOAuth() {
     loadConnections,
     loadProviders,
     startAuth,
+    waitForAuth,
     revokeConnection
   };
 }

@@ -157,26 +157,22 @@ export function ChatMessage({
   const handleApproveAction = React.useCallback(async (actionId: string, approvalType: 'once') => {
     const targetChatId = chatId || 'default';
     
-    // Mark as approved first and give user feedback
-    approveAction(actionId, targetChatId);
-    
-    // Add a small delay so user sees "Approved" state before execution
-    setTimeout(async () => {
-      // Find the action in the message's proposed actions
-      const action = message.proposedActions?.find(a => a.id === actionId);
-      if (!action) {
-        console.error('Action not found:', actionId);
-        return;
-      }
+    // Find the action in the message's proposed actions
+    const action = message.proposedActions?.find(a => a.id === actionId);
+    if (!action) {
+      console.error('Action not found:', actionId);
+      return;
+    }
 
-      try {
-        await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
-      } catch (error: any) {
-        console.error('Failed to execute action:', error);
-        // Error handling is done in the hook
-      }
-    }, 300); // 300ms delay to show "Approved" state
-  }, [chatId, executeAction, approveAction, message.proposedActions]);
+    try {
+      // Execute the action directly - this will handle OAuth completion and all state management
+      // Do NOT call approveAction() here - let executeAction manage the full lifecycle
+      await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
+    } catch (error: any) {
+      console.error('Failed to execute action:', error);
+      // Error handling and state management is done in the ActionExecutionContext
+    }
+  }, [chatId, executeAction, message.proposedActions]);
 
   const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
     const targetChatId = chatId || 'default';
