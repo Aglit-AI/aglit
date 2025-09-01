@@ -95,7 +95,7 @@ export class AgentChatService {
       }).join('\n');
       
       const fullSystemPrompt = systemPrompt + `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The content in the think tags should almost alwaysbe under 100 words.
 
 Example format:
 <think>
@@ -105,7 +105,7 @@ I should first check their calendar, then search for contacts...
 
 I'll search for contacts matching your criteria and check your calendar for availability.
 
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impoosible to proceed and you've exhausted all your tools should you ask the user for more information. You may think internally, but please keep the think tags under 100 tokens
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impoosible to proceed and you've exhausted all your tools should you ask the user for more information.
 
 IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
 
