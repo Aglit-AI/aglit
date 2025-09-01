@@ -21,7 +21,8 @@ interface ToolExecutionProps {
 
 export function ToolExecution({ execution, className = '' }: ToolExecutionProps) {
   const [isExpanded, setIsExpanded] = React.useState(true);
-  const { startAuth } = useOAuth();
+  const [isAuthenticating, setIsAuthenticating] = React.useState(false);
+  const { startAuth, waitForAuth } = useOAuth();
   
   const getStatusIcon = () => {
     // Check if result indicates failure even if status is not explicitly 'failed'
@@ -114,7 +115,20 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       switch (fixTool.type) {
         case 'restart_auth':
           console.log(`🔐 Starting authentication for ${fixTool.providerId}`);
+          setIsAuthenticating(true);
+          
+          // Start the auth flow in the browser
           await startAuth(fixTool.providerId, 'default-user');
+          
+          // Wait for authentication to complete
+          console.log(`🔐 Waiting for authentication to complete...`);
+          await waitForAuth(fixTool.providerId, 'default-user');
+          
+          console.log(`✅ Authentication completed successfully`);
+          
+          // You could emit an event here to trigger a retry of the original action
+          // For now, we'll just show success - the user can retry manually
+          setIsAuthenticating(false);
           break;
         case 'api_key':
           // TODO: Implement API key prompt
@@ -125,6 +139,7 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       }
     } catch (error) {
       console.error('Failed to execute fix tool:', error);
+      setIsAuthenticating(false);
     }
   };
 
@@ -219,14 +234,17 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
                 {fixTool && (
                   <button
                     onClick={handleFixTool}
-                    className="inline-flex items-center px-2 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-800/20 dark:hover:bg-red-800/30 text-red-700 dark:text-red-300 text-xs rounded border border-red-300 dark:border-red-700 transition-colors"
+                    disabled={isAuthenticating}
+                    className="inline-flex items-center px-2 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-800/20 dark:hover:bg-red-800/30 text-red-700 dark:text-red-300 text-xs rounded border border-red-300 dark:border-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {fixTool.type === 'restart_auth' ? (
+                    {isAuthenticating ? (
+                      <Loader2 size={12} className="mr-1 animate-spin" />
+                    ) : fixTool.type === 'restart_auth' ? (
                       <RefreshCw size={12} className="mr-1" />
                     ) : fixTool.type === 'api_key' ? (
                       <Settings size={12} className="mr-1" />
                     ) : null}
-                    {fixTool.message || 'Fix Issue'}
+                    {isAuthenticating ? 'Authenticating...' : (fixTool.message || 'Fix Issue')}
                   </button>
                 )}
               </div>

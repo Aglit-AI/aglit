@@ -120,10 +120,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
       
       console.log('🔍 Tool execution result:', result);
       
-      // Add result to chat
-      const { sendMessage } = useMessageStore.getState();
-      const resultMessage = `Tool ${action.tool} completed successfully. Result: ${JSON.stringify(result)}`;
-      await sendMessage(resultMessage, chatId, undefined);
+      // DISABLED: Don't send completion messages that interfere with OAuth flow
+      // const { sendMessage } = useMessageStore.getState();
+      // const resultMessage = `Tool ${action.tool} completed successfully. Result: ${JSON.stringify(result)}`;
+      // await sendMessage(resultMessage, chatId, undefined);
 
       // Mark as completed
       set(state => ({
@@ -161,9 +161,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
               }
             }));
 
-            // Notify user that OAuth is required
-            const { sendMessage } = useMessageStore.getState();
-            await sendMessage(`🔐 Authentication required for ${provider}. Opening browser for authorization...`, chatId, undefined);
+            // DISABLED: Don't send OAuth messages that interfere with ActionExecutionProvider
+            // const { sendMessage } = useMessageStore.getState();
+            // await sendMessage(`🔐 Authentication required for ${provider}. Opening browser for authorization...`, chatId, undefined);
 
             // Trigger OAuth flow
             // OAuth flow has been moved to hooks in components
@@ -184,9 +184,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
                 console.warn('Tool retry execution through toolStore is deprecated. Use ActionExecutionProvider context instead.');
                 const retryResult = { message: 'This retry was processed by the deprecated store. Please use the new hook-based system.' };
                 
-                // Add success result to chat
-                const { sendMessage } = useMessageStore.getState();
-                await sendMessage(`✅ ${action.tool} completed successfully: ${retryResult.message || 'Done'}`, chatId, undefined);
+                // DISABLED: Don't send completion messages that interfere with OAuth flow
+                // const { sendMessage } = useMessageStore.getState();
+                // await sendMessage(`✅ ${action.tool} completed successfully: ${retryResult.message || 'Done'}`, chatId, undefined);
 
                 // Mark as completed
                 set(state => ({

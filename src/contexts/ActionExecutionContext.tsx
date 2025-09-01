@@ -28,7 +28,7 @@ interface ActionExecutionProviderProps {
 
 export function ActionExecutionProvider({ children }: ActionExecutionProviderProps) {
   const { executeTool } = useToolExecution();
-  const { startAuth } = useOAuth();
+  const { startAuth, waitForAuth } = useOAuth();
   const { sendMessage } = useMessageStore();
   
   // Helper function to find and update an action in messages
@@ -145,28 +145,87 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
         const { requiredScope, providerId, message } = error.scopeError;
         
+        console.log(`🔐 [OAUTH-DEBUG] OAuth error detected for action ${actionId}`);
+        console.log(`🔐 [OAUTH-DEBUG] Provider: ${providerId}, Message: ${message}`);
+        
         // Mark as pending (not failed) for OAuth
         updateActionInMessages(chatId, actionId, {
           executionStatus: 'pending',
           executionError: message
         });
+        
+        console.log(`🔐 [OAUTH-DEBUG] Action ${actionId} marked as pending for OAuth`);
 
-        // Notify user about OAuth requirement and trigger authentication
-        await sendMessage(`🔐 ${message} Opening authentication window...`, chatId, undefined);
-        
         try {
-          // Trigger OAuth flow
-          const authUrl = await startAuth(providerId, userId);
-          console.log(`🔐 Started OAuth flow for ${providerId}:`, authUrl);
+          // Notify user about OAuth (this won't trigger AI continuation)
+          await sendMessage(`🔐 ${message} Please complete authentication in your browser...`, chatId, undefined);
+          console.log(`🔐 [OAUTH-DEBUG] User notification sent for action ${actionId}`);
           
-          // Send another message to let user know what to do
-          await sendMessage(`Please complete authentication in the new window, then try your request again.`, chatId, undefined);
+          // Trigger OAuth flow
+          console.log(`🔐 [OAUTH-DEBUG] Starting OAuth flow for ${providerId}`);
+          const authUrl = await startAuth(providerId, userId);
+          console.log(`🔐 [OAUTH-DEBUG] OAuth URL opened: ${authUrl}`);
+          
+          // Wait for OAuth to complete 
+          console.log(`🔐 [OAUTH-DEBUG] Waiting for OAuth completion...`);
+          await waitForAuth(providerId, userId);
+          console.log(`✅ [OAUTH-DEBUG] OAuth completed for ${providerId}, retrying original action`);
+          
+          // Now retry the original action with the new auth
+          try {
+            console.log(`🔐 [OAUTH-DEBUG] Retrying tool execution for action ${actionId}`);
+            const result = await executeTool(action.tool, action.arguments, userId, 'executive-assistant-default');
+            console.log(`✅ [OAUTH-DEBUG] Action ${actionId} completed successfully after OAuth:`, result);
+
+            // Update tool execution with result
+            const completedExecution: ToolExecutionData = {
+              ...toolExecution,
+              status: 'completed',
+              result: result,
+              endTime: new Date()
+            };
+            updateToolExecutionInMessage(chatId, completedExecution);
+
+            // Mark as completed
+            updateActionInMessages(chatId, actionId, {
+              executionStatus: 'completed',
+              executionResult: result
+            });
+            
+            console.log(`🔐 [OAUTH-DEBUG] Action ${actionId} marked as completed, sending result to AI`);
+
+            // Send tool result to AI to continue conversation (hidden from user)
+            const toolResultMessage = formatToolResultForAI(action.tool, action.arguments, result);
+            await sendMessage(toolResultMessage, chatId, undefined, true);
+            
+            console.log(`🔐 [OAUTH-DEBUG] Result sent to AI for action ${actionId} - AI can now continue`);
+
+            return result;
+          } catch (retryError) {
+            console.error(`❌ Action ${actionId} failed even after OAuth:`, retryError);
+            
+            // Update as failed
+            const failedExecution: ToolExecutionData = {
+              ...toolExecution,
+              status: 'failed',
+              error: `Failed after authentication: ${retryError.message}`,
+              endTime: new Date()
+            };
+            updateToolExecutionInMessage(chatId, failedExecution);
+
+            updateActionInMessages(chatId, actionId, {
+              executionStatus: 'failed',
+              executionError: `Failed after authentication: ${retryError.message}`
+            });
+
+            throw retryError;
+          }
+          
         } catch (authError) {
-          console.error(`Failed to start OAuth flow:`, authError);
-          await sendMessage(`Failed to start authentication. Please try again or check your connection.`, chatId, undefined);
+          console.error(`Failed to complete OAuth flow:`, authError);
+          await sendMessage(`Failed to complete authentication: ${authError.message}`, chatId, undefined);
+          throw authError;
         }
-        
-        throw error; // Re-throw to let caller handle OAuth
       } else {
         // Handle 404 errors for contact searches as "no results" rather than failure
         if (action.tool === 'google_find_contact' && (error.message?.includes('404') || error.message?.includes('Not Found'))) {
@@ -199,7 +258,13 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
           return; // Don't throw error
         }
 
-        // Update tool execution with error
+        // Don't send error to AI or mark as failed if this is an OAuth error that will be handled
+        if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
+          // OAuth error will be handled above - don't send error message to AI yet
+          throw error;
+        }
+
+        // Update tool execution with error (for non-OAuth errors)
         const failedExecution: ToolExecutionData = {
           ...toolExecution,
           status: 'failed',

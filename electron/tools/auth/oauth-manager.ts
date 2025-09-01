@@ -1,14 +1,30 @@
 import { AuthProvider, AuthState, UserConnection, TokenData } from '../types/auth.js';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();
   private providers: Map<string, AuthProvider> = new Map();
+  private dataDir: string;
 
   constructor() {
     super();
+    
+    // Setup data directory for persistent storage
+    const userHome = process.env.HOME || process.env.USERPROFILE || '.';
+    this.dataDir = path.join(userHome, '.enterprise-desktop', 'auth');
+    
+    // Ensure data directory exists
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+    }
+    
+    // Load existing connections
+    this.loadConnections();
+    
     // Clean up expired auth states every 5 minutes
     setInterval(() => this.cleanupExpiredStates(), 5 * 60 * 1000);
   }
@@ -86,6 +102,9 @@ export class OAuthManager extends EventEmitter {
       const filteredConnections = userConnections.filter(c => c.providerId !== authState.providerId);
       filteredConnections.push(connection);
       this.userConnections.set(connection.userId, filteredConnections);
+      
+      // Persist to disk
+      this.saveConnections();
 
       // Clean up auth state
       this.authStates.delete(state);
@@ -128,6 +147,9 @@ export class OAuthManager extends EventEmitter {
       const filteredConnections = userConnections.filter(c => c.providerId !== providerId);
       this.userConnections.set(userId, filteredConnections);
       
+      // Persist to disk
+      this.saveConnections();
+      
       this.emit('connection:revoked', connection);
       console.log(`Revoked connection for user ${userId} with provider ${providerId}`);
       
@@ -154,5 +176,53 @@ export class OAuthManager extends EventEmitter {
 
   async handleCallbackForProvider(provider: string, code: string, state: string): Promise<UserConnection> {
     return this.handleCallback(state, code);
+  }
+
+  // Persistence methods
+  private getCredentialsFilePath(): string {
+    return path.join(this.dataDir, 'credentials.json');
+  }
+
+  private loadConnections(): void {
+    try {
+      const filePath = this.getCredentialsFilePath();
+      
+      if (fs.existsSync(filePath)) {
+        const data = fs.readFileSync(filePath, 'utf8');
+        const allConnections: { [userId: string]: UserConnection[] } = JSON.parse(data);
+        
+        // Convert date strings back to Date objects and load into memory
+        for (const [userId, connections] of Object.entries(allConnections)) {
+          connections.forEach(conn => {
+            conn.createdAt = new Date(conn.createdAt);
+            conn.updatedAt = new Date(conn.updatedAt);
+          });
+          
+          this.userConnections.set(userId, connections);
+        }
+        
+        const totalConnections = Object.values(allConnections).reduce((sum, conns) => sum + conns.length, 0);
+        console.log(`Loaded ${totalConnections} OAuth connections from credentials.json`);
+      }
+    } catch (error) {
+      console.error('Failed to load OAuth connections:', error);
+    }
+  }
+
+  private saveConnections(): void {
+    try {
+      const filePath = this.getCredentialsFilePath();
+      
+      // Convert Map to plain object for JSON serialization
+      const allConnections: { [userId: string]: UserConnection[] } = {};
+      for (const [userId, connections] of this.userConnections.entries()) {
+        allConnections[userId] = connections;
+      }
+      
+      fs.writeFileSync(filePath, JSON.stringify(allConnections, null, 2));
+      console.log('OAuth connections saved to credentials.json');
+    } catch (error) {
+      console.error('Failed to save OAuth connections:', error);
+    }
   }
 }
