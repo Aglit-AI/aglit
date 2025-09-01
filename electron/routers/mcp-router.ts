@@ -14,6 +14,7 @@ import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
 import { MicrosoftAuthProvider } from '../tools/providers/microsoft-auth.js';
 import { GoogleToolsProvider } from '../tools/providers/google/google-tools.js';
 import { MicrosoftToolsProvider } from '../tools/providers/microsoft/microsoft-tools.js';
+import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -287,9 +288,11 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Initialize tool providers
       const googleTools = new GoogleToolsProvider();
       const microsoftTools = new MicrosoftToolsProvider();
+      const systemTools = new SystemToolsProvider();
       
       await toolRegistry.registerProvider(googleTools);
       await toolRegistry.registerProvider(microsoftTools);
+      await toolRegistry.registerProvider(systemTools);
       
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
       

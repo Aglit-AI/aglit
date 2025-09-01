@@ -95,7 +95,7 @@ export class AgentChatService {
       }).join('\n');
       
       const fullSystemPrompt = systemPrompt + `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The content in the think tags should almost alwaysbe under 100 words.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking.
 
 Example format:
 <think>
@@ -105,9 +105,16 @@ I should first check their calendar, then search for contacts...
 
 I'll search for contacts matching your criteria and check your calendar for availability.
 
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impoosible to proceed and you've exhausted all your tools should you ask the user for more information.
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impossible to proceed and you've exhausted all your tools should you ask the user for more information.
 
 IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking. Also include the tool calls for each tool you use.
+
+USER PROMPTING RULES:
+- ONLY use the prompt_user tool when you are 100% certain that ALL existing available tools cannot solve the user's task
+- You must have exhaustively tried or considered every single relevant available tool before using prompt_user
+- prompt_user is a LAST RESORT - use it only when you need specific information from the user that absolutely cannot be obtained through any available tool
+- When using prompt_user, provide a detailed explanation of why each relevant existing tool is insufficient for the task
+- The prompt_user response appears as regular text to continue the conversation, not as a tool execution interface
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}

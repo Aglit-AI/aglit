@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowUp, Paperclip, Bot, ChevronDown, Plus } from 'lucide-react';
+import { ArrowUp, Paperclip, Bot, ChevronDown, Plus, Square } from 'lucide-react';
 import { useAgentStore } from '../../stores/agentStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
@@ -31,12 +31,19 @@ export function ChatInput({
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { sendMessage } = useMessageStore();
+  const { sendMessage, activeStreamId, cancelActiveStream } = useMessageStore();
   const { currentChatId } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
   const chatRouter = useChatRouter();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
+
+  // Check if there's an active stream
+  const isStreamActive = !!activeStreamId;
+
+  const handleStopStream = () => {
+    cancelActiveStream();
+  };
 
   const handleSendMessage = async () => {
     const content = input.trim();
@@ -79,7 +86,11 @@ export function ChatInput({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSendMessage();
+      if (isStreamActive) {
+        handleStopStream();
+      } else {
+        handleSendMessage();
+      }
     }
   };
 
@@ -234,13 +245,24 @@ export function ChatInput({
         </div>
         
         <div className="flex items-center gap-2">
-          <button 
-            onClick={handleSendMessage} 
-            className="grid place-items-center rounded-full bg-accent-yellow hover:bg-accent-yellow/80 w-9 h-9 text-warm-900 shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-accent-yellow" 
-            title="Send"
-          >
-            <ArrowUp size={16} />
-          </button>
+          {isStreamActive ? (
+            <button 
+              onClick={handleStopStream} 
+              className="grid place-items-center rounded-full bg-red-500 hover:bg-red-600 w-9 h-9 text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-red-500" 
+              title="Stop"
+            >
+              <Square size={12} />
+            </button>
+          ) : (
+            <button 
+              onClick={handleSendMessage} 
+              className="grid place-items-center rounded-full bg-accent-yellow hover:bg-accent-yellow/80 w-9 h-9 text-warm-900 shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-accent-yellow" 
+              title="Send"
+              disabled={!input.trim() && attachedFiles.length === 0}
+            >
+              <ArrowUp size={16} />
+            </button>
+          )}
         </div>
     </div>
 

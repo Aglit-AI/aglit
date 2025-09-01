@@ -304,6 +304,33 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
               console.log(`🔍 AI response completed`);
               
+              // Emit an event for tool validation - let the frontend handle it
+              const toolCallsInStream = data.toolCalls || [];
+              const toolCallsInText = StreamUtils.parseToolCallsFromText(lastMessage.content);
+              const totalToolCalls = toolCallsInStream.length + toolCallsInText.length;
+              
+              // Store validation info for frontend to use
+              if (totalToolCalls === 0 && lastMessage.content.trim().length > 0) {
+                console.log(`⚠️ AI response completed without any tool calls - need frontend validation`);
+                
+                // Update the message with validation info
+                const chatForValidation = useChatStateStore.getState().chats.find(chat => chat.id === targetChatId);
+                if (chatForValidation) {
+                  const updatedMessages = [...chatForValidation.messages];
+                  const messageIndex = updatedMessages.length - 1;
+                  if (updatedMessages[messageIndex]) {
+                    updatedMessages[messageIndex] = {
+                      ...updatedMessages[messageIndex],
+                      needsToolValidation: true
+                    };
+                    
+                    useChatStateStore.getState().updateChat(targetChatId, {
+                      messages: updatedMessages
+                    });
+                  }
+                }
+              }
+              
               // Clean tool_use tags from the displayed message content
               const cleanContent = StreamUtils.cleanToolUseTags(lastMessage.content);
               

@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message } from '../types';
 import { ActionExecutionList, ActionExecutionData } from './ActionExecution';
+import { SystemNote } from './SystemNote';
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useOAuth } from '../../hooks/useTools';
@@ -114,6 +115,16 @@ export function ChatMessage({
 }: ChatMessageProps) {
   const { executeAction, getActionStatus, approveAction, rejectAction } = useActionExecutionContext();
   const { startAuth } = useOAuth();
+  
+  // Handle system notes (including tool validation)
+  if (message.role === 'system' && message.isSystemValidation) {
+    return (
+      <SystemNote
+        message={message.content}
+        className={className}
+      />
+    );
+  }
   
   // Extract think content and summary from message
   const extractThinkContent = (content: string) => {
