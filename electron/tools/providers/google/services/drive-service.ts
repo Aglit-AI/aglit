@@ -11,15 +11,15 @@ export class DriveService {
       let query = '';
       
       // Process query - fix invalid owner syntax
-      if (args.query && typeof args.query === 'string') {
-        const originalQuery = args.query.trim();
+      const originalQuery = args.query && typeof args.query === 'string' ? args.query.trim() : '';
+      if (originalQuery) {
         console.log('📁 Original query:', originalQuery);
         
         // Fix common invalid patterns
         let processedQuery = originalQuery;
         
-        // Fix "owners contains 'name'" or "'name' in owners" patterns
-        if (/owners\s+contains|in\s+owners/i.test(processedQuery)) {
+        // Fix "owners contains 'name'", "'name' in owners", or "owner has 'name'" patterns
+        if (/owners?\s+(contains|has)|in\s+owners?/i.test(processedQuery)) {
           console.log('📁 Detected owner search, using broader search approach');
           const nameMatch = processedQuery.match(/'([^']+)'/);
           if (nameMatch) {
@@ -57,7 +57,7 @@ export class DriveService {
       }
       
       // When searching for a person, increase results to get more potential matches
-      const isPersonSearch = originalQuery && /owners\s+contains|in\s+owners|fullText contains.*or name contains/i.test(originalQuery);
+      const isPersonSearch = originalQuery && /owners?\s+(contains|has)|in\s+owners?|fullText contains.*or name contains/i.test(originalQuery);
       const searchSize = isPersonSearch ? Math.min(args.maxResults || 100, 1000) : Math.min(args.maxResults || 50, 1000);
       
       const driveParams = {

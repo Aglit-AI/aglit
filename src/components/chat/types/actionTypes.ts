@@ -32,8 +32,7 @@ export interface ActionPreviewProps {
  */
 export interface ActionComponentConfig {
   type: ActionType;
-  previewComponent?: React.ComponentType<ActionPreviewProps>;
-  showParametersInPreview?: boolean;
+  previewComponent: React.ComponentType<ActionPreviewProps>;
   customWidth?: string;
 }
 
@@ -45,42 +44,36 @@ export const ACTION_TYPE_MAP: Record<string, ActionComponentConfig> = {
   'google_gmail_send': {
     type: 'email_send',
     previewComponent: EmailSendPreview,
-    showParametersInPreview: false,
     customWidth: 'w-[50%] max-w-[50%]'
   },
   'outlook_send': {
     type: 'email_send',
     previewComponent: EmailSendPreview,
-    showParametersInPreview: false,
     customWidth: 'w-[50%] max-w-[50%]'
   },
   
   // Contact tools
   'google_find_contact': {
     type: 'contact_search',
-    previewComponent: ContactSearchPreview,
-    showParametersInPreview: true
+    previewComponent: ContactSearchPreview
   },
   
   // Calendar tools  
   'google_calendar_list': {
     type: 'calendar_list',
-    previewComponent: CalendarListPreview,
-    showParametersInPreview: true
+    previewComponent: CalendarListPreview
   },
   
   // Drive tools
   'google_drive_list': {
     type: 'drive_list',
-    previewComponent: DriveListPreview,
-    showParametersInPreview: true
+    previewComponent: DriveListPreview
   },
   
   // Gmail list tools
   'google_gmail_list': {
     type: 'gmail_list',
-    previewComponent: GmailListPreview,
-    showParametersInPreview: true
+    previewComponent: GmailListPreview
   }
 };
 
@@ -104,6 +97,6 @@ export function getActionConfig(toolName: string): ActionComponentConfig {
   // Default configuration
   return {
     type: 'default',
-    showParametersInPreview: true
+    previewComponent: ParametersPreview
   };
 }

@@ -116,7 +116,7 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
         <div
           key={file.id || index}
           onClick={() => openFileInDrive(file.id)}
-          className="group flex items-center space-x-2 p-2 rounded hover:bg-warm-50 dark:hover:bg-dark-surface-200 transition-colors cursor-pointer"
+          className="group flex items-center space-x-2 rounded hover:bg-warm-50 dark:hover:bg-dark-surface-200 transition-colors cursor-pointer"
         >
           {/* File Icon */}
           <div className="flex-shrink-0">
@@ -125,7 +125,7 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
           
           {/* File Info */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center space-x-2 pt-4">
               <span className="text-xs font-medium text-warm-800 dark:text-dark-surface-200 truncate">
                 {file.name}
               </span>
