@@ -15,6 +15,159 @@ import { MicrosoftAuthProvider } from '../tools/providers/microsoft-auth.js';
 import { GoogleToolsProvider } from '../tools/providers/google/google-tools.js';
 import { MicrosoftToolsProvider } from '../tools/providers/microsoft/microsoft-tools.js';
 
+// Generate OAuth completion page with app-consistent styling
+function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
+  const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
+  const title = success ? 'Authentication Successful' : 'Authentication Failed';
+  const statusIcon = success 
+    ? '<svg class="w-16 h-16 text-green-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>'
+    : '<svg class="w-16 h-16 text-red-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>';
+  
+  const message = success 
+    ? `You have successfully connected your ${providerName} account. You can now close this window and return to the application.`
+    : `Failed to connect your ${providerName} account. ${error || 'Please try again.'}`;
+
+  const bgColor = success ? 'bg-green-50' : 'bg-red-50';
+  const borderColor = success ? 'border-green-200' : 'border-red-200';
+  const textColor = success ? 'text-green-800' : 'text-red-800';
+  const buttonColor = success ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700';
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${title} - Enterprise Desktop</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'warm': {
+                            25: '#fefdfb',
+                            50: '#fdf7f0',
+                            100: '#faeee1',
+                            200: '#f4dac3',
+                            300: '#ebc094',
+                            400: '#dfa071',
+                            500: '#d08854',
+                            600: '#c27948',
+                            700: '#a1603e',
+                            800: '#825038',
+                            900: '#6b4330'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        
+        .fade-in {
+            animation: fadeIn 0.5s ease-in;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .pulse-once {
+            animation: pulseOnce 0.6s ease-in-out;
+        }
+        
+        @keyframes pulseOnce {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-warm-25 flex items-center justify-center p-4">
+    <div class="max-w-md w-full">
+        <div class="bg-white rounded-xl shadow-lg border border-warm-200 overflow-hidden fade-in">
+            <!-- Header -->
+            <div class="bg-warm-50 px-6 py-4 border-b border-warm-200">
+                <div class="flex items-center space-x-3">
+                    <div class="w-8 h-8 bg-warm-600 rounded-lg flex items-center justify-center">
+                        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-4m-5 0H3m2 0h-2m8-14v12"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h1 class="text-lg font-semibold text-warm-900">Enterprise Desktop</h1>
+                        <p class="text-sm text-warm-600">${providerName} Authentication</p>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Content -->
+            <div class="p-6 text-center">
+                <div class="pulse-once">
+                    ${statusIcon}
+                </div>
+                
+                <h2 class="text-xl font-semibold ${textColor} mb-3">${title}</h2>
+                <p class="text-warm-700 mb-6 leading-relaxed">${message}</p>
+                
+                <div class="space-y-3">
+                    <button onclick="window.close()" class="w-full ${buttonColor} text-white px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-opacity-50">
+                        Close Window
+                    </button>
+                    ${!success ? `
+                    <button onclick="window.history.back()" class="w-full bg-warm-100 hover:bg-warm-200 text-warm-800 px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-warm-500 focus:ring-offset-2 focus:ring-opacity-50">
+                        Try Again
+                    </button>
+                    ` : ''}
+                </div>
+            </div>
+            
+            <!-- Footer -->
+            <div class="bg-warm-50 px-6 py-3 border-t border-warm-200">
+                <p class="text-xs text-warm-500 text-center">
+                    ${success ? 'Return to Enterprise Desktop to continue.' : 'If you continue to have issues, please contact support.'}
+                </p>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // Auto-close after 5 seconds on success
+        ${success ? `
+        let countdown = 5;
+        const button = document.querySelector('button');
+        const originalText = button.textContent;
+        
+        function updateCountdown() {
+            button.textContent = \`Close Window (\${countdown}s)\`;
+            countdown--;
+            
+            if (countdown < 0) {
+                window.close();
+            } else {
+                setTimeout(updateCountdown, 1000);
+            }
+        }
+        
+        setTimeout(() => {
+            updateCountdown();
+        }, 2000);
+        ` : ''}
+        
+        // Handle keyboard shortcuts
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' || e.key === 'Enter') {
+                window.close();
+            }
+        });
+    </script>
+</body>
+</html>`;
+}
+
 export interface MCPRouterConfig {
   google?: {
     clientId: string;
@@ -204,15 +357,18 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const { code, state } = req.query;
       
       if (!code || !state) {
-        res.status(400).json({ error: 'Missing code or state' });
+        const errorPage = generateOAuthCompletePage(provider, false, 'Missing authentication code or state parameter');
+        res.status(400).send(errorPage);
         return;
       }
       
       const connection = await oauthManager.handleCallbackForProvider(provider, code as string, state as string);
-      res.json({ success: true, connection });
+      const successPage = generateOAuthCompletePage(provider, true);
+      res.send(successPage);
     } catch (error) {
       console.error('Auth callback error:', error);
-      res.status(500).json({ error: 'Authentication failed' });
+      const errorPage = generateOAuthCompletePage(provider, false, error instanceof Error ? error.message : 'Authentication failed');
+      res.status(500).send(errorPage);
     }
   });
 
