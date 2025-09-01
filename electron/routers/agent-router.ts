@@ -189,7 +189,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       
       
       const fullSystemPrompt = systemPrompt + `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags.
 
 Example format:
 <think>

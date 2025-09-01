@@ -5,6 +5,28 @@ import { Message, Chat, Provider } from '../components/types';
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';
 
+// Helper function to save chat to backend
+const saveChatToBackend = async (chat: Chat) => {
+  try {
+    // Try IPC first
+    if (window.electronAPI && 'updateChat' in window.electronAPI) {
+      await (window.electronAPI as any).updateChat(DEFAULT_USER_ID, chat);
+      return;
+    }
+    
+    // Fallback to direct HTTP call
+    await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}/${chat.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(chat)
+    });
+  } catch (error) {
+    console.warn('Failed to save chat to backend:', error);
+  }
+};
+
 export type View = 'home' | 'agents' | 'chat';
 
 interface ChatState {
@@ -164,6 +186,9 @@ export const useChatStateStore = create<ChatState>()(
           const newChats = [...state.chats];
           newChats.splice(chatIndex, 1); // Remove from current position
           newChats.unshift(updatedChat); // Add to top
+          
+          // Save to backend asynchronously
+          saveChatToBackend(updatedChat);
           
           return { chats: newChats };
         });

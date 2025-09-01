@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { useToolExecution } from '../hooks/useTools';
 import { useMessageStore } from '../stores/messageStore';
+import { useChatStateStore } from '../stores/chatStateStore';
 import { ProposedAction } from '../components/chat/ActionProposal';
+import { ToolExecutionData } from '../components/chat/ToolExecution';
 
 interface ActionExecutionState {
   executing: Set<string>;
@@ -66,6 +68,20 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       failed: new Set([...prev.failed].filter(id => id !== actionId))
     }));
 
+    const startTime = new Date();
+    
+    // Create initial tool execution data
+    const toolExecution: ToolExecutionData = {
+      id: actionId,
+      name: action.tool,
+      arguments: action.arguments,
+      status: 'executing',
+      startTime
+    };
+
+    // Add tool execution to the message
+    addToolExecutionToMessage(chatId, toolExecution);
+
     try {
       console.log(`🔧 Executing action ${actionId}:`, action);
       
@@ -79,6 +95,15 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       );
 
       console.log(`✅ Action ${actionId} completed successfully:`, result);
+
+      // Update tool execution with result
+      const completedExecution: ToolExecutionData = {
+        ...toolExecution,
+        status: 'completed',
+        result,
+        endTime: new Date()
+      };
+      updateToolExecutionInMessage(chatId, completedExecution);
 
       // Mark as completed and store result
       setState(prev => ({
@@ -114,6 +139,15 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         // Here you could trigger OAuth flow or ask user to authenticate
         throw error; // Re-throw to let caller handle OAuth
       } else {
+        // Update tool execution with error
+        const failedExecution: ToolExecutionData = {
+          ...toolExecution,
+          status: 'failed',
+          error: error.message,
+          endTime: new Date()
+        };
+        updateToolExecutionInMessage(chatId, failedExecution);
+
         // Mark as failed
         setState(prev => ({
           ...prev,
@@ -128,6 +162,53 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       }
     }
   }, [executeTool, sendMessage]);
+
+  // Helper function to add tool execution to the latest message
+  const addToolExecutionToMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
+    const chatState = useChatStateStore.getState();
+    const chat = chatState.chats.find(c => c.id === chatId);
+    if (!chat || chat.messages.length === 0) return;
+
+    const lastMessage = chat.messages[chat.messages.length - 1];
+    if (lastMessage.role !== 'assistant') return;
+
+    const updatedMessages = [...chat.messages];
+    const updatedMessage = {
+      ...lastMessage,
+      toolExecutions: [...(lastMessage.toolExecutions || []), execution]
+    };
+    updatedMessages[updatedMessages.length - 1] = updatedMessage;
+
+    chatState.updateChat(chatId, {
+      messages: updatedMessages,
+      updatedAt: new Date()
+    });
+  }, []);
+
+  // Helper function to update tool execution in the latest message
+  const updateToolExecutionInMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
+    const chatState = useChatStateStore.getState();
+    const chat = chatState.chats.find(c => c.id === chatId);
+    if (!chat || chat.messages.length === 0) return;
+
+    const lastMessage = chat.messages[chat.messages.length - 1];
+    if (lastMessage.role !== 'assistant' || !lastMessage.toolExecutions) return;
+
+    const updatedMessages = [...chat.messages];
+    const updatedExecutions = lastMessage.toolExecutions.map(exec => 
+      exec.id === execution.id ? execution : exec
+    );
+    const updatedMessage = {
+      ...lastMessage,
+      toolExecutions: updatedExecutions
+    };
+    updatedMessages[updatedMessages.length - 1] = updatedMessage;
+
+    chatState.updateChat(chatId, {
+      messages: updatedMessages,
+      updatedAt: new Date()
+    });
+  }, []);
 
   const approveAction = useCallback((actionId: string) => {
     setState(prev => ({

@@ -339,7 +339,12 @@ export class GoogleToolsProvider implements ToolProvider {
              contactsError.message?.includes('PERMISSION_DENIED'))) {
           throw new Error('SCOPE_REQUIRED:contacts.readonly');
         }
-        console.log('Gmail contacts search failed:', contactsError);
+        // Handle 404 errors gracefully - the People API searchContacts may not be available
+        if (contactsError.code === 404) {
+          console.log('Gmail contacts search API not available (404), skipping...');
+        } else {
+          console.log('Gmail contacts search failed:', contactsError);
+        }
       }
       
       // Method 2: Search people directory (broader search)
@@ -369,7 +374,12 @@ export class GoogleToolsProvider implements ToolProvider {
              peopleError.message?.includes('PERMISSION_DENIED'))) {
           throw new Error('SCOPE_REQUIRED:contacts.readonly');
         }
-        console.log('People directory search failed:', peopleError);
+        // Handle 404 errors gracefully - the People API searchDirectoryPeople may not be available
+        if (peopleError.code === 404) {
+          console.log('People directory search API not available (404), skipping...');
+        } else {
+          console.log('People directory search failed:', peopleError);
+        }
       }
       
       // Method 3: Try Google Directory API (admin-only, but worth trying)

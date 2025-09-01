@@ -46,7 +46,9 @@ function ThoughtProcess({ content, isStreaming = false }: { content: string; isS
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
-            <div className="w-1.5 h-1.5 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-60"></div>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg" className="opacity-60">
+              <path d="M6 1C4.34 1 3 2.34 3 4C3 5.31 3.84 6.44 5 6.82V7.5C5 7.78 5.22 8 5.5 8H6.5C6.78 8 7 7.78 7 7.5V6.82C8.16 6.44 9 5.31 9 4C9 2.34 7.66 1 6 1ZM6 2C7.11 2 8 2.89 8 4C8 5.11 7.11 6 6 6C4.89 6 4 5.11 4 4C4 2.89 4.89 2 6 2ZM4.5 9C4.22 9 4 9.22 4 9.5C4 9.78 4.22 10 4.5 10H7.5C7.78 10 8 9.78 8 9.5C8 9.22 7.78 9 7.5 9H4.5ZM3.5 10.5C3.22 10.5 3 10.72 3 11C3 11.28 3.22 11.5 3.5 11.5H8.5C8.78 11.5 9 11.28 9 11C9 10.72 8.78 10.5 8.5 10.5H3.5Z" fill="currentColor" className="text-warm-400 dark:text-dark-surface-400"/>
+            </svg>
             <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
               {showThoughts ? 'Thoughts' : 'Thinking'}
             </span>
@@ -80,7 +82,7 @@ function ThoughtProcess({ content, isStreaming = false }: { content: string; isS
         
         {(isExpanded || isStreaming) && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
-            <div className="text-xs text-warm-600 dark:text-dark-surface-600 whitespace-pre-wrap opacity-80 leading-relaxed">
+            <div className="text-xs text-warm-800 dark:text-dark-surface-700 whitespace-pre-wrap leading-relaxed">
               {content.trim() || (isStreaming ? '' : 'No thoughts to display')}
             </div>
           </div>
@@ -153,22 +155,25 @@ export function ChatMessage({
   const handleApproveAction = React.useCallback(async (actionId: string, approvalType: 'once') => {
     const targetChatId = chatId || 'default';
     
-    // Mark as approved first
+    // Mark as approved first and give user feedback
     approveAction(actionId);
     
-    // Find the action in the message's proposed actions
-    const action = message.proposedActions?.find(a => a.id === actionId);
-    if (!action) {
-      console.error('Action not found:', actionId);
-      return;
-    }
+    // Add a small delay so user sees "Approved" state before execution
+    setTimeout(async () => {
+      // Find the action in the message's proposed actions
+      const action = message.proposedActions?.find(a => a.id === actionId);
+      if (!action) {
+        console.error('Action not found:', actionId);
+        return;
+      }
 
-    try {
-      await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
-    } catch (error: any) {
-      console.error('Failed to execute action:', error);
-      // Error handling is done in the hook
-    }
+      try {
+        await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
+      } catch (error: any) {
+        console.error('Failed to execute action:', error);
+        // Error handling is done in the hook
+      }
+    }, 300); // 300ms delay to show "Approved" state
   }, [chatId, executeAction, approveAction, message.proposedActions]);
 
   const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
@@ -201,13 +206,6 @@ export function ChatMessage({
   return (
     <div className={`text-warm-900 dark:text-dark-bg-800 ${className}`}>
       <div className="text-xs uppercase tracking-wide opacity-60 mb-1">assistant</div>
-
-      {/* Show tool executions for assistant messages */}
-      {toolExecutions.length > 0 && (
-        <div className="mb-4">
-          <ToolExecutionList executions={toolExecutions} />
-        </div>
-      )}
 
       {/* Show thought process - expanded when thinking/streaming, collapsible when done */}
       {(thinkContent || isThinking) && (
@@ -333,6 +331,13 @@ export function ChatMessage({
             onReject={handleRejectAction}
             confidence={message.confidence}
           />
+        </div>
+      )}
+
+      {/* Show tool executions at the bottom for assistant messages */}
+      {toolExecutions.length > 0 && (
+        <div className="mt-4">
+          <ToolExecutionList executions={toolExecutions} />
         </div>
       )}
     </div>
