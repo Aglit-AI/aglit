@@ -48,7 +48,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         name: 'google_drive_list',
-        description: 'List Google Drive files',
+        description: 'List Google Drive files and search by name or content. When searching for files by a person name (e.g. "Mike"), search both file content and file names to find relevant documents.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -61,7 +61,7 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             query: {
               type: 'string',
-              description: 'Search query using Google Drive search syntax. Supports: name contains \'text\', mimeType=\'type\', fullText contains \'text\', createdTime>\'date\'. Do NOT use ownerEmail, owner, or sharedWith parameters.'
+              description: 'Search query using Google Drive search syntax. To find files related to a person, use: "fullText contains \'name\' or name contains \'name\'". Supported operators: name contains \'text\', fullText contains \'text\', mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. Use \'and\' and \'or\' to combine conditions.'
             },
             maxResults: {
               type: 'number',
