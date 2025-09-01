@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { User, Mail, Phone, Building, Search, ChevronDown, ChevronRight, Users, Copy, ExternalLink, CheckCircle, RefreshCcw } from 'lucide-react';
+import { User, Mail, Phone, Building, Search, Users, Copy, ExternalLink, CheckCircle, RefreshCcw } from 'lucide-react';
+import { ToolButton, ToolIconButton, ToolCard } from './ui';
 
 interface Contact {
   name: string;
@@ -26,18 +27,7 @@ interface ContactSearchResultsProps {
 }
 
 export function ContactSearchResults({ data, className = '', onReauth }: ContactSearchResultsProps) {
-  const [expandedContacts, setExpandedContacts] = useState<Set<number>>(new Set());
   const [copiedItems, setCopiedItems] = useState<Set<string>>(new Set());
-
-  const toggleExpanded = (index: number) => {
-    const newExpanded = new Set(expandedContacts);
-    if (newExpanded.has(index)) {
-      newExpanded.delete(index);
-    } else {
-      newExpanded.add(index);
-    }
-    setExpandedContacts(newExpanded);
-  };
 
   const copyToClipboard = async (text: string, itemId: string) => {
     try {
@@ -93,18 +83,21 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-6 border border-orange-200 dark:border-orange-800">
           <Search className="w-12 h-12 mx-auto mb-4 text-orange-400 dark:text-orange-500 opacity-60" />
-          <h3 className="text-sm font-semibold text-orange-800 dark:text-orange-300 mb-2">Contact Search Failed</h3>
+          <h3 className="text-xs font-semibold text-orange-800 dark:text-orange-300 mb-2">Contact Search Failed</h3>
           <p className="text-xs text-orange-700 dark:text-orange-400 mb-4">{data.error}</p>
           
           {/* Re-auth button for OAuth errors */}
           {isAuthError && onReauth && (
-            <button
-              onClick={onReauth}
-              className="mb-4 inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg transition-colors"
-            >
-              <RefreshCcw className="w-4 h-4 mr-2" />
-              Re-authenticate with Google
-            </button>
+            <div className="mb-4">
+              <ToolButton
+                onClick={onReauth}
+                icon={RefreshCcw}
+                variant="primary"
+                size="sm"
+              >
+                Re-authenticate with Google
+              </ToolButton>
+            </div>
           )}
           
           <div className="text-xs text-orange-600 dark:text-orange-500 bg-orange-100 dark:bg-orange-900/30 rounded p-3">
@@ -135,7 +128,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-6 border border-warm-200 dark:border-dark-surface-300">
           <Search className="w-12 h-12 mx-auto mb-4 text-warm-400 dark:text-dark-surface-400 opacity-60" />
-          <h3 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Contacts Found</h3>
+          <h3 className="text-xs font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Contacts Found</h3>
           <p className="text-xs text-warm-600 dark:text-dark-surface-600 mb-4">
             No contacts found for "<span className="font-semibold text-warm-800 dark:text-dark-surface-800">{data.query}</span>"
           </p>
@@ -159,284 +152,108 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
   }
 
   return (
-    <div className={`max-w-lg space-y-3 ${className}`}>
-      {data.results.map((contact, index) => {
-        const isExpanded = expandedContacts.has(index);
-        const hasDetails = contact.emails.length > 0 || contact.phones.length > 0 || contact.organization || contact.title || contact.department;
-        
-        return (
-          <div
-            key={index}
-            className="border border-warm-200 dark:border-dark-surface-300 rounded-lg bg-white dark:bg-dark-surface-50 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden"
-          >
-            {/* Header - always visible */}
-            <div className="p-4">
-              <div className="flex items-start space-x-3">
-                {/* Avatar */}
-                <div className="flex-shrink-0">
-                  {contact.photoUrl ? (
-                    <img
-                      src={contact.photoUrl}
-                      alt={contact.name}
-                      className="w-10 h-10 rounded-full object-cover"
-                      onError={(e) => {
-                        // Fallback to icon if image fails to load
-                        (e.target as HTMLImageElement).style.display = 'none';
-                        (e.target as HTMLImageElement).nextElementSibling!.classList.remove('hidden');
-                      }}
-                    />
-                  ) : null}
-                  <div className={`w-10 h-10 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}>
-                    <User className="w-5 h-5 text-warm-600 dark:text-dark-surface-600" />
-                  </div>
+    <div className={`w-full space-y-3 ${className}`}>
+      {data.results.map((contact, index) => (
+        <ToolCard
+          key={index}
+          hoverable={true}
+        >
+          <div className="p-3">
+            <div className="flex items-start space-x-3">
+              {/* Avatar */}
+              <div className="flex-shrink-0">
+                {contact.photoUrl ? (
+                  <img
+                    src={contact.photoUrl}
+                    alt={contact.name}
+                    className="w-8 h-8 rounded-full object-cover"
+                    onError={(e) => {
+                      // Fallback to icon if image fails to load
+                      (e.target as HTMLImageElement).style.display = 'none';
+                      (e.target as HTMLImageElement).nextElementSibling!.classList.remove('hidden');
+                    }}
+                  />
+                ) : null}
+                <div className={`w-8 h-8 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}>
+                  <User className="w-4 h-4 text-warm-600 dark:text-dark-surface-600" />
+                </div>
+              </div>
+              
+              {/* Contact Info */}
+              <div className="flex-1 min-w-0 space-y-2">
+                {/* Name and source */}
+                <div className="flex items-center space-x-2">
+                  <h4 className="text-xs font-medium text-warm-900 dark:text-dark-surface-900 truncate">
+                    {contact.name}
+                  </h4>
+                  {getSourceBadge(contact.source)}
                 </div>
                 
-                {/* Main Content */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between">
-                    <div className="min-w-0 flex-1">
-                      {/* Name and source */}
-                      <div className="flex items-center space-x-2 mb-1">
-                        <h4 className="text-sm font-semibold text-warm-900 dark:text-dark-surface-900 truncate">
-                          {contact.name}
-                        </h4>
-                        {getSourceBadge(contact.source)}
-                      </div>
-                      
-                      {/* Title and organization */}
-                      {(contact.title || contact.organization) && (
-                        <div className="flex items-center space-x-1 text-xs text-warm-600 dark:text-dark-surface-600 mb-2">
-                          <Building className="w-4 h-4 flex-shrink-0" />
-                          <span className="truncate">
-                            {[contact.title, contact.organization].filter(Boolean).join(' • ')}
-                          </span>
-                        </div>
-                      )}
-                      
-                      {/* Quick contact info */}
-                      {!isExpanded && (
-                        <div className="space-y-1">
-                          {contact.emails.length > 0 && (
-                            <div className="flex items-center justify-between group">
-                              <div className="flex items-center space-x-2 min-w-0 flex-1">
-                                <Mail className="w-3 h-3 text-warm-500 flex-shrink-0" />
-                                <span className="text-xs text-warm-700 dark:text-dark-surface-700 truncate">
-                                  {contact.emails[0]}
-                                </span>
-                                {contact.emails.length > 1 && (
-                                  <span className="text-xs text-warm-500 dark:text-dark-surface-500 flex-shrink-0">
-                                    +{contact.emails.length - 1}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    copyToClipboard(contact.emails[0], `email-${index}-0`);
-                                  }}
-                                  className="p-1 hover:bg-warm-100 dark:hover:bg-dark-surface-100 rounded transition-colors"
-                                  title="Copy email"
-                                >
-                                  {copiedItems.has(`email-${index}-0`) ? (
-                                    <CheckCircle className="w-3 h-3 text-green-600" />
-                                  ) : (
-                                    <Copy className="w-3 h-3 text-warm-500" />
-                                  )}
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    composeEmail(contact.emails[0], contact.name);
-                                  }}
-                                  className="p-1 hover:bg-warm-100 dark:hover:bg-dark-surface-100 rounded transition-colors"
-                                  title="Compose email"
-                                >
-                                  <ExternalLink className="w-3 h-3 text-warm-500" />
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                          
-                          {contact.phones.length > 0 && (
-                            <div className="flex items-center justify-between group">
-                              <div className="flex items-center space-x-2 min-w-0 flex-1">
-                                <Phone className="w-3 h-3 text-warm-500 flex-shrink-0" />
-                                <span className="text-xs text-warm-700 dark:text-dark-surface-700">
-                                  {contact.phones[0]}
-                                </span>
-                                {contact.phones.length > 1 && (
-                                  <span className="text-xs text-warm-500 dark:text-dark-surface-500">
-                                    +{contact.phones.length - 1}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    copyToClipboard(contact.phones[0], `phone-${index}-0`);
-                                  }}
-                                  className="p-1 hover:bg-warm-100 dark:hover:bg-dark-surface-100 rounded transition-colors"
-                                  title="Copy phone"
-                                >
-                                  {copiedItems.has(`phone-${index}-0`) ? (
-                                    <CheckCircle className="w-3 h-3 text-green-600" />
-                                  ) : (
-                                    <Copy className="w-3 h-3 text-warm-500" />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    
-                    {/* Expand/collapse button */}
-                    {hasDetails && (
-                      <button
-                        onClick={() => toggleExpanded(index)}
-                        className="p-1 hover:bg-warm-100 dark:hover:bg-dark-surface-100 rounded transition-colors ml-2"
-                        title={isExpanded ? 'Collapse' : 'Expand'}
-                      >
-                        {isExpanded ? (
-                          <ChevronDown className="w-4 h-4 text-warm-500 dark:text-dark-surface-500" />
-                        ) : (
-                          <ChevronRight className="w-4 h-4 text-warm-500 dark:text-dark-surface-500" />
-                        )}
-                      </button>
-                    )}
+                {/* Title and organization */}
+                {(contact.title || contact.organization) && (
+                  <div className="flex items-center space-x-1 text-xs text-warm-600 dark:text-dark-surface-600">
+                    <Building className="w-3 h-3 flex-shrink-0" />
+                    <span className="truncate">
+                      {[contact.title, contact.organization].filter(Boolean).join(' • ')}
+                    </span>
                   </div>
+                )}
+                
+                {/* Contact actions */}
+                <div className="flex items-center space-x-3">
+                  {/* Email */}
+                  {contact.emails.length > 0 && (
+                    <div className="flex items-center space-x-2">
+                      <div className="flex items-center space-x-1 text-xs text-warm-700 dark:text-dark-surface-700">
+                        <Mail className="w-3 h-3 text-warm-500" />
+                        <span className="truncate max-w-[120px]">{contact.emails[0]}</span>
+                      </div>
+                      <div className="flex items-center space-x-1">
+                        <ToolIconButton
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            copyToClipboard(contact.emails[0], `email-${index}-0`);
+                          }}
+                          icon={copiedItems.has(`email-${index}-0`) ? CheckCircle : Copy}
+                          title="Copy email"
+                          isActive={copiedItems.has(`email-${index}-0`)}
+                        />
+                        <ToolIconButton
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            composeEmail(contact.emails[0], contact.name);
+                          }}
+                          icon={ExternalLink}
+                          title="Compose email"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  
+                  {/* Phone */}
+                  {contact.phones.length > 0 && (
+                    <div className="flex items-center space-x-2">
+                      <div className="flex items-center space-x-1 text-xs text-warm-700 dark:text-dark-surface-700">
+                        <Phone className="w-3 h-3 text-warm-500" />
+                        <span>{contact.phones[0]}</span>
+                      </div>
+                      <ToolIconButton
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copyToClipboard(contact.phones[0], `phone-${index}-0`);
+                        }}
+                        icon={copiedItems.has(`phone-${index}-0`) ? CheckCircle : Copy}
+                        title="Copy phone"
+                        isActive={copiedItems.has(`phone-${index}-0`)}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
-
-            {/* Expanded content */}
-            {isExpanded && (
-              <div className="border-t border-warm-100 dark:border-dark-surface-200 bg-warm-25 dark:bg-dark-surface-75">
-                <div className="p-4 space-y-4">
-                  {/* Email addresses */}
-                  {contact.emails.length > 0 && (
-                    <div>
-                      <h5 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-3 flex items-center space-x-2">
-                        <Mail className="w-4 h-4" />
-                        <span>Email Addresses ({contact.emails.length})</span>
-                      </h5>
-                      <div className="space-y-2">
-                        {contact.emails.map((email, emailIndex) => (
-                          <div key={emailIndex} className="flex items-center justify-between group bg-white dark:bg-dark-surface-50 rounded-lg p-3 border border-warm-100 dark:border-dark-surface-200">
-                            <div className="flex items-center space-x-2 min-w-0 flex-1">
-                              <Mail className="w-4 h-4 text-warm-500 flex-shrink-0" />
-                              <span className="text-xs text-warm-800 dark:text-dark-surface-800 font-mono truncate">
-                                {email}
-                              </span>
-                            </div>
-                            <div className="flex items-center space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={() => copyToClipboard(email, `email-${index}-${emailIndex}`)}
-                                className="flex items-center space-x-1 px-2 py-1 text-xs bg-warm-100 dark:bg-dark-surface-100 hover:bg-warm-200 dark:hover:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-700 rounded transition-colors"
-                              >
-                                {copiedItems.has(`email-${index}-${emailIndex}`) ? (
-                                  <CheckCircle className="w-3 h-3 text-green-600" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                <span>{copiedItems.has(`email-${index}-${emailIndex}`) ? 'Copied' : 'Copy'}</span>
-                              </button>
-                              <button
-                                onClick={() => composeEmail(email, contact.name)}
-                                className="flex items-center space-x-1 px-2 py-1 text-xs bg-blue-100 dark:bg-blue-900/20 hover:bg-blue-200 dark:hover:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded transition-colors"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>Email</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* Phone numbers */}
-                  {contact.phones.length > 0 && (
-                    <div>
-                      <h5 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-3 flex items-center space-x-2">
-                        <Phone className="w-4 h-4" />
-                        <span>Phone Numbers ({contact.phones.length})</span>
-                      </h5>
-                      <div className="space-y-2">
-                        {contact.phones.map((phone, phoneIndex) => (
-                          <div key={phoneIndex} className="flex items-center justify-between group bg-white dark:bg-dark-surface-50 rounded-lg p-3 border border-warm-100 dark:border-dark-surface-200">
-                            <div className="flex items-center space-x-2 min-w-0 flex-1">
-                              <Phone className="w-4 h-4 text-warm-500 flex-shrink-0" />
-                              <span className="text-xs text-warm-800 dark:text-dark-surface-800 font-mono">
-                                {phone}
-                              </span>
-                            </div>
-                            <div className="flex items-center space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={() => copyToClipboard(phone, `phone-${index}-${phoneIndex}`)}
-                                className="flex items-center space-x-1 px-2 py-1 text-xs bg-warm-100 dark:bg-dark-surface-100 hover:bg-warm-200 dark:hover:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-700 rounded transition-colors"
-                              >
-                                {copiedItems.has(`phone-${index}-${phoneIndex}`) ? (
-                                  <CheckCircle className="w-3 h-3 text-green-600" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                <span>{copiedItems.has(`phone-${index}-${phoneIndex}`) ? 'Copied' : 'Copy'}</span>
-                              </button>
-                              <button
-                                onClick={() => window.open(`tel:${phone}`, '_blank')}
-                                className="flex items-center space-x-1 px-2 py-1 text-xs bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/30 text-green-700 dark:text-green-300 rounded transition-colors"
-                              >
-                                <Phone className="w-3 h-3" />
-                                <span>Call</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* Additional info */}
-                  {(contact.organization || contact.title || contact.department) && (
-                    <div>
-                      <h5 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-3 flex items-center space-x-2">
-                        <Building className="w-4 h-4" />
-                        <span>Organization</span>
-                      </h5>
-                      <div className="bg-white dark:bg-dark-surface-50 rounded-lg p-3 border border-warm-100 dark:border-dark-surface-200">
-                        <div className="space-y-2">
-                          {contact.organization && (
-                            <div className="flex items-center space-x-2">
-                              <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Company</span>
-                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.organization}</span>
-                            </div>
-                          )}
-                          {contact.title && (
-                            <div className="flex items-center space-x-2">
-                              <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Title</span>
-                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.title}</span>
-                            </div>
-                          )}
-                          {contact.department && (
-                            <div className="flex items-center space-x-2">
-                              <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Department</span>
-                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.department}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
-        );
-      })}
+        </ToolCard>
+      ))}
     </div>
   );
 }

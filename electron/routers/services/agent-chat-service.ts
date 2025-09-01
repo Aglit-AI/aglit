@@ -64,9 +64,18 @@ export class AgentChatService {
       // Get agent's tools
       const agentToolNames = agentTools.get(agentId) || [];
       const allTools = this.toolRegistry.getAllTools();
-      const agentToolsList = allTools.filter((tool: any) => agentToolNames.includes(tool.name));
+      
+      // Always include system tools regardless of agent configuration
+      const systemTools = ['conversation_complete', 'prompt_user'];
+      const allRequiredTools = [...new Set([...agentToolNames, ...systemTools])];
+      
+      const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.name));
 
       console.log(`🔧 Agent ${agentId} has ${agentToolsList.length} tools:`, agentToolsList.map((t: any) => t.name));
+      
+      // Verify system tools are included
+      const systemToolsInList = agentToolsList.filter((t: any) => systemTools.includes(t.name));
+      console.log(`🔧 System tools included: ${systemToolsInList.length}/${systemTools.length}:`, systemToolsInList.map((t: any) => t.name));
 
       // Convert tools to Vercel AI format AND create tool descriptions for qwen3
       const vercelTools = agentToolsList.map((tool: any) => ({
@@ -105,18 +114,13 @@ I should first check their calendar, then search for contacts...
 
 I'll search for contacts matching your criteria and check your calendar for availability.
 
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impossible to proceed and you've exhausted all your tools should you ask the user for more information.
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. 
 
-IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking. Also include the tool calls for each tool you use.
+IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
 
 CRITICAL: Use as few tools as possible. If you already have the information you need, don't request another tool to give that information. The tool you select should reflect your thinking process.
 
-USER PROMPTING RULES:
-- ONLY use the prompt_user tool when you are 100% certain that ALL existing available tools cannot solve the user's task
-- You must have exhaustively tried or considered every single relevant available tool before using prompt_user
-- prompt_user is a LAST RESORT - use it only when you need specific information from the user that absolutely cannot be obtained through any available tool
-- When using prompt_user, provide a detailed explanation of why each relevant existing tool is insufficient for the task
-- The prompt_user response appears as regular text to continue the conversation, not as a tool execution interface
+CRITICAL: Each response must include at least one tool call.
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
@@ -125,8 +129,6 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 \`\`\`tool_call
 {"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
 \`\`\`
-
-DO NOT make up tool names. Only use the tool names listed above.
 `;
 
       if (wantsStreaming) {

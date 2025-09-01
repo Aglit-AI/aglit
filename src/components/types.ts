@@ -14,6 +14,7 @@ export interface Message {
   needsToolValidation?: boolean; // Flag indicating this message needs tool validation
   id?: string; // Unique message identifier
   timestamp?: string; // Message timestamp
+  oauthTriggered?: boolean; // Flag to prevent repeated OAuth triggers
 }
 
 export interface ChatMessage {

@@ -167,7 +167,7 @@ export function ChatMessage({
   const handleApproveAction = React.useCallback(async (actionId: string, approvalType: 'once') => {
     const targetChatId = chatId || 'default';
     
-    console.log(`🔐 [OAUTH-DEBUG] ═══ USER APPROVED ACTION ${actionId} ═══`);
+    console.log(`🔐 [MULTI-ACTION-DEBUG] ═══ USER APPROVED ACTION ${actionId} ═══`);
     
     // Find the action in the message's proposed actions
     const action = message.proposedActions?.find(a => a.id === actionId);
@@ -176,17 +176,45 @@ export function ChatMessage({
       return;
     }
 
-    try {
-      console.log(`🔐 [OAUTH-DEBUG] About to call executeAction for ${actionId}`);
-      // Execute the action directly - this will handle OAuth completion and all state management
-      // Do NOT call approveAction() here - let executeAction manage the full lifecycle
-      await executeAction(action, targetChatId, 'default-user', 'executive-assistant-default');
-      console.log(`🔐 [OAUTH-DEBUG] executeAction completed for ${actionId}`);
-    } catch (error: any) {
-      console.error('Failed to execute action:', error);
-      // Error handling and state management is done in the ActionExecutionContext
+    // Mark this action as approved (don't execute yet)
+    approveAction(actionId, targetChatId);
+    
+    // Check if all actions in this message are now approved
+    const allActions = message.proposedActions || [];
+    const systemToolsToIgnore = ['prompt_user', 'conversation_complete'];
+    const visibleActions = allActions.filter(a => {
+      const toolName = a.tool || a.name || '';
+      return !systemToolsToIgnore.includes(toolName);
+    });
+    
+    console.log(`🔐 [MULTI-ACTION-DEBUG] Checking approval status for all ${visibleActions.length} actions`);
+    
+    // Check approval status of all visible actions
+    const allApproved = visibleActions.every(a => {
+      const status = getActionStatus(a.id, targetChatId);
+      console.log(`🔐 [MULTI-ACTION-DEBUG] Action ${a.id} status: ${status}`);
+      return status === 'approved';
+    });
+    
+    if (allApproved) {
+      console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS APPROVED! Executing all ${visibleActions.length} actions`);
+      
+      // Execute all approved actions
+      for (const actionToExecute of visibleActions) {
+        try {
+          console.log(`🔐 [MULTI-ACTION-DEBUG] Executing action: ${actionToExecute.id}`);
+          await executeAction(actionToExecute, targetChatId, 'default-user', 'executive-assistant-default');
+          console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ Action ${actionToExecute.id} completed`);
+        } catch (error: any) {
+          console.error(`🔐 [MULTI-ACTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
+        }
+      }
+      
+      console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Conversation can continue`);
+    } else {
+      console.log(`🔐 [MULTI-ACTION-DEBUG] ⏳ Waiting for more approvals...`);
     }
-  }, [chatId, executeAction, message.proposedActions]);
+  }, [chatId, approveAction, executeAction, getActionStatus, message.proposedActions]);
 
   const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
     const targetChatId = chatId || 'default';
