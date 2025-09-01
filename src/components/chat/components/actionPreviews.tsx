@@ -21,16 +21,25 @@ export function ParametersPreview({ arguments: args, className = '' }: ActionPre
         <div className="space-y-1">
           {Object.entries(args)
             .slice(0, 5)
-            .map(([key, value]) => (
-              <div key={key} className="flex">
-                <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-20 flex-shrink-0 uppercase tracking-wide">
-                  {getHumanReadableParameterName(key)}:
-                </span>
-                <span className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2">
-                  {formatParameterValue(value)}
-                </span>
-              </div>
-            ))}
+            .map(([key, value]) => {
+              const formattedValue = formatParameterValue(value);
+              const isLongValue = formattedValue.length > 50;
+              const displayValue = isLongValue ? formattedValue.slice(0, 47) + '...' : formattedValue;
+              
+              return (
+                <div key={key} className="flex">
+                  <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-32 flex-shrink-0 uppercase tracking-wide">
+                    {getHumanReadableParameterName(key)}:
+                  </span>
+                  <span 
+                    className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2"
+                    title={isLongValue ? formattedValue : undefined}
+                  >
+                    {displayValue}
+                  </span>
+                </div>
+              );
+            })}
           {Object.keys(args).length > 5 && (
             <div className="text-xs text-warm-500 dark:text-dark-surface-500 italic">
               +{Object.keys(args).length - 5} more parameters...

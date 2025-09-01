@@ -243,15 +243,16 @@ export function ActionExecution({
         
         {isExpanded && hasDetails && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
-            {/* Description - Hide for email actions when showing preview */}
-            {action.description && !(isEmailSendAction && shouldShowApprovalUI) && (
-              <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed space-y-2">
-                {action.description}
-              </div>
-            )}
-            
-            {/* Action Preview Component */}
+            {/* Action Preview Component - Show during approval */}
             {shouldShowApprovalUI && (
+              <>
+                <actionConfig.previewComponent arguments={action.arguments} />
+                <br/>
+              </>
+            )}
+
+            {/* Always show parameters for completed/failed actions (but not during approval to avoid duplication) */}
+            {!shouldShowApprovalUI && Object.keys(action.arguments).length > 0 && (
               <>
                 <actionConfig.previewComponent arguments={action.arguments} />
                 <br/>
