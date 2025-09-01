@@ -3,6 +3,7 @@ import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
 import { Download, Settings } from 'lucide-react';
 import { useChatStateStore } from '../stores/chatStateStore';
+import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 
 interface ChatPageProps {
   chat: Chat;
@@ -22,7 +23,11 @@ export function ChatPage({
   const [showSettings, setShowSettings] = React.useState(false);
   
   const handleSettingsClick = () => {
-    setShowSettings(!showSettings);
+    setShowSettings(true);
+  };
+
+  const handleCloseSettings = () => {
+    setShowSettings(false);
   };
   
   const handleExport = () => {
@@ -97,6 +102,15 @@ export function ChatPage({
           onSettingsClick={onSettingsClick}
         />
       </div>
+
+      {/* Chat Settings Dialog */}
+      <ChatSettingsDialog
+        isOpen={showSettings}
+        onClose={handleCloseSettings}
+        chatId={chat.id}
+        currentTitle={chat.title}
+        onNavigateHome={onBack}
+      />
     </div>
   );
 }
