@@ -297,6 +297,7 @@ export class GoogleToolsProvider implements ToolProvider {
   }
 
   private async findGoogleContact(auth: any, args: any) {
+    console.log('🔍 STARTING Google contact search for:', args.query);
     const people = google.people({ version: 'v1', auth });
     const results: any[] = [];
     let uniqueResults: any[] = [];
@@ -304,6 +305,7 @@ export class GoogleToolsProvider implements ToolProvider {
     try {
       // Method 1: Search Gmail contacts (most reliable)
       try {
+        console.log('🔍 Attempting Gmail contacts search...');
         const contactsData = await (people.people as any).searchContacts({
           query: args.query,
           pageSize: args.pageSize || 10,
@@ -333,6 +335,12 @@ export class GoogleToolsProvider implements ToolProvider {
           console.log(`✅ Found ${contactResults.length} contacts from Gmail contacts`);
         }
       } catch (contactsError: any) {
+        console.log('Gmail contacts search error details:', {
+          code: contactsError.code,
+          message: contactsError.message,
+          status: contactsError.status
+        });
+        
         // Check if this is a scope-related error
         if (contactsError.code === 403 && 
             (contactsError.message?.includes('insufficient authentication scopes') || 
@@ -340,15 +348,16 @@ export class GoogleToolsProvider implements ToolProvider {
           throw new Error('SCOPE_REQUIRED:contacts.readonly');
         }
         // Handle 404 errors gracefully - the People API searchContacts may not be available
-        if (contactsError.code === 404) {
+        if (contactsError.code === 404 || contactsError.status === 404) {
           console.log('Gmail contacts search API not available (404), skipping...');
         } else {
-          console.log('Gmail contacts search failed:', contactsError);
+          console.log('Gmail contacts search failed:', contactsError.message || contactsError);
         }
       }
       
       // Method 2: Search people directory (broader search)
       try {
+        console.log('🔍 Attempting people directory search...');
         const peopleData = await people.people.searchDirectoryPeople({
           query: args.query,
           pageSize: args.pageSize || 10,
@@ -368,6 +377,12 @@ export class GoogleToolsProvider implements ToolProvider {
           console.log(`✅ Found ${peopleResults.length} people from directory search`);
         }
       } catch (peopleError: any) {
+        console.log('People directory search error details:', {
+          code: peopleError.code,
+          message: peopleError.message,
+          status: peopleError.status
+        });
+        
         // Check if this is a scope-related error
         if (peopleError.code === 403 && 
             (peopleError.message?.includes('insufficient authentication scopes') || 
@@ -375,14 +390,116 @@ export class GoogleToolsProvider implements ToolProvider {
           throw new Error('SCOPE_REQUIRED:contacts.readonly');
         }
         // Handle 404 errors gracefully - the People API searchDirectoryPeople may not be available
-        if (peopleError.code === 404) {
+        if (peopleError.code === 404 || peopleError.status === 404) {
           console.log('People directory search API not available (404), skipping...');
         } else {
-          console.log('People directory search failed:', peopleError);
+          console.log('People directory search failed:', peopleError.message || peopleError);
         }
       }
       
-      // Method 3: Try Google Directory API (admin-only, but worth trying)
+      // Method 3: Search Gmail message history for contacts (like Gmail autocomplete)
+      try {
+        console.log('🔍 Searching Gmail message history for contacts...');
+        const gmail = google.gmail({ version: 'v1', auth });
+        
+        // Search for messages involving the contact name
+        const messageQuery = `from:"${args.query}" OR to:"${args.query}" OR cc:"${args.query}"`;
+        const messagesData = await gmail.users.messages.list({
+          userId: 'me',
+          q: messageQuery,
+          maxResults: 50 // Get more messages to find contact details
+        });
+
+        if (messagesData.data.messages && messagesData.data.messages.length > 0) {
+          console.log(`📧 Found ${messagesData.data.messages.length} Gmail messages with "${args.query}"`);
+          
+          const contactEmails = new Set<string>();
+          const contactNames = new Set<string>();
+          
+          // Get details from first few messages to extract email addresses
+          for (const message of messagesData.data.messages.slice(0, 10)) {
+            try {
+              const messageDetail = await gmail.users.messages.get({
+                userId: 'me',
+                id: message.id!,
+                format: 'metadata',
+                metadataHeaders: ['From', 'To', 'Cc', 'Subject']
+              });
+
+              const headers = messageDetail.data.payload?.headers || [];
+              
+              ['From', 'To', 'Cc'].forEach(headerName => {
+                const header = headers.find(h => h.name === headerName);
+                if (header?.value) {
+                  const headerValue = header.value;
+                  // Parse email addresses from header (format: "Name <email>" or just "email")
+                  const emailMatches = headerValue.match(/([\\w\\.-]+@[\\w\\.-]+\\.[\\w]+)/g) || [];
+                  const nameMatches = headerValue.match(/([^<>]+?)\\s*<[^<>]+>/g) || [];
+                  
+                  emailMatches.forEach(email => {
+                    if (email.toLowerCase().includes(args.query.toLowerCase()) || 
+                        headerValue.toLowerCase().includes(args.query.toLowerCase())) {
+                      contactEmails.add(email);
+                    }
+                  });
+                  
+                  nameMatches.forEach(nameEmail => {
+                    const name = nameEmail.replace(/<.*>/, '').trim().replace(/['"]/g, '');
+                    if (name.toLowerCase().includes(args.query.toLowerCase())) {
+                      contactNames.add(name);
+                    }
+                  });
+                }
+              });
+            } catch (msgError: any) {
+              // Skip individual message errors
+              console.log('Skipping message due to error:', msgError?.message || msgError);
+            }
+          }
+
+          // Create contact results from Gmail history
+          const gmailContacts: any[] = [];
+          
+          // Create results from found email addresses
+          contactEmails.forEach((email) => {
+            gmailContacts.push({
+              name: args.query, // Use search query as name since we found them in Gmail
+              emails: [email],
+              phones: [],
+              organization: '',
+              source: 'gmail_history'
+            });
+          });
+          
+          // Create results from found names (try to match with emails if possible)
+          contactNames.forEach((name) => {
+            const matchingEmails = Array.from(contactEmails).filter(() => 
+              // For now, just include the name without trying to match emails
+              true
+            );
+            
+            gmailContacts.push({
+              name: name,
+              emails: matchingEmails.length > 0 ? Array.from(contactEmails) : [],
+              phones: [],
+              organization: '',
+              source: 'gmail_history'
+            });
+          });
+
+          if (gmailContacts.length > 0) {
+            results.push(...gmailContacts);
+            console.log(`✅ Found ${gmailContacts.length} contacts from Gmail message history`);
+          }
+        } else {
+          console.log('No Gmail messages found with this contact');
+        }
+        
+      } catch (gmailError: any) {
+        console.log('Gmail message history search error:', gmailError.message);
+      }
+
+      // Method 4: Try Google Directory API (admin-only, but worth trying)
       try {
         const directory = google.admin({ version: 'directory_v1', auth });
         const directoryData = await directory.users.list({
@@ -424,16 +541,48 @@ export class GoogleToolsProvider implements ToolProvider {
       
       console.log(`🔍 Total unique results: ${uniqueResults.length} (from ${results.length} total)`);
       
-    } catch (error) {
-      console.error('Error in contact search:', error);
-      throw error;
+    } catch (error: any) {
+      console.error('Outer catch - Contact search error details:', {
+        code: error.code,
+        message: error.message,
+        status: error.status,
+        name: error.name,
+        stack: error.stack
+      });
+      
+      // If it's a 404 error and we're at the outer level, it means all methods failed
+      // Return empty results instead of throwing
+      if (error.code === 404 || error.status === 404 || error.message?.includes('HTTP 404') || error.message?.includes('Not Found')) {
+        console.log('Contact search returned 404-related error, returning empty results');
+        return { 
+          count: 0, 
+          results: [],
+          query: args.query,
+          searchMethods: ['gmail_contacts', 'people_directory', 'gmail_history', 'admin_directory'],
+          message: 'No contact search APIs are currently available (404 responses from all methods)'
+        };
+      }
+      
+      // Don't throw the error - return an empty result with error message instead
+      console.error('Contact search failed with error:', error.message || error);
+      return { 
+        count: 0, 
+        results: [],
+        query: args.query,
+        searchMethods: ['gmail_contacts', 'people_directory', 'gmail_history', 'admin_directory'],
+        error: error.message || 'Contact search failed',
+        message: 'Contact search encountered an error but did not crash the tool'
+      };
     }
     
-    return { 
+    const finalResult = { 
       count: uniqueResults.length, 
       results: uniqueResults,
       query: args.query,
-      searchMethods: ['gmail_contacts', 'people_directory', 'admin_directory']
+      searchMethods: ['gmail_contacts', 'people_directory', 'gmail_history', 'admin_directory']
     };
+    
+    console.log('🔍 FINAL RESULT for', args.query, ':', JSON.stringify(finalResult, null, 2));
+    return finalResult;
   }
 }

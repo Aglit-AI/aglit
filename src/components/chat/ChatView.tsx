@@ -51,15 +51,17 @@ export function ChatView({
               Start a conversation by typing a message below.
             </div>
           ) : (
-            messages.map((message, index) => (
-              <ChatMessage 
-                key={index} 
-                message={message} 
-                chatId={chatId}
-                isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
-                toolExecutions={message.toolExecutions || []}
-              />
-            ))
+            messages
+              .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
+              .map((message, index) => (
+                <ChatMessage 
+                  key={index} 
+                  message={message} 
+                  chatId={chatId}
+                  isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+                  toolExecutions={message.toolExecutions || []}
+                />
+              ))
           )}
           
 

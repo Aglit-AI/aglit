@@ -19,7 +19,7 @@ interface ToolExecutionProps {
 }
 
 export function ToolExecution({ execution, className = '' }: ToolExecutionProps) {
-  const [isExpanded, setIsExpanded] = React.useState(false);
+  const [isExpanded, setIsExpanded] = React.useState(true);
   
   const getStatusIcon = () => {
     switch (execution.status) {
@@ -68,9 +68,21 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
 
   const getDuration = () => {
     if (!execution.startTime) return null;
-    const end = execution.endTime || new Date();
-    const duration = end.getTime() - execution.startTime.getTime();
-    return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
+    
+    try {
+      // Ensure startTime is a Date object
+      const start = execution.startTime instanceof Date ? execution.startTime : new Date(execution.startTime);
+      // Ensure endTime is a Date object, or use current time if not provided
+      const end = execution.endTime 
+        ? (execution.endTime instanceof Date ? execution.endTime : new Date(execution.endTime))
+        : new Date();
+      
+      const duration = end.getTime() - start.getTime();
+      return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
+    } catch (error) {
+      console.error('Error calculating duration:', error);
+      return null;
+    }
   };
 
   const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;

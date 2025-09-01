@@ -45,9 +45,11 @@ export function ChatArea({
 
       {/* Chat transcript */}
       <div className="mt-6 space-y-2 max-h-[40vh] overflow-auto overscroll-contain pr-2">
-        {messages.map((message, i) => (
-          <ChatMessage key={i} message={message} />
-        ))}
+        {messages
+          .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
+          .map((message, i) => (
+            <ChatMessage key={i} message={message} />
+          ))}
       </div>
 
       {/* Chat Input */}
