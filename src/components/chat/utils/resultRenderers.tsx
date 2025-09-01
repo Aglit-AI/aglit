@@ -4,6 +4,7 @@ import { GmailSendResult } from '../../tools/GmailSendResult';
 import { ContactSearchResults } from '../../tools/ContactSearchResults';
 import { CalendarEventsList } from '../../tools/CalendarEventsList';
 import { DriveFileList } from '../../tools/DriveFileList';
+import { ConversationComplete } from '../../tools/ConversationComplete';
 
 interface ToolResultRenderer {
   component: React.ComponentType<any>;
@@ -46,6 +47,13 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
     component: DriveFileList,
     validator: (result) => Array.isArray(result),
     propMapper: (result) => ({ files: result })
+  },
+  
+  // System tools
+  'conversation_complete': {
+    component: ConversationComplete,
+    validator: (result) => result && typeof result === 'object',
+    propMapper: (result) => ({ result })
   }
 };
 

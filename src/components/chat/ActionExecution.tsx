@@ -450,6 +450,11 @@ export function ActionExecutionList({
         <div className="flex flex-wrap gap-2">
           {emailSendActions
             .filter(action => {
+              // Hide system tools from UI - they should appear as regular text
+              const toolName = action.tool || action.name || '';
+              const systemToolsToHide = ['prompt_user', 'conversation_complete'];
+              if (systemToolsToHide.includes(toolName)) return false;
+              
               // Only show unprocessed actions in proposal mode
               if (!showAsProposals) return true;
               const actionStatus = action.executionStatus || action.approvalStatus || 'pending';
@@ -471,6 +476,11 @@ export function ActionExecutionList({
       {/* All other actions as cards */}
       {(showAsProposals ? nonEmailActions : actions)
         .filter(action => {
+          // Hide system tools from UI - they should appear as regular text
+          const toolName = action.tool || action.name || '';
+          const systemToolsToHide = ['prompt_user', 'conversation_complete'];
+          if (systemToolsToHide.includes(toolName)) return false;
+          
           // Only show unprocessed actions in proposal mode
           if (!showAsProposals) return true;
           const actionStatus = action.executionStatus || action.approvalStatus || 'pending';

@@ -142,11 +142,19 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         executionResult: result
       });
 
-      // Send tool result to AI to continue conversation (hidden from user)
-      console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - About to send result to AI for action ${actionId}`);
-      const toolResultMessage = formatToolResultForAI(action.tool, action.arguments, result);
-      await sendMessage(toolResultMessage, chatId, undefined, true);
-      console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - Result sent to AI for action ${actionId}`);
+      // Check if this tool indicates the conversation should be complete
+      const isConversationComplete = result && typeof result === 'object' && result.conversationComplete === true;
+      
+      if (isConversationComplete) {
+        console.log(`🔐 [CONVERSATION-DEBUG] Conversation marked as complete by ${action.tool}, stopping AI continuation`);
+        console.log(`✅ Final action ${actionId} completed - conversation finished`);
+      } else {
+        // Send tool result to AI to continue conversation (hidden from user)
+        console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - About to send result to AI for action ${actionId}`);
+        const toolResultMessage = formatToolResultForAI(action.tool, action.arguments, result);
+        await sendMessage(toolResultMessage, chatId, undefined, true);
+        console.log(`🔐 [OAUTH-DEBUG] NORMAL SUCCESS - Result sent to AI for action ${actionId}`);
+      }
 
       return result;
     } catch (error: any) {

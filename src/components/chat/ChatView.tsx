@@ -5,6 +5,7 @@ import { ChatInput } from './ChatInput';
 import { ActionProposal } from './ActionProposal';
 import { useToolStore } from '../../stores/toolStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
+import { useToolValidation } from '../../hooks/useToolValidation';
 
 interface ChatViewProps {
   chatId: string;
@@ -26,6 +27,9 @@ export function ChatView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
+  
+  // Handle tool validation for this chat
+  useToolValidation(chatId);
   
   // Get proposed actions from store
   const { proposedActions, approveAction, rejectAction } = useToolStore();

@@ -2,7 +2,7 @@ import React from 'react';
 import { ActionExecutionData } from './chat/ActionExecution';
 
 export interface Message {
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "system";
   content: string;
   rawContent?: string; // Raw unprocessed content from AI model
   toolExecutions?: ActionExecutionData[];
@@ -10,6 +10,10 @@ export interface Message {
   confidence?: number; // Confidence level for automatic execution (0-1)
   isLoading?: boolean; // Show loading animation while waiting for response
   isHiddenFromUser?: boolean; // Hide message from UI but keep for AI context
+  isSystemValidation?: boolean; // System message for tool validation reminders
+  needsToolValidation?: boolean; // Flag indicating this message needs tool validation
+  id?: string; // Unique message identifier
+  timestamp?: string; // Message timestamp
 }
 
 export interface ChatMessage {
