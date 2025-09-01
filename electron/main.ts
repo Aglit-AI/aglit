@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Notification } from 'electron'
 import * as path from 'path'
 import * as url from 'url'
 import * as dotenv from 'dotenv'
@@ -177,6 +177,40 @@ async function createWindow() {
         // Add a simple test IPC handler to verify basic functionality
         ipcMain.handle('testIPC', async (event, args) => {
           return { success: true, message: 'IPC is working!', args };
+        });
+
+        // Add notification handler
+        ipcMain.handle('showNotification', async (event, args) => {
+          try {
+            const { title, body, silent = false } = args;
+            
+            // Check if notifications are supported
+            if (Notification.isSupported()) {
+              const notification = new Notification({
+                title: title || 'Enterprise Desktop',
+                body: body || 'Message completed',
+                silent: silent,
+                timeoutType: 'default'
+              });
+              
+              notification.show();
+              
+              // Focus the window when notification is clicked
+              notification.on('click', () => {
+                if (mainWindow) {
+                  if (mainWindow.isMinimized()) mainWindow.restore();
+                  mainWindow.focus();
+                }
+              });
+              
+              return { success: true, message: 'Notification shown' };
+            } else {
+              return { success: false, message: 'Notifications not supported' };
+            }
+          } catch (error) {
+            console.error('Failed to show notification:', error);
+            return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+          }
         });
 
         console.log('🎉 MCP Server and Express Server are now ready!');

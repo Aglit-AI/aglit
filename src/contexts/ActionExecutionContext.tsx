@@ -142,6 +142,22 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         executionResult: result
       });
 
+      // Show notification if this is a prompt_user tool requiring user input
+      if (result && typeof result === 'object' && result.userPrompt === true) {
+        try {
+          if (window.electronAPI && 'showNotification' in window.electronAPI) {
+            await (window.electronAPI as any).showNotification({
+              title: 'Enterprise Desktop',
+              body: result.question || 'User input required',
+              silent: false
+            });
+            console.log('🔔 Notification shown for user input request');
+          }
+        } catch (error) {
+          console.error('Failed to show notification for user input:', error);
+        }
+      }
+
       // Check if this tool indicates the conversation should be complete
       const isConversationComplete = result && typeof result === 'object' && result.conversationComplete === true;
       

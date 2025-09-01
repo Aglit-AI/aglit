@@ -47,7 +47,7 @@ export class ChatRouter {
   private eventListeners: Map<string, Set<(progress: DownloadProgress) => void>> = new Map();
 
   // Create a new chat
-  createChat(initialMessage?: string): string {
+  createChat(initialMessage?: string): Promise<string> {
     return this.store.createChat(initialMessage);
   }
 

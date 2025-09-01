@@ -48,4 +48,6 @@ export interface Chat {
   updatedAt: Date;
   browserViewId?: string;
   isBrowserActive?: boolean;
+  isStreaming?: boolean;
+  hasNewMessages?: boolean;
 }

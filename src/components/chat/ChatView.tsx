@@ -5,6 +5,7 @@ import { ChatInput } from './ChatInput';
 import { ActionProposal } from './ActionProposal';
 import { useToolStore } from '../../stores/toolStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
+import { useMessageStore } from '../../stores/messageStore';
 import { useToolValidation } from '../../hooks/useToolValidation';
 
 interface ChatViewProps {
@@ -26,6 +27,7 @@ export function ChatView({
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
+  const { cancelActiveStream } = useMessageStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
   
   // Handle tool validation for this chat
@@ -37,8 +39,29 @@ export function ChatView({
 
   // Set the current chat when this component mounts
   useEffect(() => {
-    setCurrentChat(chatId);
+    console.log('🔄 [CHAT-VIEW] Setting current chat:', chatId);
+    try {
+      if (chatId) {
+        setCurrentChat(chatId);
+      } else {
+        console.warn('🔄 [CHAT-VIEW] No chatId provided to ChatView');
+      }
+    } catch (error) {
+      console.error('🔄 [CHAT-VIEW] CRASH in useEffect setCurrentChat:', error);
+    }
   }, [chatId, setCurrentChat]);
+
+  // Cleanup effect when chatId changes or component unmounts
+  useEffect(() => {
+    return () => {
+      console.log('🔄 [CHAT-VIEW] Cleanup: Canceling streams for chat:', chatId);
+      try {
+        cancelActiveStream(chatId);
+      } catch (error) {
+        console.error('🔄 [CHAT-VIEW] CRASH in cleanup effect:', error);
+      }
+    };
+  }, [chatId, cancelActiveStream]);
 
   // Track scroll position to determine if user is near bottom
   const handleScroll = () => {
