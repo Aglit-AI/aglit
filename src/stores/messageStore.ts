@@ -11,7 +11,7 @@ interface MessageState {
   activeStreamId: string | null;
   
   // Actions
-  sendMessage: (content: string, chatId?: string, agentId?: string) => Promise<void>;
+  sendMessage: (content: string, chatId?: string, agentId?: string, isHiddenFromUser?: boolean) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
   cancelActiveStream: () => void;
 }
@@ -21,7 +21,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   activeStreamId: null,
   
   // Actions
-  sendMessage: async (content: string, chatId?: string, agentId?: string) => {
+  sendMessage: async (content: string, chatId?: string, agentId?: string, isHiddenFromUser?: boolean) => {
     const { currentChatId, chats } = useChatStateStore.getState();
     const targetChatId = chatId || currentChatId;
     
@@ -30,7 +30,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       return;
     }
 
-    const newMessage: Message = { role: "user", content };
+    const newMessage: Message = { role: "user", content, isHiddenFromUser };
     
     // Check if the message already exists in the chat (to avoid duplication)
     const currentChat = chats.find(chat => chat.id === targetChatId);

@@ -10,6 +10,7 @@ export interface Message {
   proposedActions?: ProposedAction[];
   confidence?: number; // Confidence level for automatic execution (0-1)
   isLoading?: boolean; // Show loading animation while waiting for response
+  isHiddenFromUser?: boolean; // Hide message from UI but keep for AI context
 }
 
 export interface ChatMessage {

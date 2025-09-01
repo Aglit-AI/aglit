@@ -363,6 +363,7 @@ export function useToolExecution() {
       if (response.success) {
         return response.result;
       } else {
+        console.error(`❌ Tool execution failed for ${toolName}:`, response.error);
         throw new Error(response.error || 'Tool execution failed');
       }
     } catch (error: any) {

@@ -15,6 +15,8 @@ export interface ProposedAction {
   executionStatus?: 'pending' | 'executing' | 'completed' | 'failed';
   executionResult?: any;
   executionError?: string;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
 }
 
 export interface ActionProposalProps {
@@ -23,9 +25,10 @@ export interface ActionProposalProps {
   onReject: (actionId: string, feedback?: string) => void;
   className?: string;
   confidence?: number; // Overall confidence for automatic execution
+  chatId?: string; // Required for action persistence
 }
 
-export const ActionProposal = React.memo(({ actions, onApprove, onReject, className = '', confidence }: ActionProposalProps) => {
+export const ActionProposal = React.memo(({ actions, onApprove, onReject, className = '', confidence, chatId }: ActionProposalProps) => {
   console.log('🔍 ActionProposal received actions:', actions);
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
@@ -115,7 +118,13 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
           <div className="flex flex-wrap gap-2">
             {[...emailActions]
               .filter(action => {
-                const actionStatus = getActionStatus(action.id);
+                // Use persistent state from action first, fallback to context
+                const actionStatus = action.executionStatus === 'executing' ? 'executing' :
+                                   action.executionStatus === 'completed' ? 'completed' :
+                                   action.executionStatus === 'failed' ? 'failed' :
+                                   action.approvalStatus === 'approved' ? 'approved' :
+                                   action.approvalStatus === 'rejected' ? 'rejected' :
+                                   getActionStatus(action.id, chatId || 'default');
                 const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
                 return !isProcessed; // Only show unprocessed actions
               })
@@ -161,116 +170,41 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
       {/* Non-email actions */}
       {actions.filter(a => {
         if (!a || !a.tool || emailActions.includes(a)) return false;
-        const actionStatus = getActionStatus(a.id);
+        // Use persistent state from action first, fallback to context
+        const actionStatus = a.executionStatus === 'executing' ? 'executing' :
+                           a.executionStatus === 'completed' ? 'completed' :
+                           a.executionStatus === 'failed' ? 'failed' :
+                           a.approvalStatus === 'approved' ? 'approved' :
+                           a.approvalStatus === 'rejected' ? 'rejected' :
+                           getActionStatus(a.id, chatId || 'default');
         const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
         return !isProcessed; // Only show unprocessed actions
       }).map((action) => (
         <div 
           key={action.id}
-          className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-4"
+          className="mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md"
         >
-          {/* Action Header */}
-          <div className="flex items-start gap-3">
-            {(() => { const Icon = getToolIcon(action.tool || ''); return <Icon size={16} className="text-warm-600 dark:text-dark-surface-600 mt-1 flex-shrink-0" />; })()}
-            <div className="flex-1">
-              <div className="font-medium text-warm-900 dark:text-dark-bg-800">
-                {getFriendlyName(action.tool || '')}
+          <div className="px-3 py-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-1.5">
+                {(() => { 
+                  const Icon = getToolIcon(action.tool || ''); 
+                  return <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />; 
+                })()}
+                <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
+                  {getFriendlyName(action.tool || '')}
+                </span>
               </div>
-              <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1">
+            </div>
+
+            
+            <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
+              <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed mb-3">
                 {action.description}
               </div>
-            </div>
-          </div>
-
-          {/* Action Arguments */}
-          {Object.keys(action.arguments).length > 0 && (
-            <div className="ml-7">
-              {action.tool && (action.tool.includes('send_message') || action.tool.includes('email') || /gmail|outlook/i.test(action.tool)) ? (
-                <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-4 space-y-3">
-                  <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-3 flex items-center gap-2">
-                    <Mail size={16} />
-                    Email Details
-                  </div>
-                  
-                  {action.arguments.to && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">To:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.to) ? action.arguments.to.join(', ') : action.arguments.to}</div>
-                    </div>
-                  )}
-                  
-                  {action.arguments.cc && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">CC:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.cc) ? action.arguments.cc.join(', ') : action.arguments.cc}</div>
-                    </div>
-                  )}
-                  
-                  {action.arguments.bcc && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">BCC:</span>
-                      <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-1">{Array.isArray(action.arguments.bcc) ? action.arguments.bcc.join(', ') : action.arguments.bcc}</div>
-                    </div>
-                  )}
-                  
-                  {action.arguments.subject && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Subject:</span>
-                      <div className="text-sm font-medium text-warm-900 dark:text-dark-bg-800 mt-1">{action.arguments.subject}</div>
-                    </div>
-                  )}
-                  
-                  {action.arguments.body && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Message:</span>
-                      <div className="text-sm text-warm-700 dark:text-dark-surface-700 mt-1 bg-warm-50 dark:bg-dark-surface-200 rounded p-3 border-l-4 border-accent-yellow whitespace-pre-wrap">
-                        {action.arguments.body}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Attachments */}
-                  {action.arguments.attachments && (
-                    <div>
-                      <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Attachments:</span>
-                      <ul className="mt-1 text-sm list-disc list-inside text-warm-900 dark:text-dark-bg-800">
-                        {(Array.isArray(action.arguments.attachments) ? action.arguments.attachments : String(action.arguments.attachments).split(/[,;]/)).map((a: any, idx: number) => (
-                          <li key={idx} className="truncate">{String(a).trim()}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                // Default format for non-email actions
-                <div className="text-xs text-warm-600 dark:text-dark-surface-600 bg-warm-100 dark:bg-dark-surface-200 rounded p-2">
-                  <div className="font-medium mb-1">Parameters:</div>
-                  <div className="font-mono">{formatArguments(action.arguments)}</div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Reasoning */}
-          {action.reasoning && (
-            <div className="ml-7 text-xs text-warm-600 dark:text-dark-surface-600 italic">
-              <strong>Why:</strong> {action.reasoning}
-            </div>
-          )}
-
-
-          {/* Action Buttons */}
-          {(() => {
-            const actionStatus = getActionStatus(action.id);
-            const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
-            
-            // Don't show action buttons or status if processed - these will be shown in ToolExecution component
-            if (isProcessed) {
-              return null;
-            }
-            
-            return (
-              <div className="ml-7 flex items-center gap-2 pt-2">
+              
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2">
                 <button
                   onClick={() => onApprove(action.id, 'once')}
                   className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-[#1A1A1A] to-[#333] hover:opacity-95 text-white text-xs rounded-md font-medium transition-colors"
@@ -287,34 +221,35 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
                   Reject
                 </button>
               </div>
-            );
-          })()}
-
-          {/* Rejection Feedback */}
-          {showFeedback[action.id] && (
-            <div className="ml-7 mt-2 space-y-2">
-              <textarea
-                value={rejectionFeedback[action.id] || ''}
-                onChange={(e) => setRejectionFeedback(prev => ({ ...prev, [action.id]: e.target.value }))}
-                placeholder="Optional: Tell the AI what to do differently..."
-                className="w-full h-16 px-2 py-1 text-xs rounded border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 resize-none"
-              />
-              <div className="flex gap-3">
-                <button
-                  onClick={() => handleReject(action.id)}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg font-medium transition-colors shadow-sm"
-                >
-                  Submit Rejection
-                </button>
-                <button
-                  onClick={() => setShowFeedback(prev => ({ ...prev, [action.id]: false }))}
-                  className="px-4 py-2 bg-warm-200 dark:bg-dark-surface-300 hover:bg-warm-300 dark:hover:bg-dark-surface-400 text-warm-800 dark:text-dark-bg-800 text-sm rounded-lg font-medium transition-colors shadow-sm"
-                >
-                  Cancel
-                </button>
-              </div>
             </div>
-          )}
+
+            
+            {/* Rejection Feedback */}
+            {showFeedback[action.id] && (
+              <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300 space-y-2">
+                <textarea
+                  value={rejectionFeedback[action.id] || ''}
+                  onChange={(e) => setRejectionFeedback(prev => ({ ...prev, [action.id]: e.target.value }))}
+                  placeholder="Optional: Tell the AI what to do differently..."
+                  className="w-full h-16 px-2 py-1 text-xs rounded border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 resize-none"
+                />
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleReject(action.id)}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs rounded-md font-medium transition-colors"
+                  >
+                    Submit Rejection
+                  </button>
+                  <button
+                    onClick={() => setShowFeedback(prev => ({ ...prev, [action.id]: false }))}
+                    className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 text-xs rounded-md font-medium transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ))}
     </div>

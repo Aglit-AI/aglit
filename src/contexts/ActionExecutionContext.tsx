@@ -5,16 +5,6 @@ import { useChatStateStore } from '../stores/chatStateStore';
 import { ProposedAction } from '../components/chat/ActionProposal';
 import { ToolExecutionData } from '../components/chat/ToolExecution';
 
-interface ActionExecutionState {
-  executing: Set<string>;
-  completed: Set<string>;
-  failed: Set<string>;
-  approved: Set<string>;
-  rejected: Set<string>;
-  results: Map<string, any>;
-  errors: Map<string, string>;
-}
-
 interface ActionExecutionContextType {
   executeAction: (
     action: ProposedAction,
@@ -22,12 +12,11 @@ interface ActionExecutionContextType {
     userId?: string,
     agentId?: string
   ) => Promise<any>;
-  approveAction: (actionId: string) => void;
-  rejectAction: (actionId: string) => void;
-  getActionStatus: (actionId: string) => 'pending' | 'approved' | 'rejected' | 'executing' | 'completed' | 'failed';
-  getActionResult: (actionId: string) => any;
-  getActionError: (actionId: string) => string | undefined;
-  clearAction: (actionId: string) => void;
+  approveAction: (actionId: string, chatId: string) => void;
+  rejectAction: (actionId: string, chatId: string, reason?: string) => void;
+  getActionStatus: (actionId: string, chatId: string) => 'pending' | 'approved' | 'rejected' | 'executing' | 'completed' | 'failed';
+  getActionResult: (actionId: string, chatId: string) => any;
+  getActionError: (actionId: string, chatId: string) => string | undefined;
   isExecuting: boolean;
 }
 
@@ -38,18 +27,45 @@ interface ActionExecutionProviderProps {
 }
 
 export function ActionExecutionProvider({ children }: ActionExecutionProviderProps) {
-  const [state, setState] = useState<ActionExecutionState>({
-    executing: new Set(),
-    completed: new Set(),
-    failed: new Set(),
-    approved: new Set(),
-    rejected: new Set(),
-    results: new Map(),
-    errors: new Map()
-  });
-  
   const { executeTool } = useToolExecution();
   const { sendMessage } = useMessageStore();
+  
+  // Helper function to find and update an action in messages
+  const updateActionInMessages = useCallback((chatId: string, actionId: string, updates: Partial<ProposedAction>) => {
+    const chatState = useChatStateStore.getState();
+    const chat = chatState.chats.find(c => c.id === chatId);
+    if (!chat) return;
+
+    const updatedMessages = chat.messages.map(message => {
+      if (message.proposedActions) {
+        const updatedActions = message.proposedActions.map(action =>
+          action.id === actionId ? { ...action, ...updates } : action
+        );
+        return { ...message, proposedActions: updatedActions };
+      }
+      return message;
+    });
+
+    chatState.updateChat(chatId, { 
+      messages: updatedMessages,
+      updatedAt: new Date()
+    });
+  }, []);
+
+  // Helper function to find an action in messages
+  const findActionInMessages = useCallback((chatId: string, actionId: string): ProposedAction | null => {
+    const chatState = useChatStateStore.getState();
+    const chat = chatState.chats.find(c => c.id === chatId);
+    if (!chat) return null;
+
+    for (const message of chat.messages) {
+      if (message.proposedActions) {
+        const action = message.proposedActions.find(a => a.id === actionId);
+        if (action) return action;
+      }
+    }
+    return null;
+  }, []);
 
   const executeAction = useCallback(async (
     action: ProposedAction,
@@ -59,14 +75,11 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
   ) => {
     const actionId = action.id;
     
-    // First mark as approved, then as executing
-    setState(prev => ({
-      ...prev,
-      approved: new Set([...prev.approved, actionId]),
-      executing: new Set([...prev.executing, actionId]),
-      completed: new Set([...prev.completed].filter(id => id !== actionId)),
-      failed: new Set([...prev.failed].filter(id => id !== actionId))
-    }));
+    // Mark as approved and executing in the message
+    updateActionInMessages(chatId, actionId, {
+      approvalStatus: 'approved',
+      executionStatus: 'executing'
+    });
 
     const startTime = new Date();
     
@@ -105,17 +118,15 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       };
       updateToolExecutionInMessage(chatId, completedExecution);
 
-      // Mark as completed and store result
-      setState(prev => ({
-        ...prev,
-        executing: new Set([...prev.executing].filter(id => id !== actionId)),
-        completed: new Set([...prev.completed, actionId]),
-        results: new Map([...prev.results, [actionId, result]])
-      }));
+      // Mark as completed in the message
+      updateActionInMessages(chatId, actionId, {
+        executionStatus: 'completed',
+        executionResult: result
+      });
 
-      // Send success message to chat
-      const resultMessage = formatSuccessMessage(action.tool, result);
-      await sendMessage(resultMessage, chatId, undefined);
+      // Send tool result to AI to continue conversation (hidden from user)
+      const toolResultMessage = formatToolResultForAI(action.tool, action.arguments, result);
+      await sendMessage(toolResultMessage, chatId, undefined, true);
 
       return result;
     } catch (error: any) {
@@ -126,12 +137,10 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         const { requiredScope, providerId, message } = error.scopeError;
         
         // Mark as pending (not failed) for OAuth
-        setState(prev => ({
-          ...prev,
-          executing: new Set([...prev.executing].filter(id => id !== actionId)),
-          // Don't mark as failed, keep it available for retry
-          errors: new Map([...prev.errors, [actionId, message]])
-        }));
+        updateActionInMessages(chatId, actionId, {
+          executionStatus: 'pending',
+          executionError: message
+        });
 
         // Notify user about OAuth requirement
         await sendMessage(`🔐 ${message}`, chatId, undefined);
@@ -139,6 +148,37 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         // Here you could trigger OAuth flow or ask user to authenticate
         throw error; // Re-throw to let caller handle OAuth
       } else {
+        // Handle 404 errors for contact searches as "no results" rather than failure
+        if (action.tool === 'google_find_contact' && (error.message?.includes('404') || error.message?.includes('Not Found'))) {
+          console.log(`🔍 Contact search returned 404, treating as "no results" for ${action.tool}`);
+          
+          // Update tool execution as completed with no results
+          const completedExecution: ToolExecutionData = {
+            ...toolExecution,
+            status: 'completed',
+            result: {
+              count: 0,
+              results: [],
+              query: action.arguments.query,
+              message: 'No contacts found'
+            },
+            endTime: new Date()
+          };
+          updateToolExecutionInMessage(chatId, completedExecution);
+
+          // Mark as completed, not failed
+          updateActionInMessages(chatId, actionId, {
+            executionStatus: 'completed',
+            executionResult: completedExecution.result
+          });
+
+          // Send "no results" message to AI (hidden from user)
+          const noResultsMessage = formatToolResultForAI(action.tool, action.arguments, completedExecution.result);
+          await sendMessage(noResultsMessage, chatId, undefined, true);
+          
+          return; // Don't throw error
+        }
+
         // Update tool execution with error
         const failedExecution: ToolExecutionData = {
           ...toolExecution,
@@ -149,19 +189,19 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         updateToolExecutionInMessage(chatId, failedExecution);
 
         // Mark as failed
-        setState(prev => ({
-          ...prev,
-          executing: new Set([...prev.executing].filter(id => id !== actionId)),
-          failed: new Set([...prev.failed, actionId]),
-          errors: new Map([...prev.errors, [actionId, error.message]])
-        }));
+        updateActionInMessages(chatId, actionId, {
+          executionStatus: 'failed',
+          executionError: error.message
+        });
 
-        // Send error message to chat
-        await sendMessage(`❌ The ${action.tool} action failed: ${error.message}`, chatId, undefined);
+        // Send tool error result to AI to continue conversation even when failed (hidden from user)
+        const errorResultMessage = formatToolErrorForAI(action.tool, action.arguments, error.message);
+        await sendMessage(errorResultMessage, chatId, undefined, true);
+        
         throw error;
       }
     }
-  }, [executeTool, sendMessage]);
+  }, [executeTool, sendMessage, updateActionInMessages]);
 
   // Helper function to add tool execution to the latest message
   const addToolExecutionToMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
@@ -210,49 +250,49 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
     });
   }, []);
 
-  const approveAction = useCallback((actionId: string) => {
-    setState(prev => ({
-      ...prev,
-      approved: new Set([...prev.approved, actionId])
-    }));
-  }, []);
+  const approveAction = useCallback((actionId: string, chatId: string) => {
+    updateActionInMessages(chatId, actionId, {
+      approvalStatus: 'approved'
+    });
+  }, [updateActionInMessages]);
 
-  const rejectAction = useCallback((actionId: string) => {
-    setState(prev => ({
-      ...prev,
-      rejected: new Set([...prev.rejected, actionId])
-    }));
-  }, []);
+  const rejectAction = useCallback((actionId: string, chatId: string, reason?: string) => {
+    updateActionInMessages(chatId, actionId, {
+      approvalStatus: 'rejected',
+      rejectionReason: reason
+    });
+  }, [updateActionInMessages]);
 
-  const getActionStatus = useCallback((actionId: string) => {
-    if (state.executing.has(actionId)) return 'executing';
-    if (state.completed.has(actionId)) return 'completed';
-    if (state.failed.has(actionId)) return 'failed';
-    if (state.approved.has(actionId)) return 'approved';
-    if (state.rejected.has(actionId)) return 'rejected';
+  const getActionStatus = useCallback((actionId: string, chatId: string) => {
+    const action = findActionInMessages(chatId, actionId);
+    if (!action) return 'pending';
+    
+    if (action.executionStatus === 'executing') return 'executing';
+    if (action.executionStatus === 'completed') return 'completed';
+    if (action.executionStatus === 'failed') return 'failed';
+    if (action.approvalStatus === 'approved') return 'approved';
+    if (action.approvalStatus === 'rejected') return 'rejected';
     return 'pending';
-  }, [state]);
+  }, [findActionInMessages]);
 
-  const getActionResult = useCallback((actionId: string) => {
-    return state.results.get(actionId);
-  }, [state.results]);
+  const getActionResult = useCallback((actionId: string, chatId: string) => {
+    const action = findActionInMessages(chatId, actionId);
+    return action?.executionResult;
+  }, [findActionInMessages]);
 
-  const getActionError = useCallback((actionId: string) => {
-    return state.errors.get(actionId);
-  }, [state.errors]);
+  const getActionError = useCallback((actionId: string, chatId: string) => {
+    const action = findActionInMessages(chatId, actionId);
+    return action?.executionError;
+  }, [findActionInMessages]);
 
-  const clearAction = useCallback((actionId: string) => {
-    setState(prev => ({
-      ...prev,
-      executing: new Set([...prev.executing].filter(id => id !== actionId)),
-      completed: new Set([...prev.completed].filter(id => id !== actionId)),
-      failed: new Set([...prev.failed].filter(id => id !== actionId)),
-      approved: new Set([...prev.approved].filter(id => id !== actionId)),
-      rejected: new Set([...prev.rejected].filter(id => id !== actionId)),
-      results: new Map([...Array.from(prev.results.entries())].filter(([id]) => id !== actionId)),
-      errors: new Map([...Array.from(prev.errors.entries())].filter(([id]) => id !== actionId))
-    }));
-  }, []);
+  // Check if any actions are currently executing across all chats
+  const isExecuting = useChatStateStore(state => 
+    state.chats.some(chat => 
+      chat.messages.some(message => 
+        message.proposedActions?.some(action => action.executionStatus === 'executing')
+      )
+    )
+  );
 
   const contextValue: ActionExecutionContextType = {
     executeAction,
@@ -261,8 +301,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
     getActionStatus,
     getActionResult,
     getActionError,
-    clearAction,
-    isExecuting: state.executing.size > 0
+    isExecuting
   };
 
   return (
@@ -293,6 +332,58 @@ function getProviderForTool(toolName: string): string {
 }
 
 // Helper function to format success messages
+function formatToolErrorForAI(toolName: string, args: Record<string, any>, errorMessage: string): string {
+  switch (toolName) {
+    case 'google_find_contact':
+      // Handle 404 as "no results found" rather than error
+      if (errorMessage.includes('404') || errorMessage.includes('Not Found')) {
+        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nNo contacts found matching "${args.query}". The search completed successfully but returned no results.\n\nPlease let the user know that no contacts were found and ask if they'd like to try a different search term or approach.`;
+      }
+      return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nThe contact search failed with error: ${errorMessage}\n\nPlease let the user know that the contact search encountered an issue and suggest they try again later or use a different search approach.`;
+    
+    case 'google_gmail_send':
+    case 'microsoft_mail_send':
+      return `Tool execution result for ${toolName}:\n\nThe email sending failed with error: ${errorMessage}\n\nPlease inform the user that the email could not be sent and suggest they check their connection or try again.`;
+    
+    default:
+      return `Tool execution result for ${toolName}:\n\nThe action failed with error: ${errorMessage}\n\nPlease let the user know about this issue and suggest next steps or alternatives.`;
+  }
+}
+
+function formatToolResultForAI(toolName: string, args: Record<string, any>, result: any): string {
+  switch (toolName) {
+    case 'google_find_contact':
+      if (result && result.results && result.results.length > 0) {
+        const contacts = result.results.map((contact: any) => {
+          const emails = contact.emails?.join(', ') || 'No email';
+          const phones = contact.phones?.join(', ') || 'No phone';
+          return `- ${contact.name}: ${emails}${phones !== 'No phone' ? ` | ${phones}` : ''}`;
+        }).join('\n');
+        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nFound ${result.results.length} contact(s):\n${contacts}\n\nPlease continue with the user's request using this information.`;
+      } else {
+        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nNo contacts found matching "${args.query}". Please let the user know that no contacts were found and ask if they'd like to try a different search term or approach.`;
+      }
+    
+    case 'google_gmail_send':
+    case 'microsoft_mail_send':
+      return `Tool execution result for ${toolName}:\n\nEmail sent successfully. Please confirm to the user that their email has been sent.`;
+    
+    case 'google_calendar_list':
+    case 'microsoft_calendar_list':
+      if (result && Array.isArray(result)) {
+        const events = result.slice(0, 5).map((event: any) => {
+          return `- ${event.summary || 'Untitled'}: ${event.start || 'No date'}`;
+        }).join('\n');
+        const moreText = result.length > 5 ? `\n... and ${result.length - 5} more events` : '';
+        return `Tool execution result for ${toolName}:\n\nFound ${result.length} calendar event(s):\n${events}${moreText}\n\nPlease present this information to the user in a helpful way.`;
+      }
+      return `Tool execution result for ${toolName}:\n\nNo calendar events found. Please let the user know.`;
+    
+    default:
+      return `Tool execution result for ${toolName}:\n\n${JSON.stringify(result, null, 2)}\n\nPlease continue with the user's request using this information.`;
+  }
+}
+
 function formatSuccessMessage(toolName: string, result: any): string {
   switch (toolName) {
     case 'google_find_contact':

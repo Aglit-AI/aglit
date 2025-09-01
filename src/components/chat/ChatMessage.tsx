@@ -156,7 +156,7 @@ export function ChatMessage({
     const targetChatId = chatId || 'default';
     
     // Mark as approved first and give user feedback
-    approveAction(actionId);
+    approveAction(actionId, targetChatId);
     
     // Add a small delay so user sees "Approved" state before execution
     setTimeout(async () => {
@@ -177,14 +177,16 @@ export function ChatMessage({
   }, [chatId, executeAction, approveAction, message.proposedActions]);
 
   const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
+    const targetChatId = chatId || 'default';
+    
     // Mark as rejected
-    rejectAction(actionId);
+    rejectAction(actionId, targetChatId, feedback);
     
     if (feedback) {
       console.log('Action rejected with feedback:', actionId, feedback);
       // In a full implementation, you might send this feedback to the AI
     }
-  }, [rejectAction]);
+  }, [rejectAction, chatId]);
   const isUser = message.role === "user";
   console.log(message.content)
   if (isUser) {
@@ -330,6 +332,7 @@ export function ChatMessage({
             onApprove={handleApproveAction}
             onReject={handleRejectAction}
             confidence={message.confidence}
+            chatId={chatId}
           />
         </div>
       )}
