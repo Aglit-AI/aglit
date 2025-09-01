@@ -37,19 +37,10 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
   const generateActionTimestamp = (actionId: string) => {
     return Date.now() + Math.random(); // Ensures uniqueness even for rapid actions
   };
-  const emailActions = actions.filter(a => a && a.tool && /gmail|outlook|send_message|email/i.test(a.tool));
-  const hasAnyEmailOptions = emailActions.length >= 1;
-  const hasMultipleEmailOptions = emailActions.length >= 2;
+  const emailSendActions = actions.filter(a => a && a.tool && /gmail.*send|outlook.*send|send_message|send.*email/i.test(a.tool));
+  const hasAnyEmailOptions = emailSendActions.length >= 1;
+  const hasMultipleEmailOptions = emailSendActions.length >= 2;
   const { preferredEmailProvider, setPreferredEmailProvider } = useActionPreferencesStore();
-  const emailPreview = React.useMemo(() => {
-    if (emailActions.length === 0) return null as null | ProposedAction;
-    const preferred = preferredEmailProvider === 'gmail'
-      ? emailActions.find(a => /gmail/i.test(a.tool))
-      : preferredEmailProvider === 'outlook'
-        ? emailActions.find(a => /outlook/i.test(a.tool))
-        : null;
-    return preferred || emailActions[0];
-  }, [emailActions, preferredEmailProvider]);
 
   const formatArguments = (args: Record<string, any>) => {
     return Object.entries(args)
@@ -75,100 +66,60 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
   return (
     <div className={`space-y-2 ${className}`}>
       {hasAnyEmailOptions && (
-        <div className="space-y-2">
-          {emailPreview && (
-            <div className="bg-white dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-lg p-3 space-y-2">
-              <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-1 flex items-center gap-2">
-                <Mail size={16} />
-                Email Preview
-              </div>
-              {emailPreview.arguments.to && (
-                <div>
-                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">To:</span>
-                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.to) ? emailPreview.arguments.to.join(', ') : emailPreview.arguments.to}</div>
-                </div>
-              )}
-              {emailPreview.arguments.cc && (
-                <div>
-                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">CC:</span>
-                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.cc) ? emailPreview.arguments.cc.join(', ') : emailPreview.arguments.cc}</div>
-                </div>
-              )}
-              {emailPreview.arguments.bcc && (
-                <div>
-                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">BCC:</span>
-                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{Array.isArray(emailPreview.arguments.bcc) ? emailPreview.arguments.bcc.join(', ') : emailPreview.arguments.bcc}</div>
-                </div>
-              )}
-              {emailPreview.arguments.subject && (
-                <div>
-                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Subject:</span>
-                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5">{emailPreview.arguments.subject}</div>
-                </div>
-              )}
-              {emailPreview.arguments.body && (
-                <div>
-                  <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">Body:</span>
-                  <div className="text-sm text-warm-900 dark:text-dark-bg-800 mt-0.5 whitespace-pre-wrap">{emailPreview.arguments.body.length > 240 ? emailPreview.arguments.body.substring(0, 240) + '...' : emailPreview.arguments.body}</div>
-                </div>
-              )}
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {[...emailActions]
-              .filter(action => {
-                // Use persistent state from action first, fallback to context
-                const actionStatus = action.executionStatus === 'executing' ? 'executing' :
-                                   action.executionStatus === 'completed' ? 'completed' :
-                                   action.executionStatus === 'failed' ? 'failed' :
-                                   action.approvalStatus === 'approved' ? 'approved' :
-                                   action.approvalStatus === 'rejected' ? 'rejected' :
-                                   getActionStatus(action.id, chatId || 'default');
-                const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
-                return !isProcessed; // Only show unprocessed actions
-              })
-              .sort((a, b) => {
-                const prio = (tool: string) => {
-                  if (preferredEmailProvider === 'gmail' && /gmail/i.test(tool)) return 0;
-                  if (preferredEmailProvider === 'outlook' && /outlook/i.test(tool)) return 0;
-                  return 1;
-                };
-                return prio(a.tool) - prio(b.tool);
-              })
-              .map(action => {
-                const isGmail = /gmail/i.test(action.tool);
-                const isOutlook = /outlook/i.test(action.tool);
-                const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(action.tool)}`;
-                const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
-                const CompanyIcon = isGmail ? SiGmail : isOutlook ? SiMicrosoftoutlook : Mail;
-                
-                return (
-                  <button
-                    key={action.id}
-                    onClick={() => {
-                      if (isGmail) setPreferredEmailProvider('gmail');
-                      if (isOutlook) setPreferredEmailProvider('outlook');
-                      onApprove(action.id, 'once');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-sm border transition-colors shadow-sm inline-flex items-center gap-2 ${
-                      isPreferred
-                        ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
-                        : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
-                    }`}
-                    title={action.description}
-                  >
-                    {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
-                    {label}
-                  </button>
-                );
-              })}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          {[...emailSendActions]
+            .filter(action => {
+              // Use persistent state from action first, fallback to context
+              const actionStatus = action.executionStatus === 'executing' ? 'executing' :
+                                 action.executionStatus === 'completed' ? 'completed' :
+                                 action.executionStatus === 'failed' ? 'failed' :
+                                 action.approvalStatus === 'approved' ? 'approved' :
+                                 action.approvalStatus === 'rejected' ? 'rejected' :
+                                 getActionStatus(action.id, chatId || 'default');
+              const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
+              return !isProcessed; // Only show unprocessed actions
+            })
+            .sort((a, b) => {
+              const prio = (tool: string) => {
+                if (preferredEmailProvider === 'gmail' && /gmail/i.test(tool)) return 0;
+                if (preferredEmailProvider === 'outlook' && /outlook/i.test(tool)) return 0;
+                return 1;
+              };
+              return prio(a.tool) - prio(b.tool);
+            })
+            .map(action => {
+              const isGmail = /gmail/i.test(action.tool);
+              const isOutlook = /outlook/i.test(action.tool);
+              const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(action.tool)}`;
+              const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
+              const CompanyIcon = isGmail ? SiGmail : isOutlook ? SiMicrosoftoutlook : Mail;
+              
+              return (
+                <button
+                  key={action.id}
+                  onClick={() => {
+                    if (isGmail) setPreferredEmailProvider('gmail');
+                    if (isOutlook) setPreferredEmailProvider('outlook');
+                    onApprove(action.id, 'once');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-sm border transition-colors shadow-sm inline-flex items-center gap-2 ${
+                    isPreferred
+                      ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
+                      : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
+                  }`}
+                  title={action.description}
+                >
+                  {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
+                  {label}
+                </button>
+              );
+            })}
         </div>
       )}
 
       {/* Non-email actions */}
       {actions.filter(a => {
-        if (!a || !a.tool || emailActions.includes(a)) return false;
+        if (!a || !a.tool || emailSendActions.includes(a)) return false;
         // Use persistent state from action first, fallback to context
         const actionStatus = a.executionStatus === 'executing' ? 'executing' :
                            a.executionStatus === 'completed' ? 'completed' :

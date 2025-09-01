@@ -197,9 +197,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
                 }));
               } catch (retryError: any) {
                 console.error('🔄 Retry after OAuth failed:', retryError);
-                // Mark as failed and show error
-                const { sendMessage } = useMessageStore.getState();
-                await sendMessage(`❌ The ${action.tool} action failed after authentication: ${retryError.message}`, chatId, undefined);
+                // DISABLED: Don't send error messages that interfere with ActionExecutionProvider
+                // const { sendMessage } = useMessageStore.getState();
+                // await sendMessage(`❌ The ${action.tool} action failed after authentication: ${retryError.message}`, chatId, undefined);
                 set(state => ({
                   actionHistory: {
                     ...state.actionHistory,
@@ -217,9 +217,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
       }
 
       // Add error to chat
-      const { sendMessage } = useMessageStore.getState();
-      const errorMessage = `The ${action.tool} action failed: ${error.message}`;
-                  await sendMessage(errorMessage, chatId, undefined);
+      // DISABLED: Don't send error messages that interfere with ActionExecutionProvider
+      // const { sendMessage } = useMessageStore.getState();
+      // const errorMessage = `The ${action.tool} action failed: ${error.message}`;
+      // await sendMessage(errorMessage, chatId, undefined);
 
       // Mark as failed
       set(state => ({
@@ -267,8 +268,9 @@ export const useToolStore = create<ToolState>((set, get) => ({
 
     // Add rejection feedback to chat if provided
     if (feedback) {
-      const { sendMessage } = useMessageStore.getState();
-              sendMessage(`Action rejected: ${feedback}`, chatId, undefined);
+      // DISABLED: Don't send rejection messages that interfere with ActionExecutionProvider
+      // const { sendMessage } = useMessageStore.getState();
+      // sendMessage(`Action rejected: ${feedback}`, chatId, undefined);
     }
   },
 

@@ -56,7 +56,7 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             maxResults: {
               type: 'number',
-              description: 'Maximum number of files to return'
+              description: 'Maximum number of files to return. Since a user can have a lot, default to 50'
             }
           }
         }
@@ -76,7 +76,7 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             maxResults: {
               type: 'number',
-              description: 'Maximum number of messages to return'
+              description: 'Maximum number of messages to return. Since a user can have a lot, default to 50'
             }
           }
         }
@@ -225,7 +225,8 @@ export class GoogleToolsProvider implements ToolProvider {
     const messages = response.data.messages || [];
     const detailedMessages = [];
 
-    for (const message of messages.slice(0, 5)) { // Limit to 5 for performance
+    const limit = Math.min(args.maxResults || 10, messages.length);
+    for (const message of messages.slice(0, limit)) {
       const detail = await gmail.users.messages.get({
         userId: 'me',
         id: message.id!

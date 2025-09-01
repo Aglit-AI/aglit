@@ -10,31 +10,49 @@ const saveChatToBackend = async (chat: Chat) => {
   try {
     // Try IPC first
     if (window.electronAPI && 'updateChat' in window.electronAPI) {
-      await (window.electronAPI as any).updateChat(DEFAULT_USER_ID, chat);
-      return;
+      try {
+        await (window.electronAPI as any).updateChat(DEFAULT_USER_ID, chat);
+        return;
+      } catch (ipcError) {
+        // If IPC updateChat fails with 404, try creating the chat
+        if (ipcError.message?.includes('404')) {
+          try {
+            await (window.electronAPI as any).createChat(DEFAULT_USER_ID, chat.title, chat.messages[0]?.content);
+            return;
+          } catch (createError) {
+            console.warn('Failed to create missing chat on backend via IPC:', createError);
+          }
+        }
+        // If IPC fails for other reasons, fall through to HTTP
+        throw ipcError;
+      }
     }
     
     // Fallback to direct HTTP call
-    await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}/${chat.id}`, {
+    const response = await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}/${chat.id}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify(chat)
     });
-  } catch (error) {
-    // If it's a 404, try to create the chat instead
-    if (error.message?.includes('404')) {
-      try {
-        if (window.electronAPI && 'createChat' in window.electronAPI) {
-          await (window.electronAPI as any).createChat(DEFAULT_USER_ID, chat.title, chat.messages[0]?.content);
-        }
-      } catch (createError) {
-        console.warn('Failed to create missing chat on backend:', createError);
-      }
-    } else {
-      console.warn('Failed to save chat to backend:', error);
+    
+    if (!response.ok && response.status === 404) {
+      // Try creating the chat via HTTP
+      await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          title: chat.title,
+          initialMessage: chat.messages[0]?.content
+        })
+      });
     }
+  } catch (error) {
+    // Silently fail - don't spam console with backend sync errors
+    // console.warn('Failed to save chat to backend:', error);
   }
 };
 

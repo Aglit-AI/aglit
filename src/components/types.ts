@@ -1,13 +1,12 @@
 import React from 'react';
-import { ToolExecutionData } from './chat/ToolExecution';
-import { ProposedAction } from './chat/ActionProposal';
+import { ActionExecutionData } from './chat/ActionExecution';
 
 export interface Message {
   role: "user" | "assistant";
   content: string;
   rawContent?: string; // Raw unprocessed content from AI model
-  toolExecutions?: ToolExecutionData[];
-  proposedActions?: ProposedAction[];
+  toolExecutions?: ActionExecutionData[];
+  proposedActions?: ActionExecutionData[];
   confidence?: number; // Confidence level for automatic execution (0-1)
   isLoading?: boolean; // Show loading animation while waiting for response
   isHiddenFromUser?: boolean; // Hide message from UI but keep for AI context
