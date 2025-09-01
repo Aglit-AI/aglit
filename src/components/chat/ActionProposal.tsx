@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle, XCircle, Clock, Mail } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, Mail, Loader2 } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
@@ -114,6 +114,11 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
           )}
           <div className="flex flex-wrap gap-2">
             {[...emailActions]
+              .filter(action => {
+                const actionStatus = getActionStatus(action.id);
+                const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
+                return !isProcessed; // Only show unprocessed actions
+              })
               .sort((a, b) => {
                 const prio = (tool: string) => {
                   if (preferredEmailProvider === 'gmail' && /gmail/i.test(tool)) return 0;
@@ -128,24 +133,6 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
                 const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(action.tool)}`;
                 const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
                 const CompanyIcon = isGmail ? SiGmail : isOutlook ? SiMicrosoftoutlook : Mail;
-                const actionStatus = getActionStatus(action.id);
-                const isProcessed = actionStatus === 'approved' || actionStatus === 'rejected';
-                
-                if (isProcessed) {
-                  return (
-                    <div
-                      key={action.id}
-                      className={`px-3 py-1.5 rounded-lg text-sm border inline-flex items-center gap-2 ${
-                        actionStatus === 'approved'
-                          ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-200 border-green-300 dark:border-green-700'
-                          : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-200 border-red-300 dark:border-red-700'
-                      }`}
-                    >
-                      {actionStatus === 'approved' ? <CheckCircle size={16} /> : <XCircle size={16} />}
-                      {actionStatus === 'approved' ? 'Approved' : 'Rejected'}
-                    </div>
-                  );
-                }
                 
                 return (
                   <button
@@ -172,7 +159,12 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
       )}
 
       {/* Non-email actions */}
-      {actions.filter(a => a && a.tool && !emailActions.includes(a)).map((action) => (
+      {actions.filter(a => {
+        if (!a || !a.tool || emailActions.includes(a)) return false;
+        const actionStatus = getActionStatus(a.id);
+        const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
+        return !isProcessed; // Only show unprocessed actions
+      }).map((action) => (
         <div 
           key={action.id}
           className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-4"
@@ -266,55 +258,15 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
             </div>
           )}
 
-          {/* Execution Results */}
-          {action.executionStatus === 'completed' && action.executionResult && (
-            <div className="ml-7 mt-2 p-2 bg-green-50 dark:bg-green-900/20 rounded text-xs text-green-700 dark:text-green-400 border border-green-200 dark:border-green-700">
-              <strong>Result:</strong> {typeof action.executionResult === 'string' ? action.executionResult : JSON.stringify(action.executionResult, null, 2)}
-            </div>
-          )}
-
-          {/* Execution Errors */}
-          {action.executionStatus === 'failed' && action.executionError && (
-            <div className="ml-7 mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs text-red-700 dark:text-red-400 border border-red-200 dark:border-red-700">
-              <strong>Error:</strong> {action.executionError}
-            </div>
-          )}
 
           {/* Action Buttons */}
           {(() => {
             const actionStatus = getActionStatus(action.id);
-            const isProcessed = actionStatus === 'approved' || actionStatus === 'rejected';
-            const executionStatus = action.executionStatus;
+            const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
             
+            // Don't show action buttons or status if processed - these will be shown in ToolExecution component
             if (isProcessed) {
-              return (
-                <div className="ml-7 flex items-center gap-2 pt-2">
-                  <div className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium ${
-                    actionStatus === 'approved' 
-                      ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-200 border border-green-300 dark:border-green-700'
-                      : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700'
-                  }`}>
-                    {actionStatus === 'approved' ? <CheckCircle size={12} /> : <XCircle size={12} />}
-                    {actionStatus === 'approved' ? 'Approved' : 'Rejected'}
-                  </div>
-                  
-                  {/* Execution Status */}
-                  {actionStatus === 'approved' && executionStatus && (
-                    <div className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium ${
-                      executionStatus === 'executing' 
-                        ? 'bg-yellow-100 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-200 border border-yellow-300 dark:border-yellow-700'
-                        : executionStatus === 'completed'
-                        ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-200 border border-green-300 dark:border-green-700'
-                        : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700'
-                    }`}>
-                      {executionStatus === 'executing' && <Clock size={12} className="animate-spin" />}
-                      {executionStatus === 'completed' && <CheckCircle size={12} />}
-                      {executionStatus === 'failed' && <XCircle size={12} />}
-                      {executionStatus === 'executing' ? 'Executing...' : executionStatus === 'completed' ? 'Completed' : 'Failed'}
-                    </div>
-                  )}
-                </div>
-              );
+              return null;
             }
             
             return (

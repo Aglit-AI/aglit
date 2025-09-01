@@ -19,17 +19,19 @@ interface ToolExecutionProps {
 }
 
 export function ToolExecution({ execution, className = '' }: ToolExecutionProps) {
+  const [isExpanded, setIsExpanded] = React.useState(false);
+  
   const getStatusIcon = () => {
     switch (execution.status) {
       case 'pending':
       case 'executing':
-        return <Loader2 className="animate-spin text-accent-yellow" size={16} />;
+        return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
       case 'requires_auth':
-        return <Loader2 className="animate-spin text-accent-yellow" size={16} />;
+        return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
       case 'completed':
-        return <CheckCircle className="text-green-600 dark:text-green-400" size={16} />;
+        return <CheckCircle className="text-green-600 dark:text-green-400" size={12} />;
       case 'failed':
-        return <XCircle className="text-red-600 dark:text-red-400" size={16} />;
+        return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
     }
   };
 
@@ -71,66 +73,98 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
   };
 
+  const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
+
   return (
-    <div className={`
-      border border-warm-200 dark:border-dark-surface-300 
-      bg-warm-50 dark:bg-dark-surface-100 
-      rounded-lg p-3 space-y-2 text-sm
-      ${className}
-    `}>
-      {/* Tool Header */}
-      <div className="flex items-center gap-2">
-        {(() => { const Icon = getToolIcon(execution.name); return <Icon size={14} className="text-warm-600 dark:text-dark-surface-600" />; })()}
-        <span className="font-medium text-warm-900 dark:text-dark-bg-800">
-          {getFriendlyName(execution.name)}
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          {getStatusIcon()}
-          <span className="text-xs text-warm-600 dark:text-dark-surface-600">
-            {getStatusText()}
-          </span>
-          {getDuration() && (
-            <span className="text-xs text-warm-500 dark:text-dark-surface-500">
-              ({getDuration()})
+    <div className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+      <div className="px-3 py-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-1.5">
+            {(() => { 
+              const Icon = getToolIcon(execution.name); 
+              return <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />; 
+            })()}
+            <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
+              {getFriendlyName(execution.name)}
             </span>
+            {(execution.status === 'executing' || execution.status === 'pending') && (
+              <div className="flex space-x-0.5 ml-1">
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.15s' }}></div>
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.3s' }}></div>
+              </div>
+            )}
+            <div className="flex items-center space-x-1 ml-auto">
+              {getStatusIcon()}
+              <span className="text-xs text-warm-500 dark:text-dark-surface-500">
+                {getStatusText()}
+              </span>
+              {getDuration() && (
+                <span className="text-xs text-warm-400 dark:text-dark-surface-400">
+                  ({getDuration()})
+                </span>
+              )}
+            </div>
+          </div>
+          {hasDetails && (
+            <button
+              onClick={() => setIsExpanded(!isExpanded)}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path 
+                  d="M4.5 2.5L8 6L4.5 9.5" 
+                  stroke="currentColor" 
+                  strokeWidth="1.5" 
+                  strokeLinecap="round" 
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
           )}
         </div>
+        
+        {isExpanded && hasDetails && (
+          <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300 space-y-2">
+            {/* Arguments */}
+            {Object.keys(execution.arguments).length > 0 && (
+              <div className="text-xs text-warm-600 dark:text-dark-surface-600 opacity-80 leading-relaxed">
+                <span className="font-medium">Parameters: </span>
+                {formatArguments(execution.arguments)}
+              </div>
+            )}
+
+            {/* Result */}
+            {execution.status === 'completed' && execution.result && (
+              <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
+                <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
+                  Result:
+                </div>
+                <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
+                  {typeof execution.result === 'string' 
+                    ? execution.result 
+                    : JSON.stringify(execution.result, null, 2)
+                  }
+                </div>
+              </div>
+            )}
+
+            {/* Error */}
+            {execution.status === 'failed' && execution.error && (
+              <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
+                <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
+                  Error:
+                </div>
+                <div className="text-xs text-red-700 dark:text-red-400">
+                  {execution.error}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
-
-      {/* Arguments */}
-      {Object.keys(execution.arguments).length > 0 && (
-        <div className="text-xs text-warm-600 dark:text-dark-surface-600">
-          <span className="font-medium">Parameters: </span>
-          {formatArguments(execution.arguments)}
-        </div>
-      )}
-
-      {/* Result */}
-      {execution.status === 'completed' && execution.result && (
-        <div className="mt-2 p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-          <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
-            Result:
-          </div>
-          <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-            {typeof execution.result === 'string' 
-              ? execution.result 
-              : JSON.stringify(execution.result, null, 2)
-            }
-          </div>
-        </div>
-      )}
-
-      {/* Error */}
-      {execution.status === 'failed' && execution.error && (
-        <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
-          <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
-            Error:
-          </div>
-          <div className="text-xs text-red-700 dark:text-red-400">
-            {execution.error}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -145,10 +179,7 @@ export function ToolExecutionList({ executions, className = '' }: ToolExecutionL
   if (executions.length === 0) return null;
 
   return (
-    <div className={`space-y-2 ${className}`}>
-      <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">
-        Tool Executions:
-      </div>
+    <div className={`space-y-0 ${className}`}>
       {executions.map((execution) => (
         <ToolExecution key={execution.id} execution={execution} />
       ))}
