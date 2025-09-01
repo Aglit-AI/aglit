@@ -5,6 +5,7 @@ import { ChatPage } from './pages/ChatPage';
 
 import { useChatStateStore, View } from "./stores/chatStateStore";
 import { HomePage } from './pages/HomePage';
+import { ActionExecutionProvider } from './contexts/ActionExecutionContext';
 
 // Window typings are declared in src/electron.d.ts
 
@@ -39,45 +40,47 @@ export default function EnterpriseDesktopHome() {
   const currentChat = getCurrentChat();
 
   return (
-    <div
-      className="relative flex h-screen text-warm-900 dark:text-dark-bg-800"
-      style={{ 
-        fontFamily: "Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-      }}
-    >
-      {/* Background */}
-      <Background />
+    <ActionExecutionProvider>
+      <div
+        className="relative flex h-screen text-warm-900 dark:text-dark-bg-800"
+        style={{ 
+          fontFamily: "Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
+        }}
+      >
+        {/* Background */}
+        <Background />
 
-      {/* Sidebar */}
-      <Sidebar onNavigate={handleSidebarClick} currentView={currentView} />
+        {/* Sidebar */}
+        <Sidebar onNavigate={handleSidebarClick} currentView={currentView} />
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-hidden relative">
-        {/* Draggable zones for window movement */}
-        <div className="absolute top-0 left-0 right-0 h-8 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
-        <div className="absolute top-8 left-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
-        <div className="absolute top-8 right-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
-        
-        {currentView === 'home' && (
-          <HomePage 
-            onNavigateToAgents={() => handleSidebarClick('agents')}
-          />
-        )}
-        {currentView === 'agents' && (
-          <AgentsPage />
-        )}
-        {currentView === 'chat' && currentChat && (
-          <ChatPage 
-            chat={currentChat}
-            onBack={() => setCurrentView('home')}
-            provider="ollama"
-            onProviderChange={(provider) => {
-              // TODO: Implement provider change
-              console.log('Changing provider to:', provider);
-            }}
-          />
-        )}
-      </main>
-    </div>
+        {/* Main Content */}
+        <main className="flex-1 overflow-hidden relative">
+          {/* Draggable zones for window movement */}
+          <div className="absolute top-0 left-0 right-0 h-8 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+          <div className="absolute top-8 left-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+          <div className="absolute top-8 right-0 w-8 bottom-0 z-10" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+          
+          {currentView === 'home' && (
+            <HomePage 
+              onNavigateToAgents={() => handleSidebarClick('agents')}
+            />
+          )}
+          {currentView === 'agents' && (
+            <AgentsPage />
+          )}
+          {currentView === 'chat' && currentChat && (
+            <ChatPage 
+              chat={currentChat}
+              onBack={() => setCurrentView('home')}
+              provider="ollama"
+              onProviderChange={(provider) => {
+                // TODO: Implement provider change
+                console.log('Changing provider to:', provider);
+              }}
+            />
+          )}
+        </main>
+      </div>
+    </ActionExecutionProvider>
   );
 }

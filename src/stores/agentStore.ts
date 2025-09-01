@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-// Note: toolsInvocationService is deprecated, use hooks in components instead
+// DEPRECATED: toolsInvocationService is deprecated, use ActionExecutionProvider context instead
 
 // Strongly typed tool names - add new tools here as they're registered
 export type ToolName = 
@@ -69,7 +69,7 @@ const createExecutiveAssistantAgent = (): Agent => {
       'google_gmail_send',
       'google_find_contact'
     ],
-    systemPrompt: 'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents.',
+    systemPrompt: `You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents.`,
     model: 'qwen3:latest', // Set default model for Executive Assistant
     contextsByTool: {} // Use defaults instead of hardcoded contexts
   };
@@ -78,8 +78,8 @@ const createExecutiveAssistantAgent = (): Agent => {
 // Sync Executive Assistant with MCP server
 const syncExecutiveAssistantWithMCP = async (agent: Agent) => {
   try {
-    // Note: toolsInvocationService is deprecated, use hooks in components instead
-    console.log('Executive Assistant sync is deprecated in this store, use hooks in components instead');
+    // DEPRECATED: toolsInvocationService is deprecated, use ActionExecutionProvider context instead
+    console.warn('Executive Assistant sync is deprecated in this store, use ActionExecutionProvider context instead');
   } catch (error) {
     console.error('Failed to sync Executive Assistant with MCP server:', error);
   }
