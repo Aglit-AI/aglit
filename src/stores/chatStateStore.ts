@@ -23,7 +23,18 @@ const saveChatToBackend = async (chat: Chat) => {
       body: JSON.stringify(chat)
     });
   } catch (error) {
-    console.warn('Failed to save chat to backend:', error);
+    // If it's a 404, try to create the chat instead
+    if (error.message?.includes('404')) {
+      try {
+        if (window.electronAPI && 'createChat' in window.electronAPI) {
+          await (window.electronAPI as any).createChat(DEFAULT_USER_ID, chat.title, chat.messages[0]?.content);
+        }
+      } catch (createError) {
+        console.warn('Failed to create missing chat on backend:', createError);
+      }
+    } else {
+      console.warn('Failed to save chat to backend:', error);
+    }
   }
 };
 
