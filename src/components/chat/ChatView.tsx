@@ -61,7 +61,7 @@ export function ChatView({
   }, [messages]);
 
   return (
-    <div className="flex flex-col h-full pl-12 pr-12">
+    <div className="flex flex-col h-full pl-24 pr-24">
         {/* Messages */}
         <div ref={scrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4">
           {messages.length === 0 ? (

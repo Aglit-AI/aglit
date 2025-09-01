@@ -48,7 +48,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         name: 'google_drive_list',
-        description: 'List Google Drive files and search by name or content. When searching for files by a person name (e.g. "Mike"), search both file content and file names to find relevant documents.',
+        description: 'List Google Drive files and search by name, content, or owner. When searching for files by a person (e.g. "Mike"), use owner search syntax: "fullText contains \'Mike\' or name contains \'Mike\' or \'Mike\' in owners" to find files owned by that person AND files containing their name.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,

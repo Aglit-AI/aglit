@@ -2,6 +2,7 @@ import React from 'react';
 import { Bot, Home, Plus, MessageSquare, Clock, X, Edit2 } from 'lucide-react';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { ConfirmDialog } from './Dialog';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -85,6 +86,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
   };
 
   return (
+    <>
     <aside className={`h-full w-72 px-4 py-6 border-r border-warm-300 dark:border-dark-surface-400 bg-cream-100/80 dark:bg-dark-surface-200/80 backdrop-blur ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       
       {/* Navigation - including New Agent */}
@@ -195,34 +197,18 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           )}
         </div>
       </div>
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-dark-surface-200 rounded-lg shadow-xl p-6 max-w-sm mx-4">
-            <h3 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">
-              Delete Conversation
-            </h3>
-            <p className="text-warm-700 dark:text-dark-surface-300 mb-6">
-              Are you sure you want to delete this conversation? This action is permanent and cannot be undone.
-            </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                onClick={handleCancelDelete}
-                className="px-4 py-2 text-warm-700 dark:text-dark-surface-300 hover:bg-warm-100 dark:hover:bg-dark-surface-300 rounded-md transition"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </aside>
+
+    <ConfirmDialog
+      isOpen={showDeleteModal}
+      onClose={handleCancelDelete}
+      onConfirm={handleConfirmDelete}
+      title="Delete Conversation"
+      message="Are you sure you want to delete this conversation? This action is permanent and cannot be undone."
+      confirmText="Delete"
+      cancelText="Cancel"
+      variant="danger"
+    />
+  </>
   );
 }

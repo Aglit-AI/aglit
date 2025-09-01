@@ -20,12 +20,13 @@ export class DriveService {
         
         // Fix "owners contains 'name'" or "'name' in owners" patterns
         if (/owners\s+contains|in\s+owners/i.test(processedQuery)) {
-          console.log('📁 Detected invalid owner syntax, converting to supported format');
+          console.log('📁 Detected owner search, using broader search approach');
           const nameMatch = processedQuery.match(/'([^']+)'/);
           if (nameMatch) {
             const searchTerm = nameMatch[1];
+            // Use a broader search that will catch more files, then filter by owner client-side
             processedQuery = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
-            console.log('📁 Converted to:', processedQuery);
+            console.log('📁 Using broader search for owner filtering:', processedQuery);
           }
         }
         
@@ -55,9 +56,13 @@ export class DriveService {
         query = query ? `${query} and ${folderQuery}` : folderQuery;
       }
       
+      // When searching for a person, increase results to get more potential matches
+      const isPersonSearch = originalQuery && /owners\s+contains|in\s+owners|fullText contains.*or name contains/i.test(originalQuery);
+      const searchSize = isPersonSearch ? Math.min(args.maxResults || 100, 1000) : Math.min(args.maxResults || 50, 1000);
+      
       const driveParams = {
         q: query,
-        pageSize: Math.min(args.maxResults || 50, 1000), // Cap at 1000 per Google API limits
+        pageSize: searchSize,
         fields: 'files(id,name,mimeType,size,createdTime,modifiedTime,owners)',
         orderBy: 'modifiedTime desc'
       };
@@ -66,7 +71,7 @@ export class DriveService {
       
       const response = await drive.files.list(driveParams);
 
-      return response.data.files?.map(file => ({
+      let files = response.data.files?.map(file => ({
         id: file.id,
         name: file.name,
         mimeType: file.mimeType,
@@ -78,6 +83,38 @@ export class DriveService {
           emailAddress: owner.emailAddress
         }))
       })) || [];
+
+      // If this was a person search, prioritize files owned by people matching the search term
+      if (isPersonSearch && originalQuery) {
+        const nameMatch = originalQuery.match(/'([^']+)'/);
+        if (nameMatch) {
+          const searchTerm = nameMatch[1].toLowerCase();
+          console.log('📁 Filtering and prioritizing results for person:', searchTerm);
+          
+          // Separate files into those owned by matching people and others
+          const ownedByPerson: typeof files = [];
+          const otherFiles: typeof files = [];
+          
+          files.forEach(file => {
+            const isOwnedByMatchingPerson = file.owners?.some(owner => 
+              owner.displayName?.toLowerCase().includes(searchTerm) ||
+              owner.emailAddress?.toLowerCase().includes(searchTerm)
+            );
+            
+            if (isOwnedByMatchingPerson) {
+              ownedByPerson.push(file);
+            } else {
+              otherFiles.push(file);
+            }
+          });
+          
+          // Return files owned by matching person first, then others
+          files = [...ownedByPerson, ...otherFiles];
+          console.log(`📁 Found ${ownedByPerson.length} files owned by '${searchTerm}', ${otherFiles.length} other files`);
+        }
+      }
+
+      return files;
     } catch (error: any) {
       console.error('📁 Drive API error details:', {
         code: error.code,
