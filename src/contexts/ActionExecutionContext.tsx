@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
-import { useToolExecution } from '../hooks/useTools';
+import { useToolExecution, useOAuth } from '../hooks/useTools';
 import { useMessageStore } from '../stores/messageStore';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { ProposedAction } from '../components/chat/ActionProposal';
@@ -28,6 +28,7 @@ interface ActionExecutionProviderProps {
 
 export function ActionExecutionProvider({ children }: ActionExecutionProviderProps) {
   const { executeTool } = useToolExecution();
+  const { startAuth } = useOAuth();
   const { sendMessage } = useMessageStore();
   
   // Helper function to find and update an action in messages
@@ -131,6 +132,14 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
       return result;
     } catch (error: any) {
       console.error(`❌ Action ${actionId} failed:`, error);
+      console.error('Error details:', { 
+        message: error.message, 
+        hasScopeError: !!error.scopeError, 
+        scopeError: error.scopeError,
+        errorType: typeof error,
+        errorKeys: Object.keys(error),
+        errorStringified: JSON.stringify(error, null, 2)
+      });
 
       // Check if this is an OAuth/scope error
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
@@ -142,10 +151,21 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
           executionError: message
         });
 
-        // Notify user about OAuth requirement
-        await sendMessage(`🔐 ${message}`, chatId, undefined);
+        // Notify user about OAuth requirement and trigger authentication
+        await sendMessage(`🔐 ${message} Opening authentication window...`, chatId, undefined);
         
-        // Here you could trigger OAuth flow or ask user to authenticate
+        try {
+          // Trigger OAuth flow
+          const authUrl = await startAuth(providerId, userId);
+          console.log(`🔐 Started OAuth flow for ${providerId}:`, authUrl);
+          
+          // Send another message to let user know what to do
+          await sendMessage(`Please complete authentication in the new window, then try your request again.`, chatId, undefined);
+        } catch (authError) {
+          console.error(`Failed to start OAuth flow:`, authError);
+          await sendMessage(`Failed to start authentication. Please try again or check your connection.`, chatId, undefined);
+        }
+        
         throw error; // Re-throw to let caller handle OAuth
       } else {
         // Handle 404 errors for contact searches as "no results" rather than failure
@@ -201,7 +221,7 @@ export function ActionExecutionProvider({ children }: ActionExecutionProviderPro
         throw error;
       }
     }
-  }, [executeTool, sendMessage, updateActionInMessages]);
+  }, [executeTool, sendMessage, updateActionInMessages, startAuth]);
 
   // Helper function to add tool execution to the latest message
   const addToolExecutionToMessage = useCallback((chatId: string, execution: ToolExecutionData) => {
@@ -333,6 +353,11 @@ function getProviderForTool(toolName: string): string {
 
 // Helper function to format success messages
 function formatToolErrorForAI(toolName: string, args: Record<string, any>, errorMessage: string): string {
+  // Handle OAuth/authentication errors specially
+  if (errorMessage === 'SCOPE_REQUIRED' || errorMessage.includes('SCOPE_REQUIRED')) {
+    return `Authentication required for ${toolName}:\n\nThe user needs to authenticate with their account to use this tool. An authentication window should have been opened automatically.\n\nPlease let the user know that they need to complete authentication in the browser window that just opened, then try their request again. If no window opened, there may be a popup blocker preventing it.`;
+  }
+
   switch (toolName) {
     case 'google_find_contact':
       // Handle 404 as "no results found" rather than error

@@ -140,7 +140,13 @@ export class GoogleToolsProvider implements ToolProvider {
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: UserConnection): Promise<any> {
     if (!userConnection) {
-      throw new Error('Authentication required for Google tools');
+      const scopeError = new Error('SCOPE_REQUIRED');
+      (scopeError as any).scopeError = {
+        requiredScope: 'contacts.readonly',
+        providerId: 'google',
+        message: 'This tool requires Google authentication. Please authenticate with your Google account to access your contacts and Gmail data.'
+      };
+      throw scopeError;
     }
 
     const auth = new google.auth.OAuth2();

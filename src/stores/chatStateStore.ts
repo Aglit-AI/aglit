@@ -228,7 +228,7 @@ export const useChatStateStore = create<ChatState>()(
       // Try IPC first
       if (window.electronAPI && 'getChats' in window.electronAPI) {
         console.log('🔄 Calling backend getChats via IPC...');
-        const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
+        const result = await (window.electronAPI as any).getChats({ userId: DEFAULT_USER_ID });
         console.log('🔄 Backend result:', result);
         if (result?.chats) {
           const chats = result.chats.map((chat: any) => ({

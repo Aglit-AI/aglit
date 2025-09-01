@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-// DEPRECATED: toolsInvocationService is deprecated, use ActionExecutionProvider context instead
 
 // Strongly typed tool names - add new tools here as they're registered
 export type ToolName = 
@@ -75,15 +74,6 @@ const createExecutiveAssistantAgent = (): Agent => {
   };
 };
 
-// Sync Executive Assistant with MCP server
-const syncExecutiveAssistantWithMCP = async (agent: Agent) => {
-  try {
-    // DEPRECATED: toolsInvocationService is deprecated, use ActionExecutionProvider context instead
-    console.warn('Executive Assistant sync is deprecated in this store, use ActionExecutionProvider context instead');
-  } catch (error) {
-    console.error('Failed to sync Executive Assistant with MCP server:', error);
-  }
-};
 
 export const useAgentStore = create<AgentState>()(
   persist(
@@ -137,11 +127,6 @@ export const useAgentStore = create<AgentState>()(
             }
           }
           
-          // Sync Executive Assistant with MCP server if it was created/updated
-          if (executiveAgent) {
-            // Delay to ensure MCP server is ready
-            setTimeout(() => syncExecutiveAssistantWithMCP(executiveAgent!), 1000);
-          }
         }
       }
     }

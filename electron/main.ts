@@ -95,10 +95,14 @@ async function createWindow() {
       await mcpRouter.startMCPServer();
       console.log('✅ MCP Server started successfully');
 
+      // Create chat service (needed by agent router)
+      const chatService = new ChatService();
+
       // Create and mount the agent router
       const agentRouter = createAgentRouter({
         oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry()
+        toolRegistry: mcpRouter.getToolRegistry(),
+        chatService
       }) as any; // Type as any to access the exposed methods
 
       // Now start the Express server
@@ -122,10 +126,7 @@ async function createWindow() {
       expressApp.use(express.json());
       expressApp.use(express.urlencoded({ extended: true }));
 
-
-
-      // Create chat service
-      const chatService = new ChatService();
+      // chatService already created above
 
       // Create and mount the chat router
       const chatRouter = createChatRouter({

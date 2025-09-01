@@ -177,7 +177,6 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
     { ipc: 'sendChatMessage', method: 'POST', path: '/agents/:agentId/send', streaming: true },
     { ipc: 'getChatModels', method: 'GET', path: '/chat/models' },
     { ipc: 'getChatHealth', method: 'GET', path: '/chat/health' },
-    { ipc: 'getAgentTools', method: 'GET', path: '/agents/tools' },
     { ipc: 'executeTool', method: 'POST', path: '/agents/tools/execute' },
     // Fixed routes - removed duplicate /agents/agents/
     { ipc: 'getUserTools', method: 'GET', path: '/agents/users/tools' },

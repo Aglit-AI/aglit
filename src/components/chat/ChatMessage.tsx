@@ -6,6 +6,7 @@ import { ToolExecutionList, ToolExecutionData } from './ToolExecution';
 import { ActionProposal } from './ActionProposal';
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useChatStateStore } from '../../stores/chatStateStore';
+import { useOAuth } from '../../hooks/useTools';
 
 
 // Loading animation component
@@ -113,6 +114,7 @@ export function ChatMessage({
   chatId
 }: ChatMessageProps) {
   const { executeAction, getActionStatus, approveAction, rejectAction } = useActionExecutionContext();
+  const { startAuth } = useOAuth();
   
   // Extract think content and summary from message
   const extractThinkContent = (content: string) => {
@@ -188,7 +190,6 @@ export function ChatMessage({
     }
   }, [rejectAction, chatId]);
   const isUser = message.role === "user";
-  console.log(message.content)
   if (isUser) {
     // Right-aligned black bubble for user messages
     return (
@@ -204,10 +205,38 @@ export function ChatMessage({
     );
   }
 
-  // Assistant message (left, existing styling)
+  // Check if this is an OAuth error message and extract OAuth details
+  const oauthErrorMatch = message.content.match(/"providerId":\s*"([^"]+)"/);
+  const isOAuthError = message.content.includes('"error": "SCOPE_REQUIRED"') || 
+                      message.content.includes('Authentication required:') ||
+                      (message.content.includes('SCOPE_REQUIRED') && message.content.includes('success": false'));
+  
+  // Extract provider ID for OAuth flow
+  const providerId = oauthErrorMatch ? oauthErrorMatch[1] : 'google';
+
+  // Trigger OAuth flow when OAuth error is detected (only once per message)
+  React.useEffect(() => {
+    if (isOAuthError && !message.isLoading && !message.oauthTriggered) {
+      console.log(`🔐 OAuth error detected in message, triggering authentication for ${providerId}`);
+      
+      // Mark this message as having triggered OAuth to prevent repeated attempts
+      message.oauthTriggered = true;
+      
+      // Start OAuth flow
+      startAuth(providerId, 'default-user').then((authUrl) => {
+        console.log(`🔐 OAuth flow started for ${providerId}:`, authUrl);
+      }).catch((error) => {
+        console.error(`🔐 Failed to start OAuth flow for ${providerId}:`, error);
+      });
+    }
+  }, [isOAuthError, message.isLoading, providerId, startAuth, message]);
+
+  // Assistant message (left, existing styling with conditional error styling)
   return (
-    <div className={`text-warm-900 dark:text-dark-bg-800 ${className}`}>
-      <div className="text-xs uppercase tracking-wide opacity-60 mb-1">assistant</div>
+    <div className={`${isOAuthError ? 'text-red-800 dark:text-red-200' : 'text-warm-900 dark:text-dark-bg-800'} ${className}`}>
+      <div className={`text-xs uppercase tracking-wide opacity-60 mb-1 ${isOAuthError ? 'text-red-600 dark:text-red-400' : ''}`}>
+        {isOAuthError ? 'authentication required' : 'assistant'}
+      </div>
 
       {/* Show thought process - expanded when thinking/streaming, collapsible when done */}
       {(thinkContent || isThinking) && (
@@ -218,7 +247,7 @@ export function ChatMessage({
       {message.isLoading && !(thinkContent || isThinking) ? (
         <TypingIndicator />
       ) : !message.isLoading ? (
-        <div className="markdown-content">
+        <div className={`markdown-content ${isOAuthError ? 'bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800/30 rounded-lg p-3' : ''}`}>
           {(() => {
             // Clean content by removing think tags and tool_call blocks
             const cleanContent = message.content
@@ -232,10 +261,11 @@ export function ChatMessage({
             
             // Always render as regular markdown - no tool parsing
             // Tool calls are handled by action proposals only
+            const textColor = isOAuthError ? 'text-red-800 dark:text-red-200' : 'text-warm-900 dark:text-dark-bg-800';
             const markdownComponents = {
-              h1: ({ children }) => <h1 className="text-2xl font-semibold tracking-tight mb-2 mt-4 text-warm-900 dark:text-dark-bg-800">{children}</h1>,
-              h2: ({ children }) => <h2 className="text-xl font-semibold tracking-tight mb-2 mt-3 text-warm-900 dark:text-dark-bg-800">{children}</h2>,
-              h3: ({ children }) => <h3 className="text-lg font-medium tracking-tight mb-2 mt-2 text-warm-900 dark:text-dark-bg-800">{children}</h3>,
+              h1: ({ children }) => <h1 className={`text-2xl font-semibold tracking-tight mb-2 mt-4 ${textColor}`}>{children}</h1>,
+              h2: ({ children }) => <h2 className={`text-xl font-semibold tracking-tight mb-2 mt-3 ${textColor}`}>{children}</h2>,
+              h3: ({ children }) => <h3 className={`text-lg font-medium tracking-tight mb-2 mt-2 ${textColor}`}>{children}</h3>,
               p: ({ children }) => <p className="mb-2 leading-relaxed text-[15px]">{children}</p>,
               ul: ({ children }) => <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>,
               ol: ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-1">{children}</ol>,
@@ -295,7 +325,7 @@ export function ChatMessage({
                   {children}
                 </a>
               ),
-              strong: ({ children }) => <strong className="font-semibold text-warm-900 dark:text-dark-bg-800">{children}</strong>,
+              strong: ({ children }) => <strong className={`font-semibold ${textColor}`}>{children}</strong>,
               em: ({ children }) => <em className="italic">{children}</em>,
               table: ({ children }) => (
                 <div className="overflow-x-auto mb-2">

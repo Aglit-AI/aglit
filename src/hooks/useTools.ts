@@ -353,7 +353,7 @@ export function useToolExecution() {
       
       console.log(`🔍 MCP executeTool request:`, requestBody);
       
-      const response = await makeRequest('/tools/execute', {
+      const response = await makeRequest(`/agents/${agentId || 'executive-assistant-default'}/execute`, {
         method: 'POST',
         body: JSON.stringify(requestBody)
       });
@@ -364,6 +364,19 @@ export function useToolExecution() {
         return response.result;
       } else {
         console.error(`❌ Tool execution failed for ${toolName}:`, response.error);
+        
+        // Check if this is a SCOPE_REQUIRED error from the response
+        if (response.error === 'SCOPE_REQUIRED' && response.requiredScope) {
+          const scopeError = new Error('SCOPE_REQUIRED');
+          (scopeError as any).scopeError = {
+            requiredScope: response.requiredScope,
+            providerId: response.providerId,
+            authUrl: response.authUrl,
+            message: response.message
+          };
+          throw scopeError;
+        }
+        
         throw new Error(response.error || 'Tool execution failed');
       }
     } catch (error: any) {

@@ -24,6 +24,7 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
   toolRegistry: ToolRegistry;
+  chatService: any; // TODO: Import proper ChatService type
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies) {
@@ -124,9 +125,26 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Execute the tool
       const result = await deps.toolRegistry.executeTool(toolName, args, userId);
       res.json({ success: true, result });
-    } catch (error) {
+    } catch (error: any) {
       console.error('Execute tool error:', error);
-      res.status(500).json({ error: 'Failed to execute tool' });
+      
+      // Check if this is a SCOPE_REQUIRED error and preserve the OAuth details
+      if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
+        res.status(200).json({ 
+          success: false, 
+          error: 'SCOPE_REQUIRED',
+          requiredScope: error.scopeError.requiredScope,
+          providerId: error.scopeError.providerId,
+          authUrl: error.scopeError.authUrl,
+          message: error.scopeError.message
+        });
+        return;
+      }
+      
+      res.status(500).json({ 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Failed to execute tool' 
+      });
     }
   });
 
@@ -148,6 +166,38 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
           success: false,
           error: 'userId is required'
         });
+      }
+
+      // Ensure chat exists - create if it doesn't
+      if (chatId) {
+        try {
+          const existingChat = await deps.chatService.getChat(userId, chatId);
+          if (!existingChat) {
+            console.log(`🔄 Chat ${chatId} not found, creating it manually for user ${userId}`);
+            // Manually create chat entry with specific chatId to avoid ID mismatch
+            const firstUserMessage = messages.find(m => m.role === 'user');
+            const chatTitle = firstUserMessage ? 
+              firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() + (firstUserMessage.content.length > 50 ? '...' : '') 
+              : 'New Chat';
+            
+            const newChat = {
+              id: chatId,
+              title: chatTitle,
+              messages: [],
+              createdAt: new Date(),
+              updatedAt: new Date(),
+              userId
+            };
+            
+            // Add directly to ChatService internal map (temporary fix)
+            const key = `${userId}:${chatId}`;
+            (deps.chatService as any).chats.set(key, newChat);
+            console.log(`✅ Manually created chat ${chatId} for user ${userId}`);
+          }
+        } catch (error) {
+          console.error(`❌ Failed to ensure chat exists:`, error);
+          // Continue anyway - let the downstream error handling deal with it
+        }
       }
 
       // Check if client wants streaming
@@ -248,14 +298,6 @@ DO NOT make up tool names. Only use the tool names listed above.
         }
 
         try {
-          console.log(`🔧 Starting AI streaming with ${aiMessages.length} messages and ${vercelTools.length} tools...`);
-          console.log(`🔧 Model:`, model);
-          console.log(`🔧 System prompt:`, fullSystemPrompt);
-          console.log(`🔧 Messages:`, JSON.stringify(aiMessages, null, 2));
-          console.log(`🔧 Tools:`, JSON.stringify(vercelTools, null, 2));
-          
-          // Test Ollama connection first
-          console.log(`🔧 Testing Ollama connection...`);
           
           // For qwen3, don't use native tools since it doesn't support them well
           // Instead, rely on the tool instructions in the system prompt
@@ -267,7 +309,6 @@ DO NOT make up tool names. Only use the tool names listed above.
             temperature: 0.7,
           });
 
-          console.log(`🔧 Stream result created successfully:`, !!result);
 
           // Stream each chunk and parse for tool calls
           let fullResponse = '';
@@ -316,7 +357,6 @@ DO NOT make up tool names. Only use the tool names listed above.
           res.write(`data: ${doneData}\n\n`);
           res.end();
           
-          console.log(`🔧 Streaming completed successfully`);
         } catch (streamError) {
           console.error('Streaming failed:', streamError);
           const errorData = JSON.stringify({ 
@@ -541,8 +581,22 @@ DO NOT make up tool names. Only use the tool names listed above.
       
       const result = await deps.toolRegistry.executeTool(toolName, args || {}, userId);
       res.json({ success: true, result });
-    } catch (error) {
+    } catch (error: any) {
       console.error('Execute tool error:', error);
+      
+      // Check if this is a SCOPE_REQUIRED error and preserve the OAuth details
+      if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
+        res.status(200).json({ 
+          success: false, 
+          error: 'SCOPE_REQUIRED',
+          requiredScope: error.scopeError.requiredScope,
+          providerId: error.scopeError.providerId,
+          authUrl: error.scopeError.authUrl,
+          message: error.scopeError.message
+        });
+        return;
+      }
+      
       res.status(500).json({ 
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error' 

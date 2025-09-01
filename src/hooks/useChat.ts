@@ -132,8 +132,15 @@ export function useExecuteTool() {
           success: true,
           result
         };
-      } catch (error) {
+      } catch (error: any) {
         console.error('Tool execution failed:', error);
+        
+        // Check if this is an OAuth error that should be re-thrown to trigger OAuth flow
+        if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
+          // Re-throw OAuth errors so they can be handled by ActionExecutionContext
+          throw error;
+        }
+        
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Unknown error'
