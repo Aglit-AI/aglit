@@ -193,7 +193,7 @@ export function ActionExecution({
   const hasDetails = Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <div className={`mb-3 max-w-lg bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+    <div className={`mb-3 ${isEmailSendAction && shouldShowApprovalUI ? 'w-[50%] max-w-[50%]' : 'max-w-[50%]'} bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -244,45 +244,47 @@ export function ActionExecution({
         </div>
         
         {isExpanded && hasDetails && (
-          <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300 space-y-2">
-            {/* Description */}
-            {action.description && (
-              <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed">
+          <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
+            {/* Description - Hide for email actions when showing preview */}
+            {action.description && !(isEmailSendAction && shouldShowApprovalUI) && (
+              <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed space-y-2">
                 {action.description}
               </div>
             )}
             
-            {/* Email Preview for Gmail Send Actions */}
+            {/* Email Preview for Gmail Send Actions - Full width without padding */}
             {isEmailSendAction && shouldShowApprovalUI && (
               <EmailPreview arguments={action.arguments} />
             )}
 
             {/* Arguments (for non-email actions or non-approval state) */}
             {Object.keys(action.arguments).length > 0 && !(isEmailSendAction && shouldShowApprovalUI) && (
-              <div className="bg-warm-25 dark:bg-dark-surface-75 border border-warm-200 dark:border-dark-surface-300 rounded p-3 space-y-2">
-                <div className="flex items-center space-x-2 mb-2">
-                  <Settings className="w-3 h-3 text-warm-600 dark:text-dark-surface-600" />
-                  <span className="text-xs font-medium text-warm-700 dark:text-dark-surface-700">Parameters</span>
-                </div>
-                
-                <div className="space-y-1">
-                  {Object.entries(action.arguments)
-                    .slice(0, 5)
-                    .map(([key, value]) => (
-                        <div key={key} className="flex">
-                          <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-20 flex-shrink-0 uppercase tracking-wide">
-                            {getHumanReadableParameterName(key)}:
-                          </span>
-                          <span className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2">
-                            {formatParameterValue(value)}
-                          </span>
-                        </div>
-                      ))}
-                  {Object.keys(action.arguments).length > 5 && (
-                    <div className="text-xs text-warm-500 dark:text-dark-surface-500 italic">
-                      +{Object.keys(action.arguments).length - 5} more parameters...
-                    </div>
-                  )}
+              <div className="space-y-2">
+                <div className="bg-warm-25 dark:bg-dark-surface-75 border border-warm-200 dark:border-dark-surface-300 rounded p-3 space-y-2">
+                  <div className="flex items-center space-x-2 mb-2">
+                    <Settings className="w-3 h-3 text-warm-600 dark:text-dark-surface-600" />
+                    <span className="text-xs font-medium text-warm-700 dark:text-dark-surface-700">Parameters</span>
+                  </div>
+                  
+                  <div className="space-y-1">
+                    {Object.entries(action.arguments)
+                      .slice(0, 5)
+                      .map(([key, value]) => (
+                          <div key={key} className="flex">
+                            <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-20 flex-shrink-0 uppercase tracking-wide">
+                              {getHumanReadableParameterName(key)}:
+                            </span>
+                            <span className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2">
+                              {formatParameterValue(value)}
+                            </span>
+                          </div>
+                        ))}
+                    {Object.keys(action.arguments).length > 5 && (
+                      <div className="text-xs text-warm-500 dark:text-dark-surface-500 italic">
+                        +{Object.keys(action.arguments).length - 5} more parameters...
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -445,36 +447,8 @@ export function ActionExecutionList({
 
   return (
     <div className={`space-y-2 ${className}`}>
-      {/* Email actions as compact buttons */}
-      {hasEmailActions && showAsProposals && (
-        <div className="flex flex-wrap gap-2">
-          {emailSendActions
-            .filter(action => {
-              // Hide system tools from UI - they should appear as regular text
-              const toolName = action.tool || action.name || '';
-              const systemToolsToHide = ['prompt_user', 'conversation_complete'];
-              if (systemToolsToHide.includes(toolName)) return false;
-              
-              // Only show unprocessed actions in proposal mode
-              if (!showAsProposals) return true;
-              const actionStatus = action.executionStatus || action.approvalStatus || 'pending';
-              return !['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
-            })
-            .map(action => (
-              <ActionExecution
-                key={action.id}
-                action={action}
-                onApprove={onApprove}
-                onReject={onReject}
-                chatId={chatId}
-                showAsProposal={showAsProposals}
-              />
-            ))}
-        </div>
-      )}
-
-      {/* All other actions as cards */}
-      {(showAsProposals ? nonEmailActions : actions)
+      {/* All actions as full-width cards */}
+      {actions
         .filter(action => {
           // Hide system tools from UI - they should appear as regular text
           const toolName = action.tool || action.name || '';

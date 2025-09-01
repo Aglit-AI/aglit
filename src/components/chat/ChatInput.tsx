@@ -145,7 +145,7 @@ export function ChatInput({
   };
 
   return (
-    <div className={`relative rounded-[28px] border border-black/10 dark:border-dark-surface-400 bg-white/80 dark:bg-dark-surface-200/90 backdrop-blur shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+    <div className={`relative rounded-[28px] border border-black/10 dark:border-dark-surface-400 bg-white/80 dark:bg-dark-surface-200/90 backdrop-blur shadow-xl p-4 ${className}`} style={{ WebkitAppRegion: 'no-drag', minWidth: '500px' } as React.CSSProperties}>
       {/* Attached Files */}
       {attachedFiles.length > 0 && (
         <div className="mb-3 space-y-2">
