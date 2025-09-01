@@ -8,6 +8,10 @@ interface DriveFile {
   size?: string | number;
   createdTime?: string;
   modifiedTime?: string;
+  owners?: Array<{
+    displayName?: string;
+    emailAddress?: string;
+  }>;
 }
 
 interface DriveFileListProps {
@@ -121,8 +125,15 @@ export function DriveFileList({ files }: DriveFileListProps) {
             
             {/* File Details */}
             <div className="flex items-center space-x-3 mt-1 text-xs text-warm-500 dark:text-dark-surface-500">
+              {file.owners && file.owners.length > 0 && (
+                <span>Owner: {file.owners[0].displayName || file.owners[0].emailAddress}</span>
+              )}
+              
               {file.size && (
-                <span>{formatFileSize(file.size)}</span>
+                <>
+                  {file.owners && file.owners.length > 0 && <span>•</span>}
+                  <span>{formatFileSize(file.size)}</span>
+                </>
               )}
               
               {file.modifiedTime && (

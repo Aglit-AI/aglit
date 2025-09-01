@@ -10,26 +10,43 @@ export class DriveService {
       // Build query parameters - use simple approach to avoid API issues
       let query = '';
       
-      // Only allow safe, simple queries or default to empty for recent files
+      // Process query - fix invalid owner syntax
       if (args.query && typeof args.query === 'string') {
         const originalQuery = args.query.trim();
         console.log('📁 Original query:', originalQuery);
         
-        // Check if query contains unsupported parameters
-        const unsupportedPatterns = [
-          /ownerEmail\s*=/i,
-          /owner\s*=/i,
-          /sharedWith\s*=/i
+        // Fix common invalid patterns
+        let processedQuery = originalQuery;
+        
+        // Fix "owners contains 'name'" or "'name' in owners" patterns
+        if (/owners\s+contains|in\s+owners/i.test(processedQuery)) {
+          console.log('📁 Detected invalid owner syntax, converting to supported format');
+          const nameMatch = processedQuery.match(/'([^']+)'/);
+          if (nameMatch) {
+            const searchTerm = nameMatch[1];
+            processedQuery = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
+            console.log('📁 Converted to:', processedQuery);
+          }
+        }
+        
+        // Check for other problematic patterns
+        const riskyPatterns = [
+          /sharedWith\s*=/i,
+          /ownerEmail\s*=/i
         ];
         
-        const hasUnsupportedParams = unsupportedPatterns.some(pattern => pattern.test(originalQuery));
+        const hasRiskyParams = riskyPatterns.some(pattern => pattern.test(processedQuery));
         
-        if (hasUnsupportedParams) {
-          console.log('📁 Query contains unsupported parameters, defaulting to recent files');
-          query = ''; // Default to recent files
-        } else {
-          query = originalQuery;
+        if (hasRiskyParams) {
+          console.log('📁 Query contains potentially unreliable parameters, using simplified version');
+          const searchTermMatch = processedQuery.match(/'([^']+)'/);
+          if (searchTermMatch) {
+            const searchTerm = searchTermMatch[1];
+            processedQuery = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
+          }
         }
+        
+        query = processedQuery;
       }
       
       // Add folder constraint if folderId is provided
@@ -41,7 +58,7 @@ export class DriveService {
       const driveParams = {
         q: query,
         pageSize: Math.min(args.maxResults || 50, 1000), // Cap at 1000 per Google API limits
-        fields: 'files(id,name,mimeType,size,createdTime,modifiedTime)',
+        fields: 'files(id,name,mimeType,size,createdTime,modifiedTime,owners)',
         orderBy: 'modifiedTime desc'
       };
       
@@ -55,7 +72,11 @@ export class DriveService {
         mimeType: file.mimeType,
         size: file.size,
         createdTime: file.createdTime,
-        modifiedTime: file.modifiedTime
+        modifiedTime: file.modifiedTime,
+        owners: file.owners?.map(owner => ({
+          displayName: owner.displayName,
+          emailAddress: owner.emailAddress
+        }))
       })) || [];
     } catch (error: any) {
       console.error('📁 Drive API error details:', {

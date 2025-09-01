@@ -1,7 +1,8 @@
 import React from 'react';
 import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
-import { Download } from 'lucide-react';
+import { Download, Settings } from 'lucide-react';
+import { useChatStateStore } from '../stores/chatStateStore';
 
 interface ChatPageProps {
   chat: Chat;
@@ -18,6 +19,11 @@ export function ChatPage({
   onProviderChange,
   onSettingsClick,
 }: ChatPageProps) {
+  const [showSettings, setShowSettings] = React.useState(false);
+  
+  const handleSettingsClick = () => {
+    setShowSettings(!showSettings);
+  };
   
   const handleExport = () => {
     const exportData = {
@@ -54,20 +60,30 @@ export function ChatPage({
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-warm-200 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
-        <div className="flex items-center gap-4">
-          <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800">
+        <div className="flex items-center gap-4 flex-1 min-w-0">
+          <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
             {chat.title || 'Chat'}
           </h1>
         </div>
         
-        <button
-          onClick={handleExport}
-          className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
-          title="Export conversation as JSON"
-        >
-          <Download size={16} />
-          Export
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleSettingsClick}
+            className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
+            title="Chat settings"
+          >
+            <Settings size={16} />
+            Settings
+          </button>
+          <button
+            onClick={handleExport}
+            className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
+            title="Export conversation as JSON"
+          >
+            <Download size={16} />
+            Export
+          </button>
+        </div>
       </div>
       
       {/* Chat Content */}
