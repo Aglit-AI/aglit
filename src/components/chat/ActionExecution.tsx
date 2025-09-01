@@ -8,6 +8,7 @@ import { useOAuth } from '../../hooks/useTools';
 import { GmailMessageList } from '../tools/GmailMessageList';
 import { GmailSendResult } from '../tools/GmailSendResult';
 import { ContactSearchResults } from '../tools/ContactSearchResults';
+import { CalendarEventsList } from '../tools/CalendarEventsList';
 
 export interface ActionExecutionData {
   id: string;
@@ -184,6 +185,10 @@ export function ActionExecution({
     
     if ((toolName === 'google_find_contact' || toolName.includes('find_contact')) && result && typeof result === 'object') {
       return <ContactSearchResults data={result} />;
+    }
+    
+    if ((toolName === 'google_calendar_list' || toolName.includes('calendar_list')) && Array.isArray(result)) {
+      return <CalendarEventsList events={result} />;
     }
     
     return null;
