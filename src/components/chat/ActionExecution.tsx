@@ -8,7 +8,7 @@ import { useOAuth } from '../../hooks/useTools';
 import { getHumanReadableParameterName, formatParameterValue } from './utils/parameterUtils';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
-import { EmailPreview } from './components/EmailPreview';
+import { getActionConfig } from './types/actionTypes';
 
 export interface ActionExecutionData {
   id: string;
@@ -68,9 +68,8 @@ export function ActionExecution({
   // Get tool name with legacy compatibility
   const toolName = action.tool || action.name || '';
   
-  const isEmailSendAction = toolName && /gmail.*send|outlook.*send|send_message|send.*email/i.test(toolName);
-  const isGmail = /gmail/i.test(toolName);
-  const isOutlook = /outlook/i.test(toolName);
+  const actionConfig = getActionConfig(toolName);
+  const isEmailSendAction = actionConfig.type === 'email_send';
 
   const getStatusIcon = () => {
     const hasFailedResult = action.executionResult && typeof action.executionResult === 'object' && action.executionResult.success === false;
@@ -193,7 +192,7 @@ export function ActionExecution({
   const hasDetails = Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <div className={`mb-3 ${isEmailSendAction && shouldShowApprovalUI ? 'w-[50%] max-w-[50%]' : 'max-w-[50%]'} bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+    <div className={`mb-3 ${actionConfig.customWidth || 'max-w-lg'} bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -252,13 +251,16 @@ export function ActionExecution({
               </div>
             )}
             
-            {/* Email Preview for Gmail Send Actions - Full width without padding */}
-            {isEmailSendAction && shouldShowApprovalUI && (
-              <EmailPreview arguments={action.arguments} />
+            {/* Action Preview Component */}
+            {actionConfig.previewComponent && shouldShowApprovalUI && (
+              <>
+                <actionConfig.previewComponent arguments={action.arguments} />
+                <br/>
+              </>
             )}
 
-            {/* Arguments (for non-email actions or non-approval state) */}
-            {Object.keys(action.arguments).length > 0 && !(isEmailSendAction && shouldShowApprovalUI) && (
+            {/* Arguments (show when configured or no preview component) */}
+            {Object.keys(action.arguments).length > 0 && (actionConfig.showParametersInPreview || !(actionConfig.previewComponent && shouldShowApprovalUI)) && (
               <div className="space-y-2">
                 <div className="bg-warm-25 dark:bg-dark-surface-75 border border-warm-200 dark:border-dark-surface-300 rounded p-3 space-y-2">
                   <div className="flex items-center space-x-2 mb-2">
@@ -440,8 +442,11 @@ export function ActionExecutionList({
 }: ActionExecutionListProps) {
   if (actions.length === 0) return null;
 
-  // Group email send actions for compact display
-  const emailSendActions = actions.filter(a => a.tool && /gmail.*send|outlook.*send|send_message|send.*email/i.test(a.tool));
+  // Group actions by type for compact display
+  const emailSendActions = actions.filter(a => {
+    const toolName = a.tool || a.name || '';
+    return getActionConfig(toolName).type === 'email_send';
+  });
   const nonEmailActions = actions.filter(a => !emailSendActions.includes(a));
   const hasEmailActions = emailSendActions.length > 0;
 
