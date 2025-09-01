@@ -1,5 +1,5 @@
 import React from 'react';
-import { File, FileText, Image, Music, Video, Archive, Code, FileSpreadsheet, Monitor } from 'lucide-react';
+import { File, FileText, Image, Music, Video, Archive, Code, FileSpreadsheet, Monitor, ExternalLink } from 'lucide-react';
 
 interface DriveFile {
   id: string;
@@ -16,12 +16,24 @@ interface DriveFile {
 
 interface DriveFileListProps {
   files: DriveFile[];
+  className?: string;
 }
 
-export function DriveFileList({ files }: DriveFileListProps) {
+export function DriveFileList({ files, className = '' }: DriveFileListProps) {
   console.log('🗂️ DriveFileList component rendered with:', files?.length || 0, 'files');
+  const openFileInDrive = (fileId: string) => {
+    const driveUrl = `https://drive.google.com/file/d/${fileId}/view`;
+    // Use Electron's shell.openExternal to open in default browser
+    if (window.electronAPI) {
+      window.electronAPI.openExternal(driveUrl);
+    } else {
+      // Fallback for non-Electron environments
+      window.open(driveUrl, '_blank');
+    }
+  };
+
   const getFileIcon = (mimeType: string = '') => {
-    const iconProps = { size: 16, className: "text-warm-500 dark:text-dark-surface-400" };
+    const iconProps = { size: 12, className: "text-warm-500 dark:text-dark-surface-400" };
     
     if (mimeType.includes('folder')) return <File {...iconProps} className="text-blue-500" />;
     if (mimeType.includes('image')) return <Image {...iconProps} className="text-green-500" />;
@@ -37,18 +49,18 @@ export function DriveFileList({ files }: DriveFileListProps) {
     return <File {...iconProps} />;
   };
 
-  const formatFileSize = (sizeStr?: string) => {
-    if (!sizeStr) return '';
-    const bytes = parseInt(sizeStr);
+  const formatFileSize = (size?: string | number) => {
+    if (!size) return '';
+    const bytes = typeof size === 'string' ? parseInt(size) : size;
     if (isNaN(bytes)) return '';
     
     const sizes = ['B', 'KB', 'MB', 'GB'];
     if (bytes === 0) return '0 B';
     
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
-    const size = (bytes / Math.pow(1024, i)).toFixed(1);
+    const formattedSize = (bytes / Math.pow(1024, i)).toFixed(1);
     
-    return `${size} ${sizes[i]}`;
+    return `${formattedSize} ${sizes[i]}`;
   };
 
   const formatDate = (dateStr?: string) => {
@@ -88,14 +100,14 @@ export function DriveFileList({ files }: DriveFileListProps) {
 
   if (!files || files.length === 0) {
     return (
-      <div className="text-center py-4 text-warm-500 dark:text-dark-surface-500 text-sm">
+      <div className="text-center py-3 text-warm-500 dark:text-dark-surface-500 text-xs">
         No files found
       </div>
     );
   }
 
   return (
-    <div className="space-y-1">
+    <div className={`max-w-lg space-y-1 ${className}`}>
       <div className="text-xs font-medium text-warm-700 dark:text-dark-surface-300 mb-2">
         {files.length} file{files.length !== 1 ? 's' : ''} found
       </div>
@@ -103,7 +115,8 @@ export function DriveFileList({ files }: DriveFileListProps) {
       {files.map((file, index) => (
         <div
           key={file.id || index}
-          className="flex items-center space-x-3 p-2 rounded hover:bg-warm-50 dark:hover:bg-dark-surface-200 transition-colors"
+          onClick={() => openFileInDrive(file.id)}
+          className="group flex items-center space-x-2 p-2 rounded hover:bg-warm-50 dark:hover:bg-dark-surface-200 transition-colors cursor-pointer"
         >
           {/* File Icon */}
           <div className="flex-shrink-0">
@@ -113,7 +126,7 @@ export function DriveFileList({ files }: DriveFileListProps) {
           {/* File Info */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center space-x-2">
-              <span className="text-sm font-medium text-warm-800 dark:text-dark-surface-200 truncate">
+              <span className="text-xs font-medium text-warm-800 dark:text-dark-surface-200 truncate">
                 {file.name}
               </span>
               
@@ -123,10 +136,10 @@ export function DriveFileList({ files }: DriveFileListProps) {
               </span>
             </div>
             
-            {/* File Details */}
-            <div className="flex items-center space-x-3 mt-1 text-xs text-warm-500 dark:text-dark-surface-500">
+            {/* File Details - More compact */}
+            <div className="flex items-center space-x-2 mt-1 text-xs text-warm-500 dark:text-dark-surface-500">
               {file.owners && file.owners.length > 0 && (
-                <span>Owner: {file.owners[0].displayName || file.owners[0].emailAddress}</span>
+                <span className="truncate">{file.owners[0].displayName || file.owners[0].emailAddress?.split('@')[0]}</span>
               )}
               
               {file.size && (
@@ -139,10 +152,15 @@ export function DriveFileList({ files }: DriveFileListProps) {
               {file.modifiedTime && (
                 <>
                   <span>•</span>
-                  <span>Modified {formatDate(file.modifiedTime)}</span>
+                  <span>{formatDate(file.modifiedTime)}</span>
                 </>
               )}
             </div>
+          </div>
+          
+          {/* Open in Drive icon - shows on hover */}
+          <div className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+            <ExternalLink className="w-3 h-3 text-warm-400 dark:text-dark-surface-400" />
           </div>
         </div>
       ))}
