@@ -25,6 +25,7 @@ export function ChatView({
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
+  const isUserNearBottomRef = useRef(true); // Track if user is near bottom
   
   // Get proposed actions from store
   const { proposedActions, approveAction, rejectAction } = useToolStore();
@@ -35,9 +36,22 @@ export function ChatView({
     setCurrentChat(chatId);
   }, [chatId, setCurrentChat]);
 
+  // Track scroll position to determine if user is near bottom
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+    
+    // Consider "near bottom" if within 100px of the bottom
+    isUserNearBottomRef.current = distanceFromBottom < 100;
+  };
+
+  // Only auto-scroll to bottom if user is near bottom
   useEffect(() => {
     const el = scrollContainerRef.current;
-    if (el) {
+    if (el && isUserNearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages]);
@@ -45,7 +59,7 @@ export function ChatView({
   return (
     <div className="flex flex-col h-full pl-12 pr-12">
         {/* Messages */}
-        <div ref={scrollContainerRef} className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4">
+        <div ref={scrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4">
           {messages.length === 0 ? (
             <div className="text-center text-warm-600 mt-8">
               Start a conversation by typing a message below.

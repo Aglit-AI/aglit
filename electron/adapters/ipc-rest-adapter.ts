@@ -133,6 +133,9 @@ export class IPCRestAdapter {
             url = url.replace(':messageIndex', args.messageIndex.toString());
           }
 
+          console.log(`🌐 IPC-REST: ${restMethod.toUpperCase()} ${url}`);
+          console.log(`🌐 IPC-REST body:`, restMethod !== 'GET' ? JSON.stringify(args, null, 2) : 'N/A');
+
           const response = await fetch(url, {
             method: restMethod.toUpperCase(),
             headers: {
@@ -142,6 +145,8 @@ export class IPCRestAdapter {
           });
 
           if (!response.ok) {
+            console.error(`🌐 IPC-REST ERROR: ${response.status} ${response.statusText} for ${url}`);
+            console.error(`🌐 IPC-REST ERROR body:`, await response.text().catch(() => 'Could not read error body'));
             throw new Error(`HTTP error! status: ${response.status}`);
           }
 

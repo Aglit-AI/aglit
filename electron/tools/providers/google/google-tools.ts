@@ -61,7 +61,7 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             query: {
               type: 'string',
-              description: 'Search query'
+              description: 'Search query using Google Drive search syntax. Supports: name contains \'text\', mimeType=\'type\', fullText contains \'text\', createdTime>\'date\'. Do NOT use ownerEmail, owner, or sharedWith parameters.'
             },
             maxResults: {
               type: 'number',
