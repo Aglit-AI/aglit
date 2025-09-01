@@ -60,10 +60,14 @@ export const useChatStateStore = create<ChatState>()(
       
       // Actions
       createChat: async (initialMessage?: string) => {
+        console.log('🔄 Creating chat with message:', initialMessage);
+        console.log('🔄 electronAPI available:', !!window.electronAPI);
+        console.log('🔄 createChat available:', !!(window.electronAPI && 'createChat' in window.electronAPI));
         try {
           // Create chat on backend
           if (window.electronAPI && 'createChat' in window.electronAPI) {
-            const result = await (window.electronAPI as any).createChat(DEFAULT_USER_ID, undefined, initialMessage);
+            console.log('🔄 Calling backend createChat...');
+            const result = await (window.electronAPI as any).createChat(DEFAULT_USER_ID, initialMessage ? generateChatTitle(initialMessage) : undefined, initialMessage);
           
           if (result?.chat) {
             const newChat: Chat = {
@@ -78,6 +82,16 @@ export const useChatStateStore = create<ChatState>()(
               chats: [newChat, ...state.chats],
               currentChatId: newChat.id
             }));
+            
+            // If there's an initial message, trigger the AI response
+            if (initialMessage) {
+              console.log('🔄 Triggering AI response for initial message...');
+              // Import and call sendMessage to trigger AI response
+              const { useMessageStore } = await import('./messageStore');
+              setTimeout(() => {
+                useMessageStore.getState().sendMessage(initialMessage, newChat.id);
+              }, 100); // Small delay to ensure chat is fully set up
+            }
             
             return newChat.id;
           }
@@ -102,6 +116,16 @@ export const useChatStateStore = create<ChatState>()(
           chats: [newChat, ...state.chats],
           currentChatId: chatId
         }));
+        
+        // If there's an initial message, trigger the AI response
+        if (initialMessage) {
+          console.log('🔄 Triggering AI response for initial message (fallback)...');
+          // Import and call sendMessage to trigger AI response
+          const { useMessageStore } = await import('./messageStore');
+          setTimeout(() => {
+            useMessageStore.getState().sendMessage(initialMessage, chatId);
+          }, 100); // Small delay to ensure chat is fully set up
+        }
         
         return chatId;
       },
@@ -173,23 +197,48 @@ export const useChatStateStore = create<ChatState>()(
       },
 
       // Load chats from backend
-      loadChatsFromBackend: async () => {
-        try {
-          if (window.electronAPI && 'getChats' in window.electronAPI) {
-            const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
-            if (result?.chats) {
-              const chats = result.chats.map((chat: any) => ({
-                ...chat,
-                createdAt: new Date(chat.createdAt),
-                updatedAt: new Date(chat.updatedAt)
-              }));
-              set({ chats });
-            }
-          }
-        } catch (error) {
-          console.error('Failed to load chats from backend:', error);
+        loadChatsFromBackend: async () => {
+    console.log('🔄 Loading chats from backend...');
+    try {
+      // Try IPC first
+      if (window.electronAPI && 'getChats' in window.electronAPI) {
+        console.log('🔄 Calling backend getChats via IPC...');
+        const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
+        console.log('🔄 Backend result:', result);
+        if (result?.chats) {
+          const chats = result.chats.map((chat: any) => ({
+            ...chat,
+            createdAt: new Date(chat.createdAt),
+            updatedAt: new Date(chat.updatedAt)
+          }));
+          console.log('🔄 Setting chats in store:', chats.length);
+          set({ chats });
+          return;
         }
-      },
+      }
+      
+      // Fallback to direct HTTP call
+      console.log('🔄 IPC not available, trying direct HTTP call...');
+      const response = await fetch('http://localhost:8080/chats/default-user');
+      if (response.ok) {
+        const result = await response.json();
+        console.log('🔄 Direct HTTP result:', result);
+        if (result?.chats) {
+          const chats = result.chats.map((chat: any) => ({
+            ...chat,
+            createdAt: new Date(chat.createdAt),
+            updatedAt: new Date(chat.updatedAt)
+          }));
+          console.log('🔄 Setting chats in store via HTTP:', chats.length);
+          set({ chats });
+        }
+      } else {
+        console.log('🔄 Direct HTTP call failed:', response.status);
+      }
+    } catch (error) {
+      console.error('Failed to load chats from backend:', error);
+    }
+  },
       
       // Additional utility methods
       addMessageToChat: async (chatId: string, message: Message) => {

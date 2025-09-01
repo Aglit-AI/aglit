@@ -28,7 +28,7 @@ export function HomePage({
       setCurrentView('chat');
       console.log('🚀 HomePage: Navigation to chat view completed');
       
-      // The message is already added to the chat, so we don't need to send it again
+      // The createChat function now handles triggering the AI response
       console.log('🚀 HomePage: Chat creation completed successfully');
     } catch (error) {
       console.error('🚀 HomePage: Failed to create chat:', error);
