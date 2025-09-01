@@ -5,10 +5,10 @@ import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useOAuth } from '../../hooks/useTools';
-import { GmailMessageList } from '../tools/GmailMessageList';
-import { GmailSendResult } from '../tools/GmailSendResult';
-import { ContactSearchResults } from '../tools/ContactSearchResults';
-import { CalendarEventsList } from '../tools/CalendarEventsList';
+import { getHumanReadableParameterName, formatParameterValue } from './utils/parameterUtils';
+import { createGoogleReauthHandler } from './utils/authUtils';
+import { renderSpecializedResult } from './utils/resultRenderers';
+import { EmailPreview } from './components/EmailPreview';
 
 export interface ActionExecutionData {
   id: string;
@@ -174,25 +174,9 @@ export function ActionExecution({
     }
   };
 
-  const renderSpecializedResult = (result: any, toolName: string) => {
-    if ((toolName === 'google_gmail_list' || toolName.includes('gmail_list')) && Array.isArray(result)) {
-      return <GmailMessageList messages={result} />;
-    }
-    
-    if ((toolName === 'google_gmail_send' || toolName.includes('gmail_send')) && result) {
-      return <GmailSendResult result={result} originalArgs={action.arguments} />;
-    }
-    
-    if ((toolName === 'google_find_contact' || toolName.includes('find_contact')) && result && typeof result === 'object') {
-      return <ContactSearchResults data={result} />;
-    }
-    
-    if ((toolName === 'google_calendar_list' || toolName.includes('calendar_list')) && Array.isArray(result)) {
-      return <CalendarEventsList events={result} />;
-    }
-    
-    return null;
-  };
+  // Handle Google OAuth re-authentication
+  const handleGoogleReauth = createGoogleReauthHandler({ startAuth, waitForAuth, setIsAuthenticating });
+
 
   const shouldShowApprovalUI = showAsProposal || currentStatus === 'pending';
   const shouldShowExecutionDetails = !shouldShowApprovalUI;
@@ -204,38 +188,12 @@ export function ActionExecution({
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
   const fixTool = hasFailedResult ? result.fixTool : null;
 
-  // For email actions in proposal mode, render as buttons
-  if (shouldShowApprovalUI && isEmailSendAction) {
-    const label = isGmail ? 'Send with Gmail' : isOutlook ? 'Send with Outlook' : `Run ${getFriendlyName(toolName)}`;
-    const isPreferred = (preferredEmailProvider === 'gmail' && isGmail) || (preferredEmailProvider === 'outlook' && isOutlook);
-    const CompanyIcon = isGmail ? SiGmail : isOutlook ? SiMicrosoftoutlook : Mail;
-    
-    return (
-      <button
-        key={action.id}
-        onClick={() => {
-          if (isGmail) setPreferredEmailProvider('gmail');
-          if (isOutlook) setPreferredEmailProvider('outlook');
-          onApprove?.(action.id, 'once');
-        }}
-        className={`px-3 py-1.5 rounded-lg text-sm border transition-colors shadow-sm inline-flex items-center gap-2 ${
-          isPreferred
-            ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
-            : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
-        } ${className}`}
-        title={action.description || `Execute ${toolName}`}
-      >
-        {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
-        {label}
-      </button>
-    );
-  }
 
   // For all other actions, render as cards
   const hasDetails = Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <div className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+    <div className={`mb-3 max-w-lg bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -294,19 +252,38 @@ export function ActionExecution({
               </div>
             )}
             
-            {/* Arguments */}
-            {Object.keys(action.arguments).length > 0 && (
-              <div className="text-xs text-warm-600 dark:text-dark-surface-600 opacity-80 leading-relaxed">
-                <span className="font-medium">Parameters: </span>
-                {Object.entries(action.arguments)
-                  .slice(0, 3)
-                  .map(([key, value]) => {
-                    const displayValue = typeof value === 'string' && value.length > 30 
-                      ? value.substring(0, 30) + '...'
-                      : String(value);
-                    return `${key}: ${displayValue}`;
-                  })
-                  .join(', ')}
+            {/* Email Preview for Gmail Send Actions */}
+            {isEmailSendAction && shouldShowApprovalUI && (
+              <EmailPreview arguments={action.arguments} />
+            )}
+
+            {/* Arguments (for non-email actions or non-approval state) */}
+            {Object.keys(action.arguments).length > 0 && !(isEmailSendAction && shouldShowApprovalUI) && (
+              <div className="bg-warm-25 dark:bg-dark-surface-75 border border-warm-200 dark:border-dark-surface-300 rounded p-3 space-y-2">
+                <div className="flex items-center space-x-2 mb-2">
+                  <Settings className="w-3 h-3 text-warm-600 dark:text-dark-surface-600" />
+                  <span className="text-xs font-medium text-warm-700 dark:text-dark-surface-700">Parameters</span>
+                </div>
+                
+                <div className="space-y-1">
+                  {Object.entries(action.arguments)
+                    .slice(0, 5)
+                    .map(([key, value]) => (
+                        <div key={key} className="flex">
+                          <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium w-20 flex-shrink-0 uppercase tracking-wide">
+                            {getHumanReadableParameterName(key)}:
+                          </span>
+                          <span className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2">
+                            {formatParameterValue(value)}
+                          </span>
+                        </div>
+                      ))}
+                  {Object.keys(action.arguments).length > 5 && (
+                    <div className="text-xs text-warm-500 dark:text-dark-surface-500 italic">
+                      +{Object.keys(action.arguments).length - 5} more parameters...
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -361,16 +338,29 @@ export function ActionExecution({
             {/* Successful Result */}
             {shouldShowExecutionDetails && currentStatus === 'completed' && result && !hasFailedResult && (
               (() => {
-                const specializedResult = renderSpecializedResult(result, toolName);
+                const specializedResult = renderSpecializedResult(result, toolName, handleGoogleReauth, action.arguments);
                 if (specializedResult) {
-                  return (
-                    <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
-                      <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
-                        Result:
+                  // Check if the result contains an error - if so, don't wrap in green success styling
+                  const hasError = result && typeof result === 'object' && result.error;
+                  
+                  if (hasError) {
+                    // Return the specialized result without success styling for errors
+                    return (
+                      <div className="rounded p-2">
+                        {specializedResult}
                       </div>
-                      {specializedResult}
-                    </div>
-                  );
+                    );
+                  } else {
+                    // Normal success case - wrap in green styling
+                    return (
+                      <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
+                        <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
+                          Result:
+                        </div>
+                        {specializedResult}
+                      </div>
+                    );
+                  }
                 } else {
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">

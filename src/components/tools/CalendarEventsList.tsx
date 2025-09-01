@@ -105,8 +105,8 @@ export function CalendarEventsList({ events, className = '' }: CalendarEventsLis
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-6 border border-warm-200 dark:border-dark-surface-300">
           <Calendar className="w-12 h-12 mx-auto mb-4 text-warm-400 dark:text-dark-surface-400 opacity-60" />
-          <h3 className="text-lg font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Events Found</h3>
-          <p className="text-sm text-warm-600 dark:text-dark-surface-600">
+          <h3 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Events Found</h3>
+          <p className="text-xs text-warm-600 dark:text-dark-surface-600">
             No calendar events found for the specified time period.
           </p>
         </div>
@@ -115,7 +115,7 @@ export function CalendarEventsList({ events, className = '' }: CalendarEventsLis
   }
 
   return (
-    <div className={`space-y-4 ${className}`}>
+    <div className={`max-w-lg space-y-4 ${className}`}>
       <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-4 border border-warm-200 dark:border-dark-surface-300">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -123,10 +123,10 @@ export function CalendarEventsList({ events, className = '' }: CalendarEventsLis
               <Calendar className="w-5 h-5 text-warm-600 dark:text-dark-surface-600" />
             </div>
             <div>
-              <h3 className="text-lg font-semibold text-warm-800 dark:text-dark-surface-800">
+              <h3 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800">
                 Calendar Events
               </h3>
-              <p className="text-sm text-warm-600 dark:text-dark-surface-600">
+              <p className="text-xs text-warm-600 dark:text-dark-surface-600">
                 Found <span className="font-semibold text-warm-800 dark:text-dark-surface-800">{events.length}</span> event{events.length !== 1 ? 's' : ''}
               </p>
             </div>
@@ -134,10 +134,10 @@ export function CalendarEventsList({ events, className = '' }: CalendarEventsLis
           
           {/* Quick stats */}
           <div className="text-right">
-            <div className="text-sm text-warm-500 dark:text-dark-surface-500">
+            <div className="text-xs text-warm-500 dark:text-dark-surface-500">
               {events.filter(e => isEventToday(e.start)).length} today
             </div>
-            <div className="text-sm text-warm-500 dark:text-dark-surface-500">
+            <div className="text-xs text-warm-500 dark:text-dark-surface-500">
               {events.filter(e => e.location).length} with location
             </div>
           </div>
@@ -183,7 +183,7 @@ export function CalendarEventsList({ events, className = '' }: CalendarEventsLis
                     <div className="flex items-start justify-between">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center space-x-2 mb-1">
-                          <h4 className={`text-base font-semibold truncate ${
+                          <h4 className={`text-sm font-semibold truncate ${
                             isPast 
                               ? 'text-warm-600 dark:text-dark-surface-600'
                               : isToday

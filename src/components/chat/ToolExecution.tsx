@@ -26,6 +26,21 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
   const [isExpanded, setIsExpanded] = React.useState(true);
   const [isAuthenticating, setIsAuthenticating] = React.useState(false);
   const { startAuth, waitForAuth } = useOAuth();
+
+  // Handle Google OAuth re-authentication
+  const handleGoogleReauth = async () => {
+    try {
+      setIsAuthenticating(true);
+      await startAuth('google', 'current-user');
+      await waitForAuth('google', 'current-user');
+      // Reload the page or trigger a re-execution of the tool
+      window.location.reload();
+    } catch (error) {
+      console.error('Re-authentication failed:', error);
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
   
   const getStatusIcon = () => {
     // Check if result indicates failure even if status is not explicitly 'failed'
@@ -132,7 +147,7 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     // Contact search results
     if ((toolName === 'google_find_contact' || toolName.includes('find_contact')) && result && typeof result === 'object') {
       console.log('✅ Contact search detected, rendering specialized component');
-      return <ContactSearchResults data={result} />;
+      return <ContactSearchResults data={result} onReauth={handleGoogleReauth} />;
     }
     
     return null;
@@ -243,14 +258,27 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
               (() => {
                 const specializedResult = renderSpecializedResult(execution.result, execution.name);
                 if (specializedResult) {
-                  return (
-                    <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
-                      <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
-                        Result:
+                  // Check if the result contains an error - if so, don't wrap in green success styling
+                  const hasError = execution.result && typeof execution.result === 'object' && execution.result.error;
+                  
+                  if (hasError) {
+                    // Return the specialized result without success styling for errors
+                    return (
+                      <div className="rounded p-2">
+                        {specializedResult}
                       </div>
-                      {specializedResult}
-                    </div>
-                  );
+                    );
+                  } else {
+                    // Normal success case - wrap in green styling
+                    return (
+                      <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
+                        <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
+                          Result:
+                        </div>
+                        {specializedResult}
+                      </div>
+                    );
+                  }
                 } else {
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
