@@ -83,7 +83,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // },
   
   // OAuth and external URL support
-  openExternal: (url: string) => shell.openExternal(url)
+  openExternal: (url: string) => shell.openExternal(url),
+  
+  // Notification support
+  showNotification: (args: { title?: string, body?: string, silent?: boolean }) => 
+    ipcRenderer.invoke('showNotification', args)
 })
 
 // Also expose as api for backward compatibility

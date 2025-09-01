@@ -143,12 +143,25 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                   }`}
                 >
                   <button
-                    onClick={() => { selectChat(c.id); setCurrentView('chat'); }}
+                    onClick={() => { 
+                      console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
+                      try {
+                        selectChat(c.id); 
+                        setCurrentView('chat'); 
+                      } catch (error) {
+                        console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
+                      }
+                    }}
                     className="flex-1 flex items-start gap-2 min-w-0"
                     title={c.title}
                     disabled={editingChatId === c.id}
                   >
-                    <MessageSquare size={14} className={`mt-0.5 flex-shrink-0 ${isSelected ? 'opacity-100' : 'opacity-60'}`} />
+                    <div className="relative">
+                      <MessageSquare size={14} className={`mt-0.5 flex-shrink-0 ${isSelected ? 'opacity-100' : 'opacity-60'}`} />
+                      {c.hasNewMessages && !isSelected && (
+                        <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
+                      )}
+                    </div>
                     <div className="flex-1 min-w-0">
                       {editingChatId === c.id ? (
                         <input

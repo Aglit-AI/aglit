@@ -22,6 +22,31 @@ export function ChatPage({
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
   
+  console.log('🔄 [CHAT-PAGE] Rendering ChatPage with chat:', chat?.id, chat?.title);
+  
+  // Early return with error state if chat is null/undefined
+  if (!chat) {
+    console.error('🔄 [CHAT-PAGE] ERROR: No chat provided to ChatPage');
+    return (
+      <div className="flex flex-col items-center justify-center h-full p-4">
+        <div className="text-center">
+          <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">
+            Chat Not Found
+          </h2>
+          <p className="text-warm-600 dark:text-dark-surface-600 mb-4">
+            The requested chat could not be loaded.
+          </p>
+          <button
+            onClick={onBack}
+            className="px-4 py-2 bg-warm-200 hover:bg-warm-300 dark:bg-dark-surface-300 dark:hover:bg-dark-surface-400 text-warm-900 dark:text-dark-bg-800 rounded-lg transition-colors"
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+  
   const handleSettingsClick = () => {
     setShowSettings(true);
   };
@@ -39,8 +64,7 @@ export function ChatPage({
       messages: chat.messages.map((message, index) => ({
         index,
         role: message.role,
-        content: message.rawContent || message.content, // Use raw content for export if available
-        cleanedContent: message.content, // Also include the cleaned content for reference
+        content: message.rawContent || message.content, // Use raw content for export if available, fallback to cleaned content
         proposedActions: message.proposedActions,
         toolExecutions: message.toolExecutions,
         confidence: message.confidence,

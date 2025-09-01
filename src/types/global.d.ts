@@ -37,6 +37,7 @@ declare global {
     onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
     removeTextSelectionListener: () => void;
     openExternal: (url: string) => Promise<void>;
+    showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
   }
 
   interface Window {

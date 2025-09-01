@@ -8,13 +8,13 @@ import { useAgentStore } from './agentStore';
 import { StreamUtils } from './utils/streamUtils';
 
 interface MessageState {
-  // Streaming state
+  // Streaming state (deprecated - now managed per-chat in chatStateStore)
   activeStreamId: string | null;
   
   // Actions
   sendMessage: (content: string, chatId?: string, agentId?: string, isHiddenFromUser?: boolean) => Promise<void>;
   updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
-  cancelActiveStream: () => void;
+  cancelActiveStream: (chatId?: string) => void;
 }
 
 export const useMessageStore = create<MessageState>((set, get) => ({
@@ -83,9 +83,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       // Get all messages including the new one
       const allMessages = targetChat.messages;
       
-      // Create a new stream session id and store it
+      // Create a new stream session id and start streaming for the specific chat
       const myStreamId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
       set({ activeStreamId: myStreamId });
+      useChatStateStore.getState().startStreaming(targetChatId);
 
       // Remove any existing listeners first
       try {
@@ -178,6 +179,30 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         // When streaming is done
         if (data.done) {
           console.log('🔄 Streaming completed, saving assistant message to backend...');
+          
+          // Stop streaming for this specific chat and mark as having new messages if not current
+          useChatStateStore.getState().stopStreaming(targetChatId);
+          useChatStateStore.getState().markChatWithNewMessage(targetChatId);
+          
+          // Show notification for completed message
+          try {
+            if (window.electronAPI && 'showNotification' in window.electronAPI) {
+              const { currentChatId } = useChatStateStore.getState();
+              const isCurrentChat = currentChatId === targetChatId;
+              
+              if (!isCurrentChat) {
+                // Only show notification if this is not the currently viewed chat
+                await (window.electronAPI as any).showNotification({
+                  title: 'Enterprise Desktop',
+                  body: 'New message received',
+                  silent: false
+                });
+                console.log('🔔 Notification shown for completed message');
+              }
+            }
+          } catch (error) {
+            console.error('Failed to show notification:', error);
+          }
           
           // Save assistant message to backend
           const chatsForSave = useChatStateStore.getState().chats;
@@ -470,8 +495,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         })
       }));
       
-      // Clear active stream
+      // Clear active stream and stop streaming for the chat
       set({ activeStreamId: null });
+      useChatStateStore.getState().stopStreaming(targetChatId);
     }
   },
 
@@ -493,19 +519,33 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     }));
   },
 
-  cancelActiveStream: () => {
+  cancelActiveStream: (chatId?: string) => {
+    console.log('🔄 [MESSAGE-STREAM] Canceling active stream for chat:', chatId);
     const { activeStreamId } = get();
     if (activeStreamId) {
       try {
+        console.log('🔄 [MESSAGE-STREAM] Removing stream listeners...');
         if (window.electronAPI?.removeChatStreamListener) {
           window.electronAPI.removeChatStreamListener();
         } else if (window.api?.removeChatStreamListener) {
           window.api.removeChatStreamListener();
         }
       } catch (e) {
-        console.warn('Failed to remove chat stream listeners:', e);
+        console.warn('🔄 [MESSAGE-STREAM] Failed to remove chat stream listeners:', e);
       }
       set({ activeStreamId: null });
+      
+      // Stop streaming for specific chat or current chat
+      try {
+        const { currentChatId } = useChatStateStore.getState();
+        const targetChatId = chatId || currentChatId;
+        if (targetChatId) {
+          console.log('🔄 [MESSAGE-STREAM] Stopping streaming for chat:', targetChatId);
+          useChatStateStore.getState().stopStreaming(targetChatId);
+        }
+      } catch (error) {
+        console.error('🔄 [MESSAGE-STREAM] CRASH in cancelActiveStream:', error);
+      }
     }
   }
 }));

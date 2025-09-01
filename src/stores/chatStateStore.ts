@@ -66,6 +66,7 @@ interface ChatState {
   provider: Provider;
   selectedModel: string;
   
+  
   // Actions
   createChat: (initialMessage?: string) => Promise<string>;
   setCurrentChat: (chatId: string | null) => void;
@@ -78,6 +79,12 @@ interface ChatState {
   clearChats: () => void;
   initializeExampleChats: () => void;
   loadChatsFromBackend: () => Promise<void>;
+  
+  // Per-chat streaming actions
+  startStreaming: (chatId: string) => void;
+  stopStreaming: (chatId: string) => void;
+  markChatWithNewMessage: (chatId: string) => void;
+  clearNewMessages: (chatId: string) => void;
   
   // Additional utility methods
   addMessageToChat: (chatId: string, message: Message) => Promise<void>;
@@ -126,7 +133,9 @@ export const useChatStateStore = create<ChatState>()(
               title: result.chat.title,
               messages: result.chat.messages || [],
               createdAt: new Date(result.chat.createdAt),
-              updatedAt: new Date(result.chat.updatedAt)
+              updatedAt: new Date(result.chat.updatedAt),
+              isStreaming: false,
+              hasNewMessages: false
             };
             
             set(state => ({
@@ -160,7 +169,9 @@ export const useChatStateStore = create<ChatState>()(
           title,
           messages: initialMessage ? [{ role: 'user', content: initialMessage }] : [],
           createdAt: new Date(),
-          updatedAt: new Date()
+          updatedAt: new Date(),
+          isStreaming: false,
+          hasNewMessages: false
         };
         
         set(state => ({
@@ -182,7 +193,25 @@ export const useChatStateStore = create<ChatState>()(
       },
       
       setCurrentChat: (chatId: string | null) => {
-        set({ currentChatId: chatId });
+        set(state => {
+          // Clear new messages indicator when viewing a chat
+          if (chatId) {
+            const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+            if (chatIndex !== -1 && state.chats[chatIndex].hasNewMessages) {
+              const updatedChat = {
+                ...state.chats[chatIndex],
+                hasNewMessages: false
+              };
+              
+              const newChats = [...state.chats];
+              newChats[chatIndex] = updatedChat;
+              
+              return { currentChatId: chatId, chats: newChats };
+            }
+          }
+          
+          return { currentChatId: chatId };
+        });
       },
       
       setCurrentView: (view: View) => {
@@ -203,7 +232,38 @@ export const useChatStateStore = create<ChatState>()(
       },
       
       selectChat: (chatId: string) => {
-        set({ currentChatId: chatId });
+        console.log('🔄 [CHAT-NAVIGATION] Selecting chat:', chatId);
+        try {
+          set(state => {
+            // Validate chat exists
+            const chatExists = state.chats.find(chat => chat.id === chatId);
+            if (!chatExists) {
+              console.error('🔄 [CHAT-NAVIGATION] ERROR: Chat not found:', chatId);
+              return state; // Return unchanged state if chat doesn't exist
+            }
+
+            // Clear new messages indicator when selecting a chat
+            const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+            if (chatIndex !== -1 && state.chats[chatIndex].hasNewMessages) {
+              const updatedChat = {
+                ...state.chats[chatIndex],
+                hasNewMessages: false
+              };
+              
+              const newChats = [...state.chats];
+              newChats[chatIndex] = updatedChat;
+              
+              console.log('🔄 [CHAT-NAVIGATION] Chat selected with new messages cleared:', chatId);
+              return { currentChatId: chatId, chats: newChats };
+            }
+            
+            console.log('🔄 [CHAT-NAVIGATION] Chat selected:', chatId);
+            return { currentChatId: chatId };
+          });
+        } catch (error) {
+          console.error('🔄 [CHAT-NAVIGATION] CRASH in selectChat:', error);
+          // Don't propagate the error to prevent app crash
+        }
       },
       
       updateChat: (chatId: string, updates: Partial<Chat>) => {
@@ -243,7 +303,9 @@ export const useChatStateStore = create<ChatState>()(
               { role: 'assistant', content: 'Hello! I\'m your AI assistant. I can help you with various tasks like sending emails, scheduling meetings, and managing your workspace. What would you like to do today?' }
             ],
             createdAt: new Date(),
-            updatedAt: new Date()
+            updatedAt: new Date(),
+            isStreaming: false,
+            hasNewMessages: false
           }
         ];
         
@@ -263,7 +325,9 @@ export const useChatStateStore = create<ChatState>()(
           const chats = result.chats.map((chat: any) => ({
             ...chat,
             createdAt: new Date(chat.createdAt),
-            updatedAt: new Date(chat.updatedAt)
+            updatedAt: new Date(chat.updatedAt),
+            isStreaming: false,
+            hasNewMessages: false
           }));
           console.log('🔄 Setting chats in store:', chats.length);
           set({ chats });
@@ -281,7 +345,9 @@ export const useChatStateStore = create<ChatState>()(
           const chats = result.chats.map((chat: any) => ({
             ...chat,
             createdAt: new Date(chat.createdAt),
-            updatedAt: new Date(chat.updatedAt)
+            updatedAt: new Date(chat.updatedAt),
+            isStreaming: false,
+            hasNewMessages: false
           }));
           console.log('🔄 Setting chats in store via HTTP:', chats.length);
           set({ chats });
@@ -343,6 +409,83 @@ export const useChatStateStore = create<ChatState>()(
         );
       },
       
+      // Per-chat streaming actions
+      startStreaming: (chatId: string) => {
+        set(state => {
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) return state;
+          
+          const updatedChat = {
+            ...state.chats[chatIndex],
+            isStreaming: true
+          };
+          
+          const newChats = [...state.chats];
+          newChats[chatIndex] = updatedChat;
+          
+          return { chats: newChats };
+        });
+      },
+      
+      stopStreaming: (chatId: string) => {
+        set(state => {
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) return state;
+          
+          const updatedChat = {
+            ...state.chats[chatIndex],
+            isStreaming: false
+          };
+          
+          const newChats = [...state.chats];
+          newChats[chatIndex] = updatedChat;
+          
+          return { chats: newChats };
+        });
+      },
+      
+      markChatWithNewMessage: (chatId: string) => {
+        set(state => {
+          // Only mark with new messages if it's not the current chat
+          if (state.currentChatId === chatId) {
+            return state;
+          }
+          
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) {
+            return state;
+          }
+          
+          const updatedChat = {
+            ...state.chats[chatIndex],
+            hasNewMessages: true
+          };
+          
+          const newChats = [...state.chats];
+          newChats[chatIndex] = updatedChat;
+          
+          console.log('🟢 Marked chat with new message:', chatId, 'Chat:', updatedChat.title);
+          return { chats: newChats };
+        });
+      },
+      
+      clearNewMessages: (chatId: string) => {
+        set(state => {
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) return state;
+          
+          const updatedChat = {
+            ...state.chats[chatIndex],
+            hasNewMessages: false
+          };
+          
+          const newChats = [...state.chats];
+          newChats[chatIndex] = updatedChat;
+          
+          return { chats: newChats };
+        });
+      },
+
       getChatStats: () => {
         const { chats } = get();
         if (chats.length === 0) {
@@ -382,7 +525,9 @@ export const useChatStateStore = create<ChatState>()(
           state.chats = state.chats.map(chat => ({
             ...chat,
             createdAt: new Date(chat.createdAt),
-            updatedAt: new Date(chat.updatedAt)
+            updatedAt: new Date(chat.updatedAt),
+            isStreaming: false, // Always reset streaming state on rehydration
+            hasNewMessages: chat.hasNewMessages || false // Preserve new message indicators
           }));
         }
       }

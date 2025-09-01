@@ -31,45 +31,49 @@ export function ChatInput({
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { sendMessage, activeStreamId, cancelActiveStream } = useMessageStore();
-  const { currentChatId } = useChatStateStore();
+  const { sendMessage, cancelActiveStream } = useMessageStore();
+  const { currentChatId, chats } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
   const chatRouter = useChatRouter();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
 
-  // Check if there's an active stream
-  const isStreamActive = !!activeStreamId;
+  // Check if there's an active stream for the current chat
+  const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
+  const isStreamActive = currentChat?.isStreaming || false;
 
   const handleStopStream = () => {
-    cancelActiveStream();
+    cancelActiveStream(currentChatId);
   };
 
   const handleSendMessage = async () => {
     const content = input.trim();
     if (!content && attachedFiles.length === 0) return;
 
-    // If there's no current chat ID, create a new chat instead of sending a message
-    if (!currentChatId) {
-      // Call the onCreateNewChat callback to create a new chat
-      if (onMakeAgentClick) {
-        onMakeAgentClick();
-        // The message will be handled by the chat creation flow
-        setInput("");
-        setAttachedFiles([]);
-        return;
-      } else {
-        return;
-      }
-    }
-
-    // We have a currentChatId, so send the message directly
-    
     // Include attachment filenames inline so downstream parsing can pick them up
     const attachmentNote = attachedFiles.length > 0
       ? `\n\nAttachments: ${attachedFiles.map(f => f.name).join(', ')}`
       : '';
     const contentToSend = `${content}${attachmentNote}`.trim();
+
+    // If there's no current chat ID, create a new chat and send the message
+    if (!currentChatId) {
+      console.log('🆕 No current chat, creating new chat...');
+      try {
+        const { createChat, setCurrentView } = useChatStateStore.getState();
+        const chatId = await createChat(contentToSend);
+        setCurrentView('chat');
+        console.log('🆕 Created new chat:', chatId);
+        return;
+      } catch (error) {
+        console.error('Failed to create new chat:', error);
+        // Restore the input if creating chat failed
+        setInput(content);
+        return;
+      }
+    }
+
+    // We have a currentChatId, so send the message directly
 
     // Clear input immediately when sending
     setInput("");
