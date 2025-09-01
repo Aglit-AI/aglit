@@ -10,10 +10,21 @@ import { HomePage } from './pages/HomePage';
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring - HMR Test
 export default function EnterpriseDesktopHome() {
+  console.log('🚀 App component rendering...');
   const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId, getCurrentChat, loadChatsFromBackend } = useChatStateStore();
+  console.log('🚀 Current chats in store:', chats.length);
 
   // Load chats from backend on component mount
   useEffect(() => {
+    console.log('🔄 App starting, attempting to load chats from backend...');
+    console.log('🔄 electronAPI available:', !!window.electronAPI);
+    console.log('🔄 getChats available:', !!(window.electronAPI && 'getChats' in window.electronAPI));
+    
+    // Add a simple test to see if IPC is working at all
+    if (window.electronAPI) {
+      console.log('🔄 electronAPI methods:', Object.keys(window.electronAPI));
+    }
+    
     loadChatsFromBackend();
   }, [loadChatsFromBackend]);
 

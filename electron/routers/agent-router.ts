@@ -189,7 +189,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
       // Create system prompt with tool instructions for qwen 3
       const baseSystemPrompt = `
-      You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses. Do not make up tool inputs. Use other tools to get the information you need. You may think internally, but please keep reasoning under 100 tokens.
+      You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses. Do not make up tool inputs. Use other tools to get the information you need. You may think internally, but please keep reasoning under 150 tokens.
       `;
       
       const toolPrompt = agentToolsList.length > 0

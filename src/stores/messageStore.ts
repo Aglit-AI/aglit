@@ -44,10 +44,14 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     if (!messageExists) {
       // Add the new message to the chat
       await useChatStateStore.getState().addMessageToChat(targetChatId, newMessage);
+    } else {
+      console.log('🔄 Message already exists, skipping duplicate but continuing with AI response');
     }
 
     // Cancel any in-flight stream before starting a new one
     get().cancelActiveStream();
+
+    console.log('🔄 Starting AI response for message:', content, 'in chat:', targetChatId);
 
     // Add empty assistant message for streaming with loading state
     const assistantMessage: Message = { role: "assistant", content: "", isLoading: true };
@@ -163,10 +167,52 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
         // When streaming is done, check for tool calls in AI response and store rawContent
         if (data.done) {
+          console.log('🔄 Streaming completed, saving assistant message to backend...');
+          
+          // Get the final assistant message content
+          const chatsForSave = useChatStateStore.getState().chats;
+          const chatForSave = chatsForSave.find(chat => chat.id === targetChatId);
+          if (chatForSave) {
+            const lastMessage = chatForSave.messages[chatForSave.messages.length - 1];
+            if (lastMessage && lastMessage.role === 'assistant') {
+              // Save the assistant message to backend
+              try {
+                if (window.electronAPI && 'addMessage' in window.electronAPI) {
+                  await (window.electronAPI as any).addMessage('default-user', targetChatId, {
+                    role: 'assistant',
+                    content: lastMessage.content,
+                    rawContent: lastMessage.rawContent,
+                    proposedActions: lastMessage.proposedActions
+                  });
+                  console.log('🔄 Assistant message saved to backend successfully');
+                } else {
+                  // Fallback to direct HTTP call
+                  const response = await fetch(`http://localhost:8080/chats/default-user/${targetChatId}/messages`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      role: 'assistant',
+                      content: lastMessage.content,
+                      rawContent: lastMessage.rawContent,
+                      proposedActions: lastMessage.proposedActions
+                    })
+                  });
+                  if (response.ok) {
+                    console.log('🔄 Assistant message saved to backend via HTTP successfully');
+                  } else {
+                    console.log('🔄 Failed to save assistant message via HTTP:', response.status);
+                  }
+                }
+              } catch (error) {
+                console.error('🔄 Failed to save assistant message to backend:', error);
+              }
+            }
+          }
+          
           // Store raw content if provided
           if (data.rawContent) {
-            const currentChats = useChatStateStore.getState().chats;
-            const chatForRawContent = currentChats.find(chat => chat.id === targetChatId);
+            const chatsForRawContent = useChatStateStore.getState().chats;
+            const chatForRawContent = chatsForRawContent.find(chat => chat.id === targetChatId);
             if (chatForRawContent) {
               const updatedMessages = [...chatForRawContent.messages];
               const messageIndex = updatedMessages.length - 1;
