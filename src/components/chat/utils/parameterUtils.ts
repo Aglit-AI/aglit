@@ -14,6 +14,10 @@ export function getHumanReadableParameterName(key: string): string {
     'timeMin': 'Start Time',
     'timeMax': 'End Time',
     'folderId': 'Folder',
+    'ownerName': 'Owner Name',
+    'owner_name': 'Owner Name',
+    'exactOwnerMatch': 'Exact Owner Match',
+    'exact_owner_match': 'Exact Owner Match',
     'to': 'To',
     'cc': 'CC',
     'bcc': 'BCC',
@@ -21,9 +25,25 @@ export function getHumanReadableParameterName(key: string): string {
     'body': 'Message',
     'userId': 'User',
     'messageId': 'Message ID',
-    'threadId': 'Thread ID'
+    'threadId': 'Thread ID',
+    'search': 'Search'
   };
-  return keyMap[key] || key.charAt(0).toUpperCase() + key.slice(1);
+  
+  // If we have a specific mapping, use it
+  if (keyMap[key]) {
+    return keyMap[key];
+  }
+  
+  // Convert camelCase and snake_case to Title Case
+  return key
+    // First handle snake_case: replace underscores with spaces
+    .replace(/_/g, ' ')
+    // Then handle camelCase: add space before capital letters
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    // Capitalize first letter of each word
+    .split(' ')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
 }
 
 /**
