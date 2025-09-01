@@ -39,8 +39,8 @@ export function EmailPreview({ arguments: args }: EmailPreviewProps) {
       {args.body && (
         <div className="w-full">
           <span className="text-xs font-medium text-blue-700 dark:text-blue-400">Message: </span>
-          <div className="w-full text-xs text-blue-800 dark:text-blue-300 bg-blue-25 dark:bg-blue-900/30 py-2 px-0 rounded mt-1 max-h-32 overflow-y-auto">
-              {args.body}
+          <div className="w-full text-xs text-blue-800 dark:text-blue-300 bg-blue-25 dark:bg-blue-900/30 py-2 px-2 rounded mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap">
+              {typeof args.body === 'string' ? args.body.replace(/\\n/g, '\n') : args.body}
           </div>
         </div>
       )}
