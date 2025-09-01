@@ -2,6 +2,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { Message, Chat, Provider } from '../components/types';
 
+// Default user ID for now - in a real app this would come from authentication
+const DEFAULT_USER_ID = 'default-user';
+
 export type View = 'home' | 'agents' | 'chat';
 
 interface ChatState {
@@ -13,7 +16,7 @@ interface ChatState {
   selectedModel: string;
   
   // Actions
-  createChat: (initialMessage?: string) => string;
+  createChat: (initialMessage?: string) => Promise<string>;
   setCurrentChat: (chatId: string | null) => void;
   setCurrentView: (view: View) => void;
   setProvider: (provider: Provider) => void;
@@ -23,9 +26,10 @@ interface ChatState {
   deleteChat: (chatId: string) => void;
   clearChats: () => void;
   initializeExampleChats: () => void;
+  loadChatsFromBackend: () => Promise<void>;
   
   // Additional utility methods
-  addMessageToChat: (chatId: string, message: Message) => void;
+  addMessageToChat: (chatId: string, message: Message) => Promise<void>;
   getChatById: (chatId: string) => Chat | undefined;
   getCurrentChat: () => Chat | undefined;
   searchChats: (query: string) => Chat[];
@@ -55,7 +59,34 @@ export const useChatStateStore = create<ChatState>()(
       selectedModel: 'qwen2.5:7b-instruct',
       
       // Actions
-      createChat: (initialMessage?: string) => {
+      createChat: async (initialMessage?: string) => {
+        try {
+          // Create chat on backend
+          if (window.electronAPI && 'createChat' in window.electronAPI) {
+            const result = await (window.electronAPI as any).createChat(DEFAULT_USER_ID, undefined, initialMessage);
+          
+          if (result?.chat) {
+            const newChat: Chat = {
+              id: result.chat.id,
+              title: result.chat.title,
+              messages: result.chat.messages || [],
+              createdAt: new Date(result.chat.createdAt),
+              updatedAt: new Date(result.chat.updatedAt)
+            };
+            
+            set(state => ({
+              chats: [newChat, ...state.chats],
+              currentChatId: newChat.id
+            }));
+            
+            return newChat.id;
+          }
+        }
+        } catch (error) {
+          console.error('Failed to create chat on backend:', error);
+        }
+        
+        // Fallback to local creation if backend fails
         const chatId = `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const title = initialMessage ? generateChatTitle(initialMessage) : 'New Chat';
         
@@ -140,9 +171,38 @@ export const useChatStateStore = create<ChatState>()(
         
         set({ chats: exampleChats });
       },
+
+      // Load chats from backend
+      loadChatsFromBackend: async () => {
+        try {
+          if (window.electronAPI && 'getChats' in window.electronAPI) {
+            const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
+            if (result?.chats) {
+              const chats = result.chats.map((chat: any) => ({
+                ...chat,
+                createdAt: new Date(chat.createdAt),
+                updatedAt: new Date(chat.updatedAt)
+              }));
+              set({ chats });
+            }
+          }
+        } catch (error) {
+          console.error('Failed to load chats from backend:', error);
+        }
+      },
       
       // Additional utility methods
-      addMessageToChat: (chatId: string, message: Message) => {
+      addMessageToChat: async (chatId: string, message: Message) => {
+        try {
+          // Save message to backend
+          if (window.electronAPI && 'addMessage' in window.electronAPI) {
+            await (window.electronAPI as any).addMessage(DEFAULT_USER_ID, chatId, message);
+          }
+        } catch (error) {
+          console.error('Failed to save message to backend:', error);
+        }
+
+        // Update local state
         set(state => {
           const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
           if (chatIndex === -1) return state;

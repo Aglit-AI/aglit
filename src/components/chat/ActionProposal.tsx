@@ -11,6 +11,10 @@ export interface ProposedAction {
   description: string;
   arguments: Record<string, any>;
   reasoning?: string;
+  timestamp?: number; // Unique timestamp for tracking execution state
+  executionStatus?: 'pending' | 'executing' | 'completed' | 'failed';
+  executionResult?: any;
+  executionError?: string;
 }
 
 export interface ActionProposalProps {
@@ -26,6 +30,11 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
   const { getActionStatus } = useToolStore();
+
+  // Helper function to generate unique timestamps for actions
+  const generateActionTimestamp = (actionId: string) => {
+    return Date.now() + Math.random(); // Ensures uniqueness even for rapid actions
+  };
   const emailActions = actions.filter(a => a && a.tool && /gmail|outlook|send_message|email/i.test(a.tool));
   const hasAnyEmailOptions = emailActions.length >= 1;
   const hasMultipleEmailOptions = emailActions.length >= 2;
@@ -262,10 +271,25 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
             </div>
           )}
 
+          {/* Execution Results */}
+          {action.executionStatus === 'completed' && action.executionResult && (
+            <div className="ml-7 mt-2 p-2 bg-green-50 dark:bg-green-900/20 rounded text-xs text-green-700 dark:text-green-400 border border-green-200 dark:border-green-700">
+              <strong>Result:</strong> {typeof action.executionResult === 'string' ? action.executionResult : JSON.stringify(action.executionResult, null, 2)}
+            </div>
+          )}
+
+          {/* Execution Errors */}
+          {action.executionStatus === 'failed' && action.executionError && (
+            <div className="ml-7 mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs text-red-700 dark:text-red-400 border border-red-200 dark:border-red-700">
+              <strong>Error:</strong> {action.executionError}
+            </div>
+          )}
+
           {/* Action Buttons */}
           {(() => {
             const actionStatus = getActionStatus(action.id);
             const isProcessed = actionStatus === 'approved' || actionStatus === 'rejected';
+            const executionStatus = action.executionStatus;
             
             if (isProcessed) {
               return (
@@ -278,6 +302,22 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
                     {actionStatus === 'approved' ? <CheckCircle size={12} /> : <XCircle size={12} />}
                     {actionStatus === 'approved' ? 'Approved' : 'Rejected'}
                   </div>
+                  
+                  {/* Execution Status */}
+                  {actionStatus === 'approved' && executionStatus && (
+                    <div className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium ${
+                      executionStatus === 'executing' 
+                        ? 'bg-yellow-100 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-200 border border-yellow-300 dark:border-yellow-700'
+                        : executionStatus === 'completed'
+                        ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-200 border border-green-300 dark:border-green-700'
+                        : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700'
+                    }`}>
+                      {executionStatus === 'executing' && <Clock size={12} className="animate-spin" />}
+                      {executionStatus === 'completed' && <CheckCircle size={12} />}
+                      {executionStatus === 'failed' && <XCircle size={12} />}
+                      {executionStatus === 'executing' ? 'Executing...' : executionStatus === 'completed' ? 'Completed' : 'Failed'}
+                    </div>
+                  )}
                 </div>
               );
             }
@@ -334,67 +374,4 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
   );
 });
 
-// Component for showing approved actions that are executing
-export interface ApprovedAction extends ProposedAction {
-  status: 'executing' | 'completed' | 'failed';
-  result?: any;
-  error?: string;
-  startTime?: Date;
-  endTime?: Date;
-}
 
-interface ExecutingActionsProps {
-  actions: ApprovedAction[];
-  className?: string;
-}
-
-export const ExecutingActions = React.memo(({ actions, className = '' }: ExecutingActionsProps) => {
-  if (actions.length === 0) return null;
-
-  return (
-    <div className={`space-y-2 ${className}`}>
-      <div className="text-sm font-medium text-warm-800 dark:text-dark-bg-700 mb-2">
-        Executing Approved Actions:
-      </div>
-      {actions.map((action) => (
-        <div 
-          key={action.id}
-          className="border border-warm-200 dark:border-dark-surface-300 bg-warm-50 dark:bg-dark-surface-100 rounded-lg p-3"
-        >
-          <div className="flex items-center gap-2">
-            {(() => { const Icon = getToolIcon(action.tool); return <Icon size={14} className="text-warm-600 dark:text-dark-surface-600" />; })()}
-            <span className="font-medium text-warm-900 dark:text-dark-bg-800 text-sm">
-              {getFriendlyName(action.tool)}
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              {action.status === 'executing' && (
-                <div className="flex items-center gap-1 text-xs text-accent-yellow">
-                  <Clock size={12} className="animate-spin" />
-                  Executing...
-                </div>
-              )}
-              {action.status === 'completed' && (
-                <div className="flex items-center gap-1 text-xs text-green-600">
-                  <CheckCircle size={12} />
-                  Completed
-                </div>
-              )}
-              {action.status === 'failed' && (
-                <div className="flex items-center gap-1 text-xs text-red-600">
-                  <XCircle size={12} />
-                  Failed
-                </div>
-              )}
-            </div>
-          </div>
-          
-          {action.status === 'failed' && action.error && (
-            <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs text-red-700 dark:text-red-400">
-              Error: {action.error}
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-});

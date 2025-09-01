@@ -1,0 +1,265 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+export interface Message {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  rawContent?: string;
+  proposedActions?: any[];
+  toolExecutions?: any[];
+  isLoading?: boolean;
+  createdAt?: Date;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  messages: Message[];
+  createdAt: Date;
+  updatedAt: Date;
+  userId: string;
+}
+
+export class ChatService {
+  private dataDir: string;
+  private chats: Map<string, Chat> = new Map();
+
+  constructor() {
+    // Create data directory in user's home directory
+    const userHome = process.env.HOME || process.env.USERPROFILE || '.';
+    this.dataDir = path.join(userHome, '.enterprise-desktop', 'chats');
+    
+    // Ensure data directory exists
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+    }
+    
+    // Load existing chats
+    this.loadChats();
+  }
+
+  private getChatFilePath(userId: string): string {
+    return path.join(this.dataDir, `${userId}.json`);
+  }
+
+  private loadChats(): void {
+    try {
+      // Load all chat files
+      const files = fs.readdirSync(this.dataDir);
+      
+      for (const file of files) {
+        if (file.endsWith('.json')) {
+          const userId = file.replace('.json', '');
+          const filePath = path.join(this.dataDir, file);
+          const data = fs.readFileSync(filePath, 'utf8');
+          const chats: Chat[] = JSON.parse(data);
+          
+          // Convert date strings back to Date objects
+          for (const chat of chats) {
+            chat.createdAt = new Date(chat.createdAt);
+            chat.updatedAt = new Date(chat.updatedAt);
+            this.chats.set(`${userId}:${chat.id}`, chat);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Failed to load chats:', error);
+    }
+  }
+
+  private saveChats(userId: string): void {
+    try {
+      const userChats = Array.from(this.chats.values())
+        .filter(chat => chat.userId === userId)
+        .map(chat => ({
+          ...chat,
+          createdAt: chat.createdAt.toISOString(),
+          updatedAt: chat.updatedAt.toISOString()
+        }));
+      
+      const filePath = this.getChatFilePath(userId);
+      fs.writeFileSync(filePath, JSON.stringify(userChats, null, 2));
+    } catch (error) {
+      console.error('Failed to save chats:', error);
+    }
+  }
+
+  // Generate a chat title from the first message
+  private generateChatTitle(firstMessage: string): string {
+    const words = firstMessage.split(' ').slice(0, 5);
+    return words.join(' ') + (firstMessage.split(' ').length > 5 ? '...' : '');
+  }
+
+  async getChatsByUserId(userId: string): Promise<Chat[]> {
+    return Array.from(this.chats.values())
+      .filter(chat => chat.userId === userId)
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  }
+
+  async getChat(userId: string, chatId: string): Promise<Chat | null> {
+    const key = `${userId}:${chatId}`;
+    return this.chats.get(key) || null;
+  }
+
+  async createChat(userId: string, title?: string, initialMessage?: string): Promise<Chat> {
+    const chatId = `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const chatTitle = title || (initialMessage ? this.generateChatTitle(initialMessage) : 'New Chat');
+    
+    const chat: Chat = {
+      id: chatId,
+      title: chatTitle,
+      messages: initialMessage ? [{ 
+        role: 'user', 
+        content: initialMessage,
+        createdAt: new Date()
+      }] : [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      userId
+    };
+
+    const key = `${userId}:${chatId}`;
+    this.chats.set(key, chat);
+    this.saveChats(userId);
+
+    return chat;
+  }
+
+  async updateChat(userId: string, chatId: string, updates: Partial<Chat>): Promise<Chat | null> {
+    const key = `${userId}:${chatId}`;
+    const chat = this.chats.get(key);
+    
+    if (!chat) {
+      return null;
+    }
+
+    const updatedChat = {
+      ...chat,
+      ...updates,
+      updatedAt: new Date()
+    };
+
+    this.chats.set(key, updatedChat);
+    this.saveChats(userId);
+
+    return updatedChat;
+  }
+
+  async addMessage(userId: string, chatId: string, message: Message): Promise<Message> {
+    const key = `${userId}:${chatId}`;
+    const chat = this.chats.get(key);
+    
+    if (!chat) {
+      throw new Error('Chat not found');
+    }
+
+    const messageWithTimestamp = {
+      ...message,
+      createdAt: new Date()
+    };
+
+    chat.messages.push(messageWithTimestamp);
+    chat.updatedAt = new Date();
+    
+    // Update chat title if it's still "New Chat" and this is the first user message
+    if (chat.title === 'New Chat' && message.role === 'user' && chat.messages.length === 1) {
+      chat.title = this.generateChatTitle(message.content);
+    }
+
+    this.chats.set(key, chat);
+    this.saveChats(userId);
+
+    return messageWithTimestamp;
+  }
+
+  async updateMessage(userId: string, chatId: string, messageIndex: number, updates: Partial<Message>): Promise<Message | null> {
+    const key = `${userId}:${chatId}`;
+    const chat = this.chats.get(key);
+    
+    if (!chat || messageIndex >= chat.messages.length) {
+      return null;
+    }
+
+    chat.messages[messageIndex] = {
+      ...chat.messages[messageIndex],
+      ...updates
+    };
+    
+    chat.updatedAt = new Date();
+    this.chats.set(key, chat);
+    this.saveChats(userId);
+
+    return chat.messages[messageIndex];
+  }
+
+  async deleteChat(userId: string, chatId: string): Promise<boolean> {
+    const key = `${userId}:${chatId}`;
+    const exists = this.chats.has(key);
+    
+    if (exists) {
+      this.chats.delete(key);
+      this.saveChats(userId);
+    }
+
+    return exists;
+  }
+
+  async clearChats(userId: string): Promise<void> {
+    // Remove all chats for this user
+    const keysToDelete: string[] = [];
+    for (const [key, chat] of this.chats.entries()) {
+      if (chat.userId === userId) {
+        keysToDelete.push(key);
+      }
+    }
+    
+    for (const key of keysToDelete) {
+      this.chats.delete(key);
+    }
+    
+    this.saveChats(userId);
+  }
+
+  // Get chat statistics
+  async getChatStats(userId: string): Promise<{
+    totalChats: number;
+    totalMessages: number;
+    averageMessagesPerChat: number;
+    oldestChat: Date | null;
+    newestChat: Date | null;
+  }> {
+    const userChats = await this.getChatsByUserId(userId);
+    
+    if (userChats.length === 0) {
+      return {
+        totalChats: 0,
+        totalMessages: 0,
+        averageMessagesPerChat: 0,
+        oldestChat: null,
+        newestChat: null
+      };
+    }
+
+    const totalMessages = userChats.reduce((sum, chat) => sum + chat.messages.length, 0);
+    const dates = userChats.map(chat => chat.createdAt);
+    
+    return {
+      totalChats: userChats.length,
+      totalMessages,
+      averageMessagesPerChat: totalMessages / userChats.length,
+      oldestChat: new Date(Math.min(...dates.map(d => d.getTime()))),
+      newestChat: new Date(Math.max(...dates.map(d => d.getTime())))
+    };
+  }
+
+  // Search chats by title or content
+  async searchChats(userId: string, query: string): Promise<Chat[]> {
+    const userChats = await this.getChatsByUserId(userId);
+    const lowerQuery = query.toLowerCase();
+    
+    return userChats.filter(chat => 
+      chat.title.toLowerCase().includes(lowerQuery) ||
+      chat.messages.some(msg => msg.content.toLowerCase().includes(lowerQuery))
+    );
+  }
+}

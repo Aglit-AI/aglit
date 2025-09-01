@@ -32,16 +32,19 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     const newMessage: Message = { role: "user", content };
     
-    // Always add the new message to the chat
+    // Check if the message already exists in the chat (to avoid duplication)
     const currentChat = chats.find(chat => chat.id === targetChatId);
     if (!currentChat) return;
     
-    // Update chat with new message
-    const updatedMessages = [...currentChat.messages, newMessage];
-    useChatStateStore.getState().updateChat(targetChatId, {
-      messages: updatedMessages,
-      updatedAt: new Date()
-    });
+    // Check if this exact message already exists
+    const messageExists = currentChat.messages.some(msg => 
+      msg.role === 'user' && msg.content === content
+    );
+    
+    if (!messageExists) {
+      // Add the new message to the chat
+      await useChatStateStore.getState().addMessageToChat(targetChatId, newMessage);
+    }
 
     // Cancel any in-flight stream before starting a new one
     get().cancelActiveStream();
@@ -354,7 +357,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         if (window.electronAPI?.sendChatMessage) {
           // Get the model from the current agent, fallback to global model store
           let provider = 'ollama';
-          let model = 'qwen2.5:7b-instruct';
+          let model = 'qwen3:latest';
           const agentId = 'executive-assistant-default'; // Default agent
           const userId = 'default-user'; // Default user
           
@@ -368,14 +371,14 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               // Fallback to global model store
               const currentModel = useModelStore.getState().getCurrentModel();
               provider = currentModel?.provider?.id || 'ollama';
-              model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
+              model = currentModel?.model?.id || 'qwen3:latest';
               console.log('🔧 Using global model store fallback:', { provider, model });
             }
           } else {
             // No agent specified, use global model store
             const currentModel = useModelStore.getState().getCurrentModel();
             provider = currentModel?.provider?.id || 'ollama';
-            model = currentModel?.model?.id || 'qwen2.5:7b-instruct';
+            model = currentModel?.model?.id || 'qwen3:latest';
             console.log('🔧 Using global model store (no agent):', { provider, model });
           }
           

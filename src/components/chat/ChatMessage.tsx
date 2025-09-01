@@ -105,8 +105,25 @@ export function ChatMessage({
               code: ({ children, className }) => {
                 const isInline = !className;
                 
-                // Filter out ALL tool-related code blocks
+                // Helper function to check if content contains tool symbols
+                const containsToolSymbols = (content: any): boolean => {
+                  if (typeof content === 'string') {
+                    return content.includes('🔧') || content.includes('⚙️') || content.includes('🛠️') || 
+                           content.includes('tool') || content.includes('Tool') || content.includes('TOOL');
+                  }
+                  if (Array.isArray(content)) {
+                    return content.some(item => containsToolSymbols(item));
+                  }
+                  return false;
+                };
+                
+                // Filter out ALL tool-related code blocks (by className or content)
                 if (className && (className.includes('tool_call') || className.includes('tool'))) {
+                  return null;
+                }
+                
+                // Filter out code blocks that contain tool symbols in their content
+                if (containsToolSymbols(children)) {
                   return null;
                 }
                 
@@ -132,6 +149,23 @@ export function ChatMessage({
                 );
               },
               pre: ({ children }) => {
+                // Helper function to check if content contains tool symbols
+                const containsToolSymbols = (content: any): boolean => {
+                  if (typeof content === 'string') {
+                    return content.includes('🔧') || content.includes('⚙️') || content.includes('🛠️') || 
+                           content.includes('tool') || content.includes('Tool') || content.includes('TOOL');
+                  }
+                  if (Array.isArray(content)) {
+                    return content.some(item => containsToolSymbols(item));
+                  }
+                  return false;
+                };
+                
+                // Filter out pre blocks that contain tool symbols
+                if (containsToolSymbols(children)) {
+                  return null;
+                }
+                
                 // Filter out empty pre blocks
                 if (!children || 
                     (typeof children === 'string' && children.trim() === '') ||

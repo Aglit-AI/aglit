@@ -1,187 +1,147 @@
 import { Router, Request, Response } from 'express';
-import { createOllama } from 'ollama-ai-provider';
-import { streamText } from 'ai';
+import { ChatService } from '../services/chat-service.js';
 
-interface ChatRouterDependencies {
-  // Add any dependencies needed for chat functionality
-}
-
-interface ChatMessage {
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  timestamp?: Date;
-}
-
-interface ChatRequest {
-  messages: ChatMessage[];
-  agentId?: string;
-  provider?: string;
-  model?: string;
-  systemPrompt?: string;
-}
-
-interface ChatResponse {
-  success: boolean;
-  content?: string;
-  toolCalls?: Array<{
-    name: string;
-    arguments: Record<string, any>;
-  }>;
-  error?: string;
+export interface ChatRouterDependencies {
+  chatService: ChatService;
 }
 
 export function createChatRouter(deps: ChatRouterDependencies) {
   const router = Router();
 
-  // GET /chat/test - Simple test endpoint
-  router.get('/test', (req: Request, res: Response) => {
-    res.json({
-      success: true,
-      message: 'Chat router is working!',
-      timestamp: new Date().toISOString()
-    });
-  });
-
-  // POST /chat/send - Send a chat message and get AI response
-  router.post('/send', async (req: Request, res: Response) => {
+  // Get all chats for a user
+  router.get('/:userId', async (req: Request, res: Response) => {
     try {
-      const { messages, agentId, provider = 'ollama', model = 'qwen2.5:7b-instruct', systemPrompt }: ChatRequest = req.body;
-
-      if (!messages || !Array.isArray(messages) || messages.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid messages array'
-        });
-      }
-
-      // Check if client wants streaming
-      const wantsStreaming = req.headers.accept?.includes('text/event-stream') || 
-                            req.headers['x-streaming'] === 'true';
-
-      // Reduced logging - only log essential info
-      console.log(`🔧 Chat request - ${messages.length} messages, streaming: ${wantsStreaming}, model: ${model}`);
-
-      if (wantsStreaming) {
-        // Set up SSE headers
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          'Connection': 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': 'Cache-Control'
-        });
-
-        // Use Ollama with specified model
-        const ollama = createOllama({
-          baseURL: 'http://localhost:11434/api',
-        });
-
-        // Prepare messages for the AI model
-        const aiMessages = messages.map(msg => ({
-          role: msg.role,
-          content: msg.content
-        }));
-
-        // Add system prompt if provided
-        if (systemPrompt) {
-          aiMessages.unshift({
-            role: 'system',
-            content: systemPrompt
-          });
-        }
-
-        try {
-          // Reduced logging - only log start and completion
-          console.log(`🔧 Starting AI streaming with ${aiMessages.length} messages...`);
-          
-          // Stream the response
-          const result = await streamText({
-            model: ollama(model) as any,
-            messages: aiMessages,
-            temperature: 0.7
-          });
-
-          // Stream each chunk
-          for await (const chunk of result.textStream) {
-            const data = JSON.stringify({ text: chunk, done: false });
-            res.write(`data: ${data}\n\n`);
-          }
-
-          // Send final done event
-          const doneData = JSON.stringify({ text: '', done: true });
-          res.write(`data: ${doneData}\n\n`);
-          res.end();
-          
-          console.log(`🔧 Streaming completed successfully`);
-        } catch (streamError) {
-          console.error('Streaming failed:', streamError);
-          const errorData = JSON.stringify({ 
-            text: 'Sorry, I encountered an error while processing your request. Please try again.',
-            done: true,
-            error: streamError instanceof Error ? streamError.message : 'Unknown error'
-          });
-          res.write(`data: ${errorData}\n\n`);
-          res.end();
-        }
-      } else {
-        // Non-streaming response for compatibility
-        // Use Ollama with specified model
-        const ollama = createOllama({
-          baseURL: 'http://localhost:11434/api',
-        });
-
-        // Prepare messages for the AI model
-        const aiMessages = messages.map(msg => ({
-          role: msg.role,
-          content: msg.content
-        }));
-
-        // Add system prompt if provided
-        if (systemPrompt) {
-          aiMessages.unshift({
-            role: 'system',
-            content: systemPrompt
-          });
-        }
-
-        // For non-streaming, we'll use a simple approach without tools
-        // TODO: Integrate with tool system when available
-        const result = await streamText({
-          model: ollama(model) as any,
-          messages: aiMessages,
-          temperature: 0.7
-        });
-
-        // Get the final text content
-        const content = await result.text;
-
-        const response: ChatResponse = {
-          success: true,
-          content: content
-        };
-
-        res.json(response);
-      }
-
+      const { userId } = req.params;
+      const chats = await deps.chatService.getChatsByUserId(userId);
+      res.json({ chats });
     } catch (error) {
-      console.error('Chat request failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      });
+      console.error('Get chats error:', error);
+      res.status(500).json({ error: 'Failed to get chats' });
     }
   });
 
-  // GET /chat/health - Health check for chat service
-  router.get('/health', (req: Request, res: Response) => {
-    res.json({
-      success: true,
-      status: 'healthy',
-      service: 'ollama-chat-router',
-      timestamp: new Date().toISOString()
-    });
+  // Get a specific chat
+  router.get('/:userId/:chatId', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const chat = await deps.chatService.getChat(userId, chatId);
+      
+      if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+      
+      res.json({ chat });
+    } catch (error) {
+      console.error('Get chat error:', error);
+      res.status(500).json({ error: 'Failed to get chat' });
+    }
+  });
+
+  // Create a new chat
+  router.post('/:userId', async (req: Request, res: Response) => {
+    try {
+      const { userId } = req.params;
+      const { title, initialMessage } = req.body;
+      
+      const chat = await deps.chatService.createChat(userId, title, initialMessage);
+      res.json({ chat });
+    } catch (error) {
+      console.error('Create chat error:', error);
+      res.status(500).json({ error: 'Failed to create chat' });
+    }
+  });
+
+  // Update a chat
+  router.put('/:userId/:chatId', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const updates = req.body;
+      
+      const chat = await deps.chatService.updateChat(userId, chatId, updates);
+      
+      if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+      
+      res.json({ chat });
+    } catch (error) {
+      console.error('Update chat error:', error);
+      res.status(500).json({ error: 'Failed to update chat' });
+    }
+  });
+
+  // Add a message to a chat
+  router.post('/:userId/:chatId/messages', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const { role, content, rawContent, proposedActions, toolExecutions } = req.body;
+      
+      const message = await deps.chatService.addMessage(userId, chatId, {
+        role,
+        content,
+        rawContent,
+        proposedActions,
+        toolExecutions
+      });
+      
+      res.json({ message });
+    } catch (error) {
+      console.error('Add message error:', error);
+      res.status(500).json({ error: 'Failed to add message' });
+    }
+  });
+
+  // Update a message in a chat
+  router.put('/:userId/:chatId/messages/:messageIndex', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId, messageIndex } = req.params;
+      const updates = req.body;
+      
+      const message = await deps.chatService.updateMessage(userId, chatId, parseInt(messageIndex), updates);
+      
+      if (!message) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+      
+      res.json({ message });
+    } catch (error) {
+      console.error('Update message error:', error);
+      res.status(500).json({ error: 'Failed to update message' });
+    }
+  });
+
+  // Delete a chat
+  router.delete('/:userId/:chatId', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const success = await deps.chatService.deleteChat(userId, chatId);
+      
+      if (!success) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Delete chat error:', error);
+      res.status(500).json({ error: 'Failed to delete chat' });
+    }
+  });
+
+  // Clear all chats for a user
+  router.delete('/:userId', async (req: Request, res: Response) => {
+    try {
+      const { userId } = req.params;
+      await deps.chatService.clearChats(userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Clear chats error:', error);
+      res.status(500).json({ error: 'Failed to clear chats' });
+    }
   });
 
   return router;
 }
-

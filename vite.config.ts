@@ -12,10 +12,21 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    strictPort: true
+    strictPort: true,
+    hmr: {
+      port: 5173,
+      overlay: true
+    },
+    watch: {
+      usePolling: true,
+      interval: 100
+    }
   },
   build: {
     outDir: 'dist'
   },
-  base: './' // Use relative paths for Electron
+  base: './', // Use relative paths for Electron
+  optimizeDeps: {
+    exclude: ['electron']
+  }
 })

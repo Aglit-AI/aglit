@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Message } from '../types';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
-import { ActionProposal, ExecutingActions } from './ActionProposal';
+import { ActionProposal } from './ActionProposal';
 import { useToolStore } from '../../stores/toolStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 
@@ -26,10 +26,9 @@ export function ChatView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
   
-  // Get proposed and executing actions from store
-  const { proposedActions, executingActions, approveAction, rejectAction } = useToolStore();
+  // Get proposed actions from store
+  const { proposedActions, approveAction, rejectAction } = useToolStore();
   const currentProposedActions = proposedActions[chatId] || [];
-  const currentExecutingActions = executingActions[chatId] || [];
 
   // Set the current chat when this component mounts
   useEffect(() => {
@@ -63,13 +62,7 @@ export function ChatView({
             ))
           )}
           
-          {/* Executing Actions */}
-          {currentExecutingActions.length > 0 && (
-            <ExecutingActions
-              actions={currentExecutingActions}
-              className="mt-4"
-            />
-          )}
+
           
           {/* sentinel removed; we programmatically scroll the container */}
         </div>

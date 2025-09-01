@@ -2,6 +2,38 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 // Note: toolsInvocationService is deprecated, use hooks in components instead
 
+// Strongly typed tool names - add new tools here as they're registered
+export type ToolName = 
+  // Google Workspace tools
+  | 'google_calendar_list'
+  | 'google_drive_list' 
+  | 'google_gmail_list'
+  | 'google_gmail_send'
+  | 'google_find_contact'
+  // Microsoft 365 tools
+  | 'microsoft_calendar_list'
+  | 'microsoft_drive_list'
+  | 'microsoft_mail_list';
+
+// Default contexts for each tool
+export const DEFAULT_TOOL_CONTEXTS: Record<ToolName, string> = {
+  // Google Workspace tools
+  'google_calendar_list': 'Schedule meetings and manage calendar events',
+  'google_drive_list': 'Organize and locate important documents',
+  'google_gmail_list': 'Help with professional email management and reading',
+  'google_gmail_send': 'Send professional emails and manage communication',
+  'google_find_contact': 'Find and manage contacts in Google Workspace',
+  // Microsoft 365 tools
+  'microsoft_calendar_list': 'Schedule meetings and manage calendar events in Microsoft 365',
+  'microsoft_drive_list': 'Organize and locate important documents in OneDrive/SharePoint',
+  'microsoft_mail_list': 'Help with professional email management and reading in Outlook'
+};
+
+// Helper function to get tool context with fallback to default
+export const getToolContext = (toolName: ToolName, agentContexts?: Record<string, string>): string => {
+  return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
+};
+
 export interface Agent {
   id: string;
   name: string;
@@ -24,27 +56,22 @@ interface AgentState {
   setAgentModel: (id: string, model: string) => void;
 }
 
-// Define available tools for Executive Assistant (using actual tool names from providers)
-const EXECUTIVE_ASSISTANT_TOOLS = [
-  'google_calendar_list',
-  'google_drive_list', 
-  'google_gmail_list'
-];
-
 // Create the default Executive Assistant agent
 const createExecutiveAssistantAgent = (): Agent => {
   const id = 'executive-assistant-default';
   return {
     id,
     name: 'Executive Assistant',
-    toolNames: EXECUTIVE_ASSISTANT_TOOLS,
-    systemPrompt: 'You are a professional executive assistant with access to Google Workspace tools. Help users manage their email, calendar, contacts, and documents efficiently. Always be polite, professional, and proactive in offering solutions.',
-    model: 'qwen2.5:7b-instruct', // Set default model for Executive Assistant
-    contextsByTool: {
-      'google_gmail_list': 'Help with professional email management and reading',
-      'google_calendar_list': 'Schedule meetings and manage calendar events',
-      'google_drive_list': 'Organize and locate important documents'
-    }
+    toolNames: [
+      'google_calendar_list',
+      'google_drive_list', 
+      'google_gmail_list',
+      'google_gmail_send',
+      'google_find_contact'
+    ],
+    systemPrompt: 'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents.',
+    model: 'qwen3:latest', // Set default model for Executive Assistant
+    contextsByTool: {} // Use defaults instead of hardcoded contexts
   };
 };
 

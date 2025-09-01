@@ -1,9 +1,19 @@
 {
-  "watch": ["dist-electron/mcp-server/**/*"],
+  "watch": ["dist-electron/**/*"],
   "ext": "js",
-  "ignore": ["node_modules/**/*"],
+  "ignore": [
+    "node_modules/**/*", 
+    "dist-electron/mcp-server/**/*",
+    "dist-electron/**/*.map"
+  ],
   "delay": 1000,
   "env": {
     "NODE_ENV": "development"
+  },
+  "restartable": "rs",
+  "verbose": true,
+  "exec": "electron dist-electron/main.js",
+  "events": {
+    "restart": "echo '🔄 Electron process restarted due to changes'"
   }
 }

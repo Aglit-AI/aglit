@@ -5,7 +5,12 @@
   "main": "dist-electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --watch dist-electron --exec electron dist-electron/main.js\"",
+    "dev": "tsc -p tsconfig.electron.json && concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --exec electron dist-electron/main.js\"",
+    "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --watch dist-electron --exec electron dist-electron/main.js\"",
+    "dev:electron": "tsc -p tsconfig.electron.json && concurrently -k \"tsc -p tsconfig.electron.json --watch\" \"nodemon --exec electron dist-electron/main.js\"",
+    "dev:separate": "concurrently -k \"npm run dev:vite\" \"npm run dev:electron-only\"",
+    "dev:vite": "vite",
+    "dev:electron-only": "tsc -p tsconfig.electron.json && concurrently -k \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon\"",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:ui && npm run build:electron",
