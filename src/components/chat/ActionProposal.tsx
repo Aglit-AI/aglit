@@ -29,7 +29,6 @@ export interface ActionProposalProps {
 }
 
 export const ActionProposal = React.memo(({ actions, onApprove, onReject, className = '', confidence, chatId }: ActionProposalProps) => {
-  console.log('🔍 ActionProposal received actions:', actions);
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
   const { getActionStatus } = useActionExecutionContext();

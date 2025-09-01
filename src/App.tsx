@@ -10,24 +10,29 @@ import { ActionExecutionProvider } from './contexts/ActionExecutionContext';
 // Window typings are declared in src/electron.d.ts
 
 // Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring - HMR Test
-export default function EnterpriseDesktopHome() {
-  console.log('🚀 App component rendering...');
+export default function App() {
   const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId, getCurrentChat, loadChatsFromBackend } = useChatStateStore();
-  console.log('🚀 Current chats in store:', chats.length);
 
-  // Load chats from backend on component mount
+  // Load chats from backend only if no local chats exist (avoid overwriting persisted data)
   useEffect(() => {
-    console.log('🔄 App starting, attempting to load chats from backend...');
-    console.log('🔄 electronAPI available:', !!window.electronAPI);
-    console.log('🔄 getChats available:', !!(window.electronAPI && 'getChats' in window.electronAPI));
+    console.log('🔄 App starting, current chats in store:', chats.length);
     
-    // Add a simple test to see if IPC is working at all
-    if (window.electronAPI) {
-      console.log('🔄 electronAPI methods:', Object.keys(window.electronAPI));
+    // Only load from backend if we have no local chats (first time startup)
+    if (chats.length === 0) {
+      console.log('🔄 No local chats found, loading from backend...');
+      console.log('🔄 electronAPI available:', !!window.electronAPI);
+      console.log('🔄 getChats available:', !!(window.electronAPI && 'getChats' in window.electronAPI));
+      
+      // Add a simple test to see if IPC is working at all
+      if (window.electronAPI) {
+        console.log('🔄 electronAPI methods:', Object.keys(window.electronAPI));
+      }
+      
+      loadChatsFromBackend();
+    } else {
+      console.log('🔄 Using locally persisted chats, skipping backend load');
     }
-    
-    loadChatsFromBackend();
-  }, [loadChatsFromBackend]);
+  }, [loadChatsFromBackend, chats.length]);
 
   // Browser view cleanup removed - functionality not currently needed
 

@@ -443,14 +443,17 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           }
           
           // Send the message and wait for streaming to complete
-          const result = await window.electronAPI.sendChatMessage({
+          const params = {
             messages: allMessages,
             provider,
             model,
             systemPrompt,
             agentId,
             userId
-          });
+          };
+          
+          console.log('🔧 Sending chat message with params:', params);
+          const result = await window.electronAPI.sendChatMessage(params);
           
           // For streaming responses, we need to wait for the done event
           if (result.streaming) {
