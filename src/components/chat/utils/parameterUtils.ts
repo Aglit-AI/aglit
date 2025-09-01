@@ -50,7 +50,17 @@ export function getHumanReadableParameterName(key: string): string {
  * Format parameter value for display
  */
 export function formatParameterValue(value: any): string {
-  return typeof value === 'string' && value.length > 50 
-    ? value.substring(0, 50) + '...'
-    : String(value);
+  let stringValue = String(value);
+  
+  // Handle escaped newlines in string values
+  if (typeof value === 'string') {
+    stringValue = value.replace(/\\n/g, '\n');
+  }
+  
+  // Truncate long values but preserve the newline handling
+  if (stringValue.length > 50) {
+    return stringValue.substring(0, 50) + '...';
+  }
+  
+  return stringValue;
 }

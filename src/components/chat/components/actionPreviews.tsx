@@ -32,7 +32,7 @@ export function ParametersPreview({ arguments: args, className = '' }: ActionPre
                     {getHumanReadableParameterName(key)}:
                   </span>
                   <span 
-                    className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2"
+                    className="text-xs text-warm-700 dark:text-dark-surface-700 flex-1 ml-2 whitespace-pre-wrap"
                     title={isLongValue ? formattedValue : undefined}
                   >
                     {displayValue}
