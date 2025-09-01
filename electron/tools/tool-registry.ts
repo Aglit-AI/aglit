@@ -123,7 +123,12 @@ export class ToolRegistry {
           providerId: error.scopeError.providerId,
           authUrl: error.scopeError.authUrl,
           message: error.scopeError.message,
-          content: `Authentication required: ${error.scopeError.message}`
+          content: `Authentication required: ${error.scopeError.message}`,
+          fixTool: {
+            type: 'restart_auth',
+            providerId: error.scopeError.providerId,
+            message: 'Click to authenticate with your account'
+          }
         };
       }
       

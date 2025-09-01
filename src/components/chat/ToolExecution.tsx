@@ -1,6 +1,7 @@
 import React from 'react';
-import { Loader2, CheckCircle, XCircle } from 'lucide-react';
+import { Loader2, CheckCircle, XCircle, RefreshCw, Settings } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+import { useOAuth } from '../../hooks/useTools';
 
 export interface ToolExecutionData {
   id: string;
@@ -20,8 +21,12 @@ interface ToolExecutionProps {
 
 export function ToolExecution({ execution, className = '' }: ToolExecutionProps) {
   const [isExpanded, setIsExpanded] = React.useState(true);
+  const { startAuth } = useOAuth();
   
   const getStatusIcon = () => {
+    // Check if result indicates failure even if status is not explicitly 'failed'
+    const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
+    
     switch (execution.status) {
       case 'pending':
       case 'executing':
@@ -29,6 +34,10 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       case 'requires_auth':
         return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
       case 'completed':
+        // Check if result indicates failure
+        if (hasFailedResult) {
+          return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
+        }
         return <CheckCircle className="text-green-600 dark:text-green-400" size={12} />;
       case 'failed':
         return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
@@ -36,6 +45,9 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
   };
 
   const getStatusText = () => {
+    // Check if result indicates failure even if status is not explicitly 'failed'
+    const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
+    
     switch (execution.status) {
       case 'pending':
         return 'Preparing to execute...';
@@ -44,6 +56,10 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       case 'requires_auth':
         return 'Awaiting authentication...';
       case 'completed':
+        // Check if result indicates failure
+        if (hasFailedResult) {
+          return 'Failed';
+        }
         return 'Completed';
       case 'failed':
         return 'Failed';
@@ -86,6 +102,31 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
   };
 
   const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
+
+  // Check if this tool execution has a failed result with fix action
+  const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
+  const fixTool = hasFailedResult ? execution.result.fixTool : null;
+
+  const handleFixTool = async () => {
+    if (!fixTool) return;
+    
+    try {
+      switch (fixTool.type) {
+        case 'restart_auth':
+          console.log(`🔐 Starting authentication for ${fixTool.providerId}`);
+          await startAuth(fixTool.providerId, 'default-user');
+          break;
+        case 'api_key':
+          // TODO: Implement API key prompt
+          console.log('API key prompt not implemented yet');
+          break;
+        default:
+          console.warn('Unknown fix tool type:', fixTool.type);
+      }
+    } catch (error) {
+      console.error('Failed to execute fix tool:', error);
+    }
+  };
 
   return (
     <div className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
@@ -149,7 +190,7 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
             )}
 
             {/* Result */}
-            {execution.status === 'completed' && execution.result && (
+            {execution.status === 'completed' && execution.result && !hasFailedResult && (
               <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
                 <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
                   Result:
@@ -163,8 +204,36 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
               </div>
             )}
 
-            {/* Error */}
-            {execution.status === 'failed' && execution.error && (
+            {/* Failed Result - Red box with fix button */}
+            {execution.status === 'completed' && execution.result && hasFailedResult && (
+              <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
+                <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
+                  Result:
+                </div>
+                <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
+                  {typeof execution.result === 'string' 
+                    ? execution.result 
+                    : JSON.stringify(execution.result, null, 2)
+                  }
+                </div>
+                {fixTool && (
+                  <button
+                    onClick={handleFixTool}
+                    className="inline-flex items-center px-2 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-800/20 dark:hover:bg-red-800/30 text-red-700 dark:text-red-300 text-xs rounded border border-red-300 dark:border-red-700 transition-colors"
+                  >
+                    {fixTool.type === 'restart_auth' ? (
+                      <RefreshCw size={12} className="mr-1" />
+                    ) : fixTool.type === 'api_key' ? (
+                      <Settings size={12} className="mr-1" />
+                    ) : null}
+                    {fixTool.message || 'Fix Issue'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Error - Only for status='failed' without result, or failed with error string */}
+            {execution.status === 'failed' && !hasFailedResult && execution.error && (
               <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
                 <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
                   Error:
