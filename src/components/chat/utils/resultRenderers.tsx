@@ -1,6 +1,7 @@
 import React from 'react';
 import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
+import { GenericResult } from '../../tools/GenericResult';
 import { ContactSearchResults } from '../../tools/ContactSearchResults';
 import { CalendarEventsList } from '../../tools/CalendarEventsList';
 import { DriveFileList } from '../../tools/DriveFileList';
@@ -23,14 +24,24 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
     propMapper: (result) => ({ messages: result })
   },
   'google_gmail_send': {
-    component: GmailSendResult,
+    component: GenericResult,
     validator: (result) => !!result,
-    propMapper: (result, toolName, onReauth, originalArgs) => ({ result, originalArgs })
+    propMapper: (result) => ({ 
+      result: { 
+        success: true, 
+        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`
+      } 
+    })
   },
   'outlook_send': {
-    component: GmailSendResult, // Reuse the same component since it's generic
+    component: GenericResult,
     validator: (result) => !!result,
-    propMapper: (result, toolName, onReauth, originalArgs) => ({ result, originalArgs })
+    propMapper: (result) => ({ 
+      result: { 
+        success: true, 
+        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`
+      } 
+    })
   },
   
   // Contact tools

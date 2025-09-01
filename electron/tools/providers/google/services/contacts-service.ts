@@ -217,7 +217,10 @@ export class ContactsService {
     
     let score = 0;
     
-    // Exact name match gets highest score
+    // HIGHEST PRIORITY: Exact email match gets the highest possible score
+    if (emailLower === queryLower) score += 1000;
+    
+    // Exact name match gets highest score  
     if (nameLower === queryLower) score += 100;
     
     // Name starts with query gets high score

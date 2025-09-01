@@ -8,6 +8,7 @@ import { useOAuth } from '../../hooks/useTools';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
 import { getActionConfig } from './types/actionTypes';
+import { ToolCard } from '../tools/ui';
 
 export interface ActionExecutionData {
   id: string;
@@ -37,6 +38,7 @@ interface ActionExecutionProps {
   className?: string;
   chatId?: string;
   showAsProposal?: boolean; // If true, show approval UI regardless of status
+  isInlineLayout?: boolean; // If true, use flexible width for inline display
 }
 
 export function ActionExecution({ 
@@ -45,7 +47,8 @@ export function ActionExecution({
   onReject, 
   className = '', 
   chatId,
-  showAsProposal = false 
+  showAsProposal = false,
+  isInlineLayout = false
 }: ActionExecutionProps) {
   const [rejectionFeedback, setRejectionFeedback] = React.useState('');
   const [showFeedback, setShowFeedback] = React.useState(false);
@@ -191,7 +194,10 @@ export function ActionExecution({
   const hasDetails = Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <div className={`mb-3 ${actionConfig.customWidth || 'max-w-lg'} bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+    <ToolCard 
+      className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 ${className}`}
+      flexGrow={isInlineLayout}
+    >
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -324,21 +330,11 @@ export function ActionExecution({
                     );
                   } else {
                     // Normal success case - wrap in green styling
-                    return (
-                      <div className="bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800 p-2">
-                        <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-2">
-                          Result:
-                        </div>
-                        {specializedResult}
-                      </div>
-                    );
+                    return specializedResult;
                   }
                 } else {
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-                      <div className="text-xs font-medium text-green-800 dark:text-green-300 mb-1">
-                        Result:
-                      </div>
                       <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
                         {typeof result === 'string' 
                           ? result 
@@ -386,7 +382,7 @@ export function ActionExecution({
           </div>
         )}
       </div>
-    </div>
+    </ToolCard>
   );
 }
 
@@ -418,22 +414,37 @@ export function ActionExecutionList({
   const nonEmailActions = actions.filter(a => !emailSendActions.includes(a));
   const hasEmailActions = emailSendActions.length > 0;
 
+  const visibleActions = actions.filter(action => {
+    // Hide system tools from UI - they should appear as regular text
+    const toolName = action.tool || action.name || '';
+    const systemToolsToHide = ['prompt_user', 'conversation_complete'];
+    if (systemToolsToHide.includes(toolName)) return false;
+    
+    // Only show unprocessed actions in proposal mode
+    if (!showAsProposals) return true;
+    const actionStatus = action.executionStatus || action.approvalStatus || 'pending';
+    return !['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
+  });
+  
+  const isMultipleActions = visibleActions.length > 1;
+  
   return (
-    <div className={`space-y-2 ${className}`}>
-      {/* All actions as full-width cards */}
-      {actions
-        .filter(action => {
-          // Hide system tools from UI - they should appear as regular text
-          const toolName = action.tool || action.name || '';
-          const systemToolsToHide = ['prompt_user', 'conversation_complete'];
-          if (systemToolsToHide.includes(toolName)) return false;
-          
-          // Only show unprocessed actions in proposal mode
-          if (!showAsProposals) return true;
-          const actionStatus = action.executionStatus || action.approvalStatus || 'pending';
-          return !['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
-        })
-        .map(action => (
+    <div className={className}>
+      {/* Show multiple actions notice */}
+      {isMultipleActions && showAsProposals && (
+        <div className="mb-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+          <div className="text-sm font-medium text-blue-800 dark:text-blue-300 mb-1">
+            Multiple Actions Required
+          </div>
+          <div className="text-xs text-blue-600 dark:text-blue-400">
+            Please review and approve all {visibleActions.length} actions below. They will be executed together after all approvals.
+          </div>
+        </div>
+      )}
+      
+      {/* Render actions inline if multiple, otherwise stack vertically */}
+      <div className={isMultipleActions ? "flex flex-wrap gap-3" : "space-y-2"}>
+        {visibleActions.map(action => (
           <ActionExecution
             key={action.id}
             action={action}
@@ -441,8 +452,10 @@ export function ActionExecutionList({
             onReject={onReject}
             chatId={chatId}
             showAsProposal={showAsProposals}
+            isInlineLayout={isMultipleActions}
           />
         ))}
+      </div>
     </div>
   );
 }

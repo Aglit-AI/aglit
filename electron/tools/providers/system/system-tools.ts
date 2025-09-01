@@ -31,7 +31,7 @@ export class SystemToolsProvider implements ToolProvider {
       },
       {
         name: 'prompt_user',
-        description: 'Ask the user for clarification or additional information. CRITICAL: Only use this when you are 100% certain that ALL available tools have been considered and are completely insufficient to solve the task. This tool should be a last resort when no other tool can provide the needed information. The response will appear as regular text, not a tool execution.',
+        description: 'Ask the user for clarification or additional information. CRITICAL: Only use this when you are 100% certain that ALL available tools have been considered and are completely insufficient to solve the task. This tool should be a last resort when no other tool can provide the needed information.',
         category: 'system',
         providerId: 'system',
         requiresAuth: false,

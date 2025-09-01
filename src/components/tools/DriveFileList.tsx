@@ -1,5 +1,6 @@
 import React from 'react';
 import { File, FileText, Image, Music, Video, Archive, Code, FileSpreadsheet, Monitor, ExternalLink } from 'lucide-react';
+import { ToolCard, ToolIconButton } from './ui';
 
 interface DriveFile {
   id: string;
@@ -107,16 +108,17 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
   }
 
   return (
-    <div className={`max-w-lg space-y-1 ${className}`}>
+    <div className={`w-full space-y-1 ${className}`}>
       <div className="text-xs font-medium text-warm-700 dark:text-dark-surface-300 mb-2">
         {files.length} file{files.length !== 1 ? 's' : ''} found
       </div>
       
       {files.map((file, index) => (
-        <div
+        <ToolCard
           key={file.id || index}
+          clickable={true}
           onClick={() => openFileInDrive(file.id)}
-          className="group flex items-center space-x-2 rounded hover:bg-warm-50 dark:hover:bg-dark-surface-200 transition-colors cursor-pointer"
+          className="flex items-center space-x-3 p-3"
         >
           {/* File Icon */}
           <div className="flex-shrink-0">
@@ -125,7 +127,7 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
           
           {/* File Info */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center space-x-2 pt-4">
+            <div className="flex items-center space-x-2">
               <span className="text-xs font-medium text-warm-800 dark:text-dark-surface-200 truncate">
                 {file.name}
               </span>
@@ -158,11 +160,11 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
             </div>
           </div>
           
-          {/* Open in Drive icon - shows on hover */}
-          <div className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-            <ExternalLink className="w-3 h-3 text-warm-400 dark:text-dark-surface-400" />
+          {/* Open in Drive icon - always visible to show it's clickable */}
+          <div className="flex-shrink-0">
+            <ExternalLink className="w-4 h-4 text-warm-400 dark:text-dark-surface-400" />
           </div>
-        </div>
+        </ToolCard>
       ))}
     </div>
   );

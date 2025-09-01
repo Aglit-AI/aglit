@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Mail, ChevronDown, ChevronRight, Clock, User } from 'lucide-react';
+import { ToolCard, ToolIconButton } from './ui';
 
 interface GmailMessage {
   id: string;
@@ -94,9 +95,9 @@ export function GmailMessageList({ messages, className = '' }: GmailMessageListP
         const senderEmail = extractSenderEmail(message.from);
         
         return (
-          <div
+          <ToolCard
             key={message.id}
-            className="border border-warm-200 dark:border-dark-surface-300 rounded-lg bg-white dark:bg-dark-surface-50 shadow-sm hover:shadow-md transition-shadow"
+            hoverable={true}
           >
             {/* Header - always visible */}
             <div
@@ -175,7 +176,7 @@ export function GmailMessageList({ messages, className = '' }: GmailMessageListP
                 </div>
               </div>
             )}
-          </div>
+          </ToolCard>
         );
       })}
     </div>
