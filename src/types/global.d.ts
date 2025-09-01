@@ -6,6 +6,15 @@ declare global {
     chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) => Promise<any>;
     onChatStream: (callback: (data: { text: string, done: boolean, toolCalls?: any[], confidence?: number, error?: string, message?: string }) => void) => void;
     removeChatStreamListener: () => void;
+    // Chat persistence API
+    getChats: (userId: string) => Promise<any>;
+    getChat: (userId: string, chatId: string) => Promise<any>;
+    createChat: (userId: string, title?: string, initialMessage?: string) => Promise<any>;
+    updateChat: (userId: string, chatId: string, updates: any) => Promise<any>;
+    addMessage: (userId: string, chatId: string, message: any) => Promise<any>;
+    updateMessage: (userId: string, chatId: string, messageIndex: number, updates: any) => Promise<any>;
+    deleteChat: (userId: string, chatId: string) => Promise<any>;
+    clearChats: (userId: string) => Promise<any>;
   
     browserAgent: {
       execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) => Promise<any>;

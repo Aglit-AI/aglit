@@ -19,15 +19,22 @@ export interface ToolProvider {
   name: string;
   requiresAuth: boolean;
   getTools(): Tool[];
+  executeTool(toolName: string, args: Record<string, any>, userConnection?: any): Promise<any>;
 }
 
 @injectable()
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
+  private oauthManager?: any;
 
   constructor(oauthManager?: any) {
+    this.oauthManager = oauthManager;
     console.log('🔧 ToolRegistry initialized');
+  }
+
+  private getUserConnection(userId: string, providerId: string) {
+    return this.oauthManager?.getConnection(userId, providerId);
   }
 
   // Registry methods
@@ -54,7 +61,23 @@ export class ToolRegistry {
     // Register all tools from the provider
     const tools = provider.getTools();
     for (const tool of tools) {
-      this.registerTool(tool);
+      // Create a tool with execute method that delegates to the provider
+      const toolWithExecute: Tool = {
+        ...tool,
+        execute: async (parameters: any, context?: any) => {
+          const userId = context?.userId;
+          if (!userId) {
+            throw new Error('User ID is required for tool execution');
+          }
+          
+          // Get the user connection for this provider
+          const userConnection = this.getUserConnection ? this.getUserConnection(userId, tool.providerId || '') : undefined;
+          
+          return await provider.executeTool(tool.name, parameters, userConnection);
+        }
+      };
+      
+      this.registerTool(toolWithExecute);
     }
     
     console.log(`🔧 Registered provider: ${provider.name} with ${tools.length} tools`);

@@ -8,9 +8,14 @@ import { HomePage } from './pages/HomePage';
 
 // Window typings are declared in src/electron.d.ts
 
-// Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring
+// Enterprise Desktop mock styled with a16z pattern background + e2e chat wiring - HMR Test
 export default function EnterpriseDesktopHome() {
-  const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId, getCurrentChat } = useChatStateStore();
+  const { currentView, setCurrentView, chats, selectChat, createChat, currentChatId, getCurrentChat, loadChatsFromBackend } = useChatStateStore();
+
+  // Load chats from backend on component mount
+  useEffect(() => {
+    loadChatsFromBackend();
+  }, [loadChatsFromBackend]);
 
   // Browser view cleanup removed - functionality not currently needed
 

@@ -116,10 +116,21 @@ export class IPCRestAdapter {
       // Handle regular REST responses
       ipcMain.handle(ipcChannel, async (event, args) => {
         try {
-          // Handle URL parameters (e.g., :agentId)
+          // Handle URL parameters (e.g., :agentId, :userId, :chatId, :messageIndex)
           let url = `${this.baseURL}${restPath}`;
+          
+          // Replace all URL parameters
           if (args.agentId && restPath.includes(':agentId')) {
             url = url.replace(':agentId', args.agentId);
+          }
+          if (args.userId && restPath.includes(':userId')) {
+            url = url.replace(':userId', args.userId);
+          }
+          if (args.chatId && restPath.includes(':chatId')) {
+            url = url.replace(':chatId', args.chatId);
+          }
+          if (args.messageIndex !== undefined && restPath.includes(':messageIndex')) {
+            url = url.replace(':messageIndex', args.messageIndex.toString());
           }
 
           const response = await fetch(url, {
@@ -172,6 +183,15 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
     { ipc: 'getUserTools', method: 'GET', path: '/agents/users/tools' },
     { ipc: 'getAgentToolsById', method: 'GET', path: '/agents/:agentId/tools' },
     { ipc: 'executeAgentTool', method: 'POST', path: '/agents/:agentId/execute' },
+    // Chat persistence endpoints
+    { ipc: 'getChats', method: 'GET', path: '/chats/:userId' },
+    { ipc: 'getChat', method: 'GET', path: '/chats/:userId/:chatId' },
+    { ipc: 'createChat', method: 'POST', path: '/chats/:userId' },
+    { ipc: 'updateChat', method: 'PUT', path: '/chats/:userId/:chatId' },
+    { ipc: 'addMessage', method: 'POST', path: '/chats/:userId/:chatId/messages' },
+    { ipc: 'updateMessage', method: 'PUT', path: '/chats/:userId/:chatId/messages/:messageIndex' },
+    { ipc: 'deleteChat', method: 'DELETE', path: '/chats/:userId/:chatId' },
+    { ipc: 'clearChats', method: 'DELETE', path: '/chats/:userId' },
   ];
 
   adapter.createHandlers(commonRoutes);

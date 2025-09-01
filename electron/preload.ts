@@ -6,6 +6,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('sendChatMessage', args),
   chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),
+  // Chat persistence API
+  getChats: (userId: string) => ipcRenderer.invoke('getChats', { userId }),
+  getChat: (userId: string, chatId: string) => ipcRenderer.invoke('getChat', { userId, chatId }),
+  createChat: (userId: string, title?: string, initialMessage?: string) => 
+    ipcRenderer.invoke('createChat', { userId, title, initialMessage }),
+  updateChat: (userId: string, chatId: string, updates: any) => 
+    ipcRenderer.invoke('updateChat', { userId, chatId, ...updates }),
+  addMessage: (userId: string, chatId: string, message: any) => 
+    ipcRenderer.invoke('addMessage', { userId, chatId, ...message }),
+  updateMessage: (userId: string, chatId: string, messageIndex: number, updates: any) => 
+    ipcRenderer.invoke('updateMessage', { userId, chatId, messageIndex, ...updates }),
+  deleteChat: (userId: string, chatId: string) => 
+    ipcRenderer.invoke('deleteChat', { userId, chatId }),
+  clearChats: (userId: string) => ipcRenderer.invoke('clearChats', { userId }),
   onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
     // Listen for both event names for compatibility
     ipcRenderer.on('chat-stream', (_event, data) => callback(data))

@@ -42,30 +42,21 @@ export function ChatInput({
     const content = input.trim();
     if (!content && attachedFiles.length === 0) return;
 
-    console.log('🔧 ChatInput: handleSendMessage called with content:', content);
-    console.log('🔧 ChatInput: currentChatId:', currentChatId);
-    console.log('🔧 ChatInput: onMakeAgentClick exists:', !!onMakeAgentClick);
-
     // If there's no current chat ID, create a new chat instead of sending a message
     if (!currentChatId) {
-      console.log('🔧 ChatInput: No currentChatId, calling onMakeAgentClick');
       // Call the onCreateNewChat callback to create a new chat
       if (onMakeAgentClick) {
-        console.log('🔧 ChatInput: onMakeAgentClick callback exists, calling it');
         onMakeAgentClick();
         // The message will be handled by the chat creation flow
         setInput("");
         setAttachedFiles([]);
-        console.log('🔧 ChatInput: onMakeAgentClick completed, input cleared');
         return;
       } else {
-        console.log('🔧 ChatInput: onMakeAgentClick callback is undefined');
         return;
       }
     }
 
     // We have a currentChatId, so send the message directly
-    console.log('🔧 ChatInput: Using currentChatId, sending message directly');
     
     // Include attachment filenames inline so downstream parsing can pick them up
     const attachmentNote = attachedFiles.length > 0
@@ -80,7 +71,6 @@ export function ChatInput({
     try {
       await sendMessage(contentToSend, currentChatId, currentAgentId);
     } catch (error) {
-      console.error('Failed to send message:', error);
       // Restore the input if sending failed
       setInput(content);
     }
@@ -134,14 +124,12 @@ export function ChatInput({
     try {
       // Load the agent's tools and override the current chat context
       const agentTools = await getAgentTools(agentId);
-      console.log(`Switched to agent: ${agentId}, tools:`, agentTools);
       
       // Show a brief notification to user
       const agentName = agents.find(a => a.id === agentId)?.name || 'Unknown';
-      console.log(`Agent "${agentName}" loaded with ${agentTools.length} tools`);
       
     } catch (error) {
-      console.error('Failed to load agent tools:', error);
+      // Handle error silently
     }
   };
 

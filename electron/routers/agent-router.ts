@@ -2,6 +2,25 @@ import { Router, Request, Response } from 'express';
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 
+// Default contexts for each tool
+const DEFAULT_TOOL_CONTEXTS: Record<string, string> = {
+  // Google Workspace tools
+  'google_calendar_list': 'Schedule meetings and manage calendar events',
+  'google_drive_list': 'Organize and locate important documents',
+  'google_gmail_list': 'Help with professional email management and reading',
+  'google_gmail_send': 'Send professional emails and manage communication',
+  'google_find_contact': 'Find and manage contacts in Google Workspace',
+  // Microsoft 365 tools
+  'microsoft_calendar_list': 'Schedule meetings and manage calendar events in Microsoft 365',
+  'microsoft_drive_list': 'Organize and locate important documents in OneDrive/SharePoint',
+  'microsoft_mail_list': 'Help with professional email management and reading in Outlook'
+};
+
+// Helper function to get tool context with fallback to default
+const getToolContext = (toolName: string, agentContexts?: Record<string, string>): string => {
+  return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
+};
+
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
   toolRegistry: ToolRegistry;
@@ -62,8 +81,12 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Get the actual tool objects for the agent's registered tools
       const agentToolsList = allTools.filter(tool => toolNames.includes(tool.name));
       
-      // Also get the contexts for these tools
-      const contexts = agentContexts.get(agentId) || {};
+      // Also get the contexts for these tools with fallback to defaults
+      const agentContextsData = agentContexts.get(agentId) || {};
+      const contexts = agentToolsList.reduce((acc, tool) => {
+        acc[tool.name] = getToolContext(tool.name, agentContextsData);
+        return acc;
+      }, {} as Record<string, string>);
       
       res.json({ 
         tools: agentToolsList,
@@ -111,7 +134,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.post('/:agentId/send', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const { messages, userId, provider = 'ollama', model = 'qwen2.5:7b-instruct', systemPrompt } = req.body;
+      const { messages, userId, provider = 'ollama', model = 'qwen3:latest', systemPrompt, chatId } = req.body;
 
       if (!messages || !Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({
@@ -138,7 +161,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
       console.log(`🔧 Agent ${agentId} has ${agentToolsList.length} tools:`, agentToolsList.map(t => t.name));
 
-      // Convert tools to Vercel AI format
+      // Convert tools to Vercel AI format AND create tool descriptions for qwen3
       const vercelTools = agentToolsList.map(tool => ({
         type: 'function' as const,
         function: {
@@ -154,9 +177,38 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
       console.log(`🔧 Converted ${vercelTools.length} tools to Vercel AI format:`, vercelTools.map(t => t.function.name));
 
-      // Create system prompt
-      const defaultSystemPrompt = 'You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses.';
-      const fullSystemPrompt = systemPrompt || defaultSystemPrompt;
+      // Create tool descriptions for qwen3 (since it doesn't support native function calling)
+      const toolDescriptions = agentToolsList.map(tool => {
+        const params = tool.inputSchema?.properties ? 
+          Object.entries(tool.inputSchema.properties).map(([key, value]: [string, any]) => 
+            `${key}: ${value.description || value.type || 'string'}`
+          ).join(', ') : '';
+        
+        return `${tool.name}(${params}) - ${tool.description}`;
+      }).join('\n');
+
+      // Create system prompt with tool instructions for qwen 3
+      const baseSystemPrompt = `
+      You are a helpful AI assistant with access to various tools. When users ask for information that could be retrieved using your available tools, you should actively propose using those tools to provide the most helpful and accurate responses. Do not make up tool inputs. Use other tools to get the information you need. You may think internally, but please keep reasoning under 100 tokens.
+      `;
+      
+      const toolPrompt = agentToolsList.length > 0
+        ? `
+      
+      Available tools (ONLY use these exact tool names):
+      ${toolDescriptions}
+      
+      IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
+      \`\`\`tool_call
+      {"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+      \`\`\`
+      
+      DO NOT make up tool names. Only use the tool names listed above.`
+        : '';
+      
+      const fullSystemPrompt =
+        (systemPrompt ? baseSystemPrompt + systemPrompt : baseSystemPrompt) + toolPrompt;
+      
 
       if (wantsStreaming) {
         // Set up SSE headers
@@ -192,24 +244,66 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
         try {
           console.log(`🔧 Starting AI streaming with ${aiMessages.length} messages and ${vercelTools.length} tools...`);
+          console.log(`🔧 Model:`, model);
           console.log(`🔧 System prompt:`, fullSystemPrompt);
-          console.log(`🔧 Tools:`, vercelTools);
+          console.log(`🔧 Messages:`, JSON.stringify(aiMessages, null, 2));
+          console.log(`🔧 Tools:`, JSON.stringify(vercelTools, null, 2));
           
-          // Stream the response with tools
+          // Test Ollama connection first
+          console.log(`🔧 Testing Ollama connection...`);
+          
+          // For qwen3, don't use native tools since it doesn't support them well
+          // Instead, rely on the tool instructions in the system prompt
           const result = await streamText({
             model: ollama(model) as any,
             messages: aiMessages,
-            // Temporarily disable tools to test basic integration
+            // Disable tools for qwen3 to avoid compatibility issues
             // tools: vercelTools.length > 0 ? vercelTools as any : undefined,
-            temperature: 0.7
+            temperature: 0.7,
           });
 
-          console.log(`🔧 Stream result:`, result);
+          console.log(`🔧 Stream result created successfully:`, !!result);
 
-          // Stream each chunk
+          // Stream each chunk and parse for tool calls
+          let fullResponse = '';
           for await (const chunk of result.textStream) {
+            fullResponse += chunk;
             const data = JSON.stringify({ text: chunk, done: false });
             res.write(`data: ${data}\n\n`);
+          }
+
+          // Check if the response contains tool calls (frontend format)
+          console.log(`🔧 Checking for tool calls in response...`);
+          const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
+          let match;
+          const toolCalls: Array<{ name: string; arguments: any }> = [];
+
+          while ((match = toolCallPattern.exec(fullResponse)) !== null) {
+            try {
+              // Clean up the JSON by removing extra whitespace and newlines
+              const jsonStr = match[1].trim().replace(/\n\s*/g, ' ');
+              const toolCallData = JSON.parse(jsonStr);
+              
+              if (toolCallData.name && toolCallData.arguments) {
+                toolCalls.push({
+                  name: toolCallData.name,
+                  arguments: toolCallData.arguments
+                });
+                console.log(`🔧 Found tool call: ${toolCallData.name}`, toolCallData.arguments);
+              }
+            } catch (parseError) {
+              console.error('Failed to parse tool call:', match[1], parseError);
+            }
+          }
+
+          // Send toolCalls to frontend for execution
+          if (toolCalls.length > 0) {
+            const toolCallsData = JSON.stringify({ 
+              text: '', 
+              done: false,
+              toolCalls: toolCalls
+            });
+            res.write(`data: ${toolCallsData}\n\n`);
           }
 
           // Send final done event
@@ -251,25 +345,58 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
           });
         }
 
+        console.log(`🔧 Non-streaming: Starting AI with ${aiMessages.length} messages and ${vercelTools.length} tools...`);
+        console.log(`🔧 Non-streaming model:`, model);
+        console.log(`🔧 Non-streaming messages:`, JSON.stringify(aiMessages, null, 2));
+
+        // For qwen3, don't use native tools since it doesn't support them well
         const result = await streamText({
           model: ollama(model) as any,
           messages: aiMessages,
-          // Temporarily disable tools to test basic integration
+          // Disable tools for qwen3 to avoid compatibility issues
           // tools: vercelTools.length > 0 ? vercelTools as any : undefined,
-          temperature: 0.7
+          temperature: 0.1,
+          topP: 0.8,        // More focused sampling
+          topK: 20,         // Limit token diversity
         });
 
-        console.log(`🔧 Non-streaming result type:`, typeof result);
-        console.log(`🔧 Non-streaming result keys:`, Object.keys(result));
+        console.log(`🔧 Non-streaming result created:`, !!result);
 
         // Get the final text content
         const content = await result.text;
         console.log(`🔧 Final content:`, content);
 
+        // Check if the response contains tool calls and execute them
+        const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
+        let match;
+        const toolCalls: Array<{ name: string; arguments: any }> = [];
+        let toolResults: Array<{ toolCall: { name: string; arguments: any }; result?: any; error?: string }> = [];
+
+        while ((match = toolCallPattern.exec(content)) !== null) {
+          try {
+            // Clean up the JSON by removing extra whitespace and newlines
+            const jsonStr = match[1].trim().replace(/\n\s*/g, ' ');
+            const toolCallData = JSON.parse(jsonStr);
+            
+            if (toolCallData.name && toolCallData.arguments) {
+              toolCalls.push({
+                name: toolCallData.name,
+                arguments: toolCallData.arguments
+              });
+              console.log(`🔧 Found tool call: ${toolCallData.name}`, toolCallData.arguments);
+            }
+          } catch (parseError) {
+            console.error('Failed to parse tool call:', match[1], parseError);
+          }
+        }
+
+        // Tool execution will be handled by frontend
+
         res.json({
           success: true,
           content: content,
-          tools: agentToolsList
+          tools: agentToolsList,
+          toolCalls: toolCalls // Frontend will handle execution
         });
       }
 

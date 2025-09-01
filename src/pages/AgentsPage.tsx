@@ -148,10 +148,11 @@ export function AgentsPage() {
               <label className="text-sm font-medium text-warm-700">Model</label>
               <select 
                 className="w-full px-3 py-2 border rounded"
-                value={current.model || 'qwen2.5:7b-instruct'}
+                value={current.model || 'qwen3:latest'}
                 onChange={e => useAgentStore.getState().setAgentModel(current.id, e.target.value)}
               >
-                <option value="qwen2.5:7b-instruct">Qwen 2.5 7B Instruct (Default)</option>
+                <option value="qwen3:latest">Qwen 3 Latest (Default)</option>
+                <option value="qwen2.5:7b-instruct">Qwen 2.5 7B Instruct</option>
                 <option value="llama3.1:8b">LLaMA 3.1 8B</option>
                 <option value="llama3.1:8b-instruct-q5_0">LLaMA 3.1 8B Q5 (Balanced)</option>
                 <option value="llama3.1:8b-instruct-q4_0">LLaMA 3.1 8B Q4 (Fastest)</option>

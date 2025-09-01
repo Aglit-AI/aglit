@@ -80,6 +80,60 @@ export class GoogleToolsProvider implements ToolProvider {
             }
           }
         }
+      },
+      {
+        name: 'google_gmail_send',
+        description: 'Send an email via Gmail',
+        category: 'email',
+        providerId: 'google',
+        requiresAuth: true,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            to: {
+              type: 'string',
+              description: 'Recipient email address. This needs to be a valid email i.e. allen@aglit.ai'
+            },
+            subject: {
+              type: 'string',
+              description: 'Email subject'
+            },
+            body: {
+              type: 'string',
+              description: 'Email body content'
+            },
+            cc: {
+              type: 'string',
+              description: 'CC email addresses (comma separated)'
+            },
+            bcc: {
+              type: 'string',
+              description: 'BCC email addresses (comma separated)'
+            }
+          },
+          required: ['to', 'subject', 'body']
+        }
+      },
+      {
+        name: 'google_find_contact',
+        description: 'Find contacts by name or email using Google People API',
+        category: 'contacts',
+        providerId: 'google',
+        requiresAuth: true,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description: 'Name or email to search for'
+            },
+            pageSize: {
+              type: 'number',
+              description: 'Maximum number of results (default: 10)'
+            }
+          },
+          required: ['query']
+        }
       }
     ];
   }
@@ -102,6 +156,10 @@ export class GoogleToolsProvider implements ToolProvider {
         return this.listDriveFiles(auth, args);
       case 'google_gmail_list':
         return this.listGmailMessages(auth, args);
+      case 'google_gmail_send':
+        return this.sendGmailMessage(auth, args);
+      case 'google_find_contact':
+        return this.findGoogleContact(auth, args);
       default:
         throw new Error(`Unknown tool: ${toolName}`);
     }
@@ -183,5 +241,189 @@ export class GoogleToolsProvider implements ToolProvider {
     }
 
     return detailedMessages;
+  }
+
+  private async sendGmailMessage(auth: any, args: Record<string, any>): Promise<any> {
+    const gmail = google.gmail({ version: 'v1', auth });
+    
+    // Create the email message
+    const { to, subject, body, cc, bcc } = args;
+    
+    // Build email headers
+    const headers = [
+      `To: ${to}`,
+      `Subject: ${subject}`,
+    ];
+    
+    if (cc) {
+      headers.push(`Cc: ${cc}`);
+    }
+    
+    if (bcc) {
+      headers.push(`Bcc: ${bcc}`);
+    }
+    
+    // Create the raw email
+    const email = [
+      ...headers,
+      '',  // Empty line separates headers from body
+      body
+    ].join('\n');
+    
+    // Encode the email in base64url format
+    const encodedEmail = Buffer.from(email)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    
+    try {
+      const response = await gmail.users.messages.send({
+        userId: 'me',
+        requestBody: {
+          raw: encodedEmail
+        }
+      });
+      
+      return {
+        success: true,
+        messageId: response.data.id,
+        threadId: response.data.threadId,
+        message: `Email sent successfully to ${to}`
+      };
+    } catch (error) {
+      throw new Error(`Failed to send email: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  private async findGoogleContact(auth: any, args: any) {
+    const people = google.people({ version: 'v1', auth });
+    const results: any[] = [];
+    let uniqueResults: any[] = [];
+    
+    try {
+      // Method 1: Search Gmail contacts (most reliable)
+      try {
+        const contactsData = await (people.people as any).searchContacts({
+          query: args.query,
+          pageSize: args.pageSize || 10,
+          readMask: 'names,emailAddresses,phoneNumbers,organizations'
+        });
+        
+        if (contactsData.data.results && contactsData.data.results.length > 0) {
+          const contactResults = contactsData.data.results.map((r: any) => {
+            const person = r.person;
+            const name = person?.names?.[0]?.displayName || 
+                        (person?.names?.[0]?.givenName + ' ' + person?.names?.[0]?.familyName) || 'Unknown';
+
+            const emails = person?.emailAddresses?.map((e: any) => e.value) || [];
+            const phones = person?.phoneNumbers?.map((p: any) => p.value) || [];
+            const organization = person?.organizations?.[0]?.name || '';
+            
+            return { 
+              name, 
+              emails, 
+              phones,
+              organization,
+              source: 'gmail_contacts'
+            };
+          });
+          
+          results.push(...contactResults);
+          console.log(`✅ Found ${contactResults.length} contacts from Gmail contacts`);
+        }
+      } catch (contactsError: any) {
+        // Check if this is a scope-related error
+        if (contactsError.code === 403 && 
+            (contactsError.message?.includes('insufficient authentication scopes') || 
+             contactsError.message?.includes('PERMISSION_DENIED'))) {
+          throw new Error('SCOPE_REQUIRED:contacts.readonly');
+        }
+        console.log('Gmail contacts search failed:', contactsError);
+      }
+      
+      // Method 2: Search people directory (broader search)
+      try {
+        const peopleData = await people.people.searchDirectoryPeople({
+          query: args.query,
+          pageSize: args.pageSize || 10,
+          readMask: 'names,emailAddresses,phoneNumbers,organizations'
+        });
+        
+        if (peopleData.data.people && peopleData.data.people.length > 0) {
+          const peopleResults = peopleData.data.people.map((person: any) => ({
+            name: person.names?.[0]?.displayName || 'Unknown',
+            emails: person.emailAddresses?.map((e: any) => e.value) || [],
+            phones: person.phoneNumbers?.map((p: any) => p.value) || [],
+            organization: person.organizations?.[0]?.name || '',
+            source: 'people_directory'
+          }));
+          
+          results.push(...peopleResults);
+          console.log(`✅ Found ${peopleResults.length} people from directory search`);
+        }
+      } catch (peopleError: any) {
+        // Check if this is a scope-related error
+        if (peopleError.code === 403 && 
+            (peopleError.message?.includes('insufficient authentication scopes') || 
+             peopleError.message?.includes('PERMISSION_DENIED'))) {
+          throw new Error('SCOPE_REQUIRED:contacts.readonly');
+        }
+        console.log('People directory search failed:', peopleError);
+      }
+      
+      // Method 3: Try Google Directory API (admin-only, but worth trying)
+      try {
+        const directory = google.admin({ version: 'directory_v1', auth });
+        const directoryData = await directory.users.list({
+          query: `name:${args.query} OR email:${args.query}`,
+          maxResults: args.pageSize || 10,
+          orderBy: 'email'
+        });
+        
+        if (directoryData.data.users && directoryData.data.users.length > 0) {
+          const directoryResults = directoryData.data.users.map((user: any) => ({
+            name: user.name?.fullName || user.primaryEmail,
+            emails: [user.primaryEmail],
+            phones: [],
+            organization: user.organizations?.[0]?.name || '',
+            source: 'admin_directory'
+          }));
+          
+          results.push(...directoryResults);
+          console.log(`✅ Found ${directoryResults.length} users from admin directory`);
+        }
+      } catch (directoryError: any) {
+        // Check if this is a scope-related error
+        if (directoryError.code === 403 && 
+            (directoryError.message?.includes('insufficient authentication scopes') || 
+             directoryError.message?.includes('PERMISSION_DENIED'))) {
+          throw new Error('SCOPE_REQUIRED:admin.directory.user.readonly');
+        }
+        console.log('Admin directory search failed (expected for non-admin users):', directoryError);
+      }
+      
+      // Remove duplicates based on email addresses
+      uniqueResults = results.filter((result, index, self) => {
+        const resultEmails = result.emails || [];
+        return index === self.findIndex(r => {
+          const rEmails = r.emails || [];
+          return resultEmails.some((email: string) => rEmails.includes(email));
+        });
+      });
+      
+      console.log(`🔍 Total unique results: ${uniqueResults.length} (from ${results.length} total)`);
+      
+    } catch (error) {
+      console.error('Error in contact search:', error);
+      throw error;
+    }
+    
+    return { 
+      count: uniqueResults.length, 
+      results: uniqueResults,
+      query: args.query,
+      searchMethods: ['gmail_contacts', 'people_directory', 'admin_directory']
+    };
   }
 }

@@ -18,9 +18,9 @@ export function HomePage({
     console.log('🚀 HomePage: Starting handleCreateNewChat with message:', message);
     
     try {
-      // Create a new chat WITHOUT the initial message (to avoid duplication)
+      // Create a new chat WITH the initial message
       console.log('🚀 HomePage: Creating new chat...');
-      const chatId = createChat(); // Don't pass the message here
+      const chatId = await createChat(message); // Pass the message here
       console.log('🚀 HomePage: Chat created with ID:', chatId);
       
       // Navigate to chat view immediately after creating the chat
@@ -28,14 +28,8 @@ export function HomePage({
       setCurrentView('chat');
       console.log('🚀 HomePage: Navigation to chat view completed');
       
-      // Now send the message to the backend so the model can respond
-      // This will happen in the background while the user is already on the chat page
-      console.log('🚀 HomePage: Sending initial message to backend...');
-      sendMessage(message, chatId).catch(error => {
-        console.error('🚀 HomePage: Failed to send initial message:', error);
-        // TODO: Show error message to user
-      });
-      console.log('🚀 HomePage: Message sent to backend (async)');
+      // The message is already added to the chat, so we don't need to send it again
+      console.log('🚀 HomePage: Chat creation completed successfully');
     } catch (error) {
       console.error('🚀 HomePage: Failed to create chat:', error);
       // TODO: Show error message to user

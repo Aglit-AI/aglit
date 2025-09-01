@@ -43,6 +43,42 @@ node simple-mcp-server.js
 npm run dev
 ```
 
+## 🔄 Development & Hot Module Replacement (HMR)
+
+The app supports Hot Module Replacement for both the React frontend and Electron main process:
+
+### Available Development Scripts
+
+```bash
+# Standard development (recommended)
+npm run dev
+
+# Enhanced HMR for Electron main process
+npm run dev:hmr
+
+# Separate Vite and Electron processes (for debugging)
+npm run dev:separate
+
+# Electron-only development (for main process changes)
+npm run dev:electron
+```
+
+### HMR Behavior
+
+- **React Components**: Changes to `src/` files trigger instant HMR
+- **Electron Main Process**: Changes to `electron/` files trigger automatic restart
+- **TypeScript Compilation**: Automatic compilation with `--watch` mode
+- **Nodemon**: Watches `dist-electron/` for changes and restarts Electron
+
+### Troubleshooting HMR
+
+If HMR isn't working:
+
+1. **Check TypeScript compilation**: Ensure `tsc -p tsconfig.electron.json --watch` is running
+2. **Verify nodemon**: Check that nodemon is watching the correct directories
+3. **Restart processes**: Use `Ctrl+C` to stop all processes and restart with `npm run dev`
+4. **Clear cache**: Delete `dist-electron/` and restart
+
 ## 🔐 Security
 
 - OAuth credentials are embedded in the app (standard for desktop apps)

@@ -6,9 +6,10 @@ import 'reflect-metadata'
 import { container } from 'tsyringe'
 import { createMCPRouter } from './routers/mcp-router.js'
 import { createAgentRouter } from './routers/agent-router.js'
-
-import { createModelRouter } from './routers/model-router.js'
 import { createChatRouter } from './routers/chat-router.js'
+import { createModelRouter } from './routers/model-router.js'
+import { ChatService } from './services/chat-service.js'
+
 import { OllamaInstaller } from './llm/ollama-installer.js'
 import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js'
 import { ipcMain } from 'electron'
@@ -53,6 +54,11 @@ async function createWindow() {
     const devURL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173'
     await mainWindow.loadURL(devURL)
     mainWindow.webContents.openDevTools({ mode: 'detach' })
+    
+    // Enable HMR for development
+    mainWindow.webContents.on('did-finish-load', () => {
+      console.log('🔄 Window loaded, HMR ready - Testing HMR functionality')
+    })
   } else {
     const indexPath = url.pathToFileURL(path.join(__dirname, '../dist/index.html')).toString()
     await mainWindow.loadURL(indexPath)
@@ -118,13 +124,20 @@ async function createWindow() {
 
 
 
+      // Create chat service
+      const chatService = new ChatService();
+
+      // Create and mount the chat router
+      const chatRouter = createChatRouter({
+        chatService
+      });
+
       // Create and mount the model router
       const modelRouter = createModelRouter({
         ollamaInstaller
       });
 
-      // Create and mount the chat router
-      const chatRouter = createChatRouter({});
+
 
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
@@ -139,9 +152,9 @@ async function createWindow() {
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
       expressApp.use('/agents', agentRouter);
-
+      expressApp.use('/chats', chatRouter);
       expressApp.use('/models', modelRouter);
-      expressApp.use('/chat', chatRouter);
+
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '8080');
@@ -152,8 +165,8 @@ async function createWindow() {
         console.log(`📊 Health check: http://${host}:${port}/health`);
         console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
         console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
+        console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
         console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
-        console.log(`💬 Chat endpoints: http://${host}:${port}/chat/*`);
 
         // Create IPC handlers AFTER the server is listening
         console.log('🔧 Setting up IPC-to-REST adapter...');
@@ -174,7 +187,9 @@ async function createWindow() {
           const defaultTools = [
             'google_calendar_list',
             'google_drive_list', 
-            'google_gmail_list'
+            'google_gmail_list',
+            'google_gmail_send',
+            'google_find_contact'
           ];
           
           // Wait a bit for tool registration to complete

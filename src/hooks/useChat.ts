@@ -75,11 +75,11 @@ export function useSendChatMessage() {
         // Convert tools to Vercel AI SDK format
         const aiTools = formatToolsForAI(availableTools);
         
-        console.log("🔧 Using Vercel AI SDK with Ollama (Qwen2.5:7b-instruct) for native tool calling");
+        console.log("🔧 Using Vercel AI SDK with Ollama (Qwen3:latest) for native tool calling");
         console.log("🔧 Tools available:", Object.keys(aiTools));
 
         const result = await streamText({
-          model: ollama('qwen2.5:7b-instruct') as any,
+          model: ollama('qwen3:latest') as any,
           messages: request.messages,
           tools: aiTools,
           temperature: 0.7
