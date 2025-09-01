@@ -7,23 +7,31 @@ export class DriveService {
       
       const drive = google.drive({ version: 'v3', auth });
       
-      // Build query parameters - use simple approach to avoid API issues
+      // Build query parameters - simple and intuitive approach
       let query = '';
       let isOwnerSearch = false;
       let ownerSearchTerm = '';
       
-      // Handle owner-based search using the new ownerName parameter
+      // Handle simple search parameter
+      if (args.search && typeof args.search === 'string') {
+        const searchTerm = args.search.trim();
+        console.log('📁 Simple text search for:', searchTerm);
+        query = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
+      }
+      
+      // Handle owner-based search parameter
       if (args.ownerName && typeof args.ownerName === 'string') {
         ownerSearchTerm = args.ownerName.trim();
         isOwnerSearch = true;
-        console.log('📁 Owner-based search for:', ownerSearchTerm, 'Exact match:', args.exactOwnerMatch);
+        console.log('📁 Owner-based search for:', ownerSearchTerm);
         
-        // Use broad content search, then filter by owner client-side for better control
-        query = `fullText contains '${ownerSearchTerm}' or name contains '${ownerSearchTerm}'`;
-        console.log('📁 Using broad search for owner filtering:', query);
+        // If we already have a search query, combine them
+        const ownerQuery = `fullText contains '${ownerSearchTerm}' or name contains '${ownerSearchTerm}'`;
+        query = query ? `(${query}) and (${ownerQuery})` : ownerQuery;
       }
-      // Handle regular query searches
-      else if (args.query && typeof args.query === 'string') {
+      
+      // Handle legacy query parameter (for backwards compatibility)
+      if (!query && args.query && typeof args.query === 'string') {
         const originalQuery = args.query.trim();
         console.log('📁 Regular query search:', originalQuery);
         
@@ -88,8 +96,7 @@ export class DriveService {
       // If this was an owner search, filter and prioritize files owned by people matching the search term
       if (isOwnerSearch && ownerSearchTerm) {
         const searchTerm = ownerSearchTerm.toLowerCase();
-        const isExactMatch = args.exactOwnerMatch === true;
-        console.log('📁 Filtering and prioritizing results for owner:', searchTerm, 'Exact match:', isExactMatch);
+        console.log('📁 Filtering and prioritizing results for owner:', searchTerm);
         
         // Separate files into those owned by matching people and others
         const ownedByPerson: typeof files = [];
@@ -100,17 +107,10 @@ export class DriveService {
             const displayName = owner.displayName?.toLowerCase() || '';
             const emailName = owner.emailAddress?.split('@')[0].toLowerCase() || '';
             
-            if (isExactMatch) {
-              // Exact match: owner name must be exactly the search term or email username must match
-              return displayName === searchTerm || 
-                     emailName === searchTerm ||
-                     displayName.split(' ').some(namePart => namePart === searchTerm);
-            } else {
-              // Partial match: search term can be contained in owner name or email
-              return displayName.includes(searchTerm) || 
-                     emailName.includes(searchTerm) ||
-                     owner.emailAddress?.toLowerCase().includes(searchTerm);
-            }
+            // Simple matching: search term can be contained in owner name or email
+            return displayName.includes(searchTerm) || 
+                   emailName.includes(searchTerm) ||
+                   owner.emailAddress?.toLowerCase().includes(searchTerm);
           });
           
           const isOwnedByMatchingPerson = matchingOwners && matchingOwners.length > 0;
@@ -126,7 +126,7 @@ export class DriveService {
         
         // Return files owned by matching person first, then others
         files = [...ownedByPerson, ...otherFiles];
-        console.log(`📁 Found ${ownedByPerson.length} files owned by '${searchTerm}' (exact: ${isExactMatch}), ${otherFiles.length} other files`);
+        console.log(`📁 Found ${ownedByPerson.length} files owned by '${searchTerm}', ${otherFiles.length} other files`);
         console.log('📁 Sample of files owned by matching person:', ownedByPerson.slice(0, 3).map(f => f.name));
         console.log('📁 Final result count being returned:', files.length);
       }
