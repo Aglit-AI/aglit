@@ -2,9 +2,7 @@ import React from 'react';
 import { Loader2, CheckCircle, XCircle, RefreshCw, Settings } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { useOAuth } from '../../hooks/useTools';
-import { GmailMessageList } from '../tools/GmailMessageList';
-import { GmailSendResult } from '../tools/GmailSendResult';
-import { ContactSearchResults } from '../tools/ContactSearchResults';
+import { renderSpecializedResult } from './utils/resultRenderers';
 
 export interface ToolExecutionData {
   id: string;
@@ -93,8 +91,8 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     return Object.entries(args)
       .slice(0, 3) // Show only first 3 arguments
       .map(([key, value]) => {
-        const displayValue = typeof value === 'string' && value.length > 30 
-          ? value.substring(0, 30) + '...'
+        const displayValue = typeof value === 'string' && value.length > 60 
+          ? value.substring(0, 60) + '...'
           : String(value);
         return `${key}: ${displayValue}`;
       })
@@ -122,35 +120,18 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
 
   const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
 
-  // Helper function to render specialized result components
-  const renderSpecializedResult = (result: any, toolName: string) => {
+  // Helper function to render specialized result components using the registry
+  const renderSpecializedComponent = (result: any, toolName: string) => {
     // Debug logging
     console.log('🔍 Checking specialized result:', { 
       toolName, 
       resultType: typeof result, 
       isArray: Array.isArray(result),
-      resultSample: Array.isArray(result) ? result[0] : result
+      resultLength: Array.isArray(result) ? result.length : 'N/A',
+      resultSample: Array.isArray(result) && result.length > 0 ? result[0] : result
     });
     
-    // Gmail list results
-    if ((toolName === 'google_gmail_list' || toolName.includes('gmail_list')) && Array.isArray(result)) {
-      console.log('✅ Gmail list detected, rendering specialized component');
-      return <GmailMessageList messages={result} />;
-    }
-    
-    // Gmail send results
-    if ((toolName === 'google_gmail_send' || toolName.includes('gmail_send')) && result) {
-      console.log('✅ Gmail send detected, rendering specialized component');
-      return <GmailSendResult result={result} originalArgs={execution.arguments} />;
-    }
-    
-    // Contact search results
-    if ((toolName === 'google_find_contact' || toolName.includes('find_contact')) && result && typeof result === 'object') {
-      console.log('✅ Contact search detected, rendering specialized component');
-      return <ContactSearchResults data={result} onReauth={handleGoogleReauth} />;
-    }
-    
-    return null;
+    return renderSpecializedResult(result, toolName, handleGoogleReauth, execution.arguments);
   };
 
   // Check if this tool execution has a failed result with fix action
@@ -256,7 +237,7 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
             {/* Result */}
             {execution.status === 'completed' && execution.result && !hasFailedResult && (
               (() => {
-                const specializedResult = renderSpecializedResult(execution.result, execution.name);
+                const specializedResult = renderSpecializedComponent(execution.result, execution.name);
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
                   const hasError = execution.result && typeof execution.result === 'object' && execution.result.error;

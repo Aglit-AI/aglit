@@ -107,7 +107,7 @@ I'll search for contacts matching your criteria and check your calendar for avai
 
 CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. Only if it's impoosible to proceed and you've exhausted all your tools should you ask the user for more information.
 
-IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
+IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking. Also include the tool calls for each tool you use.
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
