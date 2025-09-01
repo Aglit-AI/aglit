@@ -352,8 +352,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
   });
 
   router.get('/auth/:provider/callback', async (req: Request, res: Response) => {
+    const { provider } = req.params;
     try {
-      const { provider } = req.params;
       const { code, state } = req.query;
       
       if (!code || !state) {

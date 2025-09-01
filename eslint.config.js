@@ -75,6 +75,13 @@ module.exports = [
       'prefer-const': 'error',
       'no-var': 'error',
       'no-undef': 'off', // Disable no-undef since we're in a browser environment
+      
+      // File size limits
+      'max-lines': ['error', {
+        max: 500,
+        skipBlankLines: true,
+        skipComments: true
+      }]
     },
     settings: {
       react: {

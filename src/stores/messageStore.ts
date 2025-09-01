@@ -2,9 +2,10 @@ import { create } from 'zustand';
 import { Message } from '../components/types';
 import { ProposedAction } from '../components/chat/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
-import { useToolStore } from './toolStore'; // DEPRECATED: migrate to ActionExecutionProvider context
+import { useToolStore } from './toolStore';
 import { useModelStore } from './modelStore';
 import { useAgentStore } from './agentStore';
+import { StreamUtils } from './utils/streamUtils';
 
 interface MessageState {
   // Streaming state
@@ -86,7 +87,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       const myStreamId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
       set({ activeStreamId: myStreamId });
 
-      // Remove any existing listeners first (guard in case preload isn't available)
+      // Remove any existing listeners first
       try {
         if (window.electronAPI?.removeChatStreamListener) {
           window.electronAPI.removeChatStreamListener();
@@ -97,9 +98,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         console.warn('Failed to remove chat stream listeners:', e);
       }
       
-      // Set up streaming listener with small buffer to avoid flicker of short fragments
+      // Set up streaming listener with buffer
       let streamBuffer = '';
       let flushTimer: any = null;
+      
       const flush = () => {
         if (!streamBuffer) return;
         const chunk = streamBuffer;
@@ -126,7 +128,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         // Ignore updates from stale streams
         if (get().activeStreamId !== myStreamId) return;
         
-
         // Check for error responses that require regeneration
         if (data.error === 'INVALID_TOOL_FORMAT') {
           console.log('🔄 Tool format error detected, requesting regeneration');
@@ -157,7 +158,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             if (chatForRegeneration) {
               const lastUserMessage = chatForRegeneration.messages[chatForRegeneration.messages.length - 2];
               if (lastUserMessage && lastUserMessage.role === 'user') {
-                // Send the same user message again to trigger regeneration
                 get().sendMessage(lastUserMessage.content, targetChatId, undefined);
               }
             }
@@ -175,17 +175,16 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           flushTimer = setTimeout(() => { flush(); flushTimer = null; }, 200);
         }
 
-        // When streaming is done, check for tool calls in AI response and store rawContent
+        // When streaming is done
         if (data.done) {
           console.log('🔄 Streaming completed, saving assistant message to backend...');
           
-          // Get the final assistant message content
+          // Save assistant message to backend
           const chatsForSave = useChatStateStore.getState().chats;
           const chatForSave = chatsForSave.find(chat => chat.id === targetChatId);
           if (chatForSave) {
             const lastMessage = chatForSave.messages[chatForSave.messages.length - 1];
             if (lastMessage && lastMessage.role === 'assistant') {
-              // Save the assistant message to backend
               try {
                 if (window.electronAPI && 'addMessage' in window.electronAPI) {
                   await (window.electronAPI as any).addMessage('default-user', targetChatId, {
@@ -195,23 +194,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     proposedActions: lastMessage.proposedActions
                   });
                   console.log('🔄 Assistant message saved to backend successfully');
-                } else {
-                  // Fallback to direct HTTP call
-                  const response = await fetch(`http://localhost:8080/chats/default-user/${targetChatId}/messages`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      role: 'assistant',
-                      content: lastMessage.content,
-                      rawContent: lastMessage.rawContent,
-                      proposedActions: lastMessage.proposedActions
-                    })
-                  });
-                  if (response.ok) {
-                    console.log('🔄 Assistant message saved to backend via HTTP successfully');
-                  } else {
-                    console.log('🔄 Failed to save assistant message via HTTP:', response.status);
-                  }
                 }
               } catch (error) {
                 console.error('🔄 Failed to save assistant message to backend:', error);
@@ -238,32 +220,15 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               });
             }
           }
-          // Check if we have tool calls in the stream data (only process once per stream)
-          if (data.toolCalls && data.toolCalls.length > 0 && data.done) {
-            // Reduced logging - only log essential info
+          
+          // Handle tool calls - from stream data first
+          if (data.toolCalls && data.toolCalls.length > 0) {
             console.log(`🔍 Found ${data.toolCalls.length} tool calls in stream data`);
+            const actions = StreamUtils.createActionProposals(data.toolCalls);
             
-            const actions: ProposedAction[] = [];
-            
-            // Create action proposals from the tool calls
-            for (const toolCall of data.toolCalls) {
-              const action = {
-                id: `${toolCall.name}_${Math.random().toString(36).substr(2, 6)}`,
-                tool: toolCall.name,
-                arguments: toolCall.arguments || {},
-                description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
-              };
-              
-              actions.push(action);
-              
-              // DISABLED: ToolStore is deprecated - ActionExecutionProvider handles all tool execution
-              // useToolStore.getState().setActionStatus(action.id, 'pending');
-            }
-            
-            // DEPRECATED: Add all actions to the toolStore - migrate to ActionExecutionProvider
+            // Add actions to toolStore and message
             useToolStore.getState().proposeActions(targetChatId, actions);
             
-            // Add actions to the message (replace any existing ones to prevent duplicates)
             const currentChats = useChatStateStore.getState().chats;
             const chatForActionUpdate = currentChats.find(chat => chat.id === targetChatId);
             if (chatForActionUpdate) {
@@ -272,66 +237,29 @@ export const useMessageStore = create<MessageState>((set, get) => ({
               if (updatedMessages[messageIndex]) {
                 updatedMessages[messageIndex] = {
                   ...updatedMessages[messageIndex],
-                  proposedActions: actions // Replace instead of append to prevent duplicates
+                  proposedActions: actions
                 };
               }
               useChatStateStore.getState().updateChat(targetChatId, {
                 messages: updatedMessages,
                 updatedAt: new Date()
               });
-              // Reduced logging - only log essential info
-              console.log(`🔍 Added ${actions.length} action proposals to message and toolStore`);
             }
           } else {
-            // Also check for tool calls in the AI response text if not in stream data
+            // Check for tool calls in AI response text
             const currentChats = useChatStateStore.getState().chats;
             const chatForToolParsing = currentChats.find(chat => chat.id === targetChatId);
             if (chatForToolParsing) {
               const lastMessage = chatForToolParsing.messages[chatForToolParsing.messages.length - 1];
               if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
-                // Parse tool calls from the AI response
-                const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
-                let match;
-                const parsedToolCalls: any[] = [];
+                const parsedToolCalls = StreamUtils.parseToolCallsFromText(lastMessage.content);
                 
-                while ((match = toolCallPattern.exec(lastMessage.content)) !== null) {
-                  try {
-                    const toolCall = JSON.parse(match[1].trim());
-                    if (toolCall.name && toolCall.arguments) {
-                      parsedToolCalls.push({
-                        name: toolCall.name,
-                        arguments: toolCall.arguments
-                      });
-                    }
-                  } catch (e) {
-                    console.log('Failed to parse tool call from message:', match[1]);
-                  }
-                }
-                
-                // Create actions from parsed tool calls
                 if (parsedToolCalls.length > 0) {
-                  // Reduced logging - only log essential info
                   console.log(`🔍 Found ${parsedToolCalls.length} tool calls in AI response text`);
+                  const actions = StreamUtils.createActionProposals(parsedToolCalls);
                   
-                  const actions: ProposedAction[] = [];
-                  
-                  for (const toolCall of parsedToolCalls) {
-                    const action = {
-                      id: `${toolCall.name}_${Math.random().toString(36).substr(2, 6)}`,
-                      tool: toolCall.name,
-                      arguments: toolCall.arguments || {},
-                      description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
-                    };
-                    
-                    actions.push(action);
-                    // DISABLED: ToolStore is deprecated - ActionExecutionProvider handles all tool execution
-                    // useToolStore.getState().setActionStatus(action.id, 'pending');
-                  }
-                  
-                  // DEPRECATED: Add actions to toolStore - migrate to ActionExecutionProvider
                   useToolStore.getState().proposeActions(targetChatId, actions);
                   
-                  // Add actions to the message
                   const updatedMessages = [...chatForToolParsing.messages];
                   const messageIndex = updatedMessages.length - 1;
                   if (updatedMessages[messageIndex]) {
@@ -344,12 +272,12 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     messages: updatedMessages,
                     updatedAt: new Date()
                   });
-                  // Reduced logging - only log essential info
-                  console.log(`🔍 Added ${actions.length} action proposals from AI response text`);
                 }
               }
             }
           }
+          
+          // Final cleanup
           if (get().activeStreamId !== myStreamId) return;
           try {
             if (window.electronAPI?.removeChatStreamListener) {
@@ -360,24 +288,25 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           } catch (e) { /* noop */ }
           
           // Flush any remaining buffer
-          try { if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; } flush(); } catch (e) { void e; }
+          try { 
+            if (flushTimer) { 
+              clearTimeout(flushTimer); 
+              flushTimer = null; 
+            } 
+            flush(); 
+          } catch (e) { void e; }
 
-          // Get the AI response and check for proper tool calls
+          // Clean content and final processing
           const currentChats = useChatStateStore.getState().chats;
           const chatForToolCheck = currentChats.find(chat => chat.id === targetChatId);
           if (chatForToolCheck) {
             const lastMessage = chatForToolCheck.messages[chatForToolCheck.messages.length - 1];
             if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content.trim()) {
-              // Reduced logging - only log essential info
-              console.log(`🔍 AI response completed, checking for tools`);
-              
-              // Tool calls are handled by the backend via Vercel AI SDK
-              // No need to manually parse and execute tools
+              console.log(`🔍 AI response completed`);
               
               // Clean tool_use tags from the displayed message content
-              const cleanContent = lastMessage.content.replace(/<tool_use>[\s\S]*?<\/tool_use>/gi, '').trim();
+              const cleanContent = StreamUtils.cleanToolUseTags(lastMessage.content);
               
-              // Update the message with cleaned content
               const chatForContentUpdate = useChatStateStore.getState().chats.find(chat => chat.id === targetChatId);
               if (chatForContentUpdate) {
                 const updatedMessages = [...chatForContentUpdate.messages];
@@ -409,66 +338,58 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         console.warn('Failed to set up chat stream listener:', e);
       }
 
-      // Send the message to the backend via Electron IPC
+      // Send message to backend
       try {
         if (window.electronAPI?.sendChatMessage) {
-          // Get the model from the current agent, fallback to global model store
+          // Get model configuration
           let provider = 'ollama';
           let model = 'qwen3:latest';
-          const agentId = 'executive-assistant-default'; // Default agent
-          const userId = 'default-user'; // Default user
+          const defaultAgentId = agentId || 'executive-assistant-default';
+          const userId = 'default-user';
           
-          if (agentId) {
-            const currentAgent = useAgentStore.getState().agents.find(a => a.id === agentId);
+          if (defaultAgentId) {
+            const currentAgent = useAgentStore.getState().agents.find(a => a.id === defaultAgentId);
             if (currentAgent?.model) {
-              // Use agent's configured model
               model = currentAgent.model;
               console.log('🔧 Using agent configured model:', model);
             } else {
-              // Fallback to global model store
               const currentModel = useModelStore.getState().getCurrentModel();
               provider = currentModel?.provider?.id || 'ollama';
               model = currentModel?.model?.id || 'qwen3:latest';
               console.log('🔧 Using global model store fallback:', { provider, model });
             }
           } else {
-            // No agent specified, use global model store
             const currentModel = useModelStore.getState().getCurrentModel();
             provider = currentModel?.provider?.id || 'ollama';
             model = currentModel?.model?.id || 'qwen3:latest';
             console.log('🔧 Using global model store (no agent):', { provider, model });
           }
           
-          // Reduced logging - only log essential info
-          console.log('🔧 Sending chat message with model:', model);
-          
-          // Get system prompt from current agent or frontend settings
+          // Get system prompt
           let systemPrompt = '';
-          if (agentId) {
-            const currentAgent = useAgentStore.getState().agents.find(a => a.id === agentId);
+          if (defaultAgentId) {
+            const currentAgent = useAgentStore.getState().agents.find(a => a.id === defaultAgentId);
             systemPrompt = currentAgent?.systemPrompt || '';
           }
           if (!systemPrompt) {
             systemPrompt = localStorage.getItem('systemPrompt') || '';
           }
           
-          // Send the message and wait for streaming to complete
           const params = {
             messages: allMessages,
             provider,
             model,
             systemPrompt,
-            agentId,
+            agentId: defaultAgentId,
             userId
           };
           
           console.log('🔧 Sending chat message with params:', params);
           const result = await window.electronAPI.sendChatMessage(params);
           
-          // For streaming responses, we need to wait for the done event
+          // For streaming responses, wait for completion
           if (result.streaming) {
             console.log('🔧 Waiting for streaming to complete...');
-            // Wait for the streaming to complete by checking if the last message is no longer loading
             return new Promise<void>((resolve) => {
               const checkStreamingComplete = () => {
                 const currentChat = useChatStateStore.getState().chats.find(chat => chat.id === targetChatId);
@@ -480,14 +401,13 @@ export const useMessageStore = create<MessageState>((set, get) => ({
                     return;
                   }
                 }
-                // Check again in 100ms
                 setTimeout(checkStreamingComplete, 100);
               };
               checkStreamingComplete();
             });
           }
         } else {
-          // Fallback: simulate a response
+          // Fallback
           setTimeout(() => {
             if (get().activeStreamId === myStreamId) {
               streamHandler({ text: "I'm sorry, but I'm not connected to a backend service. Please check your configuration.", done: true });

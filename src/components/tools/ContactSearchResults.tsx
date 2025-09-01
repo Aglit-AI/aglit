@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { User, Mail, Phone, Building, Search, ChevronDown, ChevronRight, Users, Copy, ExternalLink, CheckCircle } from 'lucide-react';
+import { User, Mail, Phone, Building, Search, ChevronDown, ChevronRight, Users, Copy, ExternalLink, CheckCircle, RefreshCcw } from 'lucide-react';
 
 interface Contact {
   name: string;
@@ -22,9 +22,10 @@ interface ContactSearchResultsProps {
     error?: string;
   };
   className?: string;
+  onReauth?: () => void;
 }
 
-export function ContactSearchResults({ data, className = '' }: ContactSearchResultsProps) {
+export function ContactSearchResults({ data, className = '', onReauth }: ContactSearchResultsProps) {
   const [expandedContacts, setExpandedContacts] = useState<Set<number>>(new Set());
   const [copiedItems, setCopiedItems] = useState<Set<string>>(new Set());
 
@@ -80,18 +81,48 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
   };
 
   if (data.error) {
+    // Check if it's an OAuth/authentication error
+    const isAuthError = data.error.includes('authentication') || 
+                        data.error.includes('SCOPE_REQUIRED') || 
+                        data.error.includes('unauthorized') ||
+                        data.error.includes('invalid_grant') ||
+                        data.error.includes('401') ||
+                        data.error.includes('403');
+    
     return (
       <div className={`p-6 text-center ${className}`}>
-        <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-6 border border-red-200 dark:border-red-800">
-          <Search className="w-12 h-12 mx-auto mb-4 text-red-400 dark:text-red-500 opacity-60" />
-          <h3 className="text-lg font-semibold text-red-800 dark:text-red-300 mb-2">Contact Search Failed</h3>
-          <p className="text-sm text-red-700 dark:text-red-400 mb-4">{data.error}</p>
-          <div className="text-xs text-red-600 dark:text-red-500 bg-red-100 dark:bg-red-900/30 rounded p-3">
+        <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-6 border border-orange-200 dark:border-orange-800">
+          <Search className="w-12 h-12 mx-auto mb-4 text-orange-400 dark:text-orange-500 opacity-60" />
+          <h3 className="text-sm font-semibold text-orange-800 dark:text-orange-300 mb-2">Contact Search Failed</h3>
+          <p className="text-xs text-orange-700 dark:text-orange-400 mb-4">{data.error}</p>
+          
+          {/* Re-auth button for OAuth errors */}
+          {isAuthError && onReauth && (
+            <button
+              onClick={onReauth}
+              className="mb-4 inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg transition-colors"
+            >
+              <RefreshCcw className="w-4 h-4 mr-2" />
+              Re-authenticate with Google
+            </button>
+          )}
+          
+          <div className="text-xs text-orange-600 dark:text-orange-500 bg-orange-100 dark:bg-orange-900/30 rounded p-3">
             <strong>Troubleshooting tips:</strong>
             <ul className="mt-2 space-y-1 text-left list-disc list-inside">
-              <li>Check your Google Workspace permissions</li>
-              <li>Verify you have access to the contacts directory</li>
-              <li>Try a different search term</li>
+              {isAuthError ? (
+                <>
+                  <li>Click "Re-authenticate with Google" above to refresh permissions</li>
+                  <li>Ensure you've granted the required Gmail access scopes</li>
+                  <li>Check if your Google account has the necessary permissions</li>
+                </>
+              ) : (
+                <>
+                  <li>Check your Google Workspace permissions</li>
+                  <li>Verify you have access to the contacts directory</li>
+                  <li>Try a different search term</li>
+                </>
+              )}
             </ul>
           </div>
         </div>
@@ -104,8 +135,8 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-6 border border-warm-200 dark:border-dark-surface-300">
           <Search className="w-12 h-12 mx-auto mb-4 text-warm-400 dark:text-dark-surface-400 opacity-60" />
-          <h3 className="text-lg font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Contacts Found</h3>
-          <p className="text-sm text-warm-600 dark:text-dark-surface-600 mb-4">
+          <h3 className="text-sm font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Contacts Found</h3>
+          <p className="text-xs text-warm-600 dark:text-dark-surface-600 mb-4">
             No contacts found for "<span className="font-semibold text-warm-800 dark:text-dark-surface-800">{data.query}</span>"
           </p>
           {data.message && (
@@ -128,35 +159,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
   }
 
   return (
-    <div className={`space-y-4 ${className}`}>
-      <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-4 border border-warm-200 dark:border-dark-surface-300">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="bg-warm-100 dark:bg-dark-surface-200 p-2 rounded-lg">
-              <Users className="w-5 h-5 text-warm-600 dark:text-dark-surface-600" />
-            </div>
-            <div>
-              <h3 className="text-lg font-semibold text-warm-800 dark:text-dark-surface-800">
-                Contact Search Results
-              </h3>
-              <p className="text-sm text-warm-600 dark:text-dark-surface-600">
-                Found <span className="font-semibold text-warm-800 dark:text-dark-surface-800">{data.count}</span> contact{data.count !== 1 ? 's' : ''} for "<span className="font-medium">{data.query}</span>"
-              </p>
-            </div>
-          </div>
-          
-          {/* Quick stats */}
-          <div className="text-right">
-            <div className="text-sm text-warm-500 dark:text-dark-surface-500">
-              {data.results.filter(c => c.emails.length > 0).length} with email
-            </div>
-            <div className="text-sm text-warm-500 dark:text-dark-surface-500">
-              {data.results.filter(c => c.phones.length > 0).length} with phone
-            </div>
-          </div>
-        </div>
-      </div>
-      
+    <div className={`max-w-lg space-y-3 ${className}`}>
       {data.results.map((contact, index) => {
         const isExpanded = expandedContacts.has(index);
         const hasDetails = contact.emails.length > 0 || contact.phones.length > 0 || contact.organization || contact.title || contact.department;
@@ -194,7 +197,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                     <div className="min-w-0 flex-1">
                       {/* Name and source */}
                       <div className="flex items-center space-x-2 mb-1">
-                        <h4 className="text-base font-semibold text-warm-900 dark:text-dark-surface-900 truncate">
+                        <h4 className="text-sm font-semibold text-warm-900 dark:text-dark-surface-900 truncate">
                           {contact.name}
                         </h4>
                         {getSourceBadge(contact.source)}
@@ -202,7 +205,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                       
                       {/* Title and organization */}
                       {(contact.title || contact.organization) && (
-                        <div className="flex items-center space-x-1 text-sm text-warm-600 dark:text-dark-surface-600 mb-2">
+                        <div className="flex items-center space-x-1 text-xs text-warm-600 dark:text-dark-surface-600 mb-2">
                           <Building className="w-4 h-4 flex-shrink-0" />
                           <span className="truncate">
                             {[contact.title, contact.organization].filter(Boolean).join(' • ')}
@@ -217,7 +220,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                             <div className="flex items-center justify-between group">
                               <div className="flex items-center space-x-2 min-w-0 flex-1">
                                 <Mail className="w-3 h-3 text-warm-500 flex-shrink-0" />
-                                <span className="text-sm text-warm-700 dark:text-dark-surface-700 truncate">
+                                <span className="text-xs text-warm-700 dark:text-dark-surface-700 truncate">
                                   {contact.emails[0]}
                                 </span>
                                 {contact.emails.length > 1 && (
@@ -259,7 +262,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                             <div className="flex items-center justify-between group">
                               <div className="flex items-center space-x-2 min-w-0 flex-1">
                                 <Phone className="w-3 h-3 text-warm-500 flex-shrink-0" />
-                                <span className="text-sm text-warm-700 dark:text-dark-surface-700">
+                                <span className="text-xs text-warm-700 dark:text-dark-surface-700">
                                   {contact.phones[0]}
                                 </span>
                                 {contact.phones.length > 1 && (
@@ -325,7 +328,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                           <div key={emailIndex} className="flex items-center justify-between group bg-white dark:bg-dark-surface-50 rounded-lg p-3 border border-warm-100 dark:border-dark-surface-200">
                             <div className="flex items-center space-x-2 min-w-0 flex-1">
                               <Mail className="w-4 h-4 text-warm-500 flex-shrink-0" />
-                              <span className="text-sm text-warm-800 dark:text-dark-surface-800 font-mono truncate">
+                              <span className="text-xs text-warm-800 dark:text-dark-surface-800 font-mono truncate">
                                 {email}
                               </span>
                             </div>
@@ -367,7 +370,7 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                           <div key={phoneIndex} className="flex items-center justify-between group bg-white dark:bg-dark-surface-50 rounded-lg p-3 border border-warm-100 dark:border-dark-surface-200">
                             <div className="flex items-center space-x-2 min-w-0 flex-1">
                               <Phone className="w-4 h-4 text-warm-500 flex-shrink-0" />
-                              <span className="text-sm text-warm-800 dark:text-dark-surface-800 font-mono">
+                              <span className="text-xs text-warm-800 dark:text-dark-surface-800 font-mono">
                                 {phone}
                               </span>
                             </div>
@@ -409,19 +412,19 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
                           {contact.organization && (
                             <div className="flex items-center space-x-2">
                               <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Company</span>
-                              <span className="text-sm text-warm-800 dark:text-dark-surface-800">{contact.organization}</span>
+                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.organization}</span>
                             </div>
                           )}
                           {contact.title && (
                             <div className="flex items-center space-x-2">
                               <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Title</span>
-                              <span className="text-sm text-warm-800 dark:text-dark-surface-800">{contact.title}</span>
+                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.title}</span>
                             </div>
                           )}
                           {contact.department && (
                             <div className="flex items-center space-x-2">
                               <span className="text-xs text-warm-500 dark:text-dark-surface-500 font-medium uppercase tracking-wide w-20 flex-shrink-0">Department</span>
-                              <span className="text-sm text-warm-800 dark:text-dark-surface-800">{contact.department}</span>
+                              <span className="text-xs text-warm-800 dark:text-dark-surface-800">{contact.department}</span>
                             </div>
                           )}
                         </div>
@@ -434,26 +437,6 @@ export function ContactSearchResults({ data, className = '' }: ContactSearchResu
           </div>
         );
       })}
-      
-      {/* Search methods info */}
-      {data.searchMethods && data.searchMethods.length > 0 && (
-        <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-3 border border-warm-200 dark:border-dark-surface-300">
-          <div className="flex items-center space-x-2 mb-2">
-            <Search className="w-4 h-4 text-warm-500 dark:text-dark-surface-500" />
-            <span className="text-sm font-medium text-warm-700 dark:text-dark-surface-700">Search Sources Used</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {data.searchMethods.map((method, index) => (
-              <span 
-                key={index}
-                className="px-2 py-1 bg-warm-100 dark:bg-dark-surface-100 text-warm-700 dark:text-dark-surface-700 text-xs rounded-md border border-warm-200 dark:border-dark-surface-200"
-              >
-                {method}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

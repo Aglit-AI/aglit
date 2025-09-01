@@ -22,11 +22,11 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
   };
 
   return (
-    <div className={`space-y-3 ${className}`}>
+    <div className={`max-w-lg space-y-3 ${className}`}>
       {/* Success/Status Header */}
       <div className="flex items-center space-x-2">
         <CheckCircle className="w-4 h-4 text-green-600" />
-        <span className="text-sm font-medium text-green-800 dark:text-green-300">
+        <span className="text-xs font-medium text-green-800 dark:text-green-300">
           Email Sent Successfully
         </span>
       </div>
@@ -41,7 +41,7 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
                 To:
               </span>
             </div>
-            <div className="text-sm text-warm-900 dark:text-dark-surface-800 ml-4">
+            <div className="text-xs text-warm-900 dark:text-dark-surface-800 ml-4">
               {Array.isArray(emailData.to) ? emailData.to.join(', ') : emailData.to}
             </div>
           </div>
@@ -55,7 +55,7 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
                 CC:
               </span>
             </div>
-            <div className="text-sm text-warm-900 dark:text-dark-surface-800 ml-4">
+            <div className="text-xs text-warm-900 dark:text-dark-surface-800 ml-4">
               {Array.isArray(emailData.cc) ? emailData.cc.join(', ') : emailData.cc}
             </div>
           </div>
@@ -69,7 +69,7 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
                 BCC:
               </span>
             </div>
-            <div className="text-sm text-warm-900 dark:text-dark-surface-800 ml-4">
+            <div className="text-xs text-warm-900 dark:text-dark-surface-800 ml-4">
               {Array.isArray(emailData.bcc) ? emailData.bcc.join(', ') : emailData.bcc}
             </div>
           </div>
@@ -83,7 +83,7 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
                 Subject:
               </span>
             </div>
-            <div className="text-sm text-warm-900 dark:text-dark-surface-800 ml-4 font-medium">
+            <div className="text-xs text-warm-900 dark:text-dark-surface-800 ml-4 font-medium">
               {emailData.subject}
             </div>
           </div>
@@ -97,7 +97,7 @@ export function GmailSendResult({ result, originalArgs, className = '' }: GmailS
                 Message:
               </span>
             </div>
-            <div className="text-sm text-warm-900 dark:text-dark-surface-800 ml-4 bg-warm-25 dark:bg-dark-surface-75 p-3 rounded border max-h-32 overflow-y-auto">
+            <div className="text-xs text-warm-900 dark:text-dark-surface-800 ml-4 bg-warm-25 dark:bg-dark-surface-75 p-3 rounded border max-h-32 overflow-y-auto">
               <div className="whitespace-pre-wrap">
                 {emailData.body.length > 300 ? `${emailData.body.substring(0, 300)}...` : emailData.body}
               </div>
