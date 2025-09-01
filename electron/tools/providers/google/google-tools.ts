@@ -48,7 +48,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         name: 'google_drive_list',
-        description: 'List Google Drive files and search by name, content, or owner. To find files owned by a specific person, you need their email address: use "\'allen@aglit.ai\' in owners". If you only have their name (e.g. "Mike"), use "fullText contains \'Mike\' or name contains \'Mike\'" - this will search file contents and names, then prioritize files actually owned by people named Mike.',
+        description: 'List Google Drive files and search by name, content, or owner. For owner-based searches, use the ownerName parameter for better matching control. For general content/filename searches, use the query parameter with Google Drive search syntax.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -61,7 +61,16 @@ export class GoogleToolsProvider implements ToolProvider {
             },
             query: {
               type: 'string',
-              description: 'Search query using Google Drive search syntax. For owner searches: "\'allen@aglit.ai\' in owners" (requires exact email). For name-based searches: "fullText contains \'name\' or name contains \'name\'" (searches content and filenames, then prioritizes files owned by matching people). Other operators: mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. Use \'and\' and \'or\' to combine conditions.'
+              description: 'General search query using Google Drive search syntax. Use for content/filename searches: "fullText contains \'text\'" or "name contains \'text\'". Other operators: mimeType=\'type\', createdTime>\'date\', modifiedTime>\'date\'. For owner searches, use ownerName parameter instead.'
+            },
+            ownerName: {
+              type: 'string',
+              description: 'Name of the person who owns the files you want to find. Will search for files owned by people with this name. Use exact names (e.g., "Mike") for stricter matching or partial names (e.g., "Mik") for broader matching.'
+            },
+            exactOwnerMatch: {
+              type: 'boolean',
+              description: 'If true with ownerName, only return files owned by people whose names exactly match the ownerName. If false (default), include partial matches (e.g., "Mike" will match "Mike Smith", "Mike Aboody", etc.)',
+              default: false
             },
             maxResults: {
               type: 'number',
