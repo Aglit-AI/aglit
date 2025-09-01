@@ -105,7 +105,7 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             to: {
               type: 'string',
-              description: 'Recipient email address. This needs to be a valid email i.e. allen@aglit.ai'
+              description: 'Recipient email address. This needs to be a valid email i.e. allen@aglit.ai. Be careful of using no reply emails like allen@aglit.ai.'
             },
             subject: {
               type: 'string',
