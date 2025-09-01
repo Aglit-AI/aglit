@@ -27,6 +27,11 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
     validator: (result) => !!result,
     propMapper: (result, toolName, onReauth, originalArgs) => ({ result, originalArgs })
   },
+  'outlook_send': {
+    component: GmailSendResult, // Reuse the same component since it's generic
+    validator: (result) => !!result,
+    propMapper: (result, toolName, onReauth, originalArgs) => ({ result, originalArgs })
+  },
   
   // Contact tools
   'google_find_contact': {
