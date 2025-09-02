@@ -25,6 +25,60 @@ interface ToolExecutionProviderProps {
   children: ReactNode;
 }
 
+// Helper function to trigger conversation continuation after all tools complete
+const triggerContinuation = async (chatId: string, completedTools: any[]) => {
+  console.log(`🔐 [CONTINUATION-DEBUG] *** CONTINUATION TRIGGERED ***`);
+  console.log(`🔐 [CONTINUATION-DEBUG] Chat ID: ${chatId}`);
+  console.log(`🔐 [CONTINUATION-DEBUG] Number of completed tools: ${completedTools.length}`);
+  console.log(`🔐 [CONTINUATION-DEBUG] Completed tools:`, completedTools);
+  
+  const { sendMessage } = useMessageStore.getState();
+  
+  // Create combined message with all tool results and continuation prompt
+  const allToolResults = completedTools.map(tool => {
+    console.log(`🔐 [CONTINUATION-DEBUG] Processing tool ${tool.tool} with result:`, tool.result);
+    return formatToolResultForAI(tool.tool, tool.arguments, tool.result);
+  }).join('\n\n');
+  
+  console.log(`🔐 [CONTINUATION-DEBUG] All tool results formatted:`, allToolResults.substring(0, 200) + '...');
+  
+  const combinedMessage = `${allToolResults}\n\nPlease continue with your response based on the tool execution results above.`;
+  console.log(`🔐 [CONTINUATION-DEBUG] About to send combined message:`, combinedMessage.substring(0, 100) + '...');
+  
+  try {
+    console.log(`🔐 [CONTINUATION-DEBUG] Calling sendMessage with chatId: ${chatId}, hidden: true`);
+    await sendMessage(combinedMessage, chatId, undefined, true);
+    console.log(`🔐 [CONTINUATION-DEBUG] *** COMBINED MESSAGE SENT SUCCESSFULLY ***`);
+  } catch (error) {
+    console.error(`🔐 [CONTINUATION-DEBUG] *** FAILED TO SEND CONTINUATION MESSAGE ***:`, error);
+  }
+};
+
+// Helper function to format tool results for AI (duplicated from ChatMessage for now)
+const formatToolResultForAI = (toolName: string, args: Record<string, any>, result: any): string => {
+  switch (toolName) {
+    case 'google_drive_list':
+    case 'microsoft_drive_list':
+      if (result && Array.isArray(result)) {
+        const files = result
+          .slice(0, 5)
+          .map((file: any) => {
+            const fileType = file.mimeType?.split('.').pop() || 'unknown type';
+            const owner = file.owners && file.owners.length > 0 
+              ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
+              : '';
+            return `- ${file.name || 'Untitled'} (${fileType})${owner}`;
+          })
+          .join('\n');
+        const moreText = result.length > 5 ? `\n... and ${result.length - 5} more files` : '';
+        return `Tool execution result for ${toolName}:\n\nFound ${result.length} file(s):\n${files}${moreText}\n\nPlease present this information to the user in a helpful way.`;
+      }
+      return `Tool execution result for ${toolName}:\n\nNo files found. Please let the user know.`;
+    default:
+      return `Tool execution result for ${toolName}:\n\nResult: ${JSON.stringify(result)}\n\nPlease continue with your response.`;
+  }
+};
+
 export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) {
   const { executeTool } = useToolExecution();
   const { startAuth, waitForAuth } = useOAuth();
@@ -38,6 +92,8 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
       const chat = chatState.chats.find(c => c.id === chatId);
       if (!chat) return;
 
+      let messageWithCompletedTools: any = null;
+
       const updatedMessages = chat.messages.map(message => {
         if (message.role === 'assistant') {
           // Parse actions from content dynamically and update them
@@ -48,7 +104,36 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
           if (toolExists) {
             // For now, we'll store the updates in a separate field since we can't modify the parsed content
             console.log(`🔍 [TOOL-DEBUG] Storing updates for tool ${toolId} in message field _tool_${toolId}`);
-            return { ...message, [`_tool_${toolId}`]: updates };
+            const updatedMessage = { ...message, [`_tool_${toolId}`]: updates };
+            
+            // Check if this message now has all tools completed
+            if (updates.status === 'completed' || updates.status === 'failed') {
+              // Get all tools in this message and check if all are now complete
+              const allToolsInMessage = actions.map(action => {
+                const storedUpdates = updatedMessage[`_tool_${action.id}`];
+                const toolWithUpdates = storedUpdates ? { ...action, ...storedUpdates } : action;
+                // Default status to 'pending' if not set
+                return { ...toolWithUpdates, status: toolWithUpdates.status || 'pending' };
+              });
+              
+              console.log(`🔍 [CONTINUATION-DEBUG] All tools in message:`, allToolsInMessage.map(t => ({id: t.id, tool: t.tool, status: t.status})));
+              
+              const allComplete = allToolsInMessage.every(tool => 
+                tool.status === 'completed' || tool.status === 'failed'
+              );
+              
+              console.log(`🔍 [CONTINUATION-DEBUG] All complete? ${allComplete}`);
+              
+              if (allComplete) {
+                console.log(`🔍 [CONTINUATION-DEBUG] All tools completed in message, preparing for continuation`);
+                messageWithCompletedTools = {
+                  message: updatedMessage,
+                  tools: allToolsInMessage.filter(tool => tool.status === 'completed')
+                };
+              }
+            }
+            
+            return updatedMessage;
           }
         }
         return message;
@@ -58,6 +143,21 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
         messages: updatedMessages,
         updatedAt: new Date(),
       });
+
+      // After state update, trigger continuation if all tools are complete
+      if (messageWithCompletedTools) {
+        console.log(`🔍 [CONTINUATION-DEBUG] Triggering continuation for ${messageWithCompletedTools.tools.length} completed tools`);
+        console.log(`🔍 [CONTINUATION-DEBUG] Tools to continue with:`, messageWithCompletedTools.tools.map(t => ({id: t.id, tool: t.tool, status: t.status})));
+        // Use setTimeout to ensure state update is complete
+        setTimeout(() => {
+          triggerContinuation(chatId, messageWithCompletedTools.tools);
+        }, 100);
+      } else {
+        console.log(`🔍 [CONTINUATION-DEBUG] No continuation needed - messageWithCompletedTools is null`);
+        if (updates.status === 'completed' || updates.status === 'failed') {
+          console.log(`🔍 [CONTINUATION-DEBUG] Tool ${toolId} completed but not all tools are done yet`);
+        }
+      }
     },
     []
   );
@@ -222,44 +322,6 @@ function formatToolErrorForAI(
   }
 }
 
-function formatToolResultForAI(toolName: string, args: Record<string, any>, result: any): string {
-  switch (toolName) {
-    case 'google_find_contact':
-      if (result && result.results && result.results.length > 0) {
-        const contacts = result.results
-          .map((contact: any) => {
-            const emails = contact.emails?.join(', ') || 'No email';
-            const phones = contact.phones?.join(', ') || 'No phone';
-            return `- ${contact.name}: ${emails}${phones !== 'No phone' ? ` | ${phones}` : ''}`;
-          })
-          .join('\n');
-        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nFound ${result.results.length} contact(s):\n${contacts}\n\nPlease continue with the user's request using this information.`;
-      } else {
-        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nNo contacts found matching "${args.query}". Please let the user know that no contacts were found and ask if they'd like to try a different search term or approach.`;
-      }
-
-    case 'google_gmail_send':
-    case 'microsoft_mail_send':
-      return `Tool execution result for ${toolName}:\n\nEmail sent successfully. Please confirm to the user that their email has been sent.`;
-
-    case 'google_calendar_list':
-    case 'microsoft_calendar_list':
-      if (result && Array.isArray(result)) {
-        const events = result
-          .slice(0, 5)
-          .map((event: any) => {
-            return `- ${event.summary || 'Untitled'}: ${event.start || 'No date'}`;
-          })
-          .join('\n');
-        const moreText = result.length > 5 ? `\n... and ${result.length - 5} more events` : '';
-        return `Tool execution result for ${toolName}:\n\nFound ${result.length} calendar event(s):\n${events}${moreText}\n\nPlease present this information to the user in a helpful way.`;
-      }
-      return `Tool execution result for ${toolName}:\n\nNo calendar events found. Please let the user know.`;
-
-    default:
-      return `Tool execution result for ${toolName}:\n\n${JSON.stringify(result, null, 2)}\n\nPlease continue with the user's request using this information.`;
-  }
-}
 
 function formatSuccessMessage(toolName: string, result: any): string {
   switch (toolName) {

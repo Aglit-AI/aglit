@@ -41,14 +41,16 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       return;
     }
 
-    const messageExists =
-      !isHiddenFromUser &&
-      currentChat.messages.some(msg => msg.role === 'user' && msg.content === content);
+    const messageExists = currentChat.messages.some(msg => 
+      msg.role === 'user' && 
+      msg.content === content && 
+      msg.isHiddenFromUser === isHiddenFromUser
+    );
 
     if (messageExists) {
       console.log('🔥 [SIMPLE-MSG] Message already exists, skipping to AI response');
-    } else if (!isHiddenFromUser) {
-      console.log('🔥 [SIMPLE-MSG] Adding user message to chat');
+    } else {
+      console.log(`🔥 [SIMPLE-MSG] Adding user message to chat (hidden: ${isHiddenFromUser})`);
       const userMessage: Message = { role: 'user', content, isHiddenFromUser };
       await useChatStateStore.getState().addMessageToChat(targetChatId, userMessage);
     }

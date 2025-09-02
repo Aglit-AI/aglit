@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ToolExecutionResponse } from '../../shared/types/api';
+import { ToolExecutionResponse, RequestOptions } from '../../shared/types/api';
 
 // Types moved from the tools service
 export interface MCPConnection {
@@ -28,7 +28,7 @@ export interface MCPProvider {
 const BASE_URL = 'http://localhost:8080';
 
 // Utility function for making requests
-async function makeRequest(endpoint: string, options: any = {}): Promise<any> {
+async function makeRequest(endpoint: string, options: RequestOptions = {}): Promise<unknown> {
   const url = `${BASE_URL}${endpoint}`;
 
   try {
@@ -77,8 +77,8 @@ export function useOAuth() {
       setError(null);
       const response = await makeRequest(`/mcp/auth/connections/${userId}`);
       setConnections(response.connections);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }
@@ -90,8 +90,8 @@ export function useOAuth() {
       setError(null);
       const response = await makeRequest('/providers');
       setProviders(response.providers);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }
@@ -115,8 +115,8 @@ export function useOAuth() {
       }
 
       return authUrl;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     }
   }, []);
@@ -131,7 +131,7 @@ export function useOAuth() {
           try {
             const response = await makeRequest(`/mcp/auth/connections/${userId}`);
             const hasConnection = response.connections?.some(
-              (conn: any) => conn.providerId === providerId
+              (conn: MCPConnection) => conn.providerId === providerId
             );
 
             if (hasConnection) {
@@ -171,8 +171,8 @@ export function useOAuth() {
           method: 'DELETE',
         });
         return response.success;
-      } catch (err: any) {
-        setError(err.message);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;
       }
     },
@@ -211,8 +211,8 @@ export function useTools() {
       const tools = response.tools || response.availableTools || [];
       setTools(tools);
       return tools;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     } finally {
       setLoading(false);
@@ -225,8 +225,8 @@ export function useTools() {
       const response = await makeRequest('/tools/categories');
       setCategories(response.categories);
       return response.categories;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     }
   }, []);
@@ -239,8 +239,8 @@ export function useTools() {
         available: response.tools || response.availableTools || [],
         unavailable: response.unavailableTools || [],
       };
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     }
   }, []);
@@ -270,8 +270,8 @@ export function useAgentTools() {
       setError(null);
       const response = await makeRequest(`/agents/users/tools?userId=${userId}`);
       return response;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     } finally {
       setLoading(false);
@@ -287,8 +287,8 @@ export function useAgentTools() {
       const tools = response.tools || [];
       setAgentTools(tools);
       return response;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     } finally {
       setLoading(false);
@@ -314,8 +314,8 @@ export function useAgentTools() {
         });
 
         return response;
-      } catch (err: any) {
-        setError(err.message);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;
       } finally {
         setLoading(false);
@@ -332,8 +332,8 @@ export function useAgentTools() {
       const tools = response.tools || [];
       setAgentTools(tools);
       return tools;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     } finally {
       setLoading(false);
@@ -348,8 +348,8 @@ export function useAgentTools() {
       const contexts = {};
       setAgentContexts(contexts);
       return contexts;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     }
   }, []);
@@ -363,8 +363,8 @@ export function useAgentTools() {
           body: JSON.stringify({ toolNames, contexts: contextsByTool || {} }),
         });
         return !!response?.success;
-      } catch (err: any) {
-        setError(err.message);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;
       }
     },
@@ -448,21 +448,23 @@ export function useToolExecution() {
             message: response.message
           } as ToolExecutionError;
         }
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Check if this is a scope-related error from the server
-        if (error.details && error.details.error === 'SCOPE_REQUIRED') {
+        if (error && typeof error === 'object' && 'details' in error && 
+            error.details && typeof error.details === 'object' && 
+            'error' in error.details && error.details.error === 'SCOPE_REQUIRED') {
           return {
             success: false,
             error: 'SCOPE_REQUIRED',
-            requiredScope: error.details.requiredScope,
-            providerId: error.details.providerId,
-            authUrl: error.details.authUrl,
-            message: error.details.message
+            requiredScope: (error.details as any).requiredScope,
+            providerId: (error.details as any).providerId,
+            authUrl: (error.details as any).authUrl,
+            message: (error.details as any).message
           } as ToolExecutionError;
         }
 
         // Also check if the error message itself contains SCOPE_REQUIRED
-        if (error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
+        if (error instanceof Error && error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
           const requiredScope = error.message.split(':')[1];
           return {
             success: false,
@@ -474,10 +476,10 @@ export function useToolExecution() {
           } as ToolExecutionError;
         }
 
-        setError(error.message);
+        setError(error instanceof Error ? error.message : 'Unknown error');
         return {
           success: false,
-          error: error.message || 'Unknown error occurred',
+          error: error instanceof Error ? error.message : 'Unknown error occurred',
           message: 'An unexpected error occurred during tool execution'
         } as ToolExecutionError;
       } finally {
@@ -513,8 +515,8 @@ export function useHealthCheck() {
       const response = await makeRequest('/health');
       setHealth(response);
       return response;
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
     } finally {
       setLoading(false);
