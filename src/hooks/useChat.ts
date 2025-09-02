@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { streamText } from 'ai';
 import { createOllama } from 'ollama-ai-provider';
-import { useTools as useToolsHook, useToolExecution } from './useTools';
+
+import { useToolExecution, useTools as useToolsHook } from './useTools';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -37,6 +38,7 @@ export interface ToolExecutionRequest {
   toolName: string;
   arguments: Record<string, any>;
   agentId?: string;
+  chatId?: string;
 }
 
 export interface ToolExecutionResponse {
@@ -76,14 +78,14 @@ export function useSendChatMessage() {
         // Convert tools to Vercel AI SDK format
         const aiTools = formatToolsForAI(availableTools);
 
-        console.log("🔧 Using Vercel AI SDK with Ollama (Qwen3:latest) for native tool calling");
-        console.log("🔧 Tools available:", Object.keys(aiTools));
+        console.log('🔧 Using Vercel AI SDK with Ollama (Qwen3:latest) for native tool calling');
+        console.log('🔧 Tools available:', Object.keys(aiTools));
 
         const result = await streamText({
           model: ollama('qwen3:latest') as any,
           messages: request.messages,
           tools: aiTools,
-          temperature: 0.7
+          temperature: 0.7,
         });
 
         // Return response with Vercel AI SDK's native tool calls
@@ -93,15 +95,14 @@ export function useSendChatMessage() {
           content: 'Response generated successfully',
           toolCalls: toolCalls?.map(call => ({
             name: call.toolName,
-            arguments: (call as any).args || (call as any).arguments || {}
-          }))
+            arguments: (call as any).args || (call as any).arguments || {},
+          })),
         };
-
       } catch (error) {
         console.error('Chat request failed:', error);
         return {
           success: false,
-          error: error instanceof Error ? error.message : 'Unknown error'
+          error: error instanceof Error ? error.message : 'Unknown error',
         };
       }
     },
@@ -126,12 +127,14 @@ export function useExecuteTool() {
           request.toolName,
           request.arguments,
           'default-user',
-          request.agentId
+          request.agentId,
+          undefined, // provider
+          request.chatId
         );
 
         return {
           success: true,
-          result
+          result,
         };
       } catch (error: any) {
         console.error('Tool execution failed:', error);
@@ -144,7 +147,7 @@ export function useExecuteTool() {
 
         return {
           success: false,
-          error: error instanceof Error ? error.message : 'Unknown error'
+          error: error instanceof Error ? error.message : 'Unknown error',
         };
       }
     },
@@ -192,7 +195,7 @@ function formatToolsForAI(tools: Tool[]): Record<string, any> {
       type: 'function' as const,
       name: tool.id,
       description: tool.description,
-      parameters: tool.inputSchema || {}
+      parameters: tool.inputSchema || {},
     };
   });
   return toolSet;

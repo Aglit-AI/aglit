@@ -497,17 +497,16 @@ export function ToolExecutionList({
           const toolName = tool.tool || tool.id || '';
           const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
           if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
-            // Check if this specific tool instance has already been executed using timestamp
-            const toolKey = `${toolName}_${tool.timestamp}`;
-            const hasExistingResults = checkIfToolAlreadyExecutedInChat(chatId, toolKey);
+            // Check if this tool has already been executed by looking for tool results in chat history
+            const hasExistingResults = checkIfToolAlreadyExecutedInChat(chatId, toolName);
             if (hasExistingResults) {
               console.log(
-                `🚫 Skipping auto-approval of ${toolName} - tool instance already executed (timestamp: ${tool.timestamp})`
+                `🚫 Skipping auto-approval of ${toolName} - tool already executed (results exist)`
               );
               return;
             }
 
-            console.log(`🚀 Auto-approving tool: ${toolName} (timestamp: ${tool.timestamp})`);
+            console.log(`🚀 Auto-approving tool: ${toolName}`);
             onApprove(tool.id, 'once');
           }
         });
