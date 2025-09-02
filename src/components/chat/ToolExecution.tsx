@@ -1,7 +1,6 @@
 import React from 'react';
-import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 
-import { CheckCircle, Clock, Loader2, Mail, RefreshCw, Settings, XCircle } from 'lucide-react';
+import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
 import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
 import { useAgents } from '../../hooks/useAgents';
@@ -14,21 +13,41 @@ import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
 
+// Helper function to check if a tool has already been executed in this chat
+function checkIfToolAlreadyExecutedInChat(chatId: string, toolName: string): boolean {
+  const { chats } = useChatStateStore.getState();
+  const chat = chats.find(c => c.id === chatId);
+  if (!chat) return false;
+
+  // Look for tool results messages that contain this specific tool name
+  const toolResultsMessages = chat.messages.filter(
+    msg =>
+      msg.role === 'user' &&
+      msg.isHiddenFromUser &&
+      msg.content.includes('[TOOL RESULTS]') &&
+      msg.content.includes(toolName)
+  );
+
+  const hasResults = toolResultsMessages.length > 0;
+  console.log(
+    `🔧 Auto-exec check for ${toolName}: found ${toolResultsMessages.length} result messages`
+  );
+  return hasResults;
+}
+
 export interface ToolExecutionData {
   id: string;
   tool?: string;
   description?: string;
-  arguments: Record<string, any>;
+  arguments: Record<string, unknown>;
   reasoning?: string;
   timestamp?: number;
-  status?: 'pending' | 'executing' | 'completed' | 'failed';
   executionResult?: any;
   executionError?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
   rejectionReason?: string;
   startTime?: Date;
   endTime?: Date;
-  // Legacy compatibility properties
   name?: string; // alias for tool
   status?: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth'; // alias for status
   result?: any; // alias for executionResult
@@ -485,6 +504,15 @@ export function ToolExecutionList({
           const toolName = tool.tool || tool.id || '';
           const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
           if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
+            // Check if this tool has already been executed by looking for tool results in chat history
+            const hasExistingResults = checkIfToolAlreadyExecutedInChat(chatId, toolName);
+            if (hasExistingResults) {
+              console.log(
+                `🚫 Skipping auto-approval of ${toolName} - tool already executed (results exist)`
+              );
+              return;
+            }
+
             console.log(`🚀 Auto-approving tool: ${toolName}`);
             onApprove(tool.id, 'once');
           }
@@ -496,14 +524,6 @@ export function ToolExecutionList({
   }, []); // Empty dependency array - runs only once on mount
 
   if (tools.length === 0) return null;
-
-  // Group tools by type for compact display
-  const emailSendActions = tools.filter(a => {
-    const toolName = a.tool || a.name || '';
-    return getActionConfig(toolName).type === 'email_send';
-  });
-  const nonEmailActions = tools.filter(a => !emailSendActions.includes(a));
-  const hasEmailActions = emailSendActions.length > 0;
 
   const visibleActions = tools.filter(action => {
     // Hide system tools from UI - they should appear as regular text

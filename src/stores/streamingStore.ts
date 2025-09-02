@@ -150,8 +150,20 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
       );
 
       // Prepare request
+      const filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
+
+      // Debug: Log messages being sent to backend to verify tool results are included
+      console.log(
+        `🔧 [TOOL-RESULTS-DEBUG] Sending ${filteredMessages.length} messages to backend:`
+      );
+      filteredMessages.forEach((msg, i) => {
+        console.log(
+          `🔧 [TOOL-RESULTS-DEBUG] Message ${i}: role=${msg.role}, isHiddenFromUser=${msg.isHiddenFromUser}, content=${msg.content?.substring(0, 100)}...`
+        );
+      });
+
       const params = {
-        messages: chat.messages.filter(m => !m.isLoading), // Exclude loading message
+        messages: filteredMessages,
         provider: 'ollama',
         model,
         systemPrompt,

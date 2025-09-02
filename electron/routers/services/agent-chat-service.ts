@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+
 import { AgentManagementService } from './agent-management-service.js';
 
 export class AgentChatService {
@@ -6,7 +7,7 @@ export class AgentChatService {
     private toolRegistry: any,
     private chatService: any,
     private agentManagementService: AgentManagementService
-  ) { }
+  ) {}
 
   async sendMessage(req: Request, res: Response) {
     try {
@@ -44,7 +45,7 @@ export class AgentChatService {
             const firstUserMessage = messages.find(m => m.role === 'user');
             const chatTitle = firstUserMessage
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-              (firstUserMessage.content.length > 50 ? '...' : '')
+                (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
 
             const newChat = {
@@ -102,11 +103,11 @@ export class AgentChatService {
         .map((tool: any) => {
           const params = tool.inputSchema?.properties
             ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+                .map(
+                  ([key, value]: [string, any]) =>
+                    `${key}: ${value.description || value.type || 'string'}`
+                )
+                .join(', ')
             : '';
 
           return `${tool.id}(${params}) - ${tool.description}`;
@@ -116,7 +117,7 @@ export class AgentChatService {
       const fullSystemPrompt =
         systemPrompt +
         `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 200 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated.
 
 Example format:
 <think>
@@ -147,6 +148,14 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       console.log(fullSystemPrompt);
       console.log(`🔧 END System prompt`);
 
+      // Debug: Log received messages to see if tool results are included
+      console.log(`🔧 [TOOL-RESULTS-DEBUG] Received ${messages.length} messages:`);
+      messages.forEach((msg, i) => {
+        console.log(
+          `🔧 [TOOL-RESULTS-DEBUG] Message ${i}: role=${msg.role}, isHiddenFromUser=${msg.isHiddenFromUser}, content=${msg.content?.substring(0, 100)}...`
+        );
+      });
+
       if (wantsStreaming) {
         // Handle streaming requests directly
         return await this.handleStreamingResponse(
@@ -156,7 +165,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           fullSystemPrompt,
           model,
           vercelTools,
-          agentId,
+          agentId
         );
       } else {
         // Handle non-streaming requests directly

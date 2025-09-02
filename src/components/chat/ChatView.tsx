@@ -1,8 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
-import { useToolValidation } from '../../hooks/useToolValidation';
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { useMessageStore } from '../../stores/messageStore';
 import { useStreamingStore } from '../../stores/streamingStore';
 import { useToolStore } from '../../stores/toolStore';
 import { Message } from '../types';
@@ -31,8 +29,8 @@ export function ChatView({
   const { stopStream } = useStreamingStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
 
-  // Handle tool validation for this chat
-  useToolValidation(chatId);
+  // // Handle tool validation for this chat
+  // useToolValidation(chatId);
 
   // Get proposed actions from store
   const { approveAction, rejectAction } = useToolStore();
