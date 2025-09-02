@@ -160,14 +160,6 @@ async function createWindow() {
           redirectUri:
             process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback',
         },
-        microsoft: {
-          clientId: process.env.MICROSOFT_CLIENT_ID || '',
-          clientSecret: process.env.MICROSOFT_CLIENT_SECRET || '',
-          redirectUri:
-            process.env.MICROSOFT_REDIRECT_URI ||
-            'http://localhost:8080/mcp/auth/microsoft/callback',
-          tenantId: process.env.MICROSOFT_TENANT_ID || 'common',
-        },
       });
 
       // Start the MCP server immediately
@@ -341,12 +333,6 @@ async function createWindow() {
         console.log('  ✅ Google Workspace');
       } else {
         console.log('  ⚠️  Google Workspace (not configured)');
-      }
-
-      if (process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET) {
-        console.log('  ✅ Microsoft 365');
-      } else {
-        console.log('  ⚠️  Microsoft 365 (not configured)');
       }
 
       console.log('✅ All services initialized successfully');

@@ -267,23 +267,20 @@ const setupStreamHandler = () => {
         console.log(`🔥 [SIMPLE-STREAM] Stream completed for chat ${data.chatId}`);
         stopStream(data.chatId);
 
-        // Mark chat with new message if it's not currently active (green bubble notification)
+        // For simple streams, don't show green bubble as no user action is typically needed
+        // Tool-related bubbles will be handled by ToolExecutionContext
         const { currentChatId } = useChatStateStore.getState();
         const shouldShowBubble = data.chatId !== currentChatId;
         if (shouldShowBubble) {
-          useChatStateStore.getState().markChatWithNewMessage(data.chatId, false);
           console.log(
-            '🟢 AI response completed - marked inactive chat for new message indicator:',
+            '🟢 Simple stream completed - no user action needed, skipping green bubble:',
             data.chatId
           );
 
-          // Show desktop notification for inactive chats
-          showNotificationIfNeeded(data.chatId);
+          // Don't show notifications for simple streams - only for actionable items
+          // showNotificationIfNeeded(data.chatId);
         } else {
-          console.log(
-            '🟢 AI response completed - skipping new message indicator for active chat:',
-            data.chatId
-          );
+          console.log('🟢 Simple stream completed for active chat:', data.chatId);
         }
       }
     });

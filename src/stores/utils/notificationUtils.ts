@@ -26,9 +26,8 @@ export class NotificationUtils {
           console.warn('⚠️ Desktop notifications not available');
         }
 
-        // Mark chat as having new messages and show green bubble
-        await useChatStateStore.getState().markChatWithNewMessage(targetChatId, true);
-        console.log(`✅ Marked chat ${targetChatId} with green bubble for new message`);
+        // Don't mark with green bubble since this is for completed responses (no user action needed)
+        console.log(`✅ Chat completion notification sent for ${targetChatId}`);
       } else if (isCurrentChat) {
         console.log(`ℹ️ Not showing notification for active chat: ${targetChatId}`);
       }

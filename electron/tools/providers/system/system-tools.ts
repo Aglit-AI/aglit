@@ -12,7 +12,7 @@ export class SystemToolsProvider implements ToolProvider {
         id: 'conversation_complete',
         name: 'conversation_complete',
         description:
-          "Indicate that the conversation is complete and no further responses are needed. Use this when you have fully addressed the user's request and the conversation can naturally end.",
+          "Indicate that the conversation is complete and no further responses are needed. Use this when you have fully addressed the user's request and the conversation can naturally end. Make sure to format the response in a clean format for the user to parse. You can use markdown.",
         category: 'system',
         providerId: 'system',
         requiresAuth: false,

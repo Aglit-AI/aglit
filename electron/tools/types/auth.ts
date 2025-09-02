@@ -38,10 +38,6 @@ export interface GoogleOAuthConfig extends OAuthConfig {
   tenantId?: string;
 }
 
-export interface MicrosoftOAuthConfig extends OAuthConfig {
-  tenantId: string;
-}
-
 export interface AuthProvider {
   id: string;
   name: string;

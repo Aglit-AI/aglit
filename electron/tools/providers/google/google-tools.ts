@@ -45,12 +45,17 @@ export class GoogleToolsProvider implements ToolProvider {
               type: 'number',
               description: 'Maximum number of events to return',
             },
+            offset: {
+              type: 'number',
+              description:
+                'Number of events to skip before returning results (for pagination). Use 0 for first page, maxResults for second page, etc.',
+            },
           },
         },
       },
       {
         id: 'google_drive_list',
-        name: 'Google Drive (Read)',
+        name: 'Google Drive List (Read)',
         description:
           'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
         category: 'files',
@@ -78,7 +83,61 @@ export class GoogleToolsProvider implements ToolProvider {
               description:
                 'Maximum number of files to return. Since a user can have a lot, default to 50',
             },
+            offset: {
+              type: 'number',
+              description:
+                'Number of files to skip before returning results (for pagination). Use 0 for first page, 50 for second page, etc.',
+            },
           },
+        },
+      },
+      {
+        id: 'google_drive_read_file',
+        name: 'Google Drive Read File',
+        description:
+          'Read the contents of a specific Google Drive file. Used for whenever you wnt to read the contents of a file.',
+        category: 'files',
+        providerId: 'google',
+        requiresAuth: true,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            fileId: {
+              type: 'string',
+              description: 'The ID of the Google Drive file to read',
+            },
+          },
+          required: ['fileId'],
+        },
+      },
+      {
+        id: 'google_drive_write_file',
+        name: 'Google Drive Write File',
+        description: 'Create or update a Google Drive file with content',
+        category: 'files',
+        providerId: 'google',
+        requiresAuth: true,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            fileName: {
+              type: 'string',
+              description: 'Name of the file to create or update',
+            },
+            content: {
+              type: 'string',
+              description: 'Content to write to the file',
+            },
+            parentFolderId: {
+              type: 'string',
+              description: 'ID of parent folder (optional, defaults to root)',
+            },
+            mimeType: {
+              type: 'string',
+              description: 'MIME type of the file (e.g., text/plain, application/json)',
+            },
+          },
+          required: ['fileName', 'content'],
         },
       },
       {
@@ -99,6 +158,11 @@ export class GoogleToolsProvider implements ToolProvider {
               type: 'number',
               description:
                 'Maximum number of messages to return. Since a user can have a lot, default to 50',
+            },
+            offset: {
+              type: 'number',
+              description:
+                'Number of messages to skip before returning results (for pagination). Use 0 for first page, 50 for second page, etc.',
             },
           },
         },
@@ -158,6 +222,11 @@ export class GoogleToolsProvider implements ToolProvider {
               description:
                 'Maximum number of results (default: 5, recommend 10-20 for comprehensive search)',
             },
+            offset: {
+              type: 'number',
+              description:
+                'Number of contacts to skip before returning results (for pagination). Use 0 for first page, pageSize for second page, etc.',
+            },
           },
           required: ['query'],
         },
@@ -197,6 +266,10 @@ export class GoogleToolsProvider implements ToolProvider {
         return this.calendarService.listEvents(auth, args);
       case 'google_drive_list':
         return this.driveService.listFiles(auth, args);
+      case 'google_drive_read_file':
+        return this.driveService.readFile(auth, args);
+      case 'google_drive_write_file':
+        return this.driveService.writeFile(auth, args);
       case 'google_gmail_list':
         return this.gmailService.listMessages(auth, args);
       case 'google_gmail_send':

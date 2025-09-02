@@ -11,10 +11,6 @@ export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
   google_gmail_list: 'Help with professional email management and reading',
   google_gmail_send: 'Send professional emails and manage communication',
   google_find_contact: 'Find and manage contacts in Google Workspace',
-  // Microsoft 365 tools
-  microsoft_calendar_list: 'Schedule meetings and manage calendar events in Microsoft 365',
-  microsoft_drive_list: 'Organize and locate important documents in OneDrive/SharePoint',
-  microsoft_mail_list: 'Help with professional email management and reading in Outlook',
 };
 
 // Helper function to get tool context with fallback to default

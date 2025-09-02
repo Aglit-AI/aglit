@@ -69,6 +69,101 @@ export class ContactsService {
         } else {
           console.log('No contacts found via People API search');
         }
+
+        // Method 1b: Get "Other Contacts" (people you've interacted with but haven't saved)
+        console.log('🔍 Searching "Other Contacts" via People API...');
+
+        const otherContactsData = await people.otherContacts.search({
+          query: args.query,
+          pageSize: Math.min(args.pageSize || 25, 50),
+          readMask: 'names,emailAddresses,phoneNumbers,organizations,photos,metadata',
+        });
+
+        if (
+          otherContactsData.data.otherContacts &&
+          otherContactsData.data.otherContacts.length > 0
+        ) {
+          console.log(
+            `✅ Found ${otherContactsData.data.otherContacts.length} other contacts via People API`
+          );
+          if (!searchMethods.includes('google_contacts')) {
+            searchMethods.push('google_contacts');
+          }
+
+          otherContactsData.data.otherContacts.forEach((person: any) => {
+            const name = person.names?.[0]?.displayName || 'Unknown';
+            const emails = person.emailAddresses?.map((e: any) => e.value) || [];
+            const phones = person.phoneNumbers?.map((p: any) => p.value) || [];
+            const organization = person.organizations?.[0]?.name || '';
+            const photoUrl = person.photos?.[0]?.url || '';
+
+            // Filter out self and ensure email is relevant
+            const relevantEmails = emails.filter(
+              (email: string) =>
+                email.toLowerCase() !== currentUserEmail &&
+                this.isRelevantContact(email, name, args.query) &&
+                !results.some(r =>
+                  r.emails.some((e: string) => e.toLowerCase() === email.toLowerCase())
+                )
+            );
+
+            if (relevantEmails.length > 0) {
+              results.push({
+                name,
+                emails: relevantEmails,
+                phones,
+                organization,
+                source: 'other_contacts',
+                photoUrl,
+                score:
+                  this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query) + 80, // High priority for "Other Contacts" like Gmail
+              });
+            }
+          });
+
+          totalCount = results.length;
+        } else {
+          console.log('No other contacts found via People API search');
+        }
+
+        if (contactsData.data.results && contactsData.data.results.length > 0) {
+          console.log(`✅ Found ${contactsData.data.results.length} contacts via People API`);
+          searchMethods.push('google_contacts');
+
+          contactsData.data.results.forEach((result: any) => {
+            const person = result.person;
+            const name = person.names?.[0]?.displayName || 'Unknown';
+            const emails = person.emailAddresses?.map((e: any) => e.value) || [];
+            const phones = person.phoneNumbers?.map((p: any) => p.value) || [];
+            const organization = person.organizations?.[0]?.name || '';
+            const photoUrl = person.photos?.[0]?.url || '';
+
+            // Filter out self and ensure email is relevant
+            const relevantEmails = emails.filter(
+              (email: string) =>
+                email.toLowerCase() !== currentUserEmail &&
+                this.isRelevantContact(email, name, args.query)
+            );
+
+            if (relevantEmails.length > 0) {
+              results.push({
+                name,
+                emails: relevantEmails,
+                phones,
+                organization,
+                source: 'google_contacts',
+                photoUrl,
+                score:
+                  this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query) +
+                  100, // Boost People API results
+              });
+            }
+          });
+
+          totalCount += results.length;
+        } else {
+          console.log('No contacts found via People API search');
+        }
       } catch (peopleError: any) {
         console.log('People API search error:', peopleError.message);
         // Don't fail completely, try other methods
@@ -261,14 +356,22 @@ export class ContactsService {
         (a, b) => (b.score || 0) - (a.score || 0)
       ); // Sort by relevance score
 
+      // Apply pagination offset and limit
+      const offset = args.offset || 0;
+      const pageSize = args.pageSize || 5;
+      const paginatedResults = uniqueResults.slice(offset, offset + pageSize);
+
       console.log(
         `🔍 Contact search complete: ${uniqueResults.length} unique results from ${results.length} total matches`
+      );
+      console.log(
+        `📊 Applied offset ${offset} and pageSize ${pageSize}: ${uniqueResults.length} -> ${paginatedResults.length} contacts`
       );
       console.log(`📊 Search methods used: ${searchMethods.join(', ')}`);
 
       return {
         count: uniqueResults.length,
-        results: uniqueResults.slice(0, args.pageSize || 5), // Default to 5 but allow larger pageSize
+        results: paginatedResults,
         query: args.query,
         searchMethods: Array.from(new Set(searchMethods)),
       };

@@ -15,11 +15,13 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc.',
+      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc. You write professionally and show information clearly. Avoid emojis and etc. Use links whenever possible and organize things cleanly into tables.',
     model: 'qwen3:latest',
     toolIds: [
       'google_calendar_list',
       'google_drive_list',
+      'google_drive_read_file',
+      'google_drive_write_file',
       'google_gmail_list',
       'google_gmail_send',
       'google_find_contact',
@@ -28,6 +30,8 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
     autoExecuteTools: {
       google_calendar_list: true,
       google_drive_list: true,
+      google_drive_read_file: true,
+      google_drive_write_file: false, // File writing requires approval
       google_gmail_list: true,
       google_find_contact: true,
       google_gmail_send: false, // Email sending requires approval

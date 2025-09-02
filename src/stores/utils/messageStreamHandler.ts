@@ -40,14 +40,21 @@ export class MessageStreamHandler {
       currentChatId
     );
 
-    // Only show green bubble for chats that are not currently active
+    // Only show green bubble if user action is needed (has tool calls or not currently active)
     const shouldShowBubble = targetChatId !== currentChatId;
-    if (shouldShowBubble) {
-      useChatStateStore.getState().markChatWithNewMessage(targetChatId, false);
+    const hasToolCalls = data.toolCalls && data.toolCalls.length > 0;
+
+    // For now, only show bubble if there are tool calls (which might require approval)
+    // The ToolExecutionContext will handle the final decision about whether approval is needed
+    if (shouldShowBubble && hasToolCalls) {
+      // Don't mark immediately - let ToolExecutionContext decide based on approval requirements
       console.log(
-        '🟢 AI response completed - marked inactive chat for new message indicator:',
+        '🟢 AI response with tools completed - tool execution context will handle bubble:',
         targetChatId
       );
+    } else if (shouldShowBubble && !hasToolCalls) {
+      // No tools means conversation is complete, no user action needed
+      console.log('🟢 AI response completed without tools - no user action needed:', targetChatId);
     } else {
       console.log(
         '🟢 AI response completed - skipping new message indicator for active chat:',
@@ -55,8 +62,8 @@ export class MessageStreamHandler {
       );
     }
 
-    // Show desktop notification only for inactive chats (not current chat)
-    await MessageStreamHandler.showNotificationIfNeeded(targetChatId);
+    // Don't automatically show notifications for every response - only when user action is needed
+    // Notifications for actionable items will be handled by ToolExecutionContext
 
     // Save assistant message to backend
     await MessageStreamHandler.saveAssistantMessage(targetChatId);
@@ -232,5 +239,4 @@ export class MessageStreamHandler {
       }
     }
   }
-
 }
