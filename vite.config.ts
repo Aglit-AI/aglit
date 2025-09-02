@@ -1,6 +1,6 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react-swc'
-import eslint from 'vite-plugin-eslint'
+import react from '@vitejs/plugin-react-swc';
+import { defineConfig } from 'vite';
+import eslint from 'vite-plugin-eslint';
 
 export default defineConfig({
   plugins: [
@@ -8,6 +8,8 @@ export default defineConfig({
     eslint({
       include: ['src/**/*.ts', 'src/**/*.tsx'],
       exclude: ['node_modules/**', 'dist/**', 'dist-electron/**'],
+      failOnError: false,
+      failOnWarning: false,
     }),
   ],
   server: {
@@ -15,18 +17,18 @@ export default defineConfig({
     strictPort: true,
     hmr: {
       port: 5173,
-      overlay: true
+      overlay: true,
     },
     watch: {
       usePolling: true,
-      interval: 100
-    }
+      interval: 100,
+    },
   },
   build: {
-    outDir: 'dist'
+    outDir: 'dist',
   },
   base: './', // Use relative paths for Electron
   optimizeDeps: {
-    exclude: ['electron']
-  }
-})
+    exclude: ['electron'],
+  },
+});

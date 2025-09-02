@@ -4,7 +4,7 @@ export class AgentChatService {
   constructor(
     private toolRegistry: any,
     private chatService: any
-  ) { }
+  ) {}
 
   async sendMessage(req: Request, res: Response, agentTools: Map<string, string[]>) {
     try {
@@ -42,7 +42,7 @@ export class AgentChatService {
             const firstUserMessage = messages.find(m => m.role === 'user');
             const chatTitle = firstUserMessage
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-              (firstUserMessage.content.length > 50 ? '...' : '')
+                (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
 
             const newChat = {
@@ -98,11 +98,11 @@ export class AgentChatService {
         .map((tool: any) => {
           const params = tool.inputSchema?.properties
             ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+                .map(
+                  ([key, value]: [string, any]) =>
+                    `${key}: ${value.description || value.type || 'string'}`
+                )
+                .join(', ')
             : '';
 
           return `${tool.name}(${params}) - ${tool.description}`;
@@ -112,7 +112,7 @@ export class AgentChatService {
       const fullSystemPrompt =
         systemPrompt +
         `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 150 words. You MUST be short and concise with your thinking.
 
 Example format:
 <think>
@@ -126,6 +126,8 @@ CRITICAL: Do not make up tool inputs. Use other tools to get the information you
 IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
 
 CRITICAL: Use as few tools as possible. If you already have the information you need, don't request another tool to give that information. The tool you select should reflect your thinking process.
+
+CRITICAL: Each response must include at least one tool call.
 
 IMPORTANT: Use tools when necessary to fulfill the user's request. For requests that require accessing external data or taking actions, use the appropriate tools. For simple greetings, questions, or responses that don't require external actions, you can respond directly without tool calls.
 
@@ -339,7 +341,9 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       }
 
       if (toolCalls.length > 0 && !res.writableEnded) {
-        console.log(`🔧 [${streamId}] Found ${toolCalls.length} tool calls - sending for manual approval`);
+        console.log(
+          `🔧 [${streamId}] Found ${toolCalls.length} tool calls - sending for manual approval`
+        );
 
         // NEVER auto-execute tools - always send for manual approval
         const toolCallsData = JSON.stringify({
@@ -347,7 +351,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           done: false,
           toolCalls: toolCalls,
           requiresApproval: true,
-          chatId
+          chatId,
         });
         res.write(`data: ${toolCallsData}\n\n`);
         console.log(`🔧 [${streamId}] Tool calls sent for manual approval, stream paused`);
@@ -358,8 +362,6 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       console.error(`🔧 [${streamId}] Tool call processing failed:`, error);
     }
   }
-
-
 
   private async continueWithToolResults(
     toolResults: any[],
@@ -374,9 +376,9 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       // Create a new message with the tool results to send to the AI
       const toolResultMessage = {
         role: 'user',
-        content: `Here are the results from the tools you requested:\n\n${toolResults.map(tr =>
-          `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
-        ).join('\n\n')}\n\nPlease continue with your response using these results.`
+        content: `Here are the results from the tools you requested:\n\n${toolResults
+          .map(tr => `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`)
+          .join('\n\n')}\n\nPlease continue with your response using these results.`,
       };
 
       // Add tool results to the conversation
@@ -477,11 +479,14 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       }
 
       console.log(`🔧 [${newStreamId}] Response completed and sent to client`);
-
     } catch (error) {
       console.error(`🔧 [${streamId}] Failed to continue with tool results:`, error);
       // End response with error
-      const errorData = JSON.stringify({ text: 'Error processing tool results', done: true, chatId });
+      const errorData = JSON.stringify({
+        text: 'Error processing tool results',
+        done: true,
+        chatId,
+      });
       res.write(`data: ${errorData}\n\n`);
       res.end();
     }

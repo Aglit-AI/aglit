@@ -1,6 +1,19 @@
 import React, { useState } from 'react';
-import { User, Mail, Phone, Building, Search, Users, Copy, ExternalLink, CheckCircle, RefreshCcw } from 'lucide-react';
-import { ToolButton, ToolIconButton, ToolCard } from './ui';
+
+import {
+  Building,
+  CheckCircle,
+  Copy,
+  ExternalLink,
+  Mail,
+  Phone,
+  RefreshCcw,
+  Search,
+  User,
+  Users,
+} from 'lucide-react';
+
+import { ToolButton, ToolCard, ToolIconButton } from './ui';
 
 interface Contact {
   name: string;
@@ -26,7 +39,11 @@ interface ContactSearchResultsProps {
   onReauth?: () => void;
 }
 
-export function ContactSearchResults({ data, className = '', onReauth }: ContactSearchResultsProps) {
+export function ContactSearchResults({
+  data,
+  className = '',
+  onReauth,
+}: ContactSearchResultsProps) {
   const [copiedItems, setCopiedItems] = useState<Set<string>>(new Set());
 
   const copyToClipboard = async (text: string, itemId: string) => {
@@ -54,17 +71,41 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
 
   const getSourceBadge = (source: string) => {
     const sourceMap: Record<string, { label: string; color: string }> = {
-      gmail_contacts: { label: 'Gmail', color: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300' },
-      people_directory: { label: 'Directory', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-300' },
-      gmail_autocomplete: { label: 'Gmail Suggestions', color: 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300' },
-      google_connections: { label: 'Contacts', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/20 dark:text-purple-300' },
-      admin_directory: { label: 'Admin', color: 'bg-orange-100 text-orange-800 dark:bg-orange-900/20 dark:text-orange-300' }
+      google_contacts: {
+        label: 'Google Contacts',
+        color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-300',
+      },
+      people_directory: {
+        label: 'Directory',
+        color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/20 dark:text-purple-300',
+      },
+      gmail_autocomplete: {
+        label: 'Gmail History',
+        color: 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300',
+      },
+      gmail_contacts: {
+        label: 'Gmail',
+        color: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300',
+      },
+      google_connections: {
+        label: 'Connections',
+        color: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/20 dark:text-indigo-300',
+      },
+      admin_directory: {
+        label: 'Admin',
+        color: 'bg-orange-100 text-orange-800 dark:bg-orange-900/20 dark:text-orange-300',
+      },
     };
-    
-    const config = sourceMap[source] || { label: source, color: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300' };
-    
+
+    const config = sourceMap[source] || {
+      label: source,
+      color: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300',
+    };
+
     return (
-      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
+      <span
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${config.color}`}
+      >
         {config.label}
       </span>
     );
@@ -72,34 +113,32 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
 
   if (data.error) {
     // Check if it's an OAuth/authentication error
-    const isAuthError = data.error.includes('authentication') || 
-                        data.error.includes('SCOPE_REQUIRED') || 
-                        data.error.includes('unauthorized') ||
-                        data.error.includes('invalid_grant') ||
-                        data.error.includes('401') ||
-                        data.error.includes('403');
-    
+    const isAuthError =
+      data.error.includes('authentication') ||
+      data.error.includes('SCOPE_REQUIRED') ||
+      data.error.includes('unauthorized') ||
+      data.error.includes('invalid_grant') ||
+      data.error.includes('401') ||
+      data.error.includes('403');
+
     return (
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-6 border border-orange-200 dark:border-orange-800">
           <Search className="w-12 h-12 mx-auto mb-4 text-orange-400 dark:text-orange-500 opacity-60" />
-          <h3 className="text-xs font-semibold text-orange-800 dark:text-orange-300 mb-2">Contact Search Failed</h3>
+          <h3 className="text-xs font-semibold text-orange-800 dark:text-orange-300 mb-2">
+            Contact Search Failed
+          </h3>
           <p className="text-xs text-orange-700 dark:text-orange-400 mb-4">{data.error}</p>
-          
+
           {/* Re-auth button for OAuth errors */}
           {isAuthError && onReauth && (
             <div className="mb-4">
-              <ToolButton
-                onClick={onReauth}
-                icon={RefreshCcw}
-                variant="primary"
-                size="sm"
-              >
+              <ToolButton onClick={onReauth} icon={RefreshCcw} variant="primary" size="sm">
                 Re-authenticate with Google
               </ToolButton>
             </div>
           )}
-          
+
           <div className="text-xs text-orange-600 dark:text-orange-500 bg-orange-100 dark:bg-orange-900/30 rounded p-3">
             <strong>Troubleshooting tips:</strong>
             <ul className="mt-2 space-y-1 text-left list-disc list-inside">
@@ -128,9 +167,15 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-6 border border-warm-200 dark:border-dark-surface-300">
           <Search className="w-12 h-12 mx-auto mb-4 text-warm-400 dark:text-dark-surface-400 opacity-60" />
-          <h3 className="text-xs font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">No Contacts Found</h3>
+          <h3 className="text-xs font-semibold text-warm-800 dark:text-dark-surface-800 mb-2">
+            No Contacts Found
+          </h3>
           <p className="text-xs text-warm-600 dark:text-dark-surface-600 mb-4">
-            No contacts found for "<span className="font-semibold text-warm-800 dark:text-dark-surface-800">{data.query}</span>"
+            No contacts found for "
+            <span className="font-semibold text-warm-800 dark:text-dark-surface-800">
+              {data.query}
+            </span>
+            "
           </p>
           {data.message && (
             <p className="text-xs text-warm-500 dark:text-dark-surface-500 mb-4">{data.message}</p>
@@ -154,10 +199,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
   return (
     <div className={`w-full space-y-3 ${className}`}>
       {data.results.map((contact, index) => (
-        <ToolCard
-          key={index}
-          hoverable={true}
-        >
+        <ToolCard key={index} hoverable={true}>
           <div className="p-3">
             <div className="flex items-start space-x-3">
               {/* Avatar */}
@@ -167,18 +209,20 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                     src={contact.photoUrl}
                     alt={contact.name}
                     className="w-8 h-8 rounded-full object-cover"
-                    onError={(e) => {
+                    onError={e => {
                       // Fallback to icon if image fails to load
                       (e.target as HTMLImageElement).style.display = 'none';
                       (e.target as HTMLImageElement).nextElementSibling!.classList.remove('hidden');
                     }}
                   />
                 ) : null}
-                <div className={`w-8 h-8 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}>
+                <div
+                  className={`w-8 h-8 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}
+                >
                   <User className="w-4 h-4 text-warm-600 dark:text-dark-surface-600" />
                 </div>
               </div>
-              
+
               {/* Contact Info */}
               <div className="flex-1 min-w-0 space-y-2">
                 {/* Name and source */}
@@ -188,7 +232,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                   </h4>
                   {getSourceBadge(contact.source)}
                 </div>
-                
+
                 {/* Title and organization */}
                 {(contact.title || contact.organization) && (
                   <div className="flex items-center space-x-1 text-xs text-warm-600 dark:text-dark-surface-600">
@@ -198,7 +242,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                     </span>
                   </div>
                 )}
-                
+
                 {/* Contact actions */}
                 <div className="flex items-center space-x-3">
                   {/* Email */}
@@ -210,7 +254,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                       </div>
                       <div className="flex items-center space-x-1">
                         <ToolIconButton
-                          onClick={(e) => {
+                          onClick={e => {
                             e.stopPropagation();
                             copyToClipboard(contact.emails[0], `email-${index}-0`);
                           }}
@@ -219,7 +263,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                           isActive={copiedItems.has(`email-${index}-0`)}
                         />
                         <ToolIconButton
-                          onClick={(e) => {
+                          onClick={e => {
                             e.stopPropagation();
                             composeEmail(contact.emails[0], contact.name);
                           }}
@@ -229,7 +273,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                       </div>
                     </div>
                   )}
-                  
+
                   {/* Phone */}
                   {contact.phones.length > 0 && (
                     <div className="flex items-center space-x-2">
@@ -238,7 +282,7 @@ export function ContactSearchResults({ data, className = '', onReauth }: Contact
                         <span>{contact.phones[0]}</span>
                       </div>
                       <ToolIconButton
-                        onClick={(e) => {
+                        onClick={e => {
                           e.stopPropagation();
                           copyToClipboard(contact.phones[0], `phone-${index}-0`);
                         }}
