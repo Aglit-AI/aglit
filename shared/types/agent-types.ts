@@ -32,6 +32,7 @@ export interface AgentMetadata {
 // API Response types
 export interface AgentToolsResponse {
   tools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
@@ -49,6 +50,7 @@ export interface AgentContextsResponse {
 
 export interface UserToolsResponse {
   tools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
@@ -58,6 +60,7 @@ export interface UserToolsResponse {
 
 export interface AgentToolsListResponse {
   tools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
@@ -67,12 +70,14 @@ export interface AgentToolsListResponse {
 
 export interface AllToolsResponse {
   tools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
     category?: string;
   }>;
   availableTools?: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
@@ -89,18 +94,21 @@ export interface ToolCategoriesResponse {
 
 export interface AvailableToolsResponse {
   tools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
     category?: string;
   }>;
   availableTools?: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;
     category?: string;
   }>;
   unavailableTools: Array<{
+    id: string;
     name: string;
     description: string;
     providerId?: string;

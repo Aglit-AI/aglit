@@ -4,10 +4,10 @@ import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { CheckCircle, Clock, Loader2, Mail, RefreshCw, Settings, XCircle } from 'lucide-react';
 
 import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
+import { useAgents } from '../../hooks/useAgents';
 import { useOAuth } from '../../hooks/useTools';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { useAgents } from '../../hooks/useAgents';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
@@ -21,7 +21,7 @@ export interface ToolExecutionData {
   arguments: Record<string, any>;
   reasoning?: string;
   timestamp?: number;
-  executionStatus?: 'pending' | 'executing' | 'completed' | 'failed';
+  status?: 'pending' | 'executing' | 'completed' | 'failed';
   executionResult?: any;
   executionError?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
@@ -30,7 +30,7 @@ export interface ToolExecutionData {
   endTime?: Date;
   // Legacy compatibility properties
   name?: string; // alias for tool
-  status?: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth'; // alias for executionStatus
+  status?: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth'; // alias for status
   result?: any; // alias for executionResult
   error?: string; // alias for executionError
 }
@@ -76,12 +76,12 @@ export function ToolExecution({
             : tool.approvalStatus === 'rejected'
               ? 'rejected'
               : (getToolStatus(tool.id, chatId || 'default') as
-                | 'pending'
-                | 'approved'
-                | 'rejected'
-                | 'executing'
-                | 'completed'
-                | 'failed') || 'pending';
+                  | 'pending'
+                  | 'approved'
+                  | 'rejected'
+                  | 'executing'
+                  | 'completed'
+                  | 'failed') || 'pending';
 
   // Get tool name with legacy compatibility
   const toolName = tool.tool || tool.id || '';
@@ -151,8 +151,7 @@ export function ToolExecution({
     if (!tool.startTime) return null;
 
     try {
-      const start =
-        tool.startTime instanceof Date ? tool.startTime : new Date(tool.startTime);
+      const start = tool.startTime instanceof Date ? tool.startTime : new Date(tool.startTime);
       const end = tool.endTime
         ? tool.endTime instanceof Date
           ? tool.endTime
@@ -231,7 +230,7 @@ export function ToolExecution({
     resultFromContext: getToolResult(tool.id, chatId || 'default'),
     errorFromContext: getToolError(tool.id, chatId || 'default'),
     resultFromTool: tool.result,
-    errorFromTool: tool.error
+    errorFromTool: tool.error,
   });
 
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
@@ -250,10 +249,7 @@ export function ToolExecution({
     Object.keys(tool.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <ToolCard
-      className={`mb-3 ${className} w-1/2`}
-      flexGrow={isInlineLayout}
-    >
+    <ToolCard className={`mb-3 ${className} w-1/2`} flexGrow={isInlineLayout}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -268,18 +264,18 @@ export function ToolExecution({
             </span>
             {(currentStatus === 'executing' ||
               (currentStatus === 'pending' && !shouldShowApprovalUI)) && (
-                <div className="flex space-x-0.5 ml-1">
-                  <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
-                  <div
-                    className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
-                    style={{ animationDelay: '0.15s' }}
-                  ></div>
-                  <div
-                    className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
-                    style={{ animationDelay: '0.3s' }}
-                  ></div>
-                </div>
-              )}
+              <div className="flex space-x-0.5 ml-1">
+                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.15s' }}
+                ></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.3s' }}
+                ></div>
+              </div>
+            )}
             <div className="flex items-center space-x-1 ml-auto">
               {getStatusIcon()}
               <span className="text-xs text-warm-500 dark:text-dark-surface-500">
@@ -295,8 +291,9 @@ export function ToolExecution({
           {hasDetails && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}
-              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''
-                }`}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
             >
               <svg
                 width="12"
@@ -529,8 +526,8 @@ export function ToolExecutionList({
             Multiple Actions Required
           </div>
           <div className="text-xs text-blue-600 dark:text-blue-400">
-            Please review and approve all {visibleActions.length} tools below. They will be
-            executed together after all approvals.
+            Please review and approve all {visibleActions.length} tools below. They will be executed
+            together after all approvals.
           </div>
         </div>
       )}

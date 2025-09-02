@@ -6,10 +6,11 @@ import remarkGfm from 'remark-gfm';
 import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { Message } from '../types';
-import { ToolExecutionData, ToolExecutionList } from './ToolExecution';
-import { SystemNote } from './SystemNote';
+import { useStreamingStore } from '../../stores/streamingStore';
 import { StreamUtils } from '../../stores/utils/streamUtils';
+import { Message } from '../types';
+import { SystemNote } from './SystemNote';
+import { ToolExecutionData, ToolExecutionList } from './ToolExecution';
 
 // Loading animation component
 function TypingIndicator() {
@@ -94,8 +95,9 @@ function ThoughtProcess({
           {showThoughts && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}
-              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''
-                }`}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
             >
               <svg
                 width="12"
@@ -177,12 +179,20 @@ export function ChatMessage({
     const content = message.rawContent || message.content;
     // If we have incomplete think tags, we're still thinking (even if not loading)
     if (content.includes('<think>') && !content.includes('</think>')) {
+      console.log('🤔 Message showing thinking box due to incomplete think tags:', {
+        content: content.substring(0, 100),
+        isLoading: message.isLoading,
+      });
       return true;
     }
 
     if (message.isLoading) {
       // If we're loading but have no content yet, assume we'll be thinking
       if (!content.trim()) {
+        console.log('🤔 Message showing thinking box due to loading with no content:', {
+          isLoading: message.isLoading,
+          hasContent: !!content.trim(),
+        });
         return true;
       }
     }
@@ -206,7 +216,9 @@ export function ChatMessage({
       }
 
       // Mark this tool as approved (don't execute yet)
-      console.log(`🔐 [APPROVAL-DEBUG] Calling approveTool for ${actionId} in chat ${targetChatId}`);
+      console.log(
+        `🔐 [APPROVAL-DEBUG] Calling approveTool for ${actionId} in chat ${targetChatId}`
+      );
       approveTool(actionId, targetChatId);
 
       // Check immediately if it was approved
@@ -239,7 +251,9 @@ export function ChatMessage({
         // Execute all approved actions directly using executeTool
         for (const actionToExecute of visibleActions) {
           try {
-            console.log(`🔐 [EXECUTION-DEBUG] About to execute tool: ${actionToExecute.tool} for action ${actionToExecute.id}`);
+            console.log(
+              `🔐 [EXECUTION-DEBUG] About to execute tool: ${actionToExecute.tool} for action ${actionToExecute.id}`
+            );
             console.log(`🔐 [EXECUTION-DEBUG] Action details:`, actionToExecute);
 
             // Use executeTool directly instead of executeAction wrapper
@@ -258,57 +272,63 @@ export function ChatMessage({
               data: response.data,
               dataType: typeof response.data,
               dataKeys: response.data ? Object.keys(response.data) : 'no data',
-              fullResponse: JSON.stringify(response, null, 2)
+              fullResponse: JSON.stringify(response, null, 2),
             });
 
             if (!response.success) {
-              console.error(`🔐 [EXECUTION-DEBUG] ❌ Tool ${actionToExecute.tool} failed:`, response.error);
+              console.error(
+                `🔐 [EXECUTION-DEBUG] ❌ Tool ${actionToExecute.tool} failed:`,
+                response.error
+              );
               // Update tool state to show error
               updateToolInMessages(targetChatId, actionToExecute.id, {
                 status: 'failed',
                 error: response.error,
-                endTime: new Date()
+                endTime: new Date(),
               });
               continue;
             }
 
             const result = response.data;
-            console.log(`🔐 [EXECUTION-DEBUG] ✅ Tool ${actionToExecute.tool} completed successfully for action ${actionToExecute.id}`);
+            console.log(
+              `🔐 [EXECUTION-DEBUG] ✅ Tool ${actionToExecute.tool} completed successfully for action ${actionToExecute.id}`
+            );
             console.log(`🔐 [EXECUTION-DEBUG] Extracted result:`, {
               result,
               resultType: typeof result,
               isArray: Array.isArray(result),
               length: Array.isArray(result) ? result.length : undefined,
-              resultStringified: JSON.stringify(result, null, 2)
+              resultStringified: JSON.stringify(result, null, 2),
             });
 
             // Update tool state to show completion
             const updateData = {
               status: 'completed' as const,
               result: result,
-              endTime: new Date()
+              endTime: new Date(),
             };
             console.log(`🔐 [EXECUTION-DEBUG] Updating tool state with:`, {
               toolId: actionToExecute.id,
               updateData,
-              updateDataStringified: JSON.stringify(updateData, null, 2)
+              updateDataStringified: JSON.stringify(updateData, null, 2),
             });
             updateToolInMessages(targetChatId, actionToExecute.id, updateData);
 
             console.log(`🔐 [EXECUTION-DEBUG] Tool result stored for action ${actionToExecute.id}`);
-
           } catch (error: any) {
             console.error(`🔐 [EXECUTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
             // Update tool state to show error
             updateToolInMessages(targetChatId, actionToExecute.id, {
               status: 'failed',
               error: error.message,
-              endTime: new Date()
+              endTime: new Date(),
             });
           }
         }
 
-        console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Conversation continuation handled by ToolExecutionContext`);
+        console.log(
+          `🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Conversation continuation handled by ToolExecutionContext`
+        );
       } else {
         console.log(`🔐 [MULTI-ACTION-DEBUG] ⏳ Waiting for more approvals...`);
       }
@@ -330,6 +350,43 @@ export function ChatMessage({
     },
     [rejectTool, chatId]
   );
+
+  // Clean up stale loading states for assistant messages
+  React.useEffect(() => {
+    if (message.role === 'assistant' && message.isLoading) {
+      // Check if there's an active stream for this chat
+      const { isStreaming } = useStreamingStore.getState();
+      const targetChatId = chatId || 'default';
+
+      if (!isStreaming(targetChatId)) {
+        console.log('🧹 Cleaning up stale loading state for assistant message');
+        // Update the message to no longer be loading
+        const chatState = useChatStateStore.getState();
+        const currentChat = chatState.chats.find(c => c.id === targetChatId);
+        if (currentChat) {
+          const messageIndex = currentChat.messages.findIndex(
+            m =>
+              m.role === 'assistant' &&
+              m.isLoading &&
+              (m.content === message.content || (!m.content && !message.content))
+          );
+
+          if (messageIndex !== -1) {
+            const updatedMessages = [...currentChat.messages];
+            updatedMessages[messageIndex] = {
+              ...updatedMessages[messageIndex],
+              isLoading: false,
+            };
+
+            chatState.updateChat(targetChatId, {
+              messages: updatedMessages,
+              updatedAt: new Date(),
+            });
+          }
+        }
+      }
+    }
+  }, [message.role, message.isLoading, chatId]);
 
   // Get think content (moved after all hooks)
   const thinkContent = extractThinkContent(message);
@@ -544,7 +601,6 @@ export function ChatMessage({
         </div>
       ) : null}
 
-
       {/* Parse and render tool calls from message content */}
       {(() => {
         const rawContent = message.rawContent || message.content;
@@ -609,9 +665,10 @@ function formatToolResultForAI(toolName: string, args: Record<string, any>, resu
           .slice(0, 5)
           .map((file: any) => {
             const fileType = file.mimeType?.split('.').pop() || 'unknown type';
-            const owner = file.owners && file.owners.length > 0
-              ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
-              : '';
+            const owner =
+              file.owners && file.owners.length > 0
+                ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
+                : '';
             return `- ${file.name || 'Untitled'} (${fileType})${owner}`;
           })
           .join('\n');

@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ToolExecutionResponse, ToolExecutionSuccessResponse, ToolExecutionErrorResponse, RequestOptions } from '../../shared/types/api';
-import { AgentToolsResponse, AgentContextsResponse, UserToolsResponse, AgentToolsListResponse, AllToolsResponse, ToolCategoriesResponse, AvailableToolsResponse, ConnectionsResponse, ProvidersResponse, RevokeConnectionResponse } from '../../shared/types/agent-types';
+
+import {
+  AgentContextsResponse,
+  AgentToolsListResponse,
+  AgentToolsResponse,
+  AllToolsResponse,
+  AvailableToolsResponse,
+  ConnectionsResponse,
+  ProvidersResponse,
+  RevokeConnectionResponse,
+  ToolCategoriesResponse,
+  UserToolsResponse,
+} from '../../shared/types/agent-types';
+import {
+  RequestOptions,
+  ToolExecutionErrorResponse,
+  ToolExecutionResponse,
+  ToolExecutionSuccessResponse,
+} from '../../shared/types/api';
 
 // Types moved from the tools service
 export interface MCPConnection {
@@ -78,7 +95,9 @@ export function useOAuth() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/mcp/auth/connections/${userId}`) as ConnectionsResponse;
+      const response = (await makeRequest(
+        `/mcp/auth/connections/${userId}`
+      )) as ConnectionsResponse;
       setConnections(response.connections);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -91,7 +110,7 @@ export function useOAuth() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest('/providers') as ProvidersResponse;
+      const response = (await makeRequest('/providers')) as ProvidersResponse;
       setProviders(response.providers);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -132,7 +151,9 @@ export function useOAuth() {
       return new Promise((resolve, reject) => {
         const checkAuth = async () => {
           try {
-            const response = await makeRequest(`/mcp/auth/connections/${userId}`) as ConnectionsResponse;
+            const response = (await makeRequest(
+              `/mcp/auth/connections/${userId}`
+            )) as ConnectionsResponse;
             const hasConnection = response.connections?.some(
               (conn: MCPConnection) => conn.providerId === providerId
             );
@@ -170,9 +191,9 @@ export function useOAuth() {
     async (userId: string, providerId: string): Promise<boolean> => {
       try {
         setError(null);
-        const response = await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
+        const response = (await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
           method: 'DELETE',
-        }) as RevokeConnectionResponse;
+        })) as RevokeConnectionResponse;
         return response.success;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
@@ -209,14 +230,14 @@ export function useTools() {
       // Always fetch all available tools for the AgentsPage
       // The agentId parameter is used to show which tools are currently selected for that agent
       const path = '/agents/tools';
-      const response = await makeRequest(path) as AllToolsResponse;
+      const response = (await makeRequest(path)) as AllToolsResponse;
       // Handle both old and new response formats
       const rawTools = response.tools || response.availableTools || [];
-      // Map API response to MCPTool format (name -> id)
+      // API should provide id already, but fallback to name if needed for backwards compatibility
       const tools = rawTools.map(tool => ({
         ...tool,
-        id: tool.name,
-        name: tool.name
+        id: tool.id || tool.name,
+        name: tool.name || tool.id,
       }));
       setTools(tools);
       return tools;
@@ -228,10 +249,12 @@ export function useTools() {
     }
   }, []);
 
-  const getToolCategories = useCallback(async (): Promise<Array<{ category: string; count: number }>> => {
+  const getToolCategories = useCallback(async (): Promise<
+    Array<{ category: string; count: number }>
+  > => {
     try {
       setError(null);
-      const response = await makeRequest('/tools/categories') as ToolCategoriesResponse;
+      const response = (await makeRequest('/tools/categories')) as ToolCategoriesResponse;
       setCategories(response.categories);
       return response.categories;
     } catch (err: unknown) {
@@ -240,29 +263,32 @@ export function useTools() {
     }
   }, []);
 
-  const getAvailableTools = useCallback(async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
-    try {
-      setError(null);
-      const response = await makeRequest(`/tools/available`) as AvailableToolsResponse;
-      const available = (response.tools || response.availableTools || []).map(tool => ({
-        ...tool,
-        id: tool.name,
-        name: tool.name
-      }));
-      const unavailable = (response.unavailableTools || []).map(tool => ({
-        ...tool,
-        id: tool.name,
-        name: tool.name
-      }));
-      return {
-        available,
-        unavailable,
-      };
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    }
-  }, []);
+  const getAvailableTools = useCallback(
+    async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
+      try {
+        setError(null);
+        const response = (await makeRequest(`/tools/available`)) as AvailableToolsResponse;
+        const available = (response.tools || response.availableTools || []).map(tool => ({
+          ...tool,
+          id: tool.id || tool.name,
+          name: tool.name || tool.id,
+        }));
+        const unavailable = (response.unavailableTools || []).map(tool => ({
+          ...tool,
+          id: tool.id || tool.name,
+          name: tool.name || tool.id,
+        }));
+        return {
+          available,
+          unavailable,
+        };
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
+        throw err;
+      }
+    },
+    []
+  );
 
   return {
     tools,
@@ -287,7 +313,9 @@ export function useAgentTools() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/agents/users/tools?userId=${userId}`) as UserToolsResponse;
+      const response = (await makeRequest(
+        `/agents/users/tools?userId=${userId}`
+      )) as UserToolsResponse;
       return response;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -302,7 +330,7 @@ export function useAgentTools() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/agents/agents/${agentId}/tools`) as AgentToolsResponse;
+      const response = (await makeRequest(`/agents/agents/${agentId}/tools`)) as AgentToolsResponse;
       const tools = response.tools || [];
       setAgentTools(tools.map(t => t.name));
       return response;
@@ -343,28 +371,32 @@ export function useAgentTools() {
     []
   );
 
-  const getAgentTools = useCallback(async (agentId: string): Promise<AgentToolsListResponse['tools']> => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await makeRequest(`/agents/tools/agent/${agentId}`) as AgentToolsListResponse;
-      const tools = response.tools || [];
-      setAgentTools(tools.map(t => t.name));
-      return tools;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  const getAgentTools = useCallback(
+    async (agentId: string): Promise<AgentToolsListResponse['tools']> => {
+      try {
+        setLoading(true);
+        setError(null);
+        const response = (await makeRequest(
+          `/agents/tools/agent/${agentId}`
+        )) as AgentToolsListResponse;
+        const tools = response.tools || [];
+        setAgentTools(tools.map(t => t.name));
+        return tools;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
+        throw err;
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   const getAgentContexts = useCallback(async (agentId: string): Promise<Record<string, string>> => {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest(`/agents/${agentId}/contexts`) as AgentContextsResponse;
+      const response = (await makeRequest(`/agents/${agentId}/contexts`)) as AgentContextsResponse;
       const contexts = response.contexts || {};
       setAgentContexts(contexts);
       return contexts;
@@ -377,17 +409,22 @@ export function useAgentTools() {
   }, []);
 
   const updateAgentTools = useCallback(
-    async (agentId: string, toolIds: string[], contextsByTool?: Record<string, string>, autoExecuteTools?: Record<string, boolean>): Promise<boolean> => {
+    async (
+      agentId: string,
+      toolIds: string[],
+      contextsByTool?: Record<string, string>,
+      autoExecuteTools?: Record<string, boolean>
+    ): Promise<boolean> => {
       try {
         setError(null);
-        const response = await makeRequest(`/agents/${agentId}/tools`, {
+        const response = (await makeRequest(`/agents/${agentId}/tools`, {
           method: 'PUT',
           body: JSON.stringify({
             toolIds,
             contexts: contextsByTool || {},
-            autoExecuteTools: autoExecuteTools || {}
+            autoExecuteTools: autoExecuteTools || {},
           }),
-        }) as { success?: boolean };
+        })) as { success?: boolean };
         return !!response?.success;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
@@ -396,7 +433,6 @@ export function useAgentTools() {
     },
     []
   );
-
 
   return {
     agentTools,
@@ -412,7 +448,7 @@ export function useAgentTools() {
   };
 }
 
-// Re-export for backward compatibility  
+// Re-export for backward compatibility
 export type ToolExecutionResult = ToolExecutionResponse;
 export type ToolExecutionSuccess<T = unknown> = ToolExecutionSuccessResponse<T>;
 export type ToolExecutionError = ToolExecutionErrorResponse;
@@ -444,13 +480,13 @@ export function useToolExecution() {
 
         console.log(`🔍 MCP executeTool request:`, requestBody);
 
-        const response = await makeRequest(
+        const response = (await makeRequest(
           `/agents/${agentId || 'executive-assistant-default'}/execute`,
           {
             method: 'POST',
             body: JSON.stringify(requestBody),
           }
-        ) as ToolExecutionResponse;
+        )) as ToolExecutionResponse;
 
         console.log(`🔍 MCP executeTool response:`, response);
 
@@ -468,33 +504,43 @@ export function useToolExecution() {
               requiredScope: errorResponse.requiredScope,
               providerId: errorResponse.providerId,
               authUrl: errorResponse.authUrl,
-              message: errorResponse.message
+              message: errorResponse.message,
             } as ToolExecutionError;
           }
 
           return {
             success: false,
             error: errorResponse.error || 'Tool execution failed',
-            message: errorResponse.message
+            message: errorResponse.message,
           } as ToolExecutionError;
         }
       } catch (error: unknown) {
         // Check if this is a scope-related error from the server
-        if (error && typeof error === 'object' && 'details' in error &&
-          error.details && typeof error.details === 'object' &&
-          'error' in error.details && error.details.error === 'SCOPE_REQUIRED') {
+        if (
+          error &&
+          typeof error === 'object' &&
+          'details' in error &&
+          error.details &&
+          typeof error.details === 'object' &&
+          'error' in error.details &&
+          error.details.error === 'SCOPE_REQUIRED'
+        ) {
           return {
             success: false,
             error: 'SCOPE_REQUIRED',
             requiredScope: (error.details as any).requiredScope,
             providerId: (error.details as any).providerId,
             authUrl: (error.details as any).authUrl,
-            message: (error.details as any).message
+            message: (error.details as any).message,
           } as ToolExecutionError;
         }
 
         // Also check if the error message itself contains SCOPE_REQUIRED
-        if (error instanceof Error && error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
+        if (
+          error instanceof Error &&
+          error.message &&
+          error.message.startsWith('SCOPE_REQUIRED:')
+        ) {
           const requiredScope = error.message.split(':')[1];
           return {
             success: false,
@@ -502,7 +548,7 @@ export function useToolExecution() {
             requiredScope,
             providerId: 'google', // Default to google for now
             authUrl: '', // Will be generated by the frontend
-            message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`
+            message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
           } as ToolExecutionError;
         }
 
@@ -510,7 +556,7 @@ export function useToolExecution() {
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Unknown error occurred',
-          message: 'An unexpected error occurred during tool execution'
+          message: 'An unexpected error occurred during tool execution',
         } as ToolExecutionError;
       } finally {
         setExecuting(false);
@@ -542,7 +588,7 @@ export function useHealthCheck() {
     try {
       setLoading(true);
       setError(null);
-      const response = await makeRequest('/health') as {
+      const response = (await makeRequest('/health')) as {
         status: string;
         totalProviders: number;
         totalTools: number;

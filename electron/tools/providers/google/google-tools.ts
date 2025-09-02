@@ -1,10 +1,11 @@
-import { ToolProvider, ExtendedTool } from '../../types/tools.js';
-import { UserConnection } from '../../types/auth.js';
 import { google } from 'googleapis';
+
+import { UserConnection } from '../../types/auth.js';
+import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 import { CalendarService } from './services/calendar-service.js';
+import { ContactsService } from './services/contacts-service.js';
 import { DriveService } from './services/drive-service.js';
 import { GmailService } from './services/gmail-service.js';
-import { ContactsService } from './services/contacts-service.js';
 
 export class GoogleToolsProvider implements ToolProvider {
   name = 'Google Workspace';
@@ -30,27 +31,28 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             calendarId: {
               type: 'string',
-              description: 'Calendar ID (default: primary)'
+              description: 'Calendar ID (default: primary)',
             },
             timeMin: {
               type: 'string',
-              description: 'Start time (ISO 8601)'
+              description: 'Start time (ISO 8601)',
             },
             timeMax: {
               type: 'string',
-              description: 'End time (ISO 8601)'
+              description: 'End time (ISO 8601)',
             },
             maxResults: {
               type: 'number',
-              description: 'Maximum number of events to return'
-            }
-          }
-        }
+              description: 'Maximum number of events to return',
+            },
+          },
+        },
       },
       {
         id: 'google_drive_list',
         name: 'Google Drive (Read)',
-        description: 'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
+        description:
+          'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -59,22 +61,25 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             folderId: {
               type: 'string',
-              description: 'Folder ID (default: root)'
+              description: 'Folder ID (default: root)',
             },
             search: {
               type: 'string',
-              description: 'Search text to find in file names, content, or metadata. Simple and intuitive - just enter what you want to find.'
+              description:
+                'Search text to find in file names, content, or metadata. Simple and intuitive - just enter what you want to find.',
             },
             ownerName: {
               type: 'string',
-              description: 'Name of the person who owns the files you want to find (e.g., "Mike", "John Smith"). Will prioritize files owned by people with matching names.'
+              description:
+                'Name of the person who owns the files you want to find (e.g., "Mike", "John Smith"). Will prioritize files owned by people with matching names.',
             },
             maxResults: {
               type: 'number',
-              description: 'Maximum number of files to return. Since a user can have a lot, default to 50'
-            }
-          }
-        }
+              description:
+                'Maximum number of files to return. Since a user can have a lot, default to 50',
+            },
+          },
+        },
       },
       {
         id: 'google_gmail_list',
@@ -88,14 +93,15 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             query: {
               type: 'string',
-              description: 'Search query'
+              description: 'Search query',
             },
             maxResults: {
               type: 'number',
-              description: 'Maximum number of messages to return. Since a user can have a lot, default to 50'
-            }
-          }
-        }
+              description:
+                'Maximum number of messages to return. Since a user can have a lot, default to 50',
+            },
+          },
+        },
       },
       {
         id: 'google_gmail_send',
@@ -109,32 +115,34 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             to: {
               type: 'string',
-              description: 'Recipient email address. This needs to be a valid email. Make sure you can cite where you found the email address.'
+              description:
+                'Recipient email address. This MUST to be a valid email and not an example. Make sure you can cite where you found the email address.',
             },
             subject: {
               type: 'string',
-              description: 'Email subject'
+              description: 'Email subject',
             },
             body: {
               type: 'string',
-              description: 'Email body content'
+              description: 'Email body content',
             },
             cc: {
               type: 'string',
-              description: 'CC email addresses (comma separated)'
+              description: 'CC email addresses (comma separated)',
             },
             bcc: {
               type: 'string',
-              description: 'BCC email addresses (comma separated)'
-            }
+              description: 'BCC email addresses (comma separated)',
+            },
           },
-          required: ['to', 'subject', 'body']
-        }
+          required: ['to', 'subject', 'body'],
+        },
       },
       {
         id: 'google_find_contact',
         name: 'Google Contacts (Read)',
-        description: 'Find contacts by name or email using Google People API',
+        description:
+          'Find contacts by name or email using Google contacts and Gmail history. Use larger pageSize (10-20) for better results.',
         category: 'contacts',
         providerId: 'google',
         requiresAuth: true,
@@ -143,26 +151,32 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             query: {
               type: 'string',
-              description: 'Name or email to search for'
+              description: 'Name or email to search for',
             },
             pageSize: {
               type: 'number',
-              description: 'Maximum number of results (default: 10)'
-            }
+              description:
+                'Maximum number of results (default: 5, recommend 10-20 for comprehensive search)',
+            },
           },
-          required: ['query']
-        }
-      }
+          required: ['query'],
+        },
+      },
     ];
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: UserConnection): Promise<any> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: UserConnection
+  ): Promise<any> {
     if (!userConnection) {
       const scopeError = new Error('SCOPE_REQUIRED');
       (scopeError as any).scopeError = {
         requiredScope: 'gmail.readonly',
         providerId: 'google',
-        message: 'This tool requires Google authentication. Please authenticate with your Google account to access Gmail data for contact searches.'
+        message:
+          'This tool requires Google authentication. Please authenticate with your Google account to access Gmail data for contact searches.',
       };
       throw scopeError;
     }
@@ -175,7 +189,7 @@ export class GoogleToolsProvider implements ToolProvider {
     );
     auth.setCredentials({
       access_token: userConnection.tokens.accessToken,
-      refresh_token: userConnection.tokens.refreshToken
+      refresh_token: userConnection.tokens.refreshToken,
     });
 
     switch (toolName) {
@@ -193,9 +207,4 @@ export class GoogleToolsProvider implements ToolProvider {
         throw new Error(`Unknown tool: ${toolName}`);
     }
   }
-
-
-
-
-
 }
