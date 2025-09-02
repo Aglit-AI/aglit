@@ -1,21 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-
-// Strongly typed tool names - add new tools here as they're registered
-export type ToolName = 
-  // Google Workspace tools
-  | 'google_calendar_list'
-  | 'google_drive_list' 
-  | 'google_gmail_list'
-  | 'google_gmail_send'
-  | 'google_find_contact'
-  // Microsoft 365 tools
-  | 'microsoft_calendar_list'
-  | 'microsoft_drive_list'
-  | 'microsoft_mail_list';
+import { ToolName } from '../../shared/types/agent-types';
 
 // Default contexts for each tool
-export const DEFAULT_TOOL_CONTEXTS: Record<ToolName, string> = {
+export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
   // Google Workspace tools
   'google_calendar_list': 'Schedule meetings and manage calendar events',
   'google_drive_list': 'Organize and locate important documents',
@@ -29,17 +17,18 @@ export const DEFAULT_TOOL_CONTEXTS: Record<ToolName, string> = {
 };
 
 // Helper function to get tool context with fallback to default
-export const getToolContext = (toolName: ToolName, agentContexts?: Record<string, string>): string => {
+export const getToolContext = (toolName: ToolName, agentContexts?: Partial<Record<string, string>>): string => {
   return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
 };
 
 export interface Agent {
   id: string;
   name: string;
-  toolNames: string[];
-  contextsByTool?: Record<string, string>;
+  toolIds: ToolName[];
+  contextsByTool?: Partial<Record<ToolName, string>>;
   systemPrompt?: string;
   model?: string; // Add model configuration for the agent
+  autoExecuteTools?: Partial<Record<ToolName, boolean>>; // Track which tools can be auto-executed
 }
 
 interface AgentState {
@@ -49,28 +38,24 @@ interface AgentState {
   deleteAgent: (id: string) => void;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
-  setAgentTools: (id: string, toolNames: string[]) => void;
-  setAgentContexts: (id: string, contexts: Record<string, string>) => void;
+  setAgentTools: (id: string, toolIds: ToolName[]) => void;
+  setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
   setAgentModel: (id: string, model: string) => void;
+  setAgentAutoExecuteTools: (id: string, autoExecuteTools: Partial<Record<ToolName, boolean>>) => void;
 }
 
-// Create the default Executive Assistant agent
+// Create the default Executive Assistant agent (frontend-only, backend manages tools/contexts/auto-execute)
 const createExecutiveAssistantAgent = (): Agent => {
   const id = 'executive-assistant-default';
   return {
     id,
     name: 'Executive Assistant',
-    toolNames: [
-      'google_calendar_list',
-      'google_drive_list', 
-      'google_gmail_list',
-      'google_gmail_send',
-      'google_find_contact'
-    ],
+    toolIds: [], // Backend manages the actual tool list
     systemPrompt: `You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.`,
-    model: 'qwen3:latest', // Set default model for Executive Assistant
-    contextsByTool: {} // Use defaults instead of hardcoded contexts
+    model: 'qwen3:latest',
+    contextsByTool: {} as Partial<Record<ToolName, string>>, // Backend manages contexts
+    autoExecuteTools: {} as Partial<Record<ToolName, boolean>> // Backend manages auto-execute settings
   };
 };
 
@@ -82,7 +67,7 @@ export const useAgentStore = create<AgentState>()(
       currentAgentId: null, // Will be set by the onRehydrateStorage callback
       createAgent: (name?: string) => {
         const id = (typeof crypto !== 'undefined' && (crypto as any).randomUUID) ? (crypto as any).randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-        const agent: Agent = { id, name: name || 'New Agent', toolNames: [], contextsByTool: {} };
+        const agent: Agent = { id, name: name || 'New Agent', toolNames: [], contextsByTool: {} as Partial<Record<ToolName, string>>, autoExecuteTools: {} as Partial<Record<ToolName, boolean>> };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
         return agent;
       },
@@ -93,10 +78,10 @@ export const useAgentStore = create<AgentState>()(
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, name } : a) }));
       },
       setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
-      setAgentTools: (id: string, toolNames: string[]) => {
-        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, toolNames } : a) }));
+      setAgentTools: (id: string, toolIds: string[]) => {
+        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, toolIds } : a) }));
       },
-      setAgentContexts: (id: string, contexts: Record<string, string>) => {
+      setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, contextsByTool: { ...(a.contextsByTool || {}), ...contexts } } : a) }));
       },
       setAgentSystemPrompt: (id: string, systemPrompt: string) => {
@@ -104,6 +89,9 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentModel: (id: string, model: string) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, model } : a) }));
+      },
+      setAgentAutoExecuteTools: (id: string, autoExecuteTools: Partial<Record<ToolName, boolean>>) => {
+        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, autoExecuteTools } : a) }));
       }
     }),
     {
@@ -111,7 +99,7 @@ export const useAgentStore = create<AgentState>()(
       onRehydrateStorage: () => (state) => {
         if (state) {
           let executiveAgent: Agent | undefined;
-          
+
           if (state.agents.length === 0) {
             // If no agents exist, add the default Executive Assistant
             executiveAgent = createExecutiveAssistantAgent();
@@ -126,7 +114,7 @@ export const useAgentStore = create<AgentState>()(
               state.currentAgentId = executiveAgent.id;
             }
           }
-          
+
         }
       }
     }

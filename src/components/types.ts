@@ -46,6 +46,7 @@ export interface Chat {
   messages: Message[];
   createdAt: Date;
   updatedAt: Date;
+  agentId?: string;
   browserViewId?: string;
   isBrowserActive?: boolean;
   isStreaming?: boolean;

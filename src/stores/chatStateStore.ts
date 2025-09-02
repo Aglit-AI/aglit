@@ -72,7 +72,7 @@ interface ChatState {
   selectedModel: string;
 
   // Actions
-  createChat: (initialMessage?: string) => Promise<string>;
+  createChat: (initialMessage?: string, agentId?: string) => Promise<string>;
   setCurrentChat: (chatId: string | null) => void;
   setCurrentView: (view: View) => void;
   setProvider: (provider: Provider) => void;
@@ -121,7 +121,7 @@ export const useChatStateStore = create<ChatState>()(
       selectedModel: 'qwen2.5:7b-instruct',
 
       // Actions
-      createChat: async (initialMessage?: string) => {
+      createChat: async (initialMessage?: string, agentId?: string) => {
         console.log('🔄 Creating chat with message:', initialMessage);
         console.log('🔄 electronAPI available:', !!window.electronAPI);
         console.log(
@@ -145,6 +145,7 @@ export const useChatStateStore = create<ChatState>()(
                 messages: result.chat.messages || [],
                 createdAt: new Date(result.chat.createdAt),
                 updatedAt: new Date(result.chat.updatedAt),
+                agentId,
                 isStreaming: false,
                 hasNewMessages: false,
               };
@@ -181,6 +182,7 @@ export const useChatStateStore = create<ChatState>()(
           messages: initialMessage ? [{ role: 'user', content: initialMessage }] : [],
           createdAt: new Date(),
           updatedAt: new Date(),
+          agentId,
           isStreaming: false,
           hasNewMessages: false,
         };

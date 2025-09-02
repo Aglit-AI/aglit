@@ -10,7 +10,7 @@ export class GoogleToolsProvider implements ToolProvider {
   name = 'Google Workspace';
   requiresAuth = true;
   authProviderId = 'google';
-  
+
   private calendarService = new CalendarService();
   private driveService = new DriveService();
   private gmailService = new GmailService();
@@ -19,7 +19,7 @@ export class GoogleToolsProvider implements ToolProvider {
   getTools(): ExtendedTool[] {
     return [
       {
-        name: 'google_calendar_list',
+        id: 'google_calendar_list',
         description: 'List Google Calendar events',
         category: 'calendar',
         providerId: 'google',
@@ -47,7 +47,7 @@ export class GoogleToolsProvider implements ToolProvider {
         }
       },
       {
-        name: 'google_drive_list',
+        id: 'google_drive_list',
         description: 'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
         category: 'files',
         providerId: 'google',
@@ -75,7 +75,7 @@ export class GoogleToolsProvider implements ToolProvider {
         }
       },
       {
-        name: 'google_gmail_list',
+        id: 'google_gmail_list',
         description: 'List Gmail messages',
         category: 'email',
         providerId: 'google',
@@ -95,7 +95,7 @@ export class GoogleToolsProvider implements ToolProvider {
         }
       },
       {
-        name: 'google_gmail_send',
+        id: 'google_gmail_send',
         description: 'Send an email via Gmail',
         category: 'email',
         providerId: 'google',
@@ -105,7 +105,7 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             to: {
               type: 'string',
-              description: 'Recipient email address. This needs to be a valid email i.e. allen@aglit.ai. Be careful of using no reply emails like allen@aglit.ai.'
+              description: 'Recipient email address. This needs to be a valid email. Make sure you can cite where you found the email address.'
             },
             subject: {
               type: 'string',
@@ -128,7 +128,7 @@ export class GoogleToolsProvider implements ToolProvider {
         }
       },
       {
-        name: 'google_find_contact',
+        id: 'google_find_contact',
         description: 'Find contacts by name or email using Google People API',
         category: 'contacts',
         providerId: 'google',

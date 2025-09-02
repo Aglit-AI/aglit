@@ -7,6 +7,7 @@ import { useChatRouter } from '../../router/chat-router';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
+import { useStreamingStore } from '../../stores/streamingStore';
 
 interface ChatInputProps {
   placeholder?: string;
@@ -34,7 +35,8 @@ export function ChatInput({
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { sendMessage, cancelActiveStream } = useMessageStore();
+  const { sendMessage } = useMessageStore();
+  const { stopStream } = useStreamingStore();
   const { currentChatId, chats } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
   const chatRouter = useChatRouter();
@@ -57,7 +59,7 @@ export function ChatInput({
   };
 
   const handleStopStream = () => {
-    cancelActiveStream(currentChatId);
+    stopStream(currentChatId);
   };
 
   const handleSendMessage = async () => {
@@ -76,7 +78,7 @@ export function ChatInput({
       console.log('🆕 No current chat, creating new chat...');
       try {
         const { createChat, setCurrentView } = useChatStateStore.getState();
-        const chatId = await createChat(contentToSend);
+        const chatId = await createChat(contentToSend, currentAgentId);
         setCurrentView('chat');
         console.log('🆕 Created new chat:', chatId);
         return;

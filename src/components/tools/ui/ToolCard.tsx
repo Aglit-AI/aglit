@@ -9,22 +9,27 @@ interface ToolCardProps {
   flexGrow?: boolean; // Allow card to grow in flex layouts
 }
 
-export function ToolCard({ 
-  children, 
-  className = '', 
-  hoverable = false, 
+export function ToolCard({
+  children,
+  className = '',
+  hoverable = false,
   clickable = false,
   onClick,
   flexGrow = false
 }: ToolCardProps) {
-  const baseClasses = flexGrow 
-    ? "flex-1 min-w-[300px] border border-warm-200 dark:border-dark-surface-300 rounded-lg bg-white dark:bg-dark-surface-50 shadow-sm"
-    : "w-full max-w-2xl border border-warm-200 dark:border-dark-surface-300 rounded-lg bg-white dark:bg-dark-surface-50 shadow-sm";
+  // Use white background for clickable cards, warm background for non-clickable
+  const backgroundColor = clickable
+    ? "bg-white dark:bg-dark-surface-50"
+    : "bg-warm-50 dark:bg-dark-surface-100";
+
+  const baseClasses = flexGrow
+    ? `w-full min-w-[300px] border border-warm-200 dark:border-dark-surface-300 rounded-lg ${backgroundColor} shadow-sm`
+    : `w-full border border-warm-200 dark:border-dark-surface-300 rounded-lg ${backgroundColor} shadow-sm`;
   const interactiveClasses = hoverable || clickable ? "hover:shadow-md transition-all duration-200" : "";
   const clickableClasses = clickable ? "cursor-pointer focus:outline-none focus:ring-2 focus:ring-warm-500 focus:ring-offset-2" : "";
-  
+
   const Component = clickable ? 'button' : 'div';
-  
+
   return (
     <Component
       className={`${baseClasses} ${interactiveClasses} ${clickableClasses} ${className}`}

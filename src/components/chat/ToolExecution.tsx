@@ -6,6 +6,8 @@ import { CheckCircle, Clock, Loader2, Mail, RefreshCw, Settings, XCircle } from 
 import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
 import { useOAuth } from '../../hooks/useTools';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
+import { useChatStateStore } from '../../stores/chatStateStore';
+import { useAgents } from '../../hooks/useAgents';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
@@ -82,7 +84,7 @@ export function ToolExecution({
                 | 'failed') || 'pending';
 
   // Get tool name with legacy compatibility
-  const toolName = tool.tool || tool.name || '';
+  const toolName = tool.tool || tool.id || '';
 
   const actionConfig = getActionConfig(toolName);
   const isEmailSendAction = actionConfig.type === 'email_send';
@@ -249,7 +251,7 @@ export function ToolExecution({
 
   return (
     <ToolCard
-      className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 ${className}`}
+      className={`mb-3 ${className} w-1/2`}
       flexGrow={isInlineLayout}
     >
       <div className="px-3 py-2">
@@ -462,6 +464,40 @@ export function ToolExecutionList({
   chatId,
   showAsProposals = false,
 }: ToolExecutionListProps) {
+  const { chats } = useChatStateStore();
+  const { getAgent } = useAgents();
+  const hasAutoExecutedRef = React.useRef(false);
+
+  // Auto-execution effect - runs once on mount
+  React.useEffect(() => {
+    if (!chatId || !onApprove || !showAsProposals || hasAutoExecutedRef.current) return;
+
+    const chat = chats.find(c => c.id === chatId);
+    if (!chat || !chat.agentId) return;
+
+    hasAutoExecutedRef.current = true;
+
+    // Get agent configuration from backend
+    (async () => {
+      try {
+        const agentConfig = await getAgent(chat.agentId);
+        console.log(`🔧 Agent configuration for ${chat.agentId}:`, agentConfig);
+
+        // Auto-approve tools that are marked for auto-execution
+        tools.forEach(tool => {
+          const toolName = tool.tool || tool.id || '';
+          const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+          if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
+            console.log(`🚀 Auto-approving tool: ${toolName}`);
+            onApprove(tool.id, 'once');
+          }
+        });
+      } catch (error) {
+        console.error('Failed to get agent configuration for auto-execute:', error);
+      }
+    })();
+  }, []); // Empty dependency array - runs only once on mount
+
   if (tools.length === 0) return null;
 
   // Group tools by type for compact display
@@ -500,7 +536,7 @@ export function ToolExecutionList({
       )}
 
       {/* Render tools inline if multiple, otherwise stack vertically */}
-      <div className={isMultipleActions ? 'flex flex-wrap gap-3' : 'space-y-2'}>
+      <div className="space-y-2">
         {visibleActions.map(action => (
           <ToolExecution
             key={action.id}

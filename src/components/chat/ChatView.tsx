@@ -3,9 +3,9 @@ import React, { useEffect, useRef } from 'react';
 import { useToolValidation } from '../../hooks/useToolValidation';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
+import { useStreamingStore } from '../../stores/streamingStore';
 import { useToolStore } from '../../stores/toolStore';
 import { Message } from '../types';
-import { ActionProposal } from './ActionProposal';
 import { ChatInput } from './ChatInput';
 import { ChatMessage } from './ChatMessage';
 
@@ -28,7 +28,7 @@ export function ChatView({
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
-  const { cancelActiveStream } = useMessageStore();
+  const { stopStream } = useStreamingStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
 
   // Handle tool validation for this chat

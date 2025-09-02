@@ -56,7 +56,7 @@ function ThoughtProcess({
   const showThoughts = !isStreaming && content.trim();
 
   return (
-    <div className="mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md">
+    <div className="mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md shadow-sm">
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -241,7 +241,7 @@ export function ChatMessage({
           try {
             console.log(`🔐 [EXECUTION-DEBUG] About to execute tool: ${actionToExecute.tool} for action ${actionToExecute.id}`);
             console.log(`🔐 [EXECUTION-DEBUG] Action details:`, actionToExecute);
-            
+
             // Use executeTool directly instead of executeAction wrapper
             const response = await executeTool(
               actionToExecute.tool,
@@ -278,13 +278,13 @@ export function ChatMessage({
               result,
               resultType: typeof result,
               isArray: Array.isArray(result),
-              length: result?.length,
+              length: Array.isArray(result) ? result.length : undefined,
               resultStringified: JSON.stringify(result, null, 2)
             });
-            
+
             // Update tool state to show completion
             const updateData = {
-              status: 'completed',
+              status: 'completed' as const,
               result: result,
               endTime: new Date()
             };
@@ -301,7 +301,7 @@ export function ChatMessage({
             console.error(`🔐 [EXECUTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
             // Update tool state to show error
             updateToolInMessages(targetChatId, actionToExecute.id, {
-              status: 'failed', 
+              status: 'failed',
               error: error.message,
               endTime: new Date()
             });
@@ -609,7 +609,7 @@ function formatToolResultForAI(toolName: string, args: Record<string, any>, resu
           .slice(0, 5)
           .map((file: any) => {
             const fileType = file.mimeType?.split('.').pop() || 'unknown type';
-            const owner = file.owners && file.owners.length > 0 
+            const owner = file.owners && file.owners.length > 0
               ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
               : '';
             return `- ${file.name || 'Untitled'} (${fileType})${owner}`;

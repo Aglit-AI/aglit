@@ -1,4 +1,4 @@
-import { ProposedAction } from '../../components/chat/ActionProposal';
+import { ProposedTool as ProposedAction } from '../../components/chat/ToolProposal';
 
 export class StreamUtils {
   // Parse tool calls from AI response text

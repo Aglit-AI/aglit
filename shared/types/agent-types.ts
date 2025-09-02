@@ -1,0 +1,132 @@
+// Strongly typed tool names - add new tools here as they're registered
+export type ToolName =
+  // Google Workspace tools
+  | 'google_calendar_list'
+  | 'google_drive_list'
+  | 'google_gmail_list'
+  | 'google_gmail_send'
+  | 'google_find_contact'
+  // Microsoft 365 tools
+  | 'microsoft_calendar_list'
+  | 'microsoft_drive_list'
+  | 'microsoft_mail_list'
+  // System tools
+  | 'conversation_complete'
+  | 'prompt_user';
+
+export interface AgentConfig {
+  id: string;
+  toolIds: ToolName[];
+  contextsByTool: Partial<Record<ToolName, string>>;
+  autoExecuteTools: Partial<Record<ToolName, boolean>>;
+}
+
+export interface AgentMetadata {
+  id: string;
+  name: string;
+  description?: string;
+  systemPrompt?: string;
+  model?: string;
+}
+
+// API Response types
+export interface AgentToolsResponse {
+  tools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+  contexts: Record<string, string>;
+  autoExecuteTools: Partial<Record<ToolName, boolean>>;
+  total: number;
+  agentId: string;
+}
+
+export interface AgentContextsResponse {
+  contexts: Partial<Record<ToolName, string>>;
+}
+
+export interface UserToolsResponse {
+  tools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+}
+
+export interface AgentToolsListResponse {
+  tools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+}
+
+export interface AllToolsResponse {
+  tools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+  availableTools?: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+}
+
+export interface ToolCategoriesResponse {
+  categories: Array<{
+    category: string;
+    count: number;
+  }>;
+}
+
+export interface AvailableToolsResponse {
+  tools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+  availableTools?: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+  unavailableTools: Array<{
+    name: string;
+    description: string;
+    providerId?: string;
+    category?: string;
+  }>;
+}
+
+// OAuth response types
+export interface ConnectionsResponse {
+  connections: Array<{
+    id: string;
+    providerId: string;
+    providerName: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+}
+
+export interface ProvidersResponse {
+  providers: Array<{
+    id: string;
+    name: string;
+    scopes: string[];
+  }>;
+}
+
+export interface RevokeConnectionResponse {
+  success: boolean;
+}
