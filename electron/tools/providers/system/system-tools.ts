@@ -1,5 +1,5 @@
-import { ToolProvider, ExtendedTool } from '../../types/tools.js';
 import { UserConnection } from '../../types/auth.js';
+import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 
 export class SystemToolsProvider implements ToolProvider {
   name = 'System';
@@ -11,55 +11,39 @@ export class SystemToolsProvider implements ToolProvider {
       {
         id: 'conversation_complete',
         name: 'conversation_complete',
-        description: 'Indicate that the conversation is complete and no further responses are needed. Use this when you have fully addressed the user\'s request and the conversation can naturally end.',
+        description:
+          "Indicate that the conversation is complete and no further responses are needed. Use this when you have fully addressed the user's request and the conversation can naturally end.",
         category: 'system',
         providerId: 'system',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
-          properties: {
-            summary: {
-              type: 'string',
-              description: 'A brief summary of what was accomplished in this conversation'
-            },
-            reason: {
-              type: 'string',
-              description: 'Optional reason why the conversation is being marked as complete'
-            }
-          },
-          required: ['summary']
-        }
+          properties: {},
+          required: [],
+        },
       },
       {
         id: 'prompt_user',
         name: 'prompt_user',
-        description: 'Ask the user for clarification or additional information. Only use this when you are 100% certain that it is impossible to solve the task with the available tools. Often times, you can get information from the other tools.',
+        description:
+          'Ask the user for clarification or additional information. Only use this when you are 100% certain that it is impossible to solve the task with the available tools. Often times, you can get information from the other tools.',
         category: 'system',
         providerId: 'system',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
-          properties: {
-            question: {
-              type: 'string',
-              description: 'The question or prompt to ask the user'
-            },
-            context: {
-              type: 'string',
-              description: 'Additional context about why user input is needed'
-            },
-            reason: {
-              type: 'string',
-              description: 'Detailed explanation of why ALL existing tools are insufficient for this specific task'
-            }
-          },
-          required: ['question', 'reason']
-        }
-      }
+          properties: {},
+          required: [],
+        },
+      },
     ];
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: UserConnection): Promise<any> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: UserConnection
+  ): Promise<any> {
     switch (toolName) {
       case 'conversation_complete':
         return {
@@ -67,7 +51,7 @@ export class SystemToolsProvider implements ToolProvider {
           message: 'Conversation marked as complete',
           summary: args.summary || 'Task completed',
           reason: args.reason || 'User request fulfilled',
-          conversationComplete: true
+          conversationComplete: true,
         };
       case 'prompt_user':
         return {
@@ -77,7 +61,7 @@ export class SystemToolsProvider implements ToolProvider {
           context: args.context,
           reason: args.reason,
           conversationComplete: true, // Stop the conversation so user can respond
-          userPrompt: true
+          userPrompt: true,
         };
       default:
         throw new Error(`Unknown tool: ${toolName}`);
