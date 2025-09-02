@@ -453,6 +453,82 @@ export type ToolExecutionResult = ToolExecutionResponse;
 export type ToolExecutionSuccess<T = unknown> = ToolExecutionSuccessResponse<T>;
 export type ToolExecutionError = ToolExecutionErrorResponse;
 
+// Helper function to check if a tool with the same name and arguments has been executed in the chat
+function findCachedToolResult(
+  chatId: string,
+  toolName: string,
+  args: Record<string, unknown>
+): ToolExecutionResult | null {
+  try {
+    // Import here to avoid circular dependency issues
+    const { useChatStateStore } = require('../stores/chatStateStore');
+    const chatState = useChatStateStore.getState();
+    const chat = chatState.chats.find(c => c.id === chatId);
+
+    if (!chat) return null;
+
+    // Look for hidden messages that contain tool results
+    for (const message of chat.messages) {
+      if (
+        message.role === 'user' &&
+        message.isHiddenFromUser &&
+        message.content.includes('[TOOL RESULTS]')
+      ) {
+        try {
+          // Parse tool results from the message content
+          const lines = message.content.split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (line.includes(`Tool: ${toolName}`)) {
+              // Check if arguments match (next few lines should contain arguments)
+              let argsMatch = false;
+              for (let j = i + 1; j < Math.min(i + 10, lines.length); j++) {
+                if (lines[j].includes('Arguments:')) {
+                  try {
+                    const argsStr = lines[j].replace('Arguments: ', '');
+                    const storedArgs = JSON.parse(argsStr);
+                    // Simple deep equality check for arguments
+                    argsMatch = JSON.stringify(storedArgs) === JSON.stringify(args);
+                  } catch {
+                    // Continue if we can't parse arguments
+                  }
+                  break;
+                }
+              }
+
+              if (argsMatch) {
+                // Look for the result in subsequent lines
+                for (let j = i + 1; j < Math.min(i + 20, lines.length); j++) {
+                  if (lines[j].includes('Result:')) {
+                    try {
+                      const resultStr = lines[j].replace('Result: ', '');
+                      const result = JSON.parse(resultStr);
+                      console.log(`🔄 [CACHE] Found cached result for ${toolName}:`, result);
+                      return {
+                        success: true,
+                        result,
+                      } as ToolExecutionSuccess;
+                    } catch {
+                      // Continue if we can't parse result
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch (error) {
+          console.warn('Failed to parse tool results from message:', error);
+        }
+      }
+    }
+
+    return null;
+  } catch (error) {
+    console.warn('Error checking cached tool results:', error);
+    return null;
+  }
+}
+
 // Hook for tool execution
 export function useToolExecution() {
   const [executing, setExecuting] = useState(false);
@@ -464,11 +540,22 @@ export function useToolExecution() {
       args: Record<string, unknown>,
       userId: string,
       agentId?: string,
-      provider?: string
+      provider?: string,
+      chatId?: string
     ): Promise<ToolExecutionResult> => {
       try {
         setExecuting(true);
         setError(null);
+
+        // Check for cached results if chatId is provided
+        if (chatId) {
+          const cachedResult = findCachedToolResult(chatId, toolName, args);
+          if (cachedResult) {
+            console.log(`🔄 [CACHE] Using cached result for ${toolName}, skipping execution`);
+            setExecuting(false);
+            return cachedResult;
+          }
+        }
 
         const requestBody = {
           toolName,

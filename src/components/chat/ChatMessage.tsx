@@ -42,6 +42,7 @@ function ThoughtProcess({
 }) {
   // Always start expanded, and stay expanded when streaming
   const [isExpanded, setIsExpanded] = React.useState(true);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
 
   // When streaming ends and we have complete content, keep expanded by default
   React.useEffect(() => {
@@ -50,6 +51,13 @@ function ThoughtProcess({
       setIsExpanded(true);
     }
   }, [isStreaming, content]);
+
+  // Auto-scroll to bottom when content changes
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [content]);
 
   if (!content.trim() && !isStreaming) return null;
 
@@ -120,7 +128,10 @@ function ThoughtProcess({
 
         {(isExpanded || isStreaming) && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
-            <div className="text-xs text-warm-800 dark:text-dark-surface-700 whitespace-pre-wrap leading-relaxed">
+            <div
+              ref={scrollRef}
+              className="text-xs text-warm-800 dark:text-dark-surface-700 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto"
+            >
               {content.trim() || (isStreaming ? '' : 'No thoughts to display')}
             </div>
           </div>
@@ -334,7 +345,8 @@ export function ChatMessage({
               actionToExecute.arguments,
               'default-user',
               'executive-assistant-default',
-              getProviderForTool(actionToExecute.tool)
+              getProviderForTool(actionToExecute.tool),
+              targetChatId
             );
 
             console.log(`🔐 [EXECUTION-DEBUG] Tool execution response:`, response);
