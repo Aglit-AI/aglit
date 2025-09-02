@@ -22,7 +22,6 @@ export interface AgentConfig {
   // Agent metadata
   name?: string;
   description?: string;
-  systemPrompt?: string;
   model?: string;
 }
 
@@ -30,7 +29,6 @@ export interface AgentMetadata {
   id: string;
   name: string;
   description?: string;
-  systemPrompt?: string;
   model?: string;
 }
 

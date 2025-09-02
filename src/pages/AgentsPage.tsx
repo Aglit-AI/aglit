@@ -211,7 +211,7 @@ export function AgentsPage() {
         {current ? (
           <>
             {/* Agent Header */}
-            <div className="flex items-center justify-between p-4 border-b border-warm-200 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
+            <div className="flex items-center justify-between p-4 bg-white dark:bg-dark-surface-100">
               <div className="flex items-center gap-4 flex-1 min-w-0">
                 <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
                   {current.name || 'Agent'}
@@ -238,35 +238,6 @@ export function AgentsPage() {
               </div>
             </div>
 
-            {/* Agent Content */}
-            <div className="p-8 pb-6">
-              <div className="relative group mb-2">
-                <input
-                  className="bg-transparent text-2xl font-light text-warm-900 dark:text-dark-bg-800 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 pr-8"
-                  value={current.name}
-                  onChange={e => renameAgent(current.id, e.target.value)}
-                  placeholder="Agent name..."
-                />
-                <Edit3
-                  size={16}
-                  className="absolute right-0 top-2 text-warm-400 dark:text-dark-surface-500 opacity-0 group-focus-within:opacity-100 transition-opacity"
-                />
-              </div>
-              <div className="relative group">
-                <textarea
-                  className="bg-transparent text-lg text-warm-600 dark:text-dark-surface-600 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 resize-none pr-8 leading-relaxed"
-                  value={current.description || ''}
-                  onChange={e => setAgentDescription(current.id, e.target.value)}
-                  placeholder="What does this agent do?"
-                  rows={2}
-                />
-                <Edit3
-                  size={16}
-                  className="absolute right-0 top-2 text-warm-400 dark:text-dark-surface-500 opacity-0 group-focus-within:opacity-100 transition-opacity"
-                />
-              </div>
-            </div>
-
             <AgentTabs
               agent={current}
               activeTab={activeTab}
@@ -290,6 +261,7 @@ export function AgentsPage() {
                 useAgentStore.getState().setAgentSystemPrompt(current.id, systemPrompt)
               }
               onModelChange={model => useAgentStore.getState().setAgentModel(current.id, model)}
+              onDescriptionChange={description => setAgentDescription(current.id, description)}
               isDevMode={isDevMode}
             />
           </>

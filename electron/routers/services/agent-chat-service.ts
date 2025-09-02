@@ -1,25 +1,23 @@
 import { Request, Response } from 'express';
 
 import { AgentManagementService } from './agent-management-service.js';
+import { ModelManagementService } from './model-management-service.js';
 
 export class AgentChatService {
+  private modelManagementService: ModelManagementService;
+
   constructor(
     private toolRegistry: any,
     private chatService: any,
     private agentManagementService: AgentManagementService
-  ) {}
+  ) {
+    this.modelManagementService = new ModelManagementService();
+  }
 
   async sendMessage(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const {
-        messages,
-        userId,
-        provider = 'ollama',
-        model = 'qwen3:latest',
-        systemPrompt = 'You are a helpful AI assistant.',
-        chatId,
-      } = req.body;
+      const { messages, userId, chatId } = req.body;
 
       if (!messages || !Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({
@@ -72,51 +70,73 @@ export class AgentChatService {
       const wantsStreaming =
         req.headers.accept?.includes('text/event-stream') || req.headers['x-streaming'] === 'true';
 
-      // Look up agent configuration using AgentManagementService
-      const agentConfig = await this.agentManagementService.getAgent(agentId);
-      const agenttoolIds = agentConfig?.toolIds || [];
-      console.log(`🔧 Agent tool names for ${agentId}:`, agenttoolIds);
-      const allTools = this.toolRegistry.getAllTools();
+      // Debug: Log received messages to see if tool results are included
+      console.log(`🔧 [TOOL-RESULTS-DEBUG] Received ${messages.length} messages:`);
+      messages.forEach((msg, i) => {
+        console.log(
+          `🔧 [TOOL-RESULTS-DEBUG] Message ${i}: role=${msg.role}, isHiddenFromUser=${msg.isHiddenFromUser}, content=${msg.content?.substring(0, 100)}...`
+        );
+      });
 
-      // Always include system tools regardless of agent configuration
-      const systemTools = ['conversation_complete', 'prompt_user'];
-      const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
+      if (wantsStreaming) {
+        // Handle streaming requests directly
+        return await this.handleStreamingResponse(req, res, messages, agentId);
+      } else {
+        // Handle non-streaming requests directly
+        return await this.handleNonStreamingResponse(req, res, messages, agentId);
+      }
+    } catch (error) {
+      console.error('Agent send error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
 
-      const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
+  private async handleStreamingResponse(
+    req: Request,
+    res: Response,
+    messages: any[],
+    agentId: string
+  ) {
+    // Look up agent and model configuration
+    const agentConfig = await this.agentManagementService.getAgent(agentId);
+    if (!agentConfig) {
+      throw new Error(`Agent ${agentId} not found`);
+    }
 
-      // Convert tools to Vercel AI format AND create tool descriptions for qwen3
-      const vercelTools = agentToolsList.map((tool: any) => ({
-        type: 'function' as const,
-        function: {
-          name: tool.id,
-          description: tool.description,
-          parameters: tool.inputSchema || {
-            type: 'object',
-            properties: {},
-            required: [],
-          },
-        },
-      }));
+    const modelId = agentConfig.model || this.modelManagementService.getDefaultModelId();
+    const modelConfig = await this.modelManagementService.getModel(modelId);
+    if (!modelConfig) {
+      throw new Error(`Model ${modelId} not found`);
+    }
 
-      // Create tool descriptions for qwen3 (since it doesn't support native function calling)
-      const toolDescriptions = agentToolsList
-        .map((tool: any) => {
-          const params = tool.inputSchema?.properties
-            ? Object.entries(tool.inputSchema.properties)
-                .map(
-                  ([key, value]: [string, any]) =>
-                    `${key}: ${value.description || value.type || 'string'}`
-                )
-                .join(', ')
-            : '';
+    const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
 
-          return `${tool.id}(${params}) - ${tool.description}`;
-        })
-        .join('\n');
+    // Build system prompt with agent description and tool instructions
+    const agenttoolIds = agentConfig.toolIds || [];
+    const allTools = this.toolRegistry.getAllTools();
+    const systemTools = ['conversation_complete', 'prompt_user'];
+    const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
+    const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
 
-      const fullSystemPrompt =
-        systemPrompt +
-        `      
+    const toolDescriptions = agentToolsList
+      .map((tool: any) => {
+        const params = tool.inputSchema?.properties
+          ? Object.entries(tool.inputSchema.properties)
+              .map(
+                ([key, value]: [string, any]) =>
+                  `${key}: ${value.description || value.type || 'string'}`
+              )
+              .join(', ')
+          : '';
+        return `${tool.id}(${params}) - ${tool.description}`;
+      })
+      .join('\n');
+
+    const systemPrompt = `${agentDescription}
+
 When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
 
 Example format:
@@ -143,61 +163,6 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 {"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
 \`\`\`
 `;
-
-      console.log(`🔧 FULL System prompt being sent:`);
-      console.log(fullSystemPrompt);
-      console.log(`🔧 END System prompt`);
-
-      // Debug: Log received messages to see if tool results are included
-      console.log(`🔧 [TOOL-RESULTS-DEBUG] Received ${messages.length} messages:`);
-      messages.forEach((msg, i) => {
-        console.log(
-          `🔧 [TOOL-RESULTS-DEBUG] Message ${i}: role=${msg.role}, isHiddenFromUser=${msg.isHiddenFromUser}, content=${msg.content?.substring(0, 100)}...`
-        );
-      });
-
-      if (wantsStreaming) {
-        // Handle streaming requests directly
-        return await this.handleStreamingResponse(
-          req,
-          res,
-          messages,
-          fullSystemPrompt,
-          model,
-          vercelTools,
-          agentId
-        );
-      } else {
-        // Handle non-streaming requests directly
-        return await this.handleNonStreamingResponse(
-          req,
-          res,
-          messages,
-          fullSystemPrompt,
-          model,
-          vercelTools,
-          agentToolsList
-        );
-      }
-    } catch (error) {
-      console.error('Agent send error:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async handleStreamingResponse(
-    req: Request,
-    res: Response,
-    messages: any[],
-    systemPrompt: string,
-    model: string,
-    vercelTools: any[],
-    agentId: string,
-    agentAutoExecute?: Map<string, Record<string, boolean>>
-  ) {
     const { chatId } = req.body;
     const streamId = `stream_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
@@ -232,14 +197,10 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: model,
+          model: modelConfig.id,
           messages: ollama_messages,
           stream: true,
-          options: {
-            temperature: 0.7,
-            // Add keep_alive to prevent connection issues with concurrent requests
-            keep_alive: '5m',
-          },
+          options: modelConfig.options || {},
         }),
       });
 
@@ -317,11 +278,71 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     req: Request,
     res: Response,
     messages: any[],
-    systemPrompt: string,
-    model: string,
-    vercelTools: any[],
-    agentToolsList: any[]
+    agentId: string
   ) {
+    // Look up agent and model configuration (same as streaming)
+    const agentConfig = await this.agentManagementService.getAgent(agentId);
+    if (!agentConfig) {
+      throw new Error(`Agent ${agentId} not found`);
+    }
+
+    const modelId = agentConfig.model || this.modelManagementService.getDefaultModelId();
+    const modelConfig = await this.modelManagementService.getModel(modelId);
+    if (!modelConfig) {
+      throw new Error(`Model ${modelId} not found`);
+    }
+
+    const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
+
+    // Build system prompt with agent description and tool instructions
+    const agenttoolIds = agentConfig.toolIds || [];
+    const allTools = this.toolRegistry.getAllTools();
+    const systemTools = ['conversation_complete', 'prompt_user'];
+    const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
+    const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
+
+    const toolDescriptions = agentToolsList
+      .map((tool: any) => {
+        const params = tool.inputSchema?.properties
+          ? Object.entries(tool.inputSchema.properties)
+              .map(
+                ([key, value]: [string, any]) =>
+                  `${key}: ${value.description || value.type || 'string'}`
+              )
+              .join(', ')
+          : '';
+        return `${tool.id}(${params}) - ${tool.description}`;
+      })
+      .join('\n');
+
+    const systemPrompt = `${agentDescription}
+
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
+
+Example format:
+<think>
+Let me analyze what the user needs... 
+I should first check their calendar, then search for contacts.
+</think>
+
+I'll search for contacts matching your criteria and check your calendar for availability.
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. 
+
+IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking and why.
+
+CRITICAL: Use as few tools as possible. If you already have the information you need, don't request another tool to give that information. The tool you select should reflect your thinking process. But you MUST NOT HALLUCINATE TOOL INPUTS!!!
+
+CRITICAL: Each response must include at least one tool call.
+
+Available tools (ONLY use these exact tool names):
+${toolDescriptions}
+
+IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
+\`\`\`tool_call
+{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+\`\`\`
+`;
     // Prepare messages for the AI model
     const aiMessages = messages.map(msg => ({
       role: msg.role,
@@ -337,9 +358,9 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     }
 
     console.log(
-      `🔧 Non-streaming: Starting AI with ${aiMessages.length} messages and ${vercelTools.length} tools...`
+      `🔧 Non-streaming: Starting AI with ${aiMessages.length} messages and ${agentToolsList.length} tools...`
     );
-    console.log(`🔧 Non-streaming model:`, model);
+    console.log(`🔧 Non-streaming model:`, modelConfig.id);
 
     // Build prompt from messages for Ollama
     let prompt = '';
@@ -362,14 +383,10 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: model,
+          model: modelConfig.id,
           prompt: prompt,
           stream: false,
-          options: {
-            temperature: 0.1,
-            top_p: 0.8,
-            top_k: 20,
-          },
+          options: modelConfig.options || {},
         }),
       });
 

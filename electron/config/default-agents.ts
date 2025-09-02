@@ -3,8 +3,7 @@ import { ToolName } from '../../shared/types/agent-types';
 interface DefaultAgent {
   id: string;
   name: string;
-  description?: string;
-  systemPrompt: string;
+  description: string;
   model: string;
   toolIds: ToolName[];
   contexts: Partial<Record<ToolName, string>>;
@@ -16,8 +15,6 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.',
-    systemPrompt:
       'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.',
     model: 'qwen3:latest',
     toolIds: [
