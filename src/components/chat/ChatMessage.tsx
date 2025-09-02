@@ -5,7 +5,6 @@ import remarkGfm from 'remark-gfm';
 
 import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
-import { useMessageStore } from '../../stores/messageStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { Message } from '../types';
 import { ToolExecutionData, ToolExecutionList } from './ToolExecution';
@@ -147,11 +146,10 @@ export function ChatMessage({
   chatId,
 }: ChatMessageProps) {
   // *** IMPORTANT: ALL HOOKS MUST BE CALLED BEFORE ANY EARLY RETURNS ***
-  const { updateToolInMessages, getToolStatus, approveTool, rejectTool } =
+  const { updateToolInMessages, getToolStatus, getToolResult, approveTool, rejectTool } =
     useToolExecutionContext();
   const { startAuth } = useOAuth();
   const { executeTool } = useToolExecution();
-  const { sendMessage } = useMessageStore();
 
   // Extract think content and summary from message (use rawContent if available)
   const extractThinkContent = React.useCallback((message: any) => {
@@ -194,6 +192,7 @@ export function ChatMessage({
   const handleApproveAction = React.useCallback(
     async (actionId: string, approvalType: 'once') => {
       console.log(`🔐 [APPROVAL-DEBUG] ===== APPROVAL STARTED for ${actionId} =====`);
+      console.log(`🔐 [APPROVAL-DEBUG] Current timestamp: ${Date.now()}`);
       const targetChatId = chatId || 'default';
 
       // Find the action in the dynamically parsed tools from message content
@@ -296,10 +295,7 @@ export function ChatMessage({
             });
             updateToolInMessages(targetChatId, actionToExecute.id, updateData);
 
-            // Send tool result to AI to continue conversation (hidden from user)
-            const toolResultMessage = formatToolResultForAI(actionToExecute.tool, actionToExecute.arguments, result);
-            await sendMessage(toolResultMessage, targetChatId, undefined, true);
-            console.log(`🔐 [EXECUTION-DEBUG] Result sent to AI for action ${actionToExecute.id}`);
+            console.log(`🔐 [EXECUTION-DEBUG] Tool result stored for action ${actionToExecute.id}`);
 
           } catch (error: any) {
             console.error(`🔐 [EXECUTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
@@ -312,7 +308,7 @@ export function ChatMessage({
           }
         }
 
-        console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Conversation can continue`);
+        console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Conversation continuation handled by ToolExecutionContext`);
       } else {
         console.log(`🔐 [MULTI-ACTION-DEBUG] ⏳ Waiting for more approvals...`);
       }
@@ -612,7 +608,11 @@ function formatToolResultForAI(toolName: string, args: Record<string, any>, resu
         const files = result
           .slice(0, 5)
           .map((file: any) => {
-            return `- ${file.name || 'Untitled'} (${file.mimeType?.split('.').pop() || 'unknown type'})`;
+            const fileType = file.mimeType?.split('.').pop() || 'unknown type';
+            const owner = file.owners && file.owners.length > 0 
+              ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
+              : '';
+            return `- ${file.name || 'Untitled'} (${fileType})${owner}`;
           })
           .join('\n');
         const moreText = result.length > 5 ? `\n... and ${result.length - 5} more files` : '';

@@ -1,5 +1,12 @@
 // Shared API types between frontend and backend
 
+import { 
+  GoogleDriveFile, 
+  GoogleCalendarEvent, 
+  GoogleGmailMessage, 
+  ContactSearchResult 
+} from './tool-types';
+
 // Base response interface
 export interface ApiResponse<T = unknown> {
   success: boolean;
@@ -27,64 +34,6 @@ export interface ToolExecutionErrorResponse extends ApiResponse<never> {
 
 export type ToolExecutionResponse<T = unknown> = ToolExecutionSuccessResponse<T> | ToolExecutionErrorResponse;
 
-// Specific tool result types
-export interface GoogleDriveFile {
-  id: string;
-  name: string;
-  mimeType: string;
-  size?: number;
-  createdTime: string;
-  modifiedTime: string;
-  owners: Array<{
-    displayName: string;
-    emailAddress: string;
-  }>;
-}
-
-export interface GoogleCalendarEvent {
-  id: string;
-  summary: string;
-  description?: string;
-  start: string | { dateTime: string; timeZone?: string };
-  end: string | { dateTime: string; timeZone?: string };
-  location?: string;
-  attendees?: Array<{
-    email: string;
-    displayName?: string;
-    responseStatus?: 'needsAction' | 'declined' | 'tentative' | 'accepted';
-  }>;
-}
-
-export interface GoogleGmailMessage {
-  id: string;
-  threadId: string;
-  subject: string;
-  from: string;
-  to?: string;
-  date: string;
-  snippet: string;
-  body?: string;
-  labels?: string[];
-}
-
-export interface GoogleContact {
-  resourceName: string;
-  name: string;
-  emails: string[];
-  phones: string[];
-  organizations?: Array<{
-    name?: string;
-    title?: string;
-  }>;
-}
-
-export interface ContactSearchResult {
-  count: number;
-  results: GoogleContact[];
-  query: string;
-  message?: string;
-}
-
 // Tool-specific response types
 export type GoogleDriveListResponse = ToolExecutionResponse<GoogleDriveFile[]>;
 export type GoogleCalendarListResponse = ToolExecutionResponse<GoogleCalendarEvent[]>;
@@ -92,11 +41,7 @@ export type GoogleGmailListResponse = ToolExecutionResponse<GoogleGmailMessage[]
 export type GoogleGmailSendResponse = ToolExecutionResponse<{ messageId: string; success: boolean }>;
 export type GoogleContactSearchResponse = ToolExecutionResponse<ContactSearchResult>;
 
-// Generic tool execution request
-export interface ToolExecutionRequest {
-  toolName: string;
-  arguments: Record<string, unknown>;
-  userId: string;
-  agentId?: string;
-  provider?: string;
-}
+// Re-export commonly used types
+export * from './tool-types';
+export * from './chat-types';
+export * from './network-types';
