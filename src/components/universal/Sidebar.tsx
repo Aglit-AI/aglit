@@ -135,11 +135,14 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
     <>
       <aside
         className={`h-full w-72 px-4 pt-6 pb-3 border-r border-warm-300 dark:border-dark-surface-400 bg-cream-100/80 dark:bg-dark-surface-200/80 backdrop-blur flex-shrink-0 flex flex-col ${className}`}
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         {/* Navigation - including New Agent */}
 
-        <nav className="space-y-1 pt-4">
+        <nav
+          className="space-y-1 pt-4"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
           <button
             onClick={() => onNavigate?.('home')}
             className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('home') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
@@ -156,7 +159,10 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           </button>
         </nav>
 
-        <div className="mt-6 flex-1 flex flex-col min-h-0">
+        <div
+          className="mt-6 flex-1 flex flex-col min-h-0"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
           <div className="flex items-center justify-between px-2 mb-2">
             <div className="text-xs uppercase tracking-wide text-warm-600 dark:text-dark-surface-600">
               Recent Conversations
@@ -285,7 +291,10 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
         </div>
 
         {/* User Profile - Claude Style */}
-        <div className="flex-shrink-0">
+        <div
+          className="flex-shrink-0"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
           <button
             onClick={() => setShowUserModal(true)}
             className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 transition-colors max-w-full overflow-hidden"
