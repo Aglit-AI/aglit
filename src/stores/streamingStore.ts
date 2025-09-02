@@ -19,6 +19,47 @@ const filterThinkTags = (content: string): string => {
   return content.replace(/<think>[\s\S]*?<\/think>/g, '');
 };
 
+// Show desktop notification for completed chat responses (inactive chats only)
+const showNotificationIfNeeded = async (targetChatId: string): Promise<void> => {
+  console.log('🔔 [NOTIFICATION] Checking notification for chat:', targetChatId);
+  try {
+    if (window.electronAPI?.showNotification) {
+      const { chats, currentChatId } = useChatStateStore.getState();
+      const isCurrentChat = currentChatId === targetChatId;
+
+      console.log(
+        '🔔 [NOTIFICATION] Is current chat:',
+        isCurrentChat,
+        'Current:',
+        currentChatId,
+        'Target:',
+        targetChatId
+      );
+
+      if (!isCurrentChat) {
+        const completedChat = chats.find(c => c.id === targetChatId);
+        if (completedChat) {
+          const lastMessage = completedChat.messages[completedChat.messages.length - 1];
+          const chatTitle = completedChat.title || 'Chat';
+          const messagePreview = lastMessage?.content
+            ? lastMessage.content.substring(0, 80) + (lastMessage.content.length > 80 ? '...' : '')
+            : 'Response complete';
+
+          console.log('🔔 [NOTIFICATION] Showing notification for:', chatTitle);
+
+          await window.electronAPI.showNotification({
+            title: `💬 ${chatTitle}`,
+            body: `🔔 New Message: ${messagePreview}`,
+            silent: false,
+          });
+        }
+      }
+    }
+  } catch (error) {
+    console.error('🔔 [NOTIFICATION] Failed to show notification:', error);
+  }
+};
+
 export const useStreamingStore = create<StreamState>((set, get) => ({
   activeStreams: new Set<string>(),
 
@@ -44,6 +85,9 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
 
   sendMessage: async (chatId: string, content: string, agentId?: string) => {
     const { startStream, stopStream } = get();
+
+    // Ensure stream handler is set up
+    setupStreamHandler();
 
     try {
       // Get current agent info - use provided agentId or fall back to current agent
@@ -119,72 +163,87 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
   },
 }));
 
-// Global stream handler - always processes all streams, backend sends chatId with each chunk
-if (typeof window !== 'undefined' && window.electronAPI?.onChatStream) {
-  window.electronAPI.onChatStream((data: { text: string; done: boolean; chatId: string }) => {
-    const { isStreaming, stopStream } = useStreamingStore.getState();
+// Setup stream handler when needed
+let streamHandlerSetup = false;
+const setupStreamHandler = () => {
+  if (streamHandlerSetup) return;
 
-    console.log(`🔥 [SIMPLE-STREAM] Received chunk:`, {
-      hasText: !!data.text,
-      done: data.done,
-      chatId: data.chatId,
-    });
+  console.log(
+    '🔥 [STREAMING-STORE] Setting up stream handler, electronAPI available:',
+    !!window.electronAPI?.onChatStream
+  );
+  if (typeof window !== 'undefined' && window.electronAPI?.onChatStream) {
+    console.log('🔥 [STREAMING-STORE] Registering onChatStream handler');
+    streamHandlerSetup = true;
 
-    // Only process if we're expecting a stream for this chat
-    if (!isStreaming(data.chatId)) {
-      console.log(`🔥 [SIMPLE-STREAM] Ignoring chunk for inactive chat: ${data.chatId}`);
-      return;
-    }
+    window.electronAPI.onChatStream((data: { text: string; done: boolean; chatId: string }) => {
+      const { isStreaming, stopStream } = useStreamingStore.getState();
 
-    if (data.text) {
-      // Update the assistant message for this chat
-      const currentChat = useChatStateStore.getState().chats.find(c => c.id === data.chatId);
-      if (currentChat) {
-        const updatedMessages = [...currentChat.messages];
-        const lastMessageIndex = updatedMessages.length - 1;
+      console.log(`🔥 [SIMPLE-STREAM] Received chunk:`, {
+        hasText: !!data.text,
+        done: data.done,
+        chatId: data.chatId,
+      });
 
-        if (updatedMessages[lastMessageIndex]?.role === 'assistant') {
-          const currentContent =
-            updatedMessages[lastMessageIndex].rawContent ||
-            updatedMessages[lastMessageIndex].content ||
-            '';
-          const newContent = currentContent + data.text;
-          const displayContent = filterThinkTags(newContent);
+      // Only process if we're expecting a stream for this chat
+      if (!isStreaming(data.chatId)) {
+        console.log(`🔥 [SIMPLE-STREAM] Ignoring chunk for inactive chat: ${data.chatId}`);
+        return;
+      }
 
-          updatedMessages[lastMessageIndex] = {
-            ...updatedMessages[lastMessageIndex],
-            content: displayContent,
-            rawContent: newContent,
-            isLoading: false,
-          };
+      if (data.text) {
+        // Update the assistant message for this chat
+        const currentChat = useChatStateStore.getState().chats.find(c => c.id === data.chatId);
+        if (currentChat) {
+          const updatedMessages = [...currentChat.messages];
+          const lastMessageIndex = updatedMessages.length - 1;
 
-          useChatStateStore.getState().updateChat(data.chatId, {
-            messages: updatedMessages,
-            updatedAt: new Date(),
-          });
+          if (updatedMessages[lastMessageIndex]?.role === 'assistant') {
+            const currentContent =
+              updatedMessages[lastMessageIndex].rawContent ||
+              updatedMessages[lastMessageIndex].content ||
+              '';
+            const newContent = currentContent + data.text;
+            const displayContent = filterThinkTags(newContent);
+
+            updatedMessages[lastMessageIndex] = {
+              ...updatedMessages[lastMessageIndex],
+              content: displayContent,
+              rawContent: newContent,
+              isLoading: false,
+            };
+
+            useChatStateStore.getState().updateChat(data.chatId, {
+              messages: updatedMessages,
+              updatedAt: new Date(),
+            });
+          }
         }
       }
-    }
 
-    if (data.done) {
-      console.log(`🔥 [SIMPLE-STREAM] Stream completed for chat ${data.chatId}`);
-      stopStream(data.chatId);
+      if (data.done) {
+        console.log(`🔥 [SIMPLE-STREAM] Stream completed for chat ${data.chatId}`);
+        stopStream(data.chatId);
 
-      // Mark chat with new message if it's not currently active (green bubble notification)
-      const { currentChatId } = useChatStateStore.getState();
-      const shouldShowBubble = data.chatId !== currentChatId;
-      if (shouldShowBubble) {
-        useChatStateStore.getState().markChatWithNewMessage(data.chatId, false);
-        console.log(
-          '🟢 AI response completed - marked inactive chat for new message indicator:',
-          data.chatId
-        );
-      } else {
-        console.log(
-          '🟢 AI response completed - skipping new message indicator for active chat:',
-          data.chatId
-        );
+        // Mark chat with new message if it's not currently active (green bubble notification)
+        const { currentChatId } = useChatStateStore.getState();
+        const shouldShowBubble = data.chatId !== currentChatId;
+        if (shouldShowBubble) {
+          useChatStateStore.getState().markChatWithNewMessage(data.chatId, false);
+          console.log(
+            '🟢 AI response completed - marked inactive chat for new message indicator:',
+            data.chatId
+          );
+
+          // Show desktop notification for inactive chats
+          showNotificationIfNeeded(data.chatId);
+        } else {
+          console.log(
+            '🟢 AI response completed - skipping new message indicator for active chat:',
+            data.chatId
+          );
+        }
       }
-    }
-  });
-}
+    });
+  }
+};

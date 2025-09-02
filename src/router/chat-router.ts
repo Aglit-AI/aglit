@@ -1,6 +1,6 @@
+import { Chat, Message, Provider } from '../components/types';
+import { AVAILABLE_MODELS, Model, getModelById } from '../config/models';
 import { useChatStateStore } from '../stores/chatStateStore';
-import { Message, Chat, Provider } from '../components/types';
-import { AVAILABLE_MODELS, getModelById, Model } from '../config/models';
 
 export interface ChatRouterDependencies {
   // Add any dependencies needed for chat functionality
@@ -18,7 +18,7 @@ export interface ChatResponse {
   content?: string;
   toolCalls?: Array<{
     name: string;
-    arguments: Record<string, any>;
+    arguments: Record<string, unknown>;
   }>;
   error?: string;
   chatId?: string;
@@ -165,8 +165,8 @@ export class ChatRouter {
 
   // Get chats by date range
   getChatsByDateRange(startDate: Date, endDate: Date): Chat[] {
-    return this.store.chats.filter(chat => 
-      chat.createdAt >= startDate && chat.createdAt <= endDate
+    return this.store.chats.filter(
+      chat => chat.createdAt >= startDate && chat.createdAt <= endDate
     );
   }
 
@@ -181,31 +181,31 @@ export class ChatRouter {
   exportChat(chatId: string): Chat | null {
     const chat = this.getChatById(chatId);
     if (!chat) return null;
-    
+
     // Return a clean copy without internal state
     return {
       ...chat,
       messages: chat.messages.map(msg => ({
         role: msg.role,
-        content: msg.content
-      }))
+        content: msg.content,
+      })),
     };
   }
 
   // Import chat data
   importChat(chatData: Omit<Chat, 'id' | 'createdAt' | 'updatedAt'>): string {
     const chatId = `imported_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    
+
     const newChat: Chat = {
       ...chatData,
       id: chatId,
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
-    
+
     // Add to store
     this.store.updateChat(chatId, newChat);
-    
+
     return chatId;
   }
 
@@ -213,19 +213,19 @@ export class ChatRouter {
   duplicateChat(chatId: string): string | null {
     const originalChat = this.getChatById(chatId);
     if (!originalChat) return null;
-    
+
     const newChatId = `duplicate_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const duplicatedChat: Chat = {
       ...originalChat,
       id: newChatId,
       title: `${originalChat.title} (Copy)`,
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
-    
+
     // Add to store
     this.store.updateChat(newChatId, duplicatedChat);
-    
+
     return newChatId;
   }
 
@@ -243,19 +243,19 @@ export class ChatRouter {
       if (model.provider === 'ollama') {
         const response = await fetch('/api/models/ollama/status', {
           method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
+          headers: { 'Content-Type': 'application/json' },
         });
 
         if (response.ok) {
           const data = await response.json();
-          const isInstalled = data.models?.some((m: any) => m.name === modelId);
-          
+          const isInstalled = data.models?.some((m: { name: string }) => m.name === modelId);
+
           return {
             id: modelId,
             name: model.name,
             provider: model.provider,
             isInstalled,
-            isDownloading: false
+            isDownloading: false,
           };
         }
       }
@@ -266,7 +266,7 @@ export class ChatRouter {
         name: model.name,
         provider: model.provider,
         isInstalled: true,
-        isDownloading: false
+        isDownloading: false,
       };
     } catch (error) {
       return {
@@ -275,7 +275,7 @@ export class ChatRouter {
         provider: 'unknown',
         isInstalled: false,
         isDownloading: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   }
@@ -303,7 +303,7 @@ export class ChatRouter {
       modelName: modelId,
       progress: 0,
       status: 'downloading',
-      message: 'Starting download...'
+      message: 'Starting download...',
     });
 
     try {
@@ -311,7 +311,7 @@ export class ChatRouter {
       const response = await fetch('/api/models/pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelName: modelId })
+        body: JSON.stringify({ modelName: modelId }),
       });
 
       if (!response.ok) {
@@ -320,15 +320,15 @@ export class ChatRouter {
 
       // Set up SSE for progress tracking
       const eventSource = new EventSource(`/api/models/ollama/progress/${modelId}`);
-      
-      eventSource.onmessage = (event) => {
+
+      eventSource.onmessage = event => {
         try {
           const data = JSON.parse(event.data);
           this.updateDownloadProgress(downloadId, {
             modelName: modelId,
             progress: data.progress || 0,
             status: data.status || 'downloading',
-            message: data.message || 'Downloading...'
+            message: data.message || 'Downloading...',
           });
         } catch (error) {
           console.error('Error parsing progress event:', error);
@@ -340,20 +340,19 @@ export class ChatRouter {
           modelName: modelId,
           progress: 100,
           status: 'completed',
-          message: 'Download completed'
+          message: 'Download completed',
         });
         eventSource.close();
       };
 
       // Wait for completion
       await this.waitForDownloadCompletion(downloadId);
-      
     } catch (error) {
       this.updateDownloadProgress(downloadId, {
         modelName: modelId,
         progress: 0,
         status: 'error',
-        message: error instanceof Error ? error.message : 'Download failed'
+        message: error instanceof Error ? error.message : 'Download failed',
       });
       throw error;
     }
@@ -374,7 +373,7 @@ export class ChatRouter {
     if (!this.eventListeners.has(modelId)) {
       this.eventListeners.set(modelId, new Set());
     }
-    
+
     const listeners = this.eventListeners.get(modelId)!;
     listeners.add(callback);
 
@@ -390,7 +389,7 @@ export class ChatRouter {
   // Update download progress and notify listeners
   private updateDownloadProgress(downloadId: string, progress: DownloadProgress): void {
     this.downloadProgress.set(downloadId, progress);
-    
+
     // Notify listeners
     const listeners = this.eventListeners.get(progress.modelName);
     if (listeners) {
@@ -429,14 +428,16 @@ export class ChatRouter {
   }
 
   // Validate that a model is ready for use
-  async validateModelForUse(modelId: string): Promise<{ isValid: boolean; status: ModelStatus; needsDownload: boolean }> {
+  async validateModelForUse(
+    modelId: string
+  ): Promise<{ isValid: boolean; status: ModelStatus; needsDownload: boolean }> {
     const status = await this.checkModelStatus(modelId);
     const needsDownload = !status.isInstalled && status.provider === 'ollama';
-    
+
     return {
       isValid: status.isInstalled || status.provider !== 'ollama',
       status,
-      needsDownload
+      needsDownload,
     };
   }
 
