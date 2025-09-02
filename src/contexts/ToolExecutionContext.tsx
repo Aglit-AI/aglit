@@ -97,11 +97,12 @@ const formatToolResultForAI = (
               file.owners && file.owners.length > 0
                 ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
                 : '';
-            return `- ${file.name || 'Untitled'} (${fileType})${owner}`;
+            const driveLink = file.driveUrl ? ` - Link: ${file.driveUrl}` : '';
+            return `- ${file.name || 'Untitled'} (${fileType})${owner}${driveLink}`;
           })
           .join('\n');
         const moreText = result.length > 5 ? `\n... and ${result.length - 5} more files` : '';
-        return `Tool execution result for ${toolName}:\n\nFound ${result.length} file(s):\n${files}${moreText}\n\nPlease present this information to the user in a helpful way.`;
+        return `Tool execution result for ${toolName}:\n\nFound ${result.length} file(s):\n${files}${moreText}\n\nPlease present this information to the user in a helpful way. Include the Google Drive links so users can directly access the files.`;
       }
       return `Tool execution result for ${toolName}:\n\nNo files found. Please let the user know.`;
     default:

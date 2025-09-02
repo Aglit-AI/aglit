@@ -43,7 +43,7 @@ export class AgentChatService {
             const firstUserMessage = messages.find(m => m.role === 'user');
             const chatTitle = firstUserMessage
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-                (firstUserMessage.content.length > 50 ? '...' : '')
+              (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
 
             const newChat = {
@@ -125,11 +125,11 @@ export class AgentChatService {
       .map((tool: any) => {
         const params = tool.inputSchema?.properties
           ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+            .map(
+              ([key, value]: [string, any]) =>
+                `${key}: ${value.description || value.type || 'string'}`
+            )
+            .join(', ')
           : '';
         return `${tool.id}(${params}) - ${tool.description}`;
       })
@@ -305,11 +305,11 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       .map((tool: any) => {
         const params = tool.inputSchema?.properties
           ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+            .map(
+              ([key, value]: [string, any]) =>
+                `${key}: ${value.description || value.type || 'string'}`
+            )
+            .join(', ')
           : '';
         return `${tool.id}(${params}) - ${tool.description}`;
       })
@@ -317,7 +317,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 
     const systemPrompt = `${agentDescription}
 
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Do everything yourself and never ask for user help unless it's impossible.
 
 Example format:
 <think>
