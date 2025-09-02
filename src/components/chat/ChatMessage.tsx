@@ -152,8 +152,9 @@ export function ChatMessage({
     useActionExecutionContext();
   const { startAuth } = useOAuth();
 
-  // Extract think content and summary from message
-  const extractThinkContent = React.useCallback((content: string) => {
+  // Extract think content and summary from message (use rawContent if available)
+  const extractThinkContent = React.useCallback((message: any) => {
+    const content = message.rawContent || message.content;
     const thinkRegex = /<think>([\s\S]*?)<\/think>/g;
     let match;
     let thinkContent = '';
@@ -174,18 +175,20 @@ export function ChatMessage({
 
   // Check if message is currently in thinking state (has incomplete think tags OR is loading with no content yet)
   const isThinking = React.useMemo(() => {
+    const content = message.rawContent || message.content;
+    // If we have incomplete think tags, we're still thinking (even if not loading)
+    if (content.includes('<think>') && !content.includes('</think>')) {
+      return true;
+    }
+
     if (message.isLoading) {
-      // If we have think tags but they're incomplete, we're thinking
-      if (message.content.includes('<think>') && !message.content.includes('</think>')) {
-        return true;
-      }
       // If we're loading but have no content yet, assume we'll be thinking
-      if (!message.content.trim()) {
+      if (!content.trim()) {
         return true;
       }
     }
     return false;
-  }, [message.content, message.isLoading]);
+  }, [message.content, message.rawContent, message.isLoading]);
 
   const handleApproveAction = React.useCallback(
     async (actionId: string, approvalType: 'once') => {
@@ -267,7 +270,7 @@ export function ChatMessage({
   );
 
   // Get think content (moved after all hooks)
-  const thinkContent = extractThinkContent(message.content);
+  const thinkContent = extractThinkContent(message);
 
   // Check if this is an OAuth error message and extract OAuth details
   const oauthErrorMatch = message.content.match(/"providerId":\s*"([^"]+)"/);
@@ -501,4 +504,3 @@ export function ChatMessage({
     </div>
   );
 }
-// Test formatting

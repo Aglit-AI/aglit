@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 // Types moved from the tools service
 export interface MCPConnection {
@@ -29,18 +29,22 @@ const BASE_URL = 'http://localhost:8080';
 // Utility function for making requests
 async function makeRequest(endpoint: string, options: any = {}): Promise<any> {
   const url = `${BASE_URL}${endpoint}`;
-  
+
   try {
     const response = await window.fetch(url, {
       headers: {
         'Content-Type': 'application/json',
-        ...options.headers
+        ...options.headers,
       },
-      ...options
+      ...options,
     });
 
     const tryParse = async () => {
-      try { return await response.json(); } catch { return null; }
+      try {
+        return await response.json();
+      } catch {
+        return null;
+      }
     };
 
     if (!response.ok) {
@@ -97,7 +101,7 @@ export function useOAuth() {
       setError(null);
       // The MCP auth route redirects directly, so we construct the URL and open it
       const authUrl = `http://localhost:8080/mcp/auth/${providerId}?userId=${userId}`;
-      
+
       // Open in user's default browser (works in both Electron and web)
       if (typeof window !== 'undefined') {
         // Check if we're in Electron
@@ -108,7 +112,7 @@ export function useOAuth() {
           window.open(authUrl, '_blank');
         }
       }
-      
+
       return authUrl;
     } catch (err: any) {
       setError(err.message);
@@ -116,51 +120,63 @@ export function useOAuth() {
     }
   }, []);
 
-  const waitForAuth = useCallback(async (providerId: string, userId: string, maxWaitTime: number = 120000): Promise<boolean> => {
-    const startTime = Date.now();
-    const pollInterval = 2000; // Check every 2 seconds
-    
-    return new Promise((resolve, reject) => {
-      const checkAuth = async () => {
-        try {
-          const response = await makeRequest(`/mcp/auth/connections/${userId}`);
-          const hasConnection = response.connections?.some((conn: any) => conn.providerId === providerId);
-          
-          if (hasConnection) {
-            resolve(true);
-            return;
-          }
-          
-          // Check if we've exceeded max wait time
-          if (Date.now() - startTime > maxWaitTime) {
-            reject(new Error('Authentication timeout - please complete authentication in the browser and try again'));
-            return;
-          }
-          
-          // Continue polling
-          setTimeout(checkAuth, pollInterval);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      
-      // Start checking after a short delay
-      setTimeout(checkAuth, 3000); // Wait 3 seconds before first check
-    });
-  }, []);
+  const waitForAuth = useCallback(
+    async (providerId: string, userId: string, maxWaitTime: number = 120000): Promise<boolean> => {
+      const startTime = Date.now();
+      const pollInterval = 2000; // Check every 2 seconds
 
-  const revokeConnection = useCallback(async (userId: string, providerId: string): Promise<boolean> => {
-    try {
-      setError(null);
-      const response = await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
-        method: 'DELETE'
+      return new Promise((resolve, reject) => {
+        const checkAuth = async () => {
+          try {
+            const response = await makeRequest(`/mcp/auth/connections/${userId}`);
+            const hasConnection = response.connections?.some(
+              (conn: any) => conn.providerId === providerId
+            );
+
+            if (hasConnection) {
+              resolve(true);
+              return;
+            }
+
+            // Check if we've exceeded max wait time
+            if (Date.now() - startTime > maxWaitTime) {
+              reject(
+                new Error(
+                  'Authentication timeout - please complete authentication in the browser and try again'
+                )
+              );
+              return;
+            }
+
+            // Continue polling
+            setTimeout(checkAuth, pollInterval);
+          } catch (error) {
+            reject(error);
+          }
+        };
+
+        // Start checking immediately
+        checkAuth();
       });
-      return response.success;
-    } catch (err: any) {
-      setError(err.message);
-      throw err;
-    }
-  }, []);
+    },
+    []
+  );
+
+  const revokeConnection = useCallback(
+    async (userId: string, providerId: string): Promise<boolean> => {
+      try {
+        setError(null);
+        const response = await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
+          method: 'DELETE',
+        });
+        return response.success;
+      } catch (err: any) {
+        setError(err.message);
+        throw err;
+      }
+    },
+    []
+  );
 
   return {
     connections,
@@ -171,7 +187,7 @@ export function useOAuth() {
     loadProviders,
     startAuth,
     waitForAuth,
-    revokeConnection
+    revokeConnection,
   };
 }
 
@@ -220,7 +236,7 @@ export function useTools() {
       const response = await makeRequest(`/tools/available`);
       return {
         available: response.tools || response.availableTools || [],
-        unavailable: response.unavailableTools || []
+        unavailable: response.unavailableTools || [],
       };
     } catch (err: any) {
       setError(err.message);
@@ -235,7 +251,7 @@ export function useTools() {
     error,
     getAllTools,
     getToolCategories,
-    getAvailableTools
+    getAvailableTools,
   };
 }
 
@@ -279,35 +295,33 @@ export function useAgentTools() {
   }, []);
 
   // 3. Execute a tool based on agent configuration
-  const executeAgentTool = useCallback(async (
-    agentId: string, 
-    toolName: string, 
-    args: Record<string, any>, 
-    userId: string
-  ) => {
-    try {
-      setLoading(true);
-      setError(null);
-      
-      const requestBody = {
-        toolName,
-        arguments: args,
-        userId
-      };
-      
-      const response = await makeRequest(`/agents/agents/${agentId}/execute`, {
-        method: 'POST',
-        body: JSON.stringify(requestBody)
-      });
-      
-      return response;
-    } catch (err: any) {
-      setError(err.message);
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const executeAgentTool = useCallback(
+    async (agentId: string, toolName: string, args: Record<string, any>, userId: string) => {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const requestBody = {
+          toolName,
+          arguments: args,
+          userId,
+        };
+
+        const response = await makeRequest(`/agents/agents/${agentId}/execute`, {
+          method: 'POST',
+          body: JSON.stringify(requestBody),
+        });
+
+        return response;
+      } catch (err: any) {
+        setError(err.message);
+        throw err;
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   const getAgentTools = useCallback(async (agentId: string) => {
     try {
@@ -339,19 +353,22 @@ export function useAgentTools() {
     }
   }, []);
 
-  const updateAgentTools = useCallback(async (agentId: string, toolNames: string[], contextsByTool?: Record<string, string>) => {
-    try {
-      setError(null);
-      const response = await makeRequest(`/agents/${agentId}/tools`, {
-        method: 'PUT',
-        body: JSON.stringify({ toolNames, contexts: contextsByTool || {} })
-      });
-      return !!response?.success;
-    } catch (err: any) {
-      setError(err.message);
-      throw err;
-    }
-  }, []);
+  const updateAgentTools = useCallback(
+    async (agentId: string, toolNames: string[], contextsByTool?: Record<string, string>) => {
+      try {
+        setError(null);
+        const response = await makeRequest(`/agents/${agentId}/tools`, {
+          method: 'PUT',
+          body: JSON.stringify({ toolNames, contexts: contextsByTool || {} }),
+        });
+        return !!response?.success;
+      } catch (err: any) {
+        setError(err.message);
+        throw err;
+      }
+    },
+    []
+  );
 
   return {
     agentTools,
@@ -363,7 +380,7 @@ export function useAgentTools() {
     executeAgentTool,
     getAgentTools,
     getAgentContexts,
-    updateAgentTools
+    updateAgentTools,
   };
 }
 
@@ -372,90 +389,96 @@ export function useToolExecution() {
   const [executing, setExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const executeTool = useCallback(async (
-    toolName: string, 
-    args: Record<string, any>, 
-    userId: string, 
-    agentId?: string, 
-    provider?: string
-  ) => {
-    try {
-      setExecuting(true);
-      setError(null);
-      
-      const requestBody = {
-        toolName,
-        arguments: args,
-        userId,
-        agentId,
-        provider
-      };
-      
-      console.log(`🔍 MCP executeTool request:`, requestBody);
-      
-      const response = await makeRequest(`/agents/${agentId || 'executive-assistant-default'}/execute`, {
-        method: 'POST',
-        body: JSON.stringify(requestBody)
-      });
-      
-      console.log(`🔍 MCP executeTool response:`, response);
-      
-      if (response.success) {
-        return response.result;
-      } else {
-        console.error(`❌ Tool execution failed for ${toolName}:`, response.error);
-        
-        // Check if this is a SCOPE_REQUIRED error from the response
-        if (response.error === 'SCOPE_REQUIRED' && response.requiredScope) {
+  const executeTool = useCallback(
+    async (
+      toolName: string,
+      args: Record<string, any>,
+      userId: string,
+      agentId?: string,
+      provider?: string
+    ) => {
+      try {
+        setExecuting(true);
+        setError(null);
+
+        const requestBody = {
+          toolName,
+          arguments: args,
+          userId,
+          agentId,
+          provider,
+        };
+
+        console.log(`🔍 MCP executeTool request:`, requestBody);
+
+        const response = await makeRequest(
+          `/agents/${agentId || 'executive-assistant-default'}/execute`,
+          {
+            method: 'POST',
+            body: JSON.stringify(requestBody),
+          }
+        );
+
+        console.log(`🔍 MCP executeTool response:`, response);
+
+        if (response.success) {
+          return response.result;
+        } else {
+          console.error(`❌ Tool execution failed for ${toolName}:`, response.error);
+
+          // Check if this is a SCOPE_REQUIRED error from the response
+          if (response.error === 'SCOPE_REQUIRED' && response.requiredScope) {
+            const scopeError = new Error('SCOPE_REQUIRED');
+            (scopeError as any).scopeError = {
+              requiredScope: response.requiredScope,
+              providerId: response.providerId,
+              authUrl: response.authUrl,
+              message: response.message,
+            };
+            throw scopeError;
+          }
+
+          throw new Error(response.error || 'Tool execution failed');
+        }
+      } catch (error: any) {
+        // Check if this is a scope-related error from the server
+        if (error.details && error.details.error === 'SCOPE_REQUIRED') {
           const scopeError = new Error('SCOPE_REQUIRED');
           (scopeError as any).scopeError = {
-            requiredScope: response.requiredScope,
-            providerId: response.providerId,
-            authUrl: response.authUrl,
-            message: response.message
+            requiredScope: error.details.requiredScope,
+            providerId: error.details.providerId,
+            authUrl: error.details.authUrl,
+            message: error.details.message,
           };
           throw scopeError;
         }
-        
-        throw new Error(response.error || 'Tool execution failed');
+
+        // Also check if the error message itself contains SCOPE_REQUIRED
+        if (error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
+          const requiredScope = error.message.split(':')[1];
+          const scopeError = new Error('SCOPE_REQUIRED');
+          (scopeError as any).scopeError = {
+            requiredScope,
+            providerId: 'google', // Default to google for now
+            authUrl: '', // Will be generated by the frontend
+            message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
+          };
+          throw scopeError;
+        }
+
+        setError(error.message);
+        throw error;
+      } finally {
+        setExecuting(false);
       }
-    } catch (error: any) {
-      // Check if this is a scope-related error from the server
-      if (error.details && error.details.error === 'SCOPE_REQUIRED') {
-        const scopeError = new Error('SCOPE_REQUIRED');
-        (scopeError as any).scopeError = {
-          requiredScope: error.details.requiredScope,
-          providerId: error.details.providerId,
-          authUrl: error.details.authUrl,
-          message: error.details.message
-        };
-        throw scopeError;
-      }
-      
-      // Also check if the error message itself contains SCOPE_REQUIRED
-      if (error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
-        const requiredScope = error.message.split(':')[1];
-        const scopeError = new Error('SCOPE_REQUIRED');
-        (scopeError as any).scopeError = {
-          requiredScope,
-          providerId: 'google', // Default to google for now
-          authUrl: '', // Will be generated by the frontend
-          message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`
-        };
-        throw scopeError;
-      }
-      
-      setError(error.message);
-      throw error;
-    } finally {
-      setExecuting(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   return {
     executing,
     error,
-    executeTool
+    executeTool,
   };
 }
 
@@ -490,6 +513,6 @@ export function useHealthCheck() {
     health,
     loading,
     error,
-    checkHealth
+    checkHealth,
   };
 }

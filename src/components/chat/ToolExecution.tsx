@@ -1,7 +1,9 @@
 import React from 'react';
-import { Loader2, CheckCircle, XCircle, RefreshCw, Settings } from 'lucide-react';
-import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+
+import { CheckCircle, Loader2, RefreshCw, Settings, XCircle } from 'lucide-react';
+
 import { useOAuth } from '../../hooks/useTools';
+import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { renderSpecializedResult } from './utils/resultRenderers';
 
 export interface ToolExecutionData {
@@ -23,6 +25,7 @@ interface ToolExecutionProps {
 export function ToolExecution({ execution, className = '' }: ToolExecutionProps) {
   const [isExpanded, setIsExpanded] = React.useState(true);
   const [isAuthenticating, setIsAuthenticating] = React.useState(false);
+  const [hasTriggeredFix, setHasTriggeredFix] = React.useState(false);
   const { startAuth, waitForAuth } = useOAuth();
 
   // Handle Google OAuth re-authentication
@@ -39,17 +42,24 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
       setIsAuthenticating(false);
     }
   };
-  
+
   const getStatusIcon = () => {
     // Check if result indicates failure even if status is not explicitly 'failed'
-    const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
-    
+    const hasFailedResult =
+      execution.result &&
+      typeof execution.result === 'object' &&
+      execution.result.success === false;
+
     switch (execution.status) {
       case 'pending':
       case 'executing':
-        return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
+        return (
+          <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />
+        );
       case 'requires_auth':
-        return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
+        return (
+          <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />
+        );
       case 'completed':
         // Check if result indicates failure
         if (hasFailedResult) {
@@ -63,8 +73,11 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
 
   const getStatusText = () => {
     // Check if result indicates failure even if status is not explicitly 'failed'
-    const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
-    
+    const hasFailedResult =
+      execution.result &&
+      typeof execution.result === 'object' &&
+      execution.result.success === false;
+
     switch (execution.status) {
       case 'pending':
         return 'Preparing to execute...';
@@ -91,9 +104,10 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     return Object.entries(args)
       .slice(0, 3) // Show only first 3 arguments
       .map(([key, value]) => {
-        const displayValue = typeof value === 'string' && value.length > 60 
-          ? value.substring(0, 60) + '...'
-          : String(value);
+        const displayValue =
+          typeof value === 'string' && value.length > 60
+            ? value.substring(0, 60) + '...'
+            : String(value);
         return `${key}: ${displayValue}`;
       })
       .join(', ');
@@ -101,15 +115,18 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
 
   const getDuration = () => {
     if (!execution.startTime) return null;
-    
+
     try {
       // Ensure startTime is a Date object
-      const start = execution.startTime instanceof Date ? execution.startTime : new Date(execution.startTime);
+      const start =
+        execution.startTime instanceof Date ? execution.startTime : new Date(execution.startTime);
       // Ensure endTime is a Date object, or use current time if not provided
-      const end = execution.endTime 
-        ? (execution.endTime instanceof Date ? execution.endTime : new Date(execution.endTime))
+      const end = execution.endTime
+        ? execution.endTime instanceof Date
+          ? execution.endTime
+          : new Date(execution.endTime)
         : new Date();
-      
+
       const duration = end.getTime() - start.getTime();
       return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
     } catch (error) {
@@ -118,44 +135,46 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     }
   };
 
-  const hasDetails = Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
+  const hasDetails =
+    Object.keys(execution.arguments).length > 0 || execution.result || execution.error;
 
   // Helper function to render specialized result components using the registry
   const renderSpecializedComponent = (result: any, toolName: string) => {
     // Debug logging
-    console.log('🔍 Checking specialized result:', { 
-      toolName, 
-      resultType: typeof result, 
+    console.log('🔍 Checking specialized result:', {
+      toolName,
+      resultType: typeof result,
       isArray: Array.isArray(result),
       resultLength: Array.isArray(result) ? result.length : 'N/A',
-      resultSample: Array.isArray(result) && result.length > 0 ? result[0] : result
+      resultSample: Array.isArray(result) && result.length > 0 ? result[0] : result,
     });
-    
+
     return renderSpecializedResult(result, toolName, handleGoogleReauth, execution.arguments);
   };
 
   // Check if this tool execution has a failed result with fix action
-  const hasFailedResult = execution.result && typeof execution.result === 'object' && execution.result.success === false;
+  const hasFailedResult =
+    execution.result && typeof execution.result === 'object' && execution.result.success === false;
   const fixTool = hasFailedResult ? execution.result.fixTool : null;
 
   const handleFixTool = async () => {
     if (!fixTool) return;
-    
+
     try {
       switch (fixTool.type) {
         case 'restart_auth':
           console.log(`🔐 Starting authentication for ${fixTool.providerId}`);
           setIsAuthenticating(true);
-          
+
           // Start the auth flow in the browser
           await startAuth(fixTool.providerId, 'default-user');
-          
+
           // Wait for authentication to complete
           console.log(`🔐 Waiting for authentication to complete...`);
           await waitForAuth(fixTool.providerId, 'default-user');
-          
+
           console.log(`✅ Authentication completed successfully`);
-          
+
           // You could emit an event here to trigger a retry of the original action
           // For now, we'll just show success - the user can retry manually
           setIsAuthenticating(false);
@@ -173,14 +192,26 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
     }
   };
 
+  // Automatically trigger fix tool when detected (once)
+  React.useEffect(() => {
+    if (fixTool && !hasTriggeredFix && !isAuthenticating) {
+      setHasTriggeredFix(true);
+      handleFixTool();
+    }
+  }, [fixTool, hasTriggeredFix, isAuthenticating]);
+
   return (
-    <div className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}>
+    <div
+      className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 border border-warm-200 dark:border-dark-surface-300 rounded-md ${className}`}
+    >
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
-            {(() => { 
-              const Icon = getToolIcon(execution.name); 
-              return <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />; 
+            {(() => {
+              const Icon = getToolIcon(execution.name);
+              return (
+                <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />
+              );
             })()}
             <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
               {getFriendlyName(execution.name)}
@@ -188,8 +219,14 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
             {(execution.status === 'executing' || execution.status === 'pending') && (
               <div className="flex space-x-0.5 ml-1">
                 <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
-                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.15s' }}></div>
-                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.3s' }}></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.15s' }}
+                ></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.3s' }}
+                ></div>
               </div>
             )}
             <div className="flex items-center space-x-1 ml-auto">
@@ -211,19 +248,25 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
                 isExpanded ? 'rotate-90' : ''
               }`}
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path 
-                  d="M4.5 2.5L8 6L4.5 9.5" 
-                  stroke="currentColor" 
-                  strokeWidth="1.5" 
-                  strokeLinecap="round" 
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M4.5 2.5L8 6L4.5 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               </svg>
             </button>
           )}
         </div>
-        
+
         {isExpanded && hasDetails && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300 space-y-2">
             {/* Arguments */}
@@ -235,20 +278,24 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
             )}
 
             {/* Result */}
-            {execution.status === 'completed' && execution.result && !hasFailedResult && (
+            {execution.status === 'completed' &&
+              execution.result &&
+              !hasFailedResult &&
               (() => {
-                const specializedResult = renderSpecializedComponent(execution.result, execution.name);
+                const specializedResult = renderSpecializedComponent(
+                  execution.result,
+                  execution.name
+                );
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
-                  const hasError = execution.result && typeof execution.result === 'object' && execution.result.error;
-                  
+                  const hasError =
+                    execution.result &&
+                    typeof execution.result === 'object' &&
+                    execution.result.error;
+
                   if (hasError) {
                     // Return the specialized result without success styling for errors
-                    return (
-                      <div className="rounded p-2">
-                        {specializedResult}
-                      </div>
-                    );
+                    return <div className="rounded p-2">{specializedResult}</div>;
                   } else {
                     // Normal success case - wrap in green styling
                     return (
@@ -267,16 +314,14 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
                         Result:
                       </div>
                       <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-                        {typeof execution.result === 'string' 
-                          ? execution.result 
-                          : JSON.stringify(execution.result, null, 2)
-                        }
+                        {typeof execution.result === 'string'
+                          ? execution.result
+                          : JSON.stringify(execution.result, null, 2)}
                       </div>
                     </div>
                   );
                 }
-              })()
-            )}
+              })()}
 
             {/* Failed Result - Red box with fix button */}
             {execution.status === 'completed' && execution.result && hasFailedResult && (
@@ -285,26 +330,15 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
                   Result:
                 </div>
                 <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
-                  {typeof execution.result === 'string' 
-                    ? execution.result 
-                    : JSON.stringify(execution.result, null, 2)
-                  }
+                  {typeof execution.result === 'string'
+                    ? execution.result
+                    : JSON.stringify(execution.result, null, 2)}
                 </div>
-                {fixTool && (
-                  <button
-                    onClick={handleFixTool}
-                    disabled={isAuthenticating}
-                    className="inline-flex items-center px-2 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-800/20 dark:hover:bg-red-800/30 text-red-700 dark:text-red-300 text-xs rounded border border-red-300 dark:border-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isAuthenticating ? (
-                      <Loader2 size={12} className="mr-1 animate-spin" />
-                    ) : fixTool.type === 'restart_auth' ? (
-                      <RefreshCw size={12} className="mr-1" />
-                    ) : fixTool.type === 'api_key' ? (
-                      <Settings size={12} className="mr-1" />
-                    ) : null}
-                    {isAuthenticating ? 'Authenticating...' : (fixTool.message || 'Fix Issue')}
-                  </button>
+                {fixTool && isAuthenticating && (
+                  <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
+                    <Loader2 size={12} className="mr-1 animate-spin" />
+                    Authenticating...
+                  </div>
                 )}
               </div>
             )}
@@ -315,9 +349,7 @@ export function ToolExecution({ execution, className = '' }: ToolExecutionProps)
                 <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
                   Error:
                 </div>
-                <div className="text-xs text-red-700 dark:text-red-400">
-                  {execution.error}
-                </div>
+                <div className="text-xs text-red-700 dark:text-red-400">{execution.error}</div>
               </div>
             )}
           </div>
@@ -338,7 +370,7 @@ export function ToolExecutionList({ executions, className = '' }: ToolExecutionL
 
   return (
     <div className={`space-y-0 ${className}`}>
-      {executions.map((execution) => (
+      {executions.map(execution => (
         <ToolExecution key={execution.id} execution={execution} />
       ))}
     </div>

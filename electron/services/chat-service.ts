@@ -28,12 +28,12 @@ export class ChatService {
     // Create data directory in user's home directory
     const userHome = process.env.HOME || process.env.USERPROFILE || '.';
     this.dataDir = path.join(userHome, '.enterprise-desktop', 'chats');
-    
+
     // Ensure data directory exists
     if (!fs.existsSync(this.dataDir)) {
       fs.mkdirSync(this.dataDir, { recursive: true });
     }
-    
+
     // Load existing chats
     this.loadChats();
   }
@@ -46,14 +46,14 @@ export class ChatService {
     try {
       // Load all chat files
       const files = fs.readdirSync(this.dataDir);
-      
+
       for (const file of files) {
         if (file.endsWith('.json')) {
           const userId = file.replace('.json', '');
           const filePath = path.join(this.dataDir, file);
           const data = fs.readFileSync(filePath, 'utf8');
           const chats: Chat[] = JSON.parse(data);
-          
+
           // Convert date strings back to Date objects
           for (const chat of chats) {
             chat.createdAt = new Date(chat.createdAt);
@@ -73,15 +73,27 @@ export class ChatService {
         .filter(chat => chat.userId === userId)
         .map(chat => ({
           ...chat,
-          createdAt: chat.createdAt.toISOString(),
-          updatedAt: chat.updatedAt.toISOString()
+          createdAt: this.ensureDate(chat.createdAt).toISOString(),
+          updatedAt: this.ensureDate(chat.updatedAt).toISOString(),
         }));
-      
+
       const filePath = this.getChatFilePath(userId);
       fs.writeFileSync(filePath, JSON.stringify(userChats, null, 2));
     } catch (error) {
       console.error('Failed to save chats:', error);
     }
+  }
+
+  // Helper method to ensure a value is a Date object
+  private ensureDate(value: any): Date {
+    if (value instanceof Date) {
+      return value;
+    }
+    if (typeof value === 'string' || typeof value === 'number') {
+      const date = new Date(value);
+      return isNaN(date.getTime()) ? new Date() : date;
+    }
+    return new Date();
   }
 
   // Generate a chat title from the first message
@@ -103,19 +115,24 @@ export class ChatService {
 
   async createChat(userId: string, title?: string, initialMessage?: string): Promise<Chat> {
     const chatId = `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    const chatTitle = title || (initialMessage ? this.generateChatTitle(initialMessage) : 'New Chat');
-    
+    const chatTitle =
+      title || (initialMessage ? this.generateChatTitle(initialMessage) : 'New Chat');
+
     const chat: Chat = {
       id: chatId,
       title: chatTitle,
-      messages: initialMessage ? [{ 
-        role: 'user', 
-        content: initialMessage,
-        createdAt: new Date()
-      }] : [],
+      messages: initialMessage
+        ? [
+            {
+              role: 'user',
+              content: initialMessage,
+              createdAt: new Date(),
+            },
+          ]
+        : [],
       createdAt: new Date(),
       updatedAt: new Date(),
-      userId
+      userId,
     };
 
     const key = `${userId}:${chatId}`;
@@ -128,15 +145,24 @@ export class ChatService {
   async updateChat(userId: string, chatId: string, updates: Partial<Chat>): Promise<Chat | null> {
     const key = `${userId}:${chatId}`;
     const chat = this.chats.get(key);
-    
+
     if (!chat) {
       return null;
     }
 
+    // Ensure dates are properly converted to Date objects
+    const processedUpdates = { ...updates };
+    if (processedUpdates.createdAt) {
+      processedUpdates.createdAt = this.ensureDate(processedUpdates.createdAt);
+    }
+    if (processedUpdates.updatedAt) {
+      processedUpdates.updatedAt = this.ensureDate(processedUpdates.updatedAt);
+    }
+
     const updatedChat = {
       ...chat,
-      ...updates,
-      updatedAt: new Date()
+      ...processedUpdates,
+      updatedAt: new Date(),
     };
 
     this.chats.set(key, updatedChat);
@@ -148,19 +174,19 @@ export class ChatService {
   async addMessage(userId: string, chatId: string, message: Message): Promise<Message> {
     const key = `${userId}:${chatId}`;
     const chat = this.chats.get(key);
-    
+
     if (!chat) {
       throw new Error('Chat not found');
     }
 
     const messageWithTimestamp = {
       ...message,
-      createdAt: new Date()
+      createdAt: new Date(),
     };
 
     chat.messages.push(messageWithTimestamp);
     chat.updatedAt = new Date();
-    
+
     // Update chat title if it's still "New Chat" and this is the first user message
     if (chat.title === 'New Chat' && message.role === 'user' && chat.messages.length === 1) {
       chat.title = this.generateChatTitle(message.content);
@@ -172,19 +198,24 @@ export class ChatService {
     return messageWithTimestamp;
   }
 
-  async updateMessage(userId: string, chatId: string, messageIndex: number, updates: Partial<Message>): Promise<Message | null> {
+  async updateMessage(
+    userId: string,
+    chatId: string,
+    messageIndex: number,
+    updates: Partial<Message>
+  ): Promise<Message | null> {
     const key = `${userId}:${chatId}`;
     const chat = this.chats.get(key);
-    
+
     if (!chat || messageIndex >= chat.messages.length) {
       return null;
     }
 
     chat.messages[messageIndex] = {
       ...chat.messages[messageIndex],
-      ...updates
+      ...updates,
     };
-    
+
     chat.updatedAt = new Date();
     this.chats.set(key, chat);
     this.saveChats(userId);
@@ -195,7 +226,7 @@ export class ChatService {
   async deleteChat(userId: string, chatId: string): Promise<boolean> {
     const key = `${userId}:${chatId}`;
     const exists = this.chats.has(key);
-    
+
     if (exists) {
       this.chats.delete(key);
       this.saveChats(userId);
@@ -212,11 +243,11 @@ export class ChatService {
         keysToDelete.push(key);
       }
     }
-    
+
     for (const key of keysToDelete) {
       this.chats.delete(key);
     }
-    
+
     this.saveChats(userId);
   }
 
@@ -229,26 +260,26 @@ export class ChatService {
     newestChat: Date | null;
   }> {
     const userChats = await this.getChatsByUserId(userId);
-    
+
     if (userChats.length === 0) {
       return {
         totalChats: 0,
         totalMessages: 0,
         averageMessagesPerChat: 0,
         oldestChat: null,
-        newestChat: null
+        newestChat: null,
       };
     }
 
     const totalMessages = userChats.reduce((sum, chat) => sum + chat.messages.length, 0);
     const dates = userChats.map(chat => chat.createdAt);
-    
+
     return {
       totalChats: userChats.length,
       totalMessages,
       averageMessagesPerChat: totalMessages / userChats.length,
       oldestChat: new Date(Math.min(...dates.map(d => d.getTime()))),
-      newestChat: new Date(Math.max(...dates.map(d => d.getTime())))
+      newestChat: new Date(Math.max(...dates.map(d => d.getTime()))),
     };
   }
 
@@ -256,10 +287,11 @@ export class ChatService {
   async searchChats(userId: string, query: string): Promise<Chat[]> {
     const userChats = await this.getChatsByUserId(userId);
     const lowerQuery = query.toLowerCase();
-    
-    return userChats.filter(chat => 
-      chat.title.toLowerCase().includes(lowerQuery) ||
-      chat.messages.some(msg => msg.content.toLowerCase().includes(lowerQuery))
+
+    return userChats.filter(
+      chat =>
+        chat.title.toLowerCase().includes(lowerQuery) ||
+        chat.messages.some(msg => msg.content.toLowerCase().includes(lowerQuery))
     );
   }
 }

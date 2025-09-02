@@ -1,14 +1,16 @@
 import React from 'react';
-import { CheckCircle, XCircle, Clock, Mail, Loader2, RefreshCw, Settings } from 'lucide-react';
-import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
-import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
+
+import { CheckCircle, Clock, Loader2, Mail, RefreshCw, Settings, XCircle } from 'lucide-react';
+
 import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
 import { useOAuth } from '../../hooks/useTools';
+import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
+import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+import { ToolCard } from '../tools/ui';
+import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
-import { getActionConfig } from './types/actionTypes';
-import { ToolCard } from '../tools/ui';
 
 export interface ActionExecutionData {
   id: string;
@@ -41,46 +43,65 @@ interface ActionExecutionProps {
   isInlineLayout?: boolean; // If true, use flexible width for inline display
 }
 
-export function ActionExecution({ 
-  action, 
-  onApprove, 
-  onReject, 
-  className = '', 
+export function ActionExecution({
+  action,
+  onApprove,
+  onReject,
+  className = '',
   chatId,
   showAsProposal = false,
-  isInlineLayout = false
+  isInlineLayout = false,
 }: ActionExecutionProps) {
   const [rejectionFeedback, setRejectionFeedback] = React.useState('');
   const [showFeedback, setShowFeedback] = React.useState(false);
   const [isExpanded, setIsExpanded] = React.useState(true);
   const [isAuthenticating, setIsAuthenticating] = React.useState(false);
+  const [hasTriggeredFix, setHasTriggeredFix] = React.useState(false);
   const { getActionStatus } = useActionExecutionContext();
   const { preferredEmailProvider, setPreferredEmailProvider } = useActionPreferencesStore();
   const { startAuth, waitForAuth } = useOAuth();
 
   // Determine the actual status to display
-  const currentStatus: 'pending' | 'executing' | 'completed' | 'failed' | 'approved' | 'rejected' = 
-    action.executionStatus === 'executing' ? 'executing' :
-    action.executionStatus === 'completed' ? 'completed' :
-    action.executionStatus === 'failed' ? 'failed' :
-    action.approvalStatus === 'approved' ? 'approved' :
-    action.approvalStatus === 'rejected' ? 'rejected' :
-    (getActionStatus(action.id, chatId || 'default') as 'pending' | 'approved' | 'rejected' | 'executing' | 'completed' | 'failed') || 'pending';
+  const currentStatus: 'pending' | 'executing' | 'completed' | 'failed' | 'approved' | 'rejected' =
+    action.executionStatus === 'executing'
+      ? 'executing'
+      : action.executionStatus === 'completed'
+        ? 'completed'
+        : action.executionStatus === 'failed'
+          ? 'failed'
+          : action.approvalStatus === 'approved'
+            ? 'approved'
+            : action.approvalStatus === 'rejected'
+              ? 'rejected'
+              : (getActionStatus(action.id, chatId || 'default') as
+                  | 'pending'
+                  | 'approved'
+                  | 'rejected'
+                  | 'executing'
+                  | 'completed'
+                  | 'failed') || 'pending';
 
   // Get tool name with legacy compatibility
   const toolName = action.tool || action.name || '';
-  
+
   const actionConfig = getActionConfig(toolName);
   const isEmailSendAction = actionConfig.type === 'email_send';
 
   const getStatusIcon = () => {
-    const hasFailedResult = action.executionResult && typeof action.executionResult === 'object' && action.executionResult.success === false;
-    
+    const hasFailedResult =
+      action.executionResult &&
+      typeof action.executionResult === 'object' &&
+      action.executionResult.success === false;
+
     switch (currentStatus) {
       case 'pending':
-        return showAsProposal ? null : <Clock className="text-warm-500 dark:text-dark-surface-500" size={12} />;
+        return showAsProposal ? null : (
+          <Clock className="text-warm-500 dark:text-dark-surface-500" size={12} />
+        );
       case 'executing':
-        return <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />;
+        return (
+          <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />
+        );
       case 'completed':
         if (hasFailedResult) {
           return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
@@ -98,8 +119,11 @@ export function ActionExecution({
   };
 
   const getStatusText = () => {
-    const hasFailedResult = action.executionResult && typeof action.executionResult === 'object' && action.executionResult.success === false;
-    
+    const hasFailedResult =
+      action.executionResult &&
+      typeof action.executionResult === 'object' &&
+      action.executionResult.success === false;
+
     switch (currentStatus) {
       case 'pending':
         return showAsProposal ? 'Awaiting approval' : 'Preparing to execute...';
@@ -123,13 +147,16 @@ export function ActionExecution({
 
   const getDuration = () => {
     if (!action.startTime) return null;
-    
+
     try {
-      const start = action.startTime instanceof Date ? action.startTime : new Date(action.startTime);
-      const end = action.endTime 
-        ? (action.endTime instanceof Date ? action.endTime : new Date(action.endTime))
+      const start =
+        action.startTime instanceof Date ? action.startTime : new Date(action.startTime);
+      const end = action.endTime
+        ? action.endTime instanceof Date
+          ? action.endTime
+          : new Date(action.endTime)
         : new Date();
-      
+
       const duration = end.getTime() - start.getTime();
       return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
     } catch (error) {
@@ -149,18 +176,18 @@ export function ActionExecution({
   const handleFixTool = async () => {
     const fixTool = action.executionResult?.fixTool;
     if (!fixTool) return;
-    
+
     try {
       switch (fixTool.type) {
         case 'restart_auth':
           console.log(`🔐 Starting authentication for ${fixTool.providerId}`);
           setIsAuthenticating(true);
-          
+
           await startAuth(fixTool.providerId, 'default-user');
           console.log(`🔐 Waiting for authentication to complete...`);
           await waitForAuth(fixTool.providerId, 'default-user');
           console.log(`✅ Authentication completed successfully`);
-          
+
           setIsAuthenticating(false);
           break;
         case 'api_key':
@@ -176,43 +203,63 @@ export function ActionExecution({
   };
 
   // Handle Google OAuth re-authentication
-  const handleGoogleReauth = createGoogleReauthHandler({ startAuth, waitForAuth, setIsAuthenticating });
-
+  const handleGoogleReauth = createGoogleReauthHandler({
+    startAuth,
+    waitForAuth,
+    setIsAuthenticating,
+  });
 
   const shouldShowApprovalUI = showAsProposal || currentStatus === 'pending';
   const shouldShowExecutionDetails = !shouldShowApprovalUI;
-  
+
   // Get result/error with legacy compatibility
   const result = action.executionResult || action.result;
   const error = action.executionError || action.error;
-  
+
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
   const fixTool = hasFailedResult ? result.fixTool : null;
 
+  // Automatically trigger fix tool when detected (once)
+  React.useEffect(() => {
+    if (fixTool && !hasTriggeredFix && !isAuthenticating) {
+      setHasTriggeredFix(true);
+      handleFixTool();
+    }
+  }, [fixTool, hasTriggeredFix, isAuthenticating]);
 
   // For all other actions, render as cards
-  const hasDetails = Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
+  const hasDetails =
+    Object.keys(action.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <ToolCard 
+    <ToolCard
       className={`mb-3 bg-warm-50 dark:bg-dark-surface-100 ${className}`}
       flexGrow={isInlineLayout}
     >
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
-            {(() => { 
-              const Icon = getToolIcon(toolName); 
-              return <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />; 
+            {(() => {
+              const Icon = getToolIcon(toolName);
+              return (
+                <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />
+              );
             })()}
             <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
               {getFriendlyName(toolName)}
             </span>
-            {(currentStatus === 'executing' || (currentStatus === 'pending' && !shouldShowApprovalUI)) && (
+            {(currentStatus === 'executing' ||
+              (currentStatus === 'pending' && !shouldShowApprovalUI)) && (
               <div className="flex space-x-0.5 ml-1">
                 <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
-                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.15s' }}></div>
-                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse" style={{ animationDelay: '0.3s' }}></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.15s' }}
+                ></div>
+                <div
+                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
+                  style={{ animationDelay: '0.3s' }}
+                ></div>
               </div>
             )}
             <div className="flex items-center space-x-1 ml-auto">
@@ -234,26 +281,32 @@ export function ActionExecution({
                 isExpanded ? 'rotate-90' : ''
               }`}
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path 
-                  d="M4.5 2.5L8 6L4.5 9.5" 
-                  stroke="currentColor" 
-                  strokeWidth="1.5" 
-                  strokeLinecap="round" 
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M4.5 2.5L8 6L4.5 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               </svg>
             </button>
           )}
         </div>
-        
+
         {isExpanded && hasDetails && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
             {/* Action Preview Component - Show during approval */}
             {shouldShowApprovalUI && (
               <>
                 <actionConfig.previewComponent arguments={action.arguments} />
-                <br/>
+                <br />
               </>
             )}
 
@@ -261,7 +314,7 @@ export function ActionExecution({
             {!shouldShowApprovalUI && Object.keys(action.arguments).length > 0 && (
               <>
                 <actionConfig.previewComponent arguments={action.arguments} />
-                <br/>
+                <br />
               </>
             )}
 
@@ -290,7 +343,7 @@ export function ActionExecution({
                   <div className="space-y-2">
                     <textarea
                       value={rejectionFeedback}
-                      onChange={(e) => setRejectionFeedback(e.target.value)}
+                      onChange={e => setRejectionFeedback(e.target.value)}
                       placeholder="Optional: Tell the AI what to do differently..."
                       className="w-full h-16 px-2 py-1 text-xs rounded border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 resize-none"
                     />
@@ -314,20 +367,24 @@ export function ActionExecution({
             )}
 
             {/* Successful Result */}
-            {shouldShowExecutionDetails && currentStatus === 'completed' && result && !hasFailedResult && (
+            {shouldShowExecutionDetails &&
+              currentStatus === 'completed' &&
+              result &&
+              !hasFailedResult &&
               (() => {
-                const specializedResult = renderSpecializedResult(result, toolName, handleGoogleReauth, action.arguments);
+                const specializedResult = renderSpecializedResult(
+                  result,
+                  toolName,
+                  handleGoogleReauth,
+                  action.arguments
+                );
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
                   const hasError = result && typeof result === 'object' && result.error;
-                  
+
                   if (hasError) {
                     // Return the specialized result without success styling for errors
-                    return (
-                      <div className="rounded p-2">
-                        {specializedResult}
-                      </div>
-                    );
+                    return <div className="rounded p-2">{specializedResult}</div>;
                   } else {
                     // Normal success case - wrap in green styling
                     return specializedResult;
@@ -336,49 +393,36 @@ export function ActionExecution({
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
                       <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-                        {typeof result === 'string' 
-                          ? result 
-                          : JSON.stringify(result, null, 2)
-                        }
+                        {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
                       </div>
                     </div>
                   );
                 }
-              })()
-            )}
+              })()}
 
             {/* Failed Result */}
-            {shouldShowExecutionDetails && ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') && (result || error) && (
-              <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
-                <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
-                  {hasFailedResult ? 'Result:' : 'Error:'}
-                </div>
-                <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
-                  {hasFailedResult 
-                    ? (typeof result === 'string' 
-                        ? result 
-                        : JSON.stringify(result, null, 2))
-                    : error
-                  }
-                </div>
-                {fixTool && (
-                  <button
-                    onClick={handleFixTool}
-                    disabled={isAuthenticating}
-                    className="inline-flex items-center px-2 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-800/20 dark:hover:bg-red-800/30 text-red-700 dark:text-red-300 text-xs rounded border border-red-300 dark:border-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isAuthenticating ? (
+            {shouldShowExecutionDetails &&
+              ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
+              (result || error) && (
+                <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
+                  <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
+                    {hasFailedResult ? 'Result:' : 'Error:'}
+                  </div>
+                  <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
+                    {hasFailedResult
+                      ? typeof result === 'string'
+                        ? result
+                        : JSON.stringify(result, null, 2)
+                      : error}
+                  </div>
+                  {fixTool && isAuthenticating && (
+                    <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
                       <Loader2 size={12} className="mr-1 animate-spin" />
-                    ) : fixTool.type === 'restart_auth' ? (
-                      <RefreshCw size={12} className="mr-1" />
-                    ) : fixTool.type === 'api_key' ? (
-                      <Settings size={12} className="mr-1" />
-                    ) : null}
-                    {isAuthenticating ? 'Authenticating...' : (fixTool.message || 'Fix Issue')}
-                  </button>
-                )}
-              </div>
-            )}
+                      Authenticating...
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>
@@ -396,13 +440,13 @@ interface ActionExecutionListProps {
   showAsProposals?: boolean;
 }
 
-export function ActionExecutionList({ 
-  actions, 
-  onApprove, 
-  onReject, 
-  className = '', 
+export function ActionExecutionList({
+  actions,
+  onApprove,
+  onReject,
+  className = '',
   chatId,
-  showAsProposals = false 
+  showAsProposals = false,
 }: ActionExecutionListProps) {
   if (actions.length === 0) return null;
 
@@ -419,15 +463,15 @@ export function ActionExecutionList({
     const toolName = action.tool || action.name || '';
     const systemToolsToHide = ['prompt_user', 'conversation_complete'];
     if (systemToolsToHide.includes(toolName)) return false;
-    
+
     // Only show unprocessed actions in proposal mode
     if (!showAsProposals) return true;
     const actionStatus = action.executionStatus || action.approvalStatus || 'pending';
     return !['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
   });
-  
+
   const isMultipleActions = visibleActions.length > 1;
-  
+
   return (
     <div className={className}>
       {/* Show multiple actions notice */}
@@ -437,13 +481,14 @@ export function ActionExecutionList({
             Multiple Actions Required
           </div>
           <div className="text-xs text-blue-600 dark:text-blue-400">
-            Please review and approve all {visibleActions.length} actions below. They will be executed together after all approvals.
+            Please review and approve all {visibleActions.length} actions below. They will be
+            executed together after all approvals.
           </div>
         </div>
       )}
-      
+
       {/* Render actions inline if multiple, otherwise stack vertically */}
-      <div className={isMultipleActions ? "flex flex-wrap gap-3" : "space-y-2"}>
+      <div className={isMultipleActions ? 'flex flex-wrap gap-3' : 'space-y-2'}>
         {visibleActions.map(action => (
           <ActionExecution
             key={action.id}
