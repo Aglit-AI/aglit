@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ChatMessage } from './ChatMessage';
-import { ChatInput } from './ChatInput';
+
 import { Message } from '../types';
+import { ChatInput } from './ChatInput';
+import { ChatMessage } from './ChatMessage';
 
 interface ChatAreaProps {
   messages: Message[];
@@ -11,23 +12,14 @@ interface ChatAreaProps {
   onCreateNewChat?: (message: string) => void;
 }
 
-export function ChatArea({ 
-  messages, 
-  className = "",
-  position = "bottom",
+export function ChatArea({
+  messages,
+  className = '',
+  position = 'bottom',
   onNavigateToAgents,
-  onCreateNewChat
+  onCreateNewChat,
 }: ChatAreaProps) {
   const [pendingMessage, setPendingMessage] = useState<string>('');
-
-  const handleCreateNewChat = () => {
-    if (onCreateNewChat && pendingMessage.trim()) {
-      onCreateNewChat(pendingMessage.trim());
-      setPendingMessage('');
-    } else {
-      console.log('🔧 ChatArea: onCreateNewChat not called - missing callback or empty message');
-    }
-  };
 
   const handleInputChange = (value: string) => {
     setPendingMessage(value);
@@ -42,7 +34,6 @@ export function ChatArea({
 
   return (
     <div className={className}>
-
       {/* Chat transcript */}
       <div className="mt-6 space-y-2 max-h-[40vh] overflow-auto overscroll-contain pr-2">
         {messages

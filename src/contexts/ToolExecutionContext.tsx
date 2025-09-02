@@ -2,12 +2,16 @@ import React, { ReactNode, createContext, useCallback, useContext, useState } fr
 
 import { ToolExecutionData } from '../components/chat/ToolExecution';
 import { useOAuth, useToolExecution } from '../hooks/useTools';
-import { StreamUtils } from '../stores/utils/streamUtils';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
+import { StreamUtils } from '../stores/utils/streamUtils';
 
 interface ToolExecutionContextType {
-  updateToolInMessages: (chatId: string, toolId: string, updates: Partial<ToolExecutionData>) => void;
+  updateToolInMessages: (
+    chatId: string,
+    toolId: string,
+    updates: Partial<ToolExecutionData>
+  ) => void;
   approveTool: (toolId: string, chatId: string) => void;
   rejectTool: (toolId: string, chatId: string, reason?: string) => void;
   getToolStatus: (
@@ -27,35 +31,50 @@ interface ToolExecutionProviderProps {
 
 // Helper function to trigger conversation continuation after all tools complete
 const triggerContinuation = async (chatId: string, completedTools: any[]) => {
-  console.log(`🔐 [CONTINUATION-DEBUG] *** CONTINUATION TRIGGERED ***`);
-  console.log(`🔐 [CONTINUATION-DEBUG] Chat ID: ${chatId}`);
-  console.log(`🔐 [CONTINUATION-DEBUG] Number of completed tools: ${completedTools.length}`);
-  console.log(`🔐 [CONTINUATION-DEBUG] Completed tools:`, completedTools);
-  
   const { sendMessage } = useMessageStore.getState();
-  
-  // Create combined message with all tool results and continuation prompt
-  const allToolResults = completedTools.map(tool => {
-    console.log(`🔐 [CONTINUATION-DEBUG] Processing tool ${tool.tool} with result:`, tool.result);
-    return formatToolResultForAI(tool.tool, tool.arguments, tool.result);
-  }).join('\n\n');
-  
-  console.log(`🔐 [CONTINUATION-DEBUG] All tool results formatted:`, allToolResults.substring(0, 200) + '...');
-  
-  const combinedMessage = `${allToolResults}\n\nPlease continue with your response based on the tool execution results above.`;
-  console.log(`🔐 [CONTINUATION-DEBUG] About to send combined message:`, combinedMessage.substring(0, 100) + '...');
-  
-  try {
-    console.log(`🔐 [CONTINUATION-DEBUG] Calling sendMessage with chatId: ${chatId}, hidden: true`);
-    await sendMessage(combinedMessage, chatId, undefined, true);
-    console.log(`🔐 [CONTINUATION-DEBUG] *** COMBINED MESSAGE SENT SUCCESSFULLY ***`);
-  } catch (error) {
-    console.error(`🔐 [CONTINUATION-DEBUG] *** FAILED TO SEND CONTINUATION MESSAGE ***:`, error);
+
+  // Check if this is a terminal event (tools awaiting approval/rejection or completed)
+  const hasNotApproved = completedTools.some(
+    tool => tool.approvalStatus === 'pending' || !!tool.approvalStatus
+  );
+
+  // Check if the last completed tool is terminal (conversation complete or prompt user)
+  const lastCompletedTool =
+    completedTools.length > 0 ? completedTools[completedTools.length - 1] : null;
+  const hasTerminalTool =
+    lastCompletedTool &&
+    (lastCompletedTool.tool === 'conversation_complete' ||
+      lastCompletedTool.tool === 'prompt_user' ||
+      (lastCompletedTool.result &&
+        (lastCompletedTool.result.conversationComplete || lastCompletedTool.result.userPrompt)));
+
+  // Only send message if not terminal and not awaiting approval
+  if (!hasNotApproved && !hasTerminalTool) {
+    // Create combined message with all tool results and continuation prompt
+    const allToolResults = completedTools
+      .map(tool => {
+        return formatToolResultForAI(tool.tool, tool.arguments, tool.result);
+      })
+      .join('\n\n');
+
+    const combinedMessage = `${allToolResults}\n\nPlease continue with your response based on the tool execution results above.`;
+
+    try {
+      await sendMessage(combinedMessage, chatId, undefined, true);
+    } catch (error) {
+      console.error(`🔐 [CONTINUATION-DEBUG] *** FAILED TO SEND CONTINUATION MESSAGE ***:`, error);
+    }
+  } else {
+    console.log(`🔍 [CONTINUATION-DEBUG] Skipping message send - terminal event detected`);
   }
 };
 
 // Helper function to format tool results for AI (duplicated from ChatMessage for now)
-const formatToolResultForAI = (toolName: string, args: Record<string, any>, result: any): string => {
+const formatToolResultForAI = (
+  toolName: string,
+  args: Record<string, any>,
+  result: any
+): string => {
   switch (toolName) {
     case 'google_drive_list':
     case 'microsoft_drive_list':
@@ -64,9 +83,10 @@ const formatToolResultForAI = (toolName: string, args: Record<string, any>, resu
           .slice(0, 5)
           .map((file: any) => {
             const fileType = file.mimeType?.split('.').pop() || 'unknown type';
-            const owner = file.owners && file.owners.length > 0 
-              ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
-              : '';
+            const owner =
+              file.owners && file.owners.length > 0
+                ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
+                : '';
             return `- ${file.name || 'Untitled'} (${fileType})${owner}`;
           })
           .join('\n');
@@ -103,9 +123,11 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
           const toolExists = actions.some(action => action.id === toolId);
           if (toolExists) {
             // For now, we'll store the updates in a separate field since we can't modify the parsed content
-            console.log(`🔍 [TOOL-DEBUG] Storing updates for tool ${toolId} in message field _tool_${toolId}`);
+            console.log(
+              `🔍 [TOOL-DEBUG] Storing updates for tool ${toolId} in message field _tool_${toolId}`
+            );
             const updatedMessage = { ...message, [`_tool_${toolId}`]: updates };
-            
+
             // Check if this message now has all tools completed
             if (updates.status === 'completed' || updates.status === 'failed') {
               // Get all tools in this message and check if all are now complete
@@ -115,24 +137,29 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
                 // Default status to 'pending' if not set
                 return { ...toolWithUpdates, status: toolWithUpdates.status || 'pending' };
               });
-              
-              console.log(`🔍 [CONTINUATION-DEBUG] All tools in message:`, allToolsInMessage.map(t => ({id: t.id, tool: t.tool, status: t.status})));
-              
-              const allComplete = allToolsInMessage.every(tool => 
-                tool.status === 'completed' || tool.status === 'failed'
+
+              console.log(
+                `🔍 [CONTINUATION-DEBUG] All tools in message:`,
+                allToolsInMessage.map(t => ({ id: t.id, tool: t.tool, status: t.status }))
               );
-              
+
+              const allComplete = allToolsInMessage.every(
+                tool => tool.status === 'completed' || tool.status === 'failed'
+              );
+
               console.log(`🔍 [CONTINUATION-DEBUG] All complete? ${allComplete}`);
-              
+
               if (allComplete) {
-                console.log(`🔍 [CONTINUATION-DEBUG] All tools completed in message, preparing for continuation`);
+                console.log(
+                  `🔍 [CONTINUATION-DEBUG] All tools completed in message, preparing for continuation`
+                );
                 messageWithCompletedTools = {
                   message: updatedMessage,
-                  tools: allToolsInMessage.filter(tool => tool.status === 'completed')
+                  tools: allToolsInMessage.filter(tool => tool.status === 'completed'),
                 };
               }
             }
-            
+
             return updatedMessage;
           }
         }
@@ -146,16 +173,25 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
 
       // After state update, trigger continuation if all tools are complete
       if (messageWithCompletedTools) {
-        console.log(`🔍 [CONTINUATION-DEBUG] Triggering continuation for ${messageWithCompletedTools.tools.length} completed tools`);
-        console.log(`🔍 [CONTINUATION-DEBUG] Tools to continue with:`, messageWithCompletedTools.tools.map(t => ({id: t.id, tool: t.tool, status: t.status})));
+        console.log(
+          `🔍 [CONTINUATION-DEBUG] Triggering continuation for ${messageWithCompletedTools.tools.length} completed tools`
+        );
+        console.log(
+          `🔍 [CONTINUATION-DEBUG] Tools to continue with:`,
+          messageWithCompletedTools.tools.map(t => ({ id: t.id, tool: t.tool, status: t.status }))
+        );
         // Use setTimeout to ensure state update is complete
         setTimeout(() => {
           triggerContinuation(chatId, messageWithCompletedTools.tools);
         }, 100);
       } else {
-        console.log(`🔍 [CONTINUATION-DEBUG] No continuation needed - messageWithCompletedTools is null`);
+        console.log(
+          `🔍 [CONTINUATION-DEBUG] No continuation needed - messageWithCompletedTools is null`
+        );
         if (updates.status === 'completed' || updates.status === 'failed') {
-          console.log(`🔍 [CONTINUATION-DEBUG] Tool ${toolId} completed but not all tools are done yet`);
+          console.log(
+            `🔍 [CONTINUATION-DEBUG] Tool ${toolId} completed but not all tools are done yet`
+          );
         }
       }
     },
@@ -188,8 +224,8 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
                 status: finalTool.status,
                 hasResult: !!finalTool.result,
                 resultType: typeof finalTool.result,
-                resultValue: finalTool.result
-              }
+                resultValue: finalTool.result,
+              },
             });
             return finalTool;
           }
@@ -202,7 +238,6 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
   );
 
   // Simple tool management methods (execution is now handled directly in ChatMessage)
-
 
   const approveTool = useCallback(
     (toolId: string, chatId: string) => {
@@ -268,9 +303,7 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
   };
 
   return (
-    <ToolExecutionContext.Provider value={contextValue}>
-      {children}
-    </ToolExecutionContext.Provider>
+    <ToolExecutionContext.Provider value={contextValue}>{children}</ToolExecutionContext.Provider>
   );
 }
 
@@ -321,7 +354,6 @@ function formatToolErrorForAI(
       return `Tool execution result for ${toolName}:\n\nThe action failed with error: ${errorMessage}\n\nPlease let the user know about this issue and suggest next steps or alternatives.`;
   }
 }
-
 
 function formatSuccessMessage(toolName: string, result: any): string {
   switch (toolName) {
