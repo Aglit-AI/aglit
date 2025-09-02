@@ -191,64 +191,6 @@ function checkIfToolResultsExist(
   return hasResults;
 }
 
-// Helper function to add tool execution results to conversation history as a separate message
-async function addToolResultsToConversation(chatId: string, executedActions: ToolExecutionData[]) {
-  const { addMessageToChat } = useChatStateStore.getState();
-
-  console.log(
-    '🔧 [TOOL-RESULTS] Processing tool results for chat:',
-    chatId,
-    'actions:',
-    executedActions
-  );
-
-  // Create a summary of all tool execution results
-  const toolResults = executedActions
-    .map(action => {
-      const toolName = action.tool || action.name || 'unknown_tool';
-
-      // Get the latest result and error from the action (these should have been updated after execution)
-      const result = action.result || action.executionResult;
-      const error = action.error || action.executionError;
-
-      if (error) {
-        return `❌ ${toolName}: ${error}`;
-      } else if (result) {
-        // Format result in a concise way for the AI model, but truncate if too large
-        let resultStr =
-          typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result);
-
-        // Truncate very long results to avoid overwhelming the context
-        if (resultStr.length > 1000) {
-          resultStr = resultStr.substring(0, 1000) + '... (truncated)';
-        }
-
-        return `✅ ${toolName}: ${resultStr}`;
-      } else {
-        return `✅ ${toolName}: completed successfully`;
-      }
-    })
-    .join('\n\n');
-
-  // Add tool results as a USER message (not system) so it's definitely included in context
-  // This acts as if the user is providing the tool results back to the AI
-  const toolResultMessage: Message = {
-    role: 'user',
-    content: `[TOOL RESULTS]\n\n${toolResults}\n\n[/TOOL RESULTS]`,
-    isHiddenFromUser: true, // Hide from UI but keep for AI context
-    timestamp: new Date().toISOString(),
-    id: `tool_results_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-  };
-
-  console.log('🔧 [TOOL-RESULTS] Adding tool results as user message to conversation:', {
-    chatId,
-    toolCount: executedActions.length,
-    messageContent: toolResultMessage.content.substring(0, 200) + '...',
-  });
-
-  await addMessageToChat(chatId, toolResultMessage);
-}
-
 export function ChatMessage({
   message,
   className = '',
@@ -459,9 +401,6 @@ export function ChatMessage({
         console.log(
           `🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS EXECUTED! Adding tool results to conversation`
         );
-
-        // Add tool execution results to the conversation history so the AI model can see them
-        await addToolResultsToConversation(targetChatId, visibleActions);
       } else {
         console.log(`🔐 [MULTI-ACTION-DEBUG] ⏳ Waiting for more approvals...`);
       }

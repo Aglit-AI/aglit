@@ -21,11 +21,7 @@ function checkIfToolAlreadyExecutedInChat(chatId: string, toolName: string): boo
 
   // Look for tool results messages that contain this specific tool name
   const toolResultsMessages = chat.messages.filter(
-    msg =>
-      msg.role === 'user' &&
-      msg.isHiddenFromUser &&
-      msg.content.includes('[TOOL RESULTS]') &&
-      msg.content.includes(toolName)
+    msg => msg.role === 'user' && msg.isHiddenFromUser && msg.content.includes(toolName)
   );
 
   const hasResults = toolResultsMessages.length > 0;
@@ -482,16 +478,13 @@ export function ToolExecutionList({
 }: ToolExecutionListProps) {
   const { chats } = useChatStateStore();
   const { getAgent } = useAgents();
-  const hasAutoExecutedRef = React.useRef(false);
 
   // Auto-execution effect - runs once on mount
   React.useEffect(() => {
-    if (!chatId || !onApprove || !showAsProposals || hasAutoExecutedRef.current) return;
+    if (!chatId || !onApprove || !showAsProposals) return;
 
     const chat = chats.find(c => c.id === chatId);
     if (!chat || !chat.agentId) return;
-
-    hasAutoExecutedRef.current = true;
 
     // Get agent configuration from backend
     (async () => {
@@ -504,16 +497,17 @@ export function ToolExecutionList({
           const toolName = tool.tool || tool.id || '';
           const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
           if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
-            // Check if this tool has already been executed by looking for tool results in chat history
-            const hasExistingResults = checkIfToolAlreadyExecutedInChat(chatId, toolName);
+            // Check if this specific tool instance has already been executed using timestamp
+            const toolKey = `${toolName}_${tool.timestamp}`;
+            const hasExistingResults = checkIfToolAlreadyExecutedInChat(chatId, toolKey);
             if (hasExistingResults) {
               console.log(
-                `🚫 Skipping auto-approval of ${toolName} - tool already executed (results exist)`
+                `🚫 Skipping auto-approval of ${toolName} - tool instance already executed (timestamp: ${tool.timestamp})`
               );
               return;
             }
 
-            console.log(`🚀 Auto-approving tool: ${toolName}`);
+            console.log(`🚀 Auto-approving tool: ${toolName} (timestamp: ${tool.timestamp})`);
             onApprove(tool.id, 'once');
           }
         });

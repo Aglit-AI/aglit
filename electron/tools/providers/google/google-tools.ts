@@ -116,7 +116,7 @@ export class GoogleToolsProvider implements ToolProvider {
             to: {
               type: 'string',
               description:
-                'Recipient email address. This MUST to be a valid email and not an example. Make sure you can cite where you found the email address.',
+                'Recipient email address. This MUST to be a valid email and NOT an example. DO NOT USE SOMETHING LIKE bob@example.com. Make sure you can cite where you found the email address.',
             },
             subject: {
               type: 'string',

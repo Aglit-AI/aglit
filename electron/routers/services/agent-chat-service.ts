@@ -117,7 +117,7 @@ export class AgentChatService {
       const fullSystemPrompt =
         systemPrompt +
         `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
 
 Example format:
 <think>
@@ -129,7 +129,7 @@ I'll search for contacts matching your criteria and check your calendar for avai
 
 CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. 
 
-IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking.
+IMPORTANT: Never end with just thinking tags - always include a response that tells the user what action you're taking and why.
 
 CRITICAL: Use as few tools as possible. If you already have the information you need, don't request another tool to give that information. The tool you select should reflect your thinking process. But you MUST NOT HALLUCINATE TOOL INPUTS!!!
 
