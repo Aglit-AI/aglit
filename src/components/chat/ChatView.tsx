@@ -78,12 +78,12 @@ export function ChatView({
   }, [messages]);
 
   return (
-    <div className="flex flex-col h-full pl-24 pr-24">
+    <div className="flex flex-col h-full">
       {/* Messages */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4"
+        className="flex-1 overflow-auto overscroll-contain px-28 pt-4 space-y-4"
       >
         {messages.length === 0 ? (
           <div className="text-center text-warm-600 mt-8">
@@ -106,7 +106,7 @@ export function ChatView({
       </div>
 
       {/* Input */}
-      <div className="p-4">
+      <div className="px-28 py-4">
         <ChatInput position="bottom" onSettingsClick={onSettingsClick} />
       </div>
     </div>
