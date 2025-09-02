@@ -1,4 +1,5 @@
 export interface Tool {
+  id: string;
   name: string;
   description: string;
   parameters: ToolParameter[];
@@ -27,10 +28,8 @@ export enum ToolCategory {
 
   WEB_SCRAPING = 'web_scraping',
   JAVASCRIPT = 'javascript',
-  FILESYSTEM = 'filesystem'
+  FILESYSTEM = 'filesystem',
 }
-
-
 
 export interface ToolService {
   initialize(): Promise<void>;

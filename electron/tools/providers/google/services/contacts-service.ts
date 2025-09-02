@@ -27,8 +27,8 @@ export class ContactsService {
 
         const contactsData = await people.people.searchContacts({
           query: args.query,
-          pageSize: Math.min(args.pageSize || 10, 25), // People API has limits
-          readMask: 'names,emailAddresses,phoneNumbers,organizations,photos',
+          pageSize: Math.min(args.pageSize || 25, 50), // Increased to find more matches like Gmail
+          readMask: 'names,emailAddresses,phoneNumbers,organizations,photos,metadata',
         });
 
         if (contactsData.data.results && contactsData.data.results.length > 0) {
@@ -58,7 +58,9 @@ export class ContactsService {
                 organization,
                 source: 'google_contacts',
                 photoUrl,
-                score: this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query),
+                score:
+                  this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query) +
+                  100, // Boost People API results
               });
             }
           });
@@ -79,8 +81,8 @@ export class ContactsService {
 
         const directoryData = await people.people.searchDirectoryPeople({
           query: args.query,
-          pageSize: Math.min(args.pageSize || 10, 25),
-          readMask: 'names,emailAddresses,phoneNumbers,organizations',
+          pageSize: Math.min(args.pageSize || 25, 50), // Increased for more results like Gmail
+          readMask: 'names,emailAddresses,phoneNumbers,organizations,metadata',
         });
 
         if (directoryData.data.people && directoryData.data.people.length > 0) {
@@ -108,7 +110,9 @@ export class ContactsService {
                 phones,
                 organization,
                 source: 'people_directory',
-                score: this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query),
+                score:
+                  this.calculateRelevanceScore({ name, email: relevantEmails[0] }, args.query) +
+                  100, // Boost People API results
               });
             }
           });
@@ -127,13 +131,23 @@ export class ContactsService {
         console.log('🔍 Searching Gmail message history as fallback...');
         const gmail = google.gmail({ version: 'v1', auth });
 
-        // More targeted search queries focusing on email headers, not content
+        // Optimized search queries - fewer but more effective
         const searchQueries = [
-          `from:"${args.query}"`, // Emails from this person (quoted for exact match)
-          `to:"${args.query}"`, // Emails to this person (quoted for exact match)
-          `from:${args.query}`, // From this person (unquoted for partial match)
-          `to:${args.query}`, // To this person (unquoted for partial match)
+          // Most effective combined search first (Gmail's primary approach)
+          `(from:${args.query} OR to:${args.query} OR cc:${args.query})`,
+
+          // Exact email searches for precision
+          `from:"${args.query}"`,
+          `to:"${args.query}"`,
         ];
+
+        // Add domain searches only for email queries
+        if (args.query.includes('@')) {
+          const [username, domain] = args.query.split('@');
+          if (username && domain) {
+            searchQueries.push(`from:@${domain}`);
+          }
+        }
 
         const contactMap = new Map<string, any>(); // Use email as key to avoid duplicates
 
@@ -142,7 +156,7 @@ export class ContactsService {
             const messagesData = await gmail.users.messages.list({
               userId: 'me',
               q: searchQuery,
-              maxResults: 10, // Reduced since this is supplementary
+              maxResults: 20, // Optimized for speed while finding enough contacts
             });
 
             if (messagesData.data.messages && messagesData.data.messages.length > 0) {
@@ -154,8 +168,8 @@ export class ContactsService {
                 searchMethods.push('gmail_autocomplete');
               }
 
-              // Process fewer messages for better precision - focus on most recent
-              const messagesToProcess = messagesData.data.messages.slice(0, 2);
+              // Process fewer messages for speed, focus on most recent
+              const messagesToProcess = messagesData.data.messages.slice(0, 3);
 
               for (const message of messagesToProcess) {
                 try {
@@ -225,19 +239,27 @@ export class ContactsService {
         console.log('Gmail message search error:', gmailError.message);
       }
 
-      // Remove duplicates based on email addresses and sort by relevance
-      const uniqueResults = results
-        .filter((contact, index, self) => {
-          return (
-            index ===
-            self.findIndex(
-              c =>
-                c.emails.some((email: string) => contact.emails.includes(email)) ||
-                (c.name === contact.name && c.name !== 'Unknown')
-            )
-          );
-        })
-        .sort((a, b) => (b.score || 0) - (a.score || 0)); // Sort by relevance score
+      // Remove duplicates by email, keeping the highest scoring version
+      const emailToContactMap = new Map<string, any>();
+
+      results.forEach(contact => {
+        contact.emails.forEach((email: string) => {
+          const emailKey = email.toLowerCase();
+          const existing = emailToContactMap.get(emailKey);
+
+          if (!existing || (contact.score || 0) > (existing.score || 0)) {
+            // Merge additional emails from existing contact if applicable
+            if (existing) {
+              contact.emails = [...new Set([...contact.emails, ...existing.emails])];
+            }
+            emailToContactMap.set(emailKey, contact);
+          }
+        });
+      });
+
+      const uniqueResults = Array.from(emailToContactMap.values()).sort(
+        (a, b) => (b.score || 0) - (a.score || 0)
+      ); // Sort by relevance score
 
       console.log(
         `🔍 Contact search complete: ${uniqueResults.length} unique results from ${results.length} total matches`
@@ -246,7 +268,7 @@ export class ContactsService {
 
       return {
         count: uniqueResults.length,
-        results: uniqueResults.slice(0, args.pageSize || 8),
+        results: uniqueResults.slice(0, args.pageSize || 5), // Default to 5 but allow larger pageSize
         query: args.query,
         searchMethods: Array.from(new Set(searchMethods)),
       };
@@ -318,17 +340,42 @@ export class ContactsService {
 
   // Helper method to check if a contact is relevant to the search query
   private isRelevantContact(email: string, name: string | undefined, query: string): boolean {
-    const queryLower = query.toLowerCase();
+    const queryLower = query.toLowerCase().trim();
     const emailLower = email.toLowerCase();
     const nameLower = name?.toLowerCase() || '';
+    const emailUsername = emailLower.split('@')[0];
 
-    // Check if query matches email or name
-    return (
-      emailLower.includes(queryLower) ||
-      nameLower.includes(queryLower) ||
-      queryLower.includes(emailLower.split('@')[0]) || // Check username part
-      queryLower.includes(nameLower)
-    );
+    // Skip empty queries or invalid emails
+    if (!queryLower || !email || !email.includes('@')) return false;
+
+    // EXACT MATCHES - highest priority (like Gmail)
+    if (emailLower === queryLower) return true;
+    if (nameLower === queryLower) return true;
+    if (emailUsername === queryLower) return true;
+
+    // PREFIX MATCHES - high priority (Gmail heavily uses these)
+    if (emailLower.startsWith(queryLower)) return true;
+    if (nameLower.startsWith(queryLower)) return true;
+    if (emailUsername.startsWith(queryLower)) return true;
+
+    // WORD BOUNDARY MATCHES - Gmail finds contacts by individual words
+    const nameWords = nameLower.split(/\s+/);
+    const emailParts = emailUsername.split(/[._-]+/);
+
+    // Check if query matches the start of any word in name
+    if (nameWords.some(word => word.startsWith(queryLower))) return true;
+
+    // Check if query matches any part of email username (common Gmail behavior)
+    if (emailParts.some(part => part.startsWith(queryLower))) return true;
+
+    // PARTIAL CONTAINS MATCHES - broader matching like Gmail
+    if (queryLower.length >= 3) {
+      // Only for longer queries to avoid noise
+      if (emailLower.includes(queryLower)) return true;
+      if (nameLower.includes(queryLower)) return true;
+    }
+
+    return false;
   }
 
   // Helper method to calculate relevance score for sorting
@@ -336,36 +383,48 @@ export class ContactsService {
     contact: { name?: string; email: string },
     query: string
   ): number {
-    const queryLower = query.toLowerCase();
+    const queryLower = query.toLowerCase().trim();
     const emailLower = contact.email.toLowerCase();
     const nameLower = contact.name?.toLowerCase() || '';
+    const emailUsername = emailLower.split('@')[0];
 
     let score = 0;
 
-    // HIGHEST PRIORITY: Exact email match gets the highest possible score
+    // HIGHEST PRIORITY: Exact matches (Gmail's top priority)
     if (emailLower === queryLower) score += 1000;
+    if (nameLower === queryLower) score += 900;
+    if (emailUsername === queryLower) score += 800;
 
-    // Exact name match gets highest score
-    if (nameLower === queryLower) score += 100;
+    // PREFIX MATCHES: Very high priority (Gmail heavily favors these)
+    if (emailLower.startsWith(queryLower)) score += 700;
+    if (nameLower.startsWith(queryLower)) score += 600;
+    if (emailUsername.startsWith(queryLower)) score += 500;
 
-    // Name starts with query gets high score
-    if (nameLower.startsWith(queryLower)) score += 80;
+    // WORD BOUNDARY MATCHES: High priority for names
+    const nameWords = nameLower.split(/\s+/);
+    const emailParts = emailUsername.split(/[._-]+/);
 
-    // Name contains query gets medium score
-    if (nameLower.includes(queryLower)) score += 60;
+    if (nameWords.some(word => word === queryLower)) score += 400;
+    if (nameWords.some(word => word.startsWith(queryLower))) score += 300;
+    if (emailParts.some(part => part === queryLower)) score += 350;
+    if (emailParts.some(part => part.startsWith(queryLower))) score += 250;
 
-    // Email username starts with query gets good score
-    if (emailLower.split('@')[0].startsWith(queryLower)) score += 70;
+    // SUBSTRING MATCHES: Medium priority
+    if (nameLower.includes(queryLower) && queryLower.length >= 3) score += 200;
+    if (emailLower.includes(queryLower) && queryLower.length >= 3) score += 150;
 
-    // Email contains query gets lower score
-    if (emailLower.includes(queryLower)) score += 40;
+    // DOMAIN AND SOURCE BONUSES
+    if (emailLower.includes('@gmail.com')) score += 10;
+    if (emailLower.includes('@company.com')) score += 15; // Company emails often more relevant
 
-    // Boost common email domains slightly
-    if (emailLower.includes('@gmail.com') || emailLower.includes('@company.com')) {
-      score += 5;
-    }
+    // Length penalty for very long emails (less likely to be the target)
+    if (emailLower.length > 30) score -= 20;
+    if (nameLower.length > 40) score -= 10;
 
-    return score;
+    // Boost if name looks like a real person name (has space)
+    if (nameLower.includes(' ') && nameLower !== 'unknown') score += 25;
+
+    return Math.max(0, score); // Ensure non-negative
   }
 
   // Helper method to extract name from email address

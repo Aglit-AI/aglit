@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 
+import { userContextService } from '../services/user-context';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
-import { userContextService } from '../services/user-context';
 
 interface StreamState {
   // Track active streams by chat ID
@@ -85,7 +85,15 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
   },
 
   sendMessage: async (chatId: string, content: string, agentId?: string) => {
-    const { startStream, stopStream } = get();
+    const { startStream, stopStream, isStreaming } = get();
+
+    // Prevent multiple concurrent streams for the same chat
+    if (isStreaming(chatId)) {
+      console.log(
+        `🔥 [STREAM] Stream already active for chat ${chatId}, ignoring duplicate request`
+      );
+      return;
+    }
 
     // Ensure stream handler is set up
     setupStreamHandler();
@@ -98,9 +106,18 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
 
       console.log(`🔥 [STREAM] Using agent: ${currentAgentId}`, currentAgent?.name);
 
-      // Add empty assistant message (user message already added by messageStore)
-      const assistantMessage = { role: 'assistant' as const, content: '', isLoading: true };
-      await useChatStateStore.getState().addMessageToChat(chatId, assistantMessage);
+      // Check if there's already an assistant message in progress to avoid duplicates
+      const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+      const lastMessage = currentChat?.messages[currentChat.messages.length - 1];
+      const hasActiveAssistantMessage = lastMessage?.role === 'assistant' && lastMessage?.isLoading;
+
+      if (!hasActiveAssistantMessage) {
+        // Add empty assistant message (user message already added by messageStore)
+        const assistantMessage = { role: 'assistant' as const, content: '', isLoading: true };
+        await useChatStateStore.getState().addMessageToChat(chatId, assistantMessage);
+      } else {
+        console.log('🔥 [STREAM] Assistant message already in progress, reusing existing message');
+      }
 
       // Start streaming
       startStream(chatId);
@@ -114,20 +131,23 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
       // Get user context (timezone, location, current time)
       const userContext = await userContextService.getUserContext();
       const contextString = userContextService.formatForSystemPrompt(userContext);
-      
+
       // Use agent's system prompt or default and append user context
       const baseSystemPrompt = currentAgent?.systemPrompt || 'You are a helpful AI assistant.';
       const systemPrompt = `${baseSystemPrompt}\n\n${contextString}`;
       const model = currentAgent?.model || 'qwen3:latest';
 
-      console.log(`🔥 [STREAM] Using system prompt with context: "${systemPrompt.substring(0, 150)}..."`, {
-        agentId: currentAgentId,
-        model,
-        userContext: {
-          timezone: userContext.timezone,
-          location: userContext.location,
-        },
-      });
+      console.log(
+        `🔥 [STREAM] Using system prompt with context: "${systemPrompt.substring(0, 150)}..."`,
+        {
+          agentId: currentAgentId,
+          model,
+          userContext: {
+            timezone: userContext.timezone,
+            location: userContext.location,
+          },
+        }
+      );
 
       // Prepare request
       const params = {
