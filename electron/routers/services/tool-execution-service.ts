@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ToolRegistry } from '../../tools/tool-registry.js';
+import { ToolExecutionResponse } from '../../../shared/types/api.js';
 
 export class ToolExecutionService {
   constructor(private toolRegistry: ToolRegistry) {}
@@ -17,27 +18,31 @@ export class ToolExecutionService {
       // since it has access to the agentTools map
       
       const result = await this.toolRegistry.executeTool(toolName, args || {}, userId);
-      res.json({ success: true, result });
-    } catch (error: any) {
+      const response: ToolExecutionResponse = { success: true, data: result };
+      res.json(response);
+    } catch (error: unknown) {
       console.error('Execute tool error:', error);
       
       // Check if this is a SCOPE_REQUIRED error and preserve the OAuth details
-      if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
-        res.status(200).json({ 
+      if (error instanceof Error && error.message === 'SCOPE_REQUIRED' && (error as any).scopeError) {
+        const scopeError = (error as any).scopeError;
+        const response: ToolExecutionResponse = { 
           success: false, 
           error: 'SCOPE_REQUIRED',
-          requiredScope: error.scopeError.requiredScope,
-          providerId: error.scopeError.providerId,
-          authUrl: error.scopeError.authUrl,
-          message: error.scopeError.message
-        });
+          requiredScope: scopeError.requiredScope,
+          providerId: scopeError.providerId,
+          authUrl: scopeError.authUrl,
+          message: scopeError.message
+        };
+        res.status(200).json(response);
         return;
       }
       
-      res.status(500).json({ 
+      const response: ToolExecutionResponse = { 
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error' 
-      });
+      };
+      res.status(500).json(response);
     }
   }
 }

@@ -35,8 +35,7 @@ export function ChatView({
   useToolValidation(chatId);
 
   // Get proposed actions from store
-  const { proposedActions, approveAction, rejectAction } = useToolStore();
-  const currentProposedActions = proposedActions[chatId] || [];
+  const { approveAction, rejectAction } = useToolStore();
 
   // Set the current chat when this component mounts
   useEffect(() => {
@@ -101,7 +100,6 @@ export function ChatView({
                 message={message}
                 chatId={chatId}
                 isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
-                toolExecutions={message.toolExecutions || []}
               />
             ))
         )}

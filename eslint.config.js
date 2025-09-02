@@ -58,7 +58,7 @@ module.exports = [
       // TypeScript specific rules
       '@typescript-eslint/no-unused-vars': 'off',
       'no-unused-vars': 'off',
-      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       '@typescript-eslint/no-non-null-assertion': 'off',
@@ -81,7 +81,7 @@ module.exports = [
       'max-lines': [
         'error',
         {
-          max: 500,
+          max: 750,
           skipBlankLines: true,
           skipComments: true,
         },

@@ -3,12 +3,14 @@ import ReactMarkdown from 'react-markdown';
 
 import remarkGfm from 'remark-gfm';
 
-import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
-import { useOAuth } from '../../hooks/useTools';
+import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
+import { useOAuth, useToolExecution } from '../../hooks/useTools';
+import { useMessageStore } from '../../stores/messageStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { Message } from '../types';
-import { ActionExecutionData, ActionExecutionList } from './ActionExecution';
+import { ToolExecutionData, ToolExecutionList } from './ToolExecution';
 import { SystemNote } from './SystemNote';
+import { StreamUtils } from '../../stores/utils/streamUtils';
 
 // Loading animation component
 function TypingIndicator() {
@@ -93,9 +95,8 @@ function ThoughtProcess({
           {showThoughts && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}
-              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
-                isExpanded ? 'rotate-90' : ''
-              }`}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''
+                }`}
             >
               <svg
                 width="12"
@@ -132,7 +133,6 @@ interface ChatMessageProps {
   message: Message;
   className?: string;
   isBrowserActive?: boolean;
-  toolExecutions?: ActionExecutionData[];
   onApproveAction?: (actionId: string, approvalType: 'once') => void;
   onRejectAction?: (actionId: string, feedback?: string) => void;
   chatId?: string;
@@ -142,15 +142,16 @@ export function ChatMessage({
   message,
   className = '',
   isBrowserActive = false,
-  toolExecutions = [],
   onApproveAction,
   onRejectAction,
   chatId,
 }: ChatMessageProps) {
   // *** IMPORTANT: ALL HOOKS MUST BE CALLED BEFORE ANY EARLY RETURNS ***
-  const { executeAction, getActionStatus, approveAction, rejectAction } =
-    useActionExecutionContext();
+  const { updateToolInMessages, getToolStatus, approveTool, rejectTool } =
+    useToolExecutionContext();
   const { startAuth } = useOAuth();
+  const { executeTool } = useToolExecution();
+  const { sendMessage } = useMessageStore();
 
   // Extract think content and summary from message (use rawContent if available)
   const extractThinkContent = React.useCallback((message: any) => {
@@ -192,25 +193,31 @@ export function ChatMessage({
 
   const handleApproveAction = React.useCallback(
     async (actionId: string, approvalType: 'once') => {
+      console.log(`🔐 [APPROVAL-DEBUG] ===== APPROVAL STARTED for ${actionId} =====`);
       const targetChatId = chatId || 'default';
 
-      console.log(`🔐 [MULTI-ACTION-DEBUG] ═══ USER APPROVED ACTION ${actionId} ═══`);
-
-      // Find the action in the message's proposed actions
-      const action = message.proposedActions?.find(a => a.id === actionId);
+      // Find the action in the dynamically parsed tools from message content
+      const rawContent = message.rawContent || message.content;
+      const toolCalls = StreamUtils.parseToolCallsFromText(rawContent);
+      const tools = StreamUtils.createActionProposals(toolCalls);
+      const action = tools.find(a => a.id === actionId);
       if (!action) {
         console.error('Action not found:', actionId);
         return;
       }
 
-      // Mark this action as approved (don't execute yet)
-      approveAction(actionId, targetChatId);
+      // Mark this tool as approved (don't execute yet)
+      console.log(`🔐 [APPROVAL-DEBUG] Calling approveTool for ${actionId} in chat ${targetChatId}`);
+      approveTool(actionId, targetChatId);
 
-      // Check if all actions in this message are now approved
-      const allActions = message.proposedActions || [];
+      // Check immediately if it was approved
+      const immediateStatus = getToolStatus(actionId, targetChatId);
+      console.log('🔍 DEBUG: Status after approval call:', immediateStatus);
+
+      // Check if all actions in this message are now approved (use the same parsed tools)
       const systemToolsToIgnore = ['prompt_user', 'conversation_complete'];
-      const visibleActions = allActions.filter(a => {
-        const toolName = a.tool || a.name || '';
+      const visibleActions = tools.filter(a => {
+        const toolName = a.tool || '';
         return !systemToolsToIgnore.includes(toolName);
       });
 
@@ -220,8 +227,8 @@ export function ChatMessage({
 
       // Check approval status of all visible actions
       const allApproved = visibleActions.every(a => {
-        const status = getActionStatus(a.id, targetChatId);
-        console.log(`🔐 [MULTI-ACTION-DEBUG] Action ${a.id} status: ${status}`);
+        const status = getToolStatus(a.id, targetChatId);
+        console.log(`🔐 [MULTI-ACTION-DEBUG] Tool ${a.id} status: ${status}`);
         return status === 'approved';
       });
 
@@ -230,19 +237,78 @@ export function ChatMessage({
           `🔐 [MULTI-ACTION-DEBUG] ✅ ALL ACTIONS APPROVED! Executing all ${visibleActions.length} actions`
         );
 
-        // Execute all approved actions
+        // Execute all approved actions directly using executeTool
         for (const actionToExecute of visibleActions) {
           try {
-            console.log(`🔐 [MULTI-ACTION-DEBUG] Executing action: ${actionToExecute.id}`);
-            await executeAction(
-              actionToExecute,
-              targetChatId,
+            console.log(`🔐 [EXECUTION-DEBUG] About to execute tool: ${actionToExecute.tool} for action ${actionToExecute.id}`);
+            console.log(`🔐 [EXECUTION-DEBUG] Action details:`, actionToExecute);
+            
+            // Use executeTool directly instead of executeAction wrapper
+            const response = await executeTool(
+              actionToExecute.tool,
+              actionToExecute.arguments,
               'default-user',
-              'executive-assistant-default'
+              'executive-assistant-default',
+              getProviderForTool(actionToExecute.tool)
             );
-            console.log(`🔐 [MULTI-ACTION-DEBUG] ✅ Action ${actionToExecute.id} completed`);
+
+            console.log(`🔐 [EXECUTION-DEBUG] Tool execution response:`, response);
+            console.log(`🔐 [EXECUTION-DEBUG] Response structure:`, {
+              success: response.success,
+              hasData: 'data' in response,
+              data: response.data,
+              dataType: typeof response.data,
+              dataKeys: response.data ? Object.keys(response.data) : 'no data',
+              fullResponse: JSON.stringify(response, null, 2)
+            });
+
+            if (!response.success) {
+              console.error(`🔐 [EXECUTION-DEBUG] ❌ Tool ${actionToExecute.tool} failed:`, response.error);
+              // Update tool state to show error
+              updateToolInMessages(targetChatId, actionToExecute.id, {
+                status: 'failed',
+                error: response.error,
+                endTime: new Date()
+              });
+              continue;
+            }
+
+            const result = response.data;
+            console.log(`🔐 [EXECUTION-DEBUG] ✅ Tool ${actionToExecute.tool} completed successfully for action ${actionToExecute.id}`);
+            console.log(`🔐 [EXECUTION-DEBUG] Extracted result:`, {
+              result,
+              resultType: typeof result,
+              isArray: Array.isArray(result),
+              length: result?.length,
+              resultStringified: JSON.stringify(result, null, 2)
+            });
+            
+            // Update tool state to show completion
+            const updateData = {
+              status: 'completed',
+              result: result,
+              endTime: new Date()
+            };
+            console.log(`🔐 [EXECUTION-DEBUG] Updating tool state with:`, {
+              toolId: actionToExecute.id,
+              updateData,
+              updateDataStringified: JSON.stringify(updateData, null, 2)
+            });
+            updateToolInMessages(targetChatId, actionToExecute.id, updateData);
+
+            // Send tool result to AI to continue conversation (hidden from user)
+            const toolResultMessage = formatToolResultForAI(actionToExecute.tool, actionToExecute.arguments, result);
+            await sendMessage(toolResultMessage, targetChatId, undefined, true);
+            console.log(`🔐 [EXECUTION-DEBUG] Result sent to AI for action ${actionToExecute.id}`);
+
           } catch (error: any) {
-            console.error(`🔐 [MULTI-ACTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
+            console.error(`🔐 [EXECUTION-DEBUG] ❌ Action ${actionToExecute.id} failed:`, error);
+            // Update tool state to show error
+            updateToolInMessages(targetChatId, actionToExecute.id, {
+              status: 'failed', 
+              error: error.message,
+              endTime: new Date()
+            });
           }
         }
 
@@ -251,7 +317,7 @@ export function ChatMessage({
         console.log(`🔐 [MULTI-ACTION-DEBUG] ⏳ Waiting for more approvals...`);
       }
     },
-    [chatId, approveAction, executeAction, getActionStatus, message.proposedActions]
+    [chatId, approveTool, executeTool, getToolStatus, message]
   );
 
   const handleRejectAction = React.useCallback(
@@ -259,14 +325,14 @@ export function ChatMessage({
       const targetChatId = chatId || 'default';
 
       // Mark as rejected
-      rejectAction(actionId, targetChatId, feedback);
+      rejectTool(actionId, targetChatId, feedback);
 
       if (feedback) {
-        console.log('Action rejected with feedback:', actionId, feedback);
+        console.log('Tool rejected with feedback:', actionId, feedback);
         // In a full implementation, you might send this feedback to the AI
       }
     },
-    [rejectAction, chatId]
+    [rejectTool, chatId]
   );
 
   // Get think content (moved after all hooks)
@@ -482,25 +548,93 @@ export function ChatMessage({
         </div>
       ) : null}
 
-      {/* Show proposed actions if we have them */}
-      {message.proposedActions && message.proposedActions.length > 0 && (
-        <div className="mt-4">
-          <ActionExecutionList
-            actions={message.proposedActions}
-            onApprove={handleApproveAction}
-            onReject={handleRejectAction}
-            chatId={chatId}
-            showAsProposals={true}
-          />
-        </div>
-      )}
 
-      {/* Show tool executions at the bottom for assistant messages */}
-      {toolExecutions.length > 0 && (
-        <div className="mt-4">
-          <ActionExecutionList actions={toolExecutions} chatId={chatId} showAsProposals={false} />
-        </div>
-      )}
+      {/* Parse and render tool calls from message content */}
+      {(() => {
+        const rawContent = message.rawContent || message.content;
+        const toolCalls = StreamUtils.parseToolCallsFromText(rawContent);
+        if (toolCalls.length > 0) {
+          const tools = StreamUtils.createActionProposals(toolCalls);
+          return (
+            <div className="mt-4">
+              <ToolExecutionList
+                tools={tools}
+                onApprove={handleApproveAction}
+                onReject={handleRejectAction}
+                chatId={chatId}
+                showAsProposals={true}
+              />
+            </div>
+          );
+        }
+        return null;
+      })()}
     </div>
   );
+}
+
+// Helper function to determine provider for a tool
+function getProviderForTool(toolName: string): string {
+  const tool = toolName.toLowerCase();
+  if (tool.startsWith('google_') || tool.includes('gmail') || tool.includes('google')) {
+    return 'google';
+  }
+  if (tool.startsWith('microsoft_') || tool.includes('outlook') || tool.includes('microsoft')) {
+    return 'microsoft';
+  }
+  return 'unknown';
+}
+
+// Helper function to format tool results for AI
+function formatToolResultForAI(toolName: string, args: Record<string, any>, result: any): string {
+  switch (toolName) {
+    case 'google_find_contact':
+      if (result && result.results && result.results.length > 0) {
+        const contacts = result.results
+          .map((contact: any) => {
+            const emails = contact.emails?.join(', ') || 'No email';
+            const phones = contact.phones?.join(', ') || 'No phone';
+            return `- ${contact.name}: ${emails}${phones !== 'No phone' ? ` | ${phones}` : ''}`;
+          })
+          .join('\n');
+        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nFound ${result.results.length} contact(s):\n${contacts}\n\nPlease continue with the user's request using this information.`;
+      } else {
+        return `Tool execution result for google_find_contact (query: "${args.query}"):\n\nNo contacts found matching "${args.query}". Please let the user know that no contacts were found and ask if they'd like to try a different search term or approach.`;
+      }
+
+    case 'google_gmail_send':
+    case 'microsoft_mail_send':
+      return `Tool execution result for ${toolName}:\n\nEmail sent successfully. Please confirm to the user that their email has been sent.`;
+
+    case 'google_drive_list':
+    case 'microsoft_drive_list':
+      if (result && Array.isArray(result)) {
+        const files = result
+          .slice(0, 5)
+          .map((file: any) => {
+            return `- ${file.name || 'Untitled'} (${file.mimeType?.split('.').pop() || 'unknown type'})`;
+          })
+          .join('\n');
+        const moreText = result.length > 5 ? `\n... and ${result.length - 5} more files` : '';
+        return `Tool execution result for ${toolName}:\n\nFound ${result.length} file(s):\n${files}${moreText}\n\nPlease present this information to the user in a helpful way.`;
+      }
+      return `Tool execution result for ${toolName}:\n\nNo files found. Please let the user know.`;
+
+    case 'google_calendar_list':
+    case 'microsoft_calendar_list':
+      if (result && Array.isArray(result)) {
+        const events = result
+          .slice(0, 5)
+          .map((event: any) => {
+            return `- ${event.summary || 'Untitled'}: ${event.start || 'No date'}`;
+          })
+          .join('\n');
+        const moreText = result.length > 5 ? `\n... and ${result.length - 5} more events` : '';
+        return `Tool execution result for ${toolName}:\n\nFound ${result.length} calendar event(s):\n${events}${moreText}\n\nPlease present this information to the user in a helpful way.`;
+      }
+      return `Tool execution result for ${toolName}:\n\nNo calendar events found. Please let the user know.`;
+
+    default:
+      return `Tool execution result for ${toolName}:\n\n${JSON.stringify(result, null, 2)}\n\nPlease continue with the user's request using this information.`;
+  }
 }

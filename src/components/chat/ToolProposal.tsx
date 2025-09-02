@@ -3,9 +3,9 @@ import { CheckCircle, XCircle, Clock, Mail, Loader2 } from 'lucide-react';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
-import { useActionExecutionContext } from '../../contexts/ActionExecutionContext';
+import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
 
-export interface ProposedAction {
+export interface ProposedTool {
   id: string;
   tool: string;
   description: string;
@@ -19,8 +19,8 @@ export interface ProposedAction {
   rejectionReason?: string;
 }
 
-export interface ActionProposalProps {
-  actions: ProposedAction[];
+export interface ToolProposalProps {
+  actions: ProposedTool[];
   onApprove: (actionId: string, approvalType: 'once') => void;
   onReject: (actionId: string, feedback?: string) => void;
   className?: string;
@@ -28,10 +28,10 @@ export interface ActionProposalProps {
   chatId?: string; // Required for action persistence
 }
 
-export const ActionProposal = React.memo(({ actions, onApprove, onReject, className = '', confidence, chatId }: ActionProposalProps) => {
+export const ToolProposal = React.memo(({ actions, onApprove, onReject, className = '', confidence, chatId }: ToolProposalProps) => {
   const [rejectionFeedback, setRejectionFeedback] = React.useState<{[key: string]: string}>({});
   const [showFeedback, setShowFeedback] = React.useState<{[key: string]: boolean}>({});
-  const { getActionStatus } = useActionExecutionContext();
+  const { getToolStatus } = useToolExecutionContext();
 
   // Helper function to generate unique timestamps for actions
   const generateActionTimestamp = (actionId: string) => {
@@ -75,7 +75,7 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
                                  action.executionStatus === 'failed' ? 'failed' :
                                  action.approvalStatus === 'approved' ? 'approved' :
                                  action.approvalStatus === 'rejected' ? 'rejected' :
-                                 getActionStatus(action.id, chatId || 'default');
+                                 getToolStatus(action.id, chatId || 'default');
               const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
               return !isProcessed; // Only show unprocessed actions
             })
@@ -126,7 +126,7 @@ export const ActionProposal = React.memo(({ actions, onApprove, onReject, classN
                            a.executionStatus === 'failed' ? 'failed' :
                            a.approvalStatus === 'approved' ? 'approved' :
                            a.approvalStatus === 'rejected' ? 'rejected' :
-                           getActionStatus(a.id, chatId || 'default');
+                           getToolStatus(a.id, chatId || 'default');
         const isProcessed = ['approved', 'rejected', 'executing', 'completed', 'failed'].includes(actionStatus);
         return !isProcessed; // Only show unprocessed actions
       }).map((action) => (

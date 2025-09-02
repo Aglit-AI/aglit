@@ -225,26 +225,10 @@ export function createMCPRouter(config: MCPRouterConfig) {
       };
     });
 
-    // MCP tool execution
+    // MCP tool execution - DISABLED for manual approval only
     mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
-      try {
-        const args = request.params.arguments || {};
-        const result = await toolRegistry.executeTool(
-          request.params.name,
-          args,
-          (args as any).userId || 'default'
-        );
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(result, null, 2)
-            }
-          ]
-        };
-      } catch (error) {
-        throw new Error(`Tool execution failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-      }
+      // NEVER auto-execute tools - all tools require manual approval
+      throw new Error(`Tool execution blocked: ${request.params.name} requires manual approval`);
     });
 
     // MCP resource listing
@@ -414,23 +398,11 @@ export function createMCPRouter(config: MCPRouterConfig) {
   });
 
   router.post('/mcp/tools/execute', async (req: Request, res: Response) => {
-    try {
-      const { toolName, arguments: args, userId, agentId } = req.body;
-      
-      if (!toolName || !userId) {
-        res.status(400).json({ error: 'toolName and userId are required' });
-        return;
-      }
-      
-      const result = await toolRegistry.executeTool(toolName, args || {}, userId);
-      res.json({ success: true, result });
-    } catch (error) {
-      console.error('Execute tool error:', error);
-      res.status(500).json({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
-      });
-    }
+    // NEVER auto-execute tools - all tools require manual approval
+    res.status(403).json({ 
+      success: false, 
+      error: 'Tool execution blocked - all tools require manual approval'
+    });
   });
   
   // Health and diagnostics
