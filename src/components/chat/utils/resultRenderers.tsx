@@ -1,16 +1,23 @@
 import React from 'react';
+
+import { CalendarEventsList } from '../../tools/CalendarEventsList';
+import { ContactSearchResults } from '../../tools/ContactSearchResults';
+import { ConversationComplete } from '../../tools/ConversationComplete';
+import { DriveFileList } from '../../tools/DriveFileList';
+import { DriveFilePreview } from '../../tools/DriveFilePreview';
+import { GenericResult } from '../../tools/GenericResult';
 import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
-import { GenericResult } from '../../tools/GenericResult';
-import { ContactSearchResults } from '../../tools/ContactSearchResults';
-import { CalendarEventsList } from '../../tools/CalendarEventsList';
-import { DriveFileList } from '../../tools/DriveFileList';
-import { ConversationComplete } from '../../tools/ConversationComplete';
 
 interface ToolResultRenderer {
   component: React.ComponentType<any>;
   validator: (result: any) => boolean;
-  propMapper: (result: any, toolName: string, onReauth?: () => void, originalArgs?: Record<string, any>) => any;
+  propMapper: (
+    result: any,
+    toolName: string,
+    onReauth?: () => void,
+    originalArgs?: Record<string, any>
+  ) => any;
 }
 
 /**
@@ -18,59 +25,64 @@ interface ToolResultRenderer {
  */
 const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
   // Gmail tools
-  'google_gmail_list': {
+  google_gmail_list: {
     component: GmailMessageList,
-    validator: (result) => Array.isArray(result),
-    propMapper: (result) => ({ messages: result })
+    validator: result => Array.isArray(result),
+    propMapper: result => ({ messages: result }),
   },
-  'google_gmail_send': {
+  google_gmail_send: {
     component: GenericResult,
-    validator: (result) => !!result,
-    propMapper: (result) => ({ 
-      result: { 
-        success: true, 
-        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`
-      } 
-    })
+    validator: result => !!result,
+    propMapper: result => ({
+      result: {
+        success: true,
+        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`,
+      },
+    }),
   },
-  'outlook_send': {
+  outlook_send: {
     component: GenericResult,
-    validator: (result) => !!result,
-    propMapper: (result) => ({ 
-      result: { 
-        success: true, 
-        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`
-      } 
-    })
+    validator: result => !!result,
+    propMapper: result => ({
+      result: {
+        success: true,
+        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`,
+      },
+    }),
   },
-  
+
   // Contact tools
-  'google_find_contact': {
+  google_find_contact: {
     component: ContactSearchResults,
-    validator: (result) => result && typeof result === 'object',
-    propMapper: (result, toolName, onReauth) => ({ data: result, onReauth })
+    validator: result => result && typeof result === 'object',
+    propMapper: (result, toolName, onReauth) => ({ data: result, onReauth }),
   },
-  
+
   // Calendar tools
-  'google_calendar_list': {
+  google_calendar_list: {
     component: CalendarEventsList,
-    validator: (result) => Array.isArray(result),
-    propMapper: (result) => ({ events: result })
+    validator: result => Array.isArray(result),
+    propMapper: result => ({ events: result }),
   },
-  
+
   // Drive tools
-  'google_drive_list': {
+  google_drive_list: {
     component: DriveFileList,
-    validator: (result) => Array.isArray(result),
-    propMapper: (result) => ({ files: result })
+    validator: result => Array.isArray(result),
+    propMapper: result => ({ files: result }),
   },
-  
+  google_drive_read_file: {
+    component: DriveFilePreview,
+    validator: result => result && typeof result === 'object' && result.fileId && result.fileName,
+    propMapper: result => ({ result }),
+  },
+
   // System tools
-  'conversation_complete': {
+  conversation_complete: {
     component: ConversationComplete,
-    validator: (result) => result && typeof result === 'object',
-    propMapper: (result) => ({ result })
-  }
+    validator: result => result && typeof result === 'object',
+    propMapper: result => ({ result }),
+  },
 };
 
 /**
@@ -79,24 +91,24 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
 function findToolRenderer(toolName: string): ToolResultRenderer | null {
   console.log(`🔍 findToolRenderer: Looking for renderer for tool "${toolName}"`);
   console.log(`🔍 Available tools in registry:`, Object.keys(TOOL_RESULT_REGISTRY));
-  
+
   // First try exact match
   if (TOOL_RESULT_REGISTRY[toolName]) {
     console.log(`✅ Found exact match for "${toolName}"`);
     return TOOL_RESULT_REGISTRY[toolName];
   }
-  
+
   // Then try partial matches for flexibility (e.g., tool variants)
   for (const [registeredName, renderer] of Object.entries(TOOL_RESULT_REGISTRY)) {
     const lastPart = registeredName.split('_').pop() || '';
     console.log(`🔍 Checking partial match: "${toolName}".includes("${lastPart}")`);
-    
+
     if (toolName.includes(lastPart)) {
       console.log(`✅ Found partial match for "${toolName}" -> "${registeredName}"`);
       return renderer;
     }
   }
-  
+
   console.log(`❌ No renderer found for "${toolName}"`);
   return null;
 }
@@ -105,7 +117,7 @@ function findToolRenderer(toolName: string): ToolResultRenderer | null {
  * Render specialized result components for different tool types
  */
 export function renderSpecializedResult(
-  result: any, 
+  result: any,
   toolName: string,
   onReauth?: () => void,
   originalArgs?: Record<string, any>
@@ -114,28 +126,28 @@ export function renderSpecializedResult(
     toolName,
     resultType: typeof result,
     isArray: Array.isArray(result),
-    resultLength: Array.isArray(result) ? result.length : 'N/A'
+    resultLength: Array.isArray(result) ? result.length : 'N/A',
   });
-  
+
   const renderer = findToolRenderer(toolName);
-  
+
   if (!renderer) {
     console.log(`❌ No renderer found for tool "${toolName}"`);
     return null;
   }
-  
+
   console.log(`🔍 Found renderer, checking validation...`);
   const isValidResult = renderer.validator(result);
   console.log(`🔍 Validation result:`, isValidResult);
-  
+
   if (!isValidResult) {
     console.log(`❌ Validation failed for tool "${toolName}"`);
     return null;
   }
-  
+
   const Component = renderer.component;
   const props = renderer.propMapper(result, toolName, onReauth, originalArgs);
-  
+
   console.log(`✅ ${toolName} detected, rendering specialized component with props:`, props);
   return <Component {...props} />;
 }

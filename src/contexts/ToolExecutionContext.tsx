@@ -87,7 +87,6 @@ const formatToolResultForAI = (
 ): string => {
   switch (toolName) {
     case 'google_drive_list':
-    case 'microsoft_drive_list':
       if (result && Array.isArray(result)) {
         const files = result
           .slice(0, 5)
@@ -192,13 +191,51 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
           messageWithCompletedTools.tools.map(t => ({ id: t.id, tool: t.tool, status: t.status }))
         );
 
-        // Mark chat with new message for green bubble if it's not the current chat
+        // Only show green bubble if user action is needed (tools pending approval)
         const { currentChatId } = useChatStateStore.getState();
         const shouldShowBubble = chatId !== currentChatId;
-        if (shouldShowBubble) {
-          useChatStateStore.getState().markChatWithNewMessage(chatId, false);
+
+        // Check if any tools are awaiting user approval
+        const hasToolsAwaitingApproval = messageWithCompletedTools.tools.some(tool => {
+          // A tool needs user input if it's pending approval or if it has been marked as needing approval
+          return (
+            tool.approvalStatus === 'pending' ||
+            (tool.status === 'pending' && !tool.approvalStatus && tool.tool)
+          );
+        });
+
+        if (shouldShowBubble && hasToolsAwaitingApproval) {
+          useChatStateStore.getState().markChatWithNewMessage(chatId, false, true);
           console.log(
-            '🟢 Tools completed - marked inactive chat for new message indicator:',
+            '🟢 Tools awaiting approval - marked inactive chat for new message indicator:',
+            chatId
+          );
+
+          // Show desktop notification since user action is needed
+          try {
+            if (window.electronAPI && 'showNotification' in window.electronAPI) {
+              const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+              const chatTitle = chat?.title || 'Chat';
+
+              (window.electronAPI as any)
+                .showNotification({
+                  title: `⚠️ Action Required - ${chatTitle}`,
+                  body: 'Tools are awaiting your approval',
+                  silent: false,
+                })
+                .then(() => {
+                  console.log('🔔 Desktop notification shown for tools awaiting approval:', chatId);
+                })
+                .catch((error: any) => {
+                  console.error('Failed to show notification for tools awaiting approval:', error);
+                });
+            }
+          } catch (error) {
+            console.error('Failed to show notification for tools awaiting approval:', error);
+          }
+        } else if (shouldShowBubble) {
+          console.log(
+            '🟢 Tools completed without approval needed - skipping new message indicator:',
             chatId
           );
         } else {
@@ -393,25 +430,21 @@ function formatSuccessMessage(toolName: string, result: any): string {
       return '✅ Contact search completed';
 
     case 'google_gmail_send':
-    case 'microsoft_mail_send':
       return `✅ Email sent successfully`;
 
     case 'google_calendar_list':
-    case 'microsoft_calendar_list':
       if (result && Array.isArray(result)) {
         return `✅ Retrieved ${result.length} calendar event${result.length === 1 ? '' : 's'}`;
       }
       return '✅ Calendar events retrieved';
 
     case 'google_drive_list':
-    case 'microsoft_drive_list':
       if (result && Array.isArray(result)) {
         return `✅ Found ${result.length} file${result.length === 1 ? '' : 's'}`;
       }
       return '✅ File search completed';
 
     case 'google_gmail_list':
-    case 'microsoft_mail_list':
       if (result && Array.isArray(result)) {
         return `✅ Retrieved ${result.length} email${result.length === 1 ? '' : 's'}`;
       }

@@ -5,17 +5,31 @@ export class GmailService {
     try {
       const gmail = google.gmail({ version: 'v1', auth });
 
+      const maxResults = args.maxResults || 10;
+      const offset = args.offset || 0;
+
+      // Fetch more messages than needed to handle offset
+      const fetchSize = Math.min(maxResults + offset, 100);
+      console.log(
+        `📧 Fetching ${fetchSize} messages to handle offset ${offset} and return ${maxResults} results`
+      );
+
       const response = await gmail.users.messages.list({
         userId: 'me',
         q: args.query || '',
-        maxResults: args.maxResults || 10,
+        maxResults: fetchSize,
       });
 
       const messages = response.data.messages || [];
       const detailedMessages = [];
 
-      const limit = Math.min(args.maxResults || 10, messages.length);
-      for (const message of messages.slice(0, limit)) {
+      // Apply offset and limit
+      const messagesToProcess = messages.slice(offset, offset + maxResults);
+      console.log(
+        `📧 Processing ${messagesToProcess.length} messages after applying offset ${offset}`
+      );
+
+      for (const message of messagesToProcess) {
         const detail = await gmail.users.messages.get({
           userId: 'me',
           id: message.id!,

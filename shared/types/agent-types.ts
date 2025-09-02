@@ -3,13 +3,11 @@ export type ToolName =
   // Google Workspace tools
   | 'google_calendar_list'
   | 'google_drive_list'
+  | 'google_drive_read_file'
+  | 'google_drive_write_file'
   | 'google_gmail_list'
   | 'google_gmail_send'
   | 'google_find_contact'
-  // Microsoft 365 tools
-  | 'microsoft_calendar_list'
-  | 'microsoft_drive_list'
-  | 'microsoft_mail_list'
   // System tools
   | 'conversation_complete'
   | 'prompt_user';

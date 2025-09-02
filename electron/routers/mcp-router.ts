@@ -1,4 +1,3 @@
-import { Router, Request, Response } from 'express';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,14 +6,13 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { Request, Response, Router } from 'express';
 
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
 import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
-import { MicrosoftAuthProvider } from '../tools/providers/microsoft-auth.js';
 import { GoogleToolsProvider } from '../tools/providers/google/google-tools.js';
-import { MicrosoftToolsProvider } from '../tools/providers/microsoft/microsoft-tools.js';
 import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
+import { ToolRegistry } from '../tools/tool-registry.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -118,11 +116,15 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
                     <button onclick="window.close()" class="w-full ${buttonColor} text-white px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-opacity-50">
                         Close Window
                     </button>
-                    ${!success ? `
+                    ${
+                      !success
+                        ? `
                     <button onclick="window.history.back()" class="w-full bg-warm-100 hover:bg-warm-200 text-warm-800 px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-warm-500 focus:ring-offset-2 focus:ring-opacity-50">
                         Try Again
                     </button>
-                    ` : ''}
+                    `
+                        : ''
+                    }
                 </div>
             </div>
             
@@ -137,7 +139,9 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
     
     <script>
         // Auto-close after 5 seconds on success
-        ${success ? `
+        ${
+          success
+            ? `
         let countdown = 5;
         const button = document.querySelector('button');
         const originalText = button.textContent;
@@ -156,7 +160,9 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
         setTimeout(() => {
             updateCountdown();
         }, 2000);
-        ` : ''}
+        `
+            : ''
+        }
         
         // Handle keyboard shortcuts
         document.addEventListener('keydown', function(e) {
@@ -174,12 +180,6 @@ export interface MCPRouterConfig {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
-  };
-  microsoft?: {
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    tenantId?: string;
   };
 }
 
@@ -201,13 +201,13 @@ export function createMCPRouter(config: MCPRouterConfig) {
     {
       name: 'enterprise-desktop-mcp',
       version: '1.0.0',
-      description: 'MCP Server for Enterprise Desktop with Google and Microsoft integrations'
+      description: 'MCP Server for Enterprise Desktop with Google and Microsoft integrations',
     },
     {
       capabilities: {
         tools: {},
-        resources: {}
-      }
+        resources: {},
+      },
     }
   );
 
@@ -220,13 +220,13 @@ export function createMCPRouter(config: MCPRouterConfig) {
         tools: tools.map(tool => ({
           name: tool.id,
           description: tool.description,
-          inputSchema: tool.inputSchema
-        }))
+          inputSchema: tool.inputSchema,
+        })),
       };
     });
 
     // MCP tool execution - DISABLED for manual approval only
-    mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+    mcpServer.setRequestHandler(CallToolRequestSchema, async request => {
       // NEVER auto-execute tools - all tools require manual approval
       throw new Error(`Tool execution blocked: ${request.params.name} requires manual approval`);
     });
@@ -258,24 +258,11 @@ export function createMCPRouter(config: MCPRouterConfig) {
         console.log('✅ Google OAuth provider initialized');
       }
 
-      if (config.microsoft?.clientId && config.microsoft?.clientSecret) {
-        const microsoftAuth = new MicrosoftAuthProvider(
-          config.microsoft.clientId,
-          config.microsoft.clientSecret,
-          config.microsoft.redirectUri,
-          config.microsoft.tenantId
-        );
-        oauthManager.registerProvider(microsoftAuth);
-        console.log('✅ Microsoft OAuth provider initialized');
-      }
-
       // Initialize tool providers
       const googleTools = new GoogleToolsProvider();
-      const microsoftTools = new MicrosoftToolsProvider();
       const systemTools = new SystemToolsProvider();
 
       await toolRegistry.registerProvider(googleTools);
-      await toolRegistry.registerProvider(microsoftTools);
       await toolRegistry.registerProvider(systemTools);
 
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
@@ -284,7 +271,6 @@ export function createMCPRouter(config: MCPRouterConfig) {
       setupMCPHandlers();
 
       console.log('✅ MCP router initialized successfully');
-
     } catch (error) {
       console.error('Failed to initialize MCP router:', error);
       throw error;
@@ -340,17 +326,29 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const { code, state } = req.query;
 
       if (!code || !state) {
-        const errorPage = generateOAuthCompletePage(provider, false, 'Missing authentication code or state parameter');
+        const errorPage = generateOAuthCompletePage(
+          provider,
+          false,
+          'Missing authentication code or state parameter'
+        );
         res.status(400).send(errorPage);
         return;
       }
 
-      const connection = await oauthManager.handleCallbackForProvider(provider, code as string, state as string);
+      const connection = await oauthManager.handleCallbackForProvider(
+        provider,
+        code as string,
+        state as string
+      );
       const successPage = generateOAuthCompletePage(provider, true);
       res.send(successPage);
     } catch (error) {
       console.error('Auth callback error:', error);
-      const errorPage = generateOAuthCompletePage(provider, false, error instanceof Error ? error.message : 'Authentication failed');
+      const errorPage = generateOAuthCompletePage(
+        provider,
+        false,
+        error instanceof Error ? error.message : 'Authentication failed'
+      );
       res.status(500).send(errorPage);
     }
   });
@@ -381,7 +379,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   router.get('/mcp/tools/:agentId', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      let tools = toolRegistry.getAllTools();
+      const tools = toolRegistry.getAllTools();
 
       // Apply agent filter if needed
       // This could be enhanced with agent-specific tool filtering
@@ -397,7 +395,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
     // NEVER auto-execute tools - all tools require manual approval
     res.status(403).json({
       success: false,
-      error: 'Tool execution blocked - all tools require manual approval'
+      error: 'Tool execution blocked - all tools require manual approval',
     });
   });
 
@@ -413,7 +411,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
         timestamp: new Date().toISOString(),
         providers: toolRegistry.getProviders().length,
         totalTools: toolRegistry.getAllTools().length,
-        uptime: process.uptime()
+        uptime: process.uptime(),
       };
 
       res.json(health);

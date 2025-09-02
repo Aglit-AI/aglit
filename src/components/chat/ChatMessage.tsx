@@ -126,13 +126,13 @@ function ThoughtProcess({
           )}
         </div>
 
-        {(isExpanded || isStreaming) && (
+        {(isExpanded || isStreaming) && content.trim() && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
             <div
               ref={scrollRef}
               className="text-xs text-warm-800 dark:text-dark-surface-700 whitespace-pre-wrap leading-relaxed max-h-20 overflow-y-auto"
             >
-              {content.trim() || (isStreaming ? '' : 'No thoughts to display')}
+              {content.trim()}
             </div>
           </div>
         )}

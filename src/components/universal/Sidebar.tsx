@@ -224,16 +224,9 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                             className={`mt-0.5 flex-shrink-0 ${isSelected ? 'opacity-100' : 'opacity-60'}`}
                           />
                         )}
-                        {c.hasNewMessages &&
-                          !isSelected &&
-                          (c.needsUserInput ? (
-                            <AlertTriangle
-                              size={10}
-                              className="absolute -top-1 -right-1 text-orange-500"
-                            />
-                          ) : (
-                            <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
-                          ))}
+                        {c.hasNewMessages && !isSelected && c.needsUserInput && (
+                          <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
+                        )}
                       </div>
                       <div className="flex-1 min-w-0">
                         {editingChatId === c.id ? (

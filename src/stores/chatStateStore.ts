@@ -87,7 +87,7 @@ interface ChatState {
   // Per-chat streaming actions
   startStreaming: (chatId: string) => void;
   stopStreaming: (chatId: string) => void;
-  markChatWithNewMessage: (chatId: string, forceShow?: boolean) => void;
+  markChatWithNewMessage: (chatId: string, forceShow?: boolean, needsUserInput?: boolean) => void;
   clearNewMessages: (chatId: string) => void;
 
   // Additional utility methods
@@ -214,6 +214,7 @@ export const useChatStateStore = create<ChatState>()(
               const updatedChat = {
                 ...state.chats[chatIndex],
                 hasNewMessages: false,
+                needsUserInput: false,
               };
 
               const newChats = [...state.chats];
@@ -261,6 +262,7 @@ export const useChatStateStore = create<ChatState>()(
               const updatedChat = {
                 ...state.chats[chatIndex],
                 hasNewMessages: false,
+                needsUserInput: false,
               };
 
               const newChats = [...state.chats];
@@ -516,7 +518,7 @@ export const useChatStateStore = create<ChatState>()(
         });
       },
 
-      markChatWithNewMessage: (chatId: string, forceShow?: boolean) => {
+      markChatWithNewMessage: (chatId: string, forceShow?: boolean, needsUserInput?: boolean) => {
         set(state => {
           // Only mark with new messages if it's not the current chat, unless forced
           if (state.currentChatId === chatId && !forceShow) {
@@ -533,6 +535,7 @@ export const useChatStateStore = create<ChatState>()(
           const updatedChat = {
             ...state.chats[chatIndex],
             hasNewMessages: true,
+            needsUserInput: needsUserInput,
           };
 
           const newChats = [...state.chats];
@@ -544,7 +547,9 @@ export const useChatStateStore = create<ChatState>()(
             'Chat:',
             updatedChat.title,
             'Forced:',
-            !!forceShow
+            !!forceShow,
+            'Needs user input:',
+            needsUserInput
           );
           return { chats: newChats };
         });
@@ -558,6 +563,7 @@ export const useChatStateStore = create<ChatState>()(
           const updatedChat = {
             ...state.chats[chatIndex],
             hasNewMessages: false,
+            needsUserInput: false,
           };
 
           const newChats = [...state.chats];
