@@ -12,6 +12,7 @@ import { createAgentRouter } from './routers/agent-router.js';
 import { createChatRouter } from './routers/chat-router.js';
 import { createMCPRouter } from './routers/mcp-router.js';
 import { createModelRouter } from './routers/model-router.js';
+import { createUserRouter } from './routers/user-router.js';
 import { aiRequestQueue } from './services/ai-request-queue.js';
 import { ChatService } from './services/chat-service.js';
 
@@ -176,12 +177,17 @@ async function createWindow() {
       // Create chat service (needed by agent router)
       const chatService = new ChatService();
 
-      // Create and mount the agent router
+      // Create routers
       const agentRouter = createAgentRouter({
         oauthManager: mcpRouter.getOAuthManager(),
         toolRegistry: mcpRouter.getToolRegistry(),
         chatService,
       }) as any; // Type as any to access the exposed methods
+
+      const userRouter = createUserRouter({
+        oauthManager: mcpRouter.getOAuthManager(),
+        toolRegistry: mcpRouter.getToolRegistry(),
+      });
 
       // Now start the Express server
       console.log('🚀 Starting Express Server...');
@@ -254,6 +260,7 @@ async function createWindow() {
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
       expressApp.use('/agents', agentRouter);
+      expressApp.use('/users', userRouter);
       expressApp.use('/chats', chatRouter);
       expressApp.use('/models', modelRouter);
 
@@ -266,6 +273,7 @@ async function createWindow() {
         console.log(`📊 Health check: http://${host}:${port}/health`);
         console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
         console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
+        console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
         console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
         console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
 

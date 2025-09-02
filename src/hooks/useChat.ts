@@ -164,9 +164,9 @@ export function useAvailableTools(agentId?: string) {
     queryKey: chatKeys.tools(),
     queryFn: async (): Promise<Tool[]> => {
       try {
-        // Fetch tools directly from the agent router endpoint
-        console.log('🔧 Fetching tools from /agents/tools...');
-        const response = await fetch('http://localhost:8080/agents/tools');
+        // Fetch all available tools for the user
+        console.log('🔧 Fetching tools from /users/tools...');
+        const response = await fetch('http://localhost:8080/users/tools');
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
