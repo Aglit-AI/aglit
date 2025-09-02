@@ -2,6 +2,7 @@ import { injectable } from 'tsyringe';
 
 export interface Tool {
   id: string;
+  name: string;
   description: string;
   category: string;
   inputSchema?: any;
@@ -62,10 +63,11 @@ export class ToolRegistry {
     const tools = provider.getTools();
     for (const tool of tools) {
       // Create a tool with execute method that delegates to the provider
-      // Map ExtendedTool.id to tool.id for compatibility
+      // Map ExtendedTool fields to Tool fields for compatibility
       const toolWithExecute: Tool = {
         ...tool,
         id: (tool as any).id || (tool as any).name, // Handle both ExtendedTool (id) and Tool (name) interfaces
+        name: (tool as any).name || (tool as any).id, // Use name if available, fallback to id
         execute: async (parameters: any, context?: any) => {
           const userId = context?.userId;
           if (!userId) {

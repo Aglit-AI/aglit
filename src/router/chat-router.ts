@@ -83,12 +83,12 @@ export class ChatRouter {
   }
 
   // Set current view
-  setCurrentView(view: 'home' | 'agents' | 'chat'): void {
+  setCurrentView(view: 'home' | 'agents' | 'chat' | 'settings'): void {
     this.store.setCurrentView(view);
   }
 
   // Get current view
-  getCurrentView(): 'home' | 'agents' | 'chat' {
+  getCurrentView(): 'home' | 'agents' | 'chat' | 'settings' {
     return this.store.currentView;
   }
 

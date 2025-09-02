@@ -2,6 +2,7 @@ import { UserConnection } from './auth.js';
 
 export interface ExtendedTool {
   id: string;
+  name: string;
   description: string;
   category: string;
   providerId: string;

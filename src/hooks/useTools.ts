@@ -13,10 +13,12 @@ export interface MCPConnection {
 
 export interface MCPTool {
   id: string;
+  name: string;
   description: string;
   providerId?: string;
   category?: string;
   requiredScopes?: string[];
+  inputSchema?: any;
 }
 
 export interface MCPProvider {
@@ -209,7 +211,13 @@ export function useTools() {
       const path = '/agents/tools';
       const response = await makeRequest(path) as AllToolsResponse;
       // Handle both old and new response formats
-      const tools = response.tools || response.availableTools || [];
+      const rawTools = response.tools || response.availableTools || [];
+      // Map API response to MCPTool format (name -> id)
+      const tools = rawTools.map(tool => ({
+        ...tool,
+        id: tool.name,
+        name: tool.name
+      }));
       setTools(tools);
       return tools;
     } catch (err: unknown) {
@@ -236,9 +244,19 @@ export function useTools() {
     try {
       setError(null);
       const response = await makeRequest(`/tools/available`) as AvailableToolsResponse;
+      const available = (response.tools || response.availableTools || []).map(tool => ({
+        ...tool,
+        id: tool.name,
+        name: tool.name
+      }));
+      const unavailable = (response.unavailableTools || []).map(tool => ({
+        ...tool,
+        id: tool.name,
+        name: tool.name
+      }));
       return {
-        available: response.tools || response.availableTools || [],
-        unavailable: response.unavailableTools || [],
+        available,
+        unavailable,
       };
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -286,7 +304,7 @@ export function useAgentTools() {
       setError(null);
       const response = await makeRequest(`/agents/agents/${agentId}/tools`) as AgentToolsResponse;
       const tools = response.tools || [];
-      setAgentTools(tools.map(t => t.id));
+      setAgentTools(tools.map(t => t.name));
       return response;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -331,7 +349,7 @@ export function useAgentTools() {
       setError(null);
       const response = await makeRequest(`/agents/tools/agent/${agentId}`) as AgentToolsListResponse;
       const tools = response.tools || [];
-      setAgentTools(tools.map(t => t.id));
+      setAgentTools(tools.map(t => t.name));
       return tools;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');

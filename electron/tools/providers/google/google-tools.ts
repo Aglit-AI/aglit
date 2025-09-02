@@ -20,6 +20,7 @@ export class GoogleToolsProvider implements ToolProvider {
     return [
       {
         id: 'google_calendar_list',
+        name: 'Google Calendar (Read)',
         description: 'List Google Calendar events',
         category: 'calendar',
         providerId: 'google',
@@ -48,6 +49,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         id: 'google_drive_list',
+        name: 'Google Drive (Read)',
         description: 'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person.',
         category: 'files',
         providerId: 'google',
@@ -76,6 +78,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         id: 'google_gmail_list',
+        name: 'Gmail (Read)',
         description: 'List Gmail messages',
         category: 'email',
         providerId: 'google',
@@ -96,6 +99,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         id: 'google_gmail_send',
+        name: 'Gmail (Write)',
         description: 'Send an email via Gmail',
         category: 'email',
         providerId: 'google',
@@ -129,6 +133,7 @@ export class GoogleToolsProvider implements ToolProvider {
       },
       {
         id: 'google_find_contact',
+        name: 'Google Contacts (Read)',
         description: 'Find contacts by name or email using Google People API',
         category: 'contacts',
         providerId: 'google',

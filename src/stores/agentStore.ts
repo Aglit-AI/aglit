@@ -24,6 +24,7 @@ export const getToolContext = (toolName: ToolName, agentContexts?: Partial<Recor
 export interface Agent {
   id: string;
   name: string;
+  description?: string;
   toolIds: ToolName[];
   contextsByTool?: Partial<Record<ToolName, string>>;
   systemPrompt?: string;
@@ -41,6 +42,7 @@ interface AgentState {
   setAgentTools: (id: string, toolIds: ToolName[]) => void;
   setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
+  setAgentDescription: (id: string, description: string) => void;
   setAgentModel: (id: string, model: string) => void;
   setAgentAutoExecuteTools: (id: string, autoExecuteTools: Partial<Record<ToolName, boolean>>) => void;
 }
@@ -67,7 +69,7 @@ export const useAgentStore = create<AgentState>()(
       currentAgentId: null, // Will be set by the onRehydrateStorage callback
       createAgent: (name?: string) => {
         const id = (typeof crypto !== 'undefined' && (crypto as any).randomUUID) ? (crypto as any).randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-        const agent: Agent = { id, name: name || 'New Agent', toolNames: [], contextsByTool: {} as Partial<Record<ToolName, string>>, autoExecuteTools: {} as Partial<Record<ToolName, boolean>> };
+        const agent: Agent = { id, name: name || 'New Agent', toolIds: [], contextsByTool: {} as Partial<Record<ToolName, string>>, autoExecuteTools: {} as Partial<Record<ToolName, boolean>> };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
         return agent;
       },
@@ -78,7 +80,7 @@ export const useAgentStore = create<AgentState>()(
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, name } : a) }));
       },
       setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
-      setAgentTools: (id: string, toolIds: string[]) => {
+      setAgentTools: (id: string, toolIds: ToolName[]) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, toolIds } : a) }));
       },
       setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => {
@@ -86,6 +88,9 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentSystemPrompt: (id: string, systemPrompt: string) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, systemPrompt } : a) }));
+      },
+      setAgentDescription: (id: string, description: string) => {
+        set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, description } : a) }));
       },
       setAgentModel: (id: string, model: string) => {
         set(state => ({ agents: state.agents.map(a => a.id === id ? { ...a, model } : a) }));

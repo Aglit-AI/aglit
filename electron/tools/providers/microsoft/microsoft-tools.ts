@@ -10,6 +10,7 @@ export class MicrosoftToolsProvider implements ToolProvider {
     return [
       {
         id: 'microsoft_calendar_list',
+        name: 'microsoft_calendar_list',
         description: 'List Microsoft Calendar events',
         category: 'calendar',
         providerId: 'microsoft',
@@ -34,6 +35,7 @@ export class MicrosoftToolsProvider implements ToolProvider {
       },
       {
         id: 'microsoft_drive_list',
+        name: 'microsoft_drive_list',
         description: 'List OneDrive files',
         category: 'files',
         providerId: 'microsoft',
@@ -58,6 +60,7 @@ export class MicrosoftToolsProvider implements ToolProvider {
       },
       {
         id: 'microsoft_mail_list',
+        name: 'microsoft_mail_list',
         description: 'List Outlook messages',
         category: 'email',
         providerId: 'microsoft',
