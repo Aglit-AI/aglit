@@ -1,5 +1,12 @@
 import { useCallback, useState } from 'react';
-import { AgentConfig, AgentToolsResponse, AgentContextsResponse, ToolName } from '../../shared/types/agent-types';
+
+import {
+  AgentConfig,
+  AgentContextsResponse,
+  AgentMetadata,
+  AgentToolsResponse,
+  ToolName,
+} from '../../shared/types/agent-types';
 
 export function useAgents() {
   const [loading, setLoading] = useState(false);
@@ -27,15 +34,13 @@ export function useAgents() {
       setLoading(true);
       setError(null);
 
-      // Get agent configuration including tools, contexts, and autoExecuteTools
-      const toolsResponse = await makeRequest(`/agents/${agentId}/tools`) as AgentToolsResponse;
+      // Get full agent data
+      const agent = (await makeRequest(`/agents/${agentId}`)) as any;
 
-      // Extract data from the response
+      // Return the agent data directly (with renamed contexts field for compatibility)
       return {
-        id: agentId,
-        toolIds: toolsResponse.tools?.map(t => t.name as any) || [],
-        contextsByTool: toolsResponse.contexts || {},
-        autoExecuteTools: toolsResponse.autoExecuteTools || {} as Partial<Record<ToolName, boolean>>
+        ...agent,
+        contextsByTool: agent.contexts || {},
       };
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
