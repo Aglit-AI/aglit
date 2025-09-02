@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { 
+import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
@@ -20,11 +20,11 @@ import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
   const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
   const title = success ? 'Authentication Successful' : 'Authentication Failed';
-  const statusIcon = success 
+  const statusIcon = success
     ? '<svg class="w-16 h-16 text-green-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>'
     : '<svg class="w-16 h-16 text-red-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>';
-  
-  const message = success 
+
+  const message = success
     ? `You have successfully connected your ${providerName} account. You can now close this window and return to the application.`
     : `Failed to connect your ${providerName} account. ${error || 'Please try again.'}`;
 
@@ -191,11 +191,11 @@ export interface MCPRouterDependencies {
 
 export function createMCPRouter(config: MCPRouterConfig) {
   const router = Router();
-  
+
   // Initialize OAuth manager and tool registry
   const oauthManager = new OAuthManager();
   const toolRegistry = new ToolRegistry(oauthManager);
-  
+
   // Initialize MCP server
   const mcpServer = new Server(
     {
@@ -218,7 +218,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const tools = toolRegistry.getAllTools();
       return {
         tools: tools.map(tool => ({
-          name: tool.name,
+          name: tool.id,
           description: tool.description,
           inputSchema: tool.inputSchema
         }))
@@ -246,7 +246,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   const initialize = async (): Promise<void> => {
     try {
       console.log('🔧 Starting MCP router initialization...');
-      
+
       // Initialize OAuth providers
       if (config.google?.clientId && config.google?.clientSecret) {
         const googleAuth = new GoogleAuthProvider(
@@ -257,7 +257,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
         oauthManager.registerProvider(googleAuth);
         console.log('✅ Google OAuth provider initialized');
       }
-      
+
       if (config.microsoft?.clientId && config.microsoft?.clientSecret) {
         const microsoftAuth = new MicrosoftAuthProvider(
           config.microsoft.clientId,
@@ -268,21 +268,17 @@ export function createMCPRouter(config: MCPRouterConfig) {
         oauthManager.registerProvider(microsoftAuth);
         console.log('✅ Microsoft OAuth provider initialized');
       }
-      
+
       // Initialize tool providers
       const googleTools = new GoogleToolsProvider();
       const microsoftTools = new MicrosoftToolsProvider();
       const systemTools = new SystemToolsProvider();
-      
+
       await toolRegistry.registerProvider(googleTools);
       await toolRegistry.registerProvider(microsoftTools);
       await toolRegistry.registerProvider(systemTools);
-      
+
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
-      
-      // Log all available tools
-      const allTools = toolRegistry.getAllTools();
-      console.log('🔧 Total tools available after initialization:', allTools.map(t => t.name));
 
       // Setup MCP handlers
       setupMCPHandlers();
@@ -324,12 +320,12 @@ export function createMCPRouter(config: MCPRouterConfig) {
     try {
       const { provider } = req.params;
       const { userId } = req.query;
-      
+
       if (!userId) {
         res.status(400).json({ error: 'userId is required' });
         return;
       }
-      
+
       const authUrl = await oauthManager.getAuthUrl(provider, userId as string);
       res.redirect(authUrl);
     } catch (error) {
@@ -342,13 +338,13 @@ export function createMCPRouter(config: MCPRouterConfig) {
     const { provider } = req.params;
     try {
       const { code, state } = req.query;
-      
+
       if (!code || !state) {
         const errorPage = generateOAuthCompletePage(provider, false, 'Missing authentication code or state parameter');
         res.status(400).send(errorPage);
         return;
       }
-      
+
       const connection = await oauthManager.handleCallbackForProvider(provider, code as string, state as string);
       const successPage = generateOAuthCompletePage(provider, true);
       res.send(successPage);
@@ -386,10 +382,10 @@ export function createMCPRouter(config: MCPRouterConfig) {
     try {
       const { agentId } = req.params;
       let tools = toolRegistry.getAllTools();
-      
+
       // Apply agent filter if needed
       // This could be enhanced with agent-specific tool filtering
-      
+
       res.json({ tools });
     } catch (error) {
       console.error('List tools error:', error);
@@ -399,12 +395,12 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
   router.post('/mcp/tools/execute', async (req: Request, res: Response) => {
     // NEVER auto-execute tools - all tools require manual approval
-    res.status(403).json({ 
-      success: false, 
+    res.status(403).json({
+      success: false,
       error: 'Tool execution blocked - all tools require manual approval'
     });
   });
-  
+
   // Health and diagnostics
   router.get('/health', async (req: Request, res: Response) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });

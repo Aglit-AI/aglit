@@ -18,6 +18,7 @@ export interface Chat {
   createdAt: Date;
   updatedAt: Date;
   userId: string;
+  agentId?: string;
 }
 
 export class ChatService {

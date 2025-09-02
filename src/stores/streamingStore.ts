@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
+import { userContextService } from '../services/user-context';
 
 interface StreamState {
   // Track active streams by chat ID
@@ -110,13 +111,22 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
         throw new Error(`Chat ${chatId} not found`);
       }
 
-      // Use agent's system prompt or default
-      const systemPrompt = currentAgent?.systemPrompt || 'You are a helpful AI assistant.';
+      // Get user context (timezone, location, current time)
+      const userContext = await userContextService.getUserContext();
+      const contextString = userContextService.formatForSystemPrompt(userContext);
+      
+      // Use agent's system prompt or default and append user context
+      const baseSystemPrompt = currentAgent?.systemPrompt || 'You are a helpful AI assistant.';
+      const systemPrompt = `${baseSystemPrompt}\n\n${contextString}`;
       const model = currentAgent?.model || 'qwen3:latest';
 
-      console.log(`🔥 [STREAM] Using system prompt: "${systemPrompt.substring(0, 100)}..."`, {
+      console.log(`🔥 [STREAM] Using system prompt with context: "${systemPrompt.substring(0, 150)}..."`, {
         agentId: currentAgentId,
         model,
+        userContext: {
+          timezone: userContext.timezone,
+          location: userContext.location,
+        },
       });
 
       // Prepare request

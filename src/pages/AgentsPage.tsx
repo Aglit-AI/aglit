@@ -5,15 +5,18 @@ import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 import { ToolsList, CreateAgentModal } from '../components';
 import { useTools } from '../hooks/useChat';
 import { useAgentTools, MCPTool } from '../hooks/useTools';
+import { useAgents } from '../hooks/useAgents';
 
 export function AgentsPage() {
-  const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools } = useAgentStore();
+  const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools, setAgentAutoExecuteTools } = useAgentStore();
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
   const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
   const [contexts, setContexts] = useState<Record<string, string>>({});
+  const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const { getUserTools, getAgentToolsById, executeAgentTool, getAgentTools, getAgentContexts, updateAgentTools } = useAgentTools();
+  const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
+  const { getAgent } = useAgents();
 
   // Use the useTools hook with React Query - this automatically fetches tools
   // Don't pass agentId - we want to see ALL available tools for configuration
@@ -24,43 +27,67 @@ export function AgentsPage() {
 
   useEffect(() => {
     if (!current) return;
-    
-    // Set which tools are currently selected for this agent
-    const map: Record<string, boolean> = {};
-    current.toolNames.forEach(t => map[t] = true);
-    setSelected(map);
-    
-    // Initialize contexts for all available tools (not just selected ones)
-    const ctx: Record<string, string> = {};
-    for (const t of allTools) {
-      ctx[t.name] = t.description || '';
-    }
-    
-    // Load contexts from server and overlay
+
+    // Load agent configuration from backend
     (async () => {
       try {
-        const remote = await getAgentContexts(current.id);
-        setContexts({ ...ctx, ...remote });
-      } catch {
+        // Load agent configuration from backend
+        const agentConfig = await getAgent(current.id);
+
+        // Extract tool names from the agent config
+        const toolIds = agentConfig.toolIds;
+
+        // Set selected tools
+        const map: Record<string, boolean> = {};
+        toolIds.forEach(t => map[t] = true);
+        setSelected(map);
+
+        // Set contexts (merge with tool descriptions as fallback)
+        const ctx: Record<string, string> = {};
+        for (const t of allTools) {
+          ctx[t.id] = agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] || t.description || '';
+        }
         setContexts(ctx);
+
+        // Set auto-execute settings from backend
+        setAutoExecuteSettings(agentConfig.autoExecuteTools);
+
+        // Update the agent in the store with the loaded data
+        setAgentTools(current.id, toolIds);
+        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool);
+        setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools);
+
+      } catch (error) {
+        console.error('Failed to load agent configuration:', error);
+        // Fallback to empty state
+        setSelected({});
+        setContexts({});
+        setAutoExecuteSettings({});
       }
     })();
-  }, [currentAgentId, agents.length, allTools.length]);
+  }, [currentAgentId, allTools.length, getAgent, setAgentTools, setAgentAutoExecuteTools]);
+
 
   const openCreateAgentModal = () => setShowCreateAgent(true);
 
-  
+
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
+  const handleToggleAutoExecute = (name: string) => {
+    setAutoExecuteSettings(prev => ({ ...prev, [name]: !prev[name] }));
+  };
+
   const handleSave = async () => {
     if (!current) return;
     setSaveStatus('saving');
-    const names = allTools.filter(t => selected[t.name]).map(t => t.name);
+    const names = allTools.filter(t => selected[t.id]).map(t => t.id);
     setAgentTools(current.id, names);
+    setAgentAutoExecuteTools(current.id, autoExecuteSettings);
+
     try {
       const contextsToSave: Record<string, string> = {};
       for (const n of names) { contextsToSave[n] = contexts[n] || ''; }
-      await updateAgentTools(current.id, names, contextsToSave);
+      await updateAgentTools(current.id, names, contextsToSave, autoExecuteSettings);
       // persist in local store as well
       useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
       setSaveStatus('saved');
@@ -74,14 +101,16 @@ export function AgentsPage() {
   const handleRevert = async () => {
     if (!current) return;
     try {
-      const [names, ctx] = await Promise.all([
-        getAgentTools(current.id),
-        getAgentContexts(current.id)
-      ]);
+      const agentConfig = await getAgent(current.id);
       const sel: Record<string, boolean> = {};
-      names.forEach(n => sel[n] = true);
+      agentConfig.toolIds.forEach(toolName => sel[toolName] = true);
       setSelected(sel);
-      setContexts(prev => ({ ...prev, ...ctx }));
+      const ctx: Record<string, string> = {};
+      for (const t of allTools) {
+        ctx[t.id] = agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] || t.description || '';
+      }
+      setContexts(ctx);
+      setAutoExecuteSettings(agentConfig.autoExecuteTools);
       setSaveStatus('idle');
     } catch {
       // ignore
@@ -92,21 +121,12 @@ export function AgentsPage() {
     setSelected(prev => {
       const next = { ...prev };
       for (const t of tools) {
-        delete next[t.name];
+        delete next[t.id];
       }
       return next;
     });
   };
 
-  // Debug logging
-  console.log('🔧 AgentsPage render:', { 
-    currentAgentId: current?.id, 
-    currentAgent: current,
-    toolsCount: allTools?.length || 0,
-    toolsLoading,
-    toolsError: toolsError?.message,
-    allTools: allTools
-  });
 
   return (
     <div className="h-full flex min-h-0">
@@ -120,12 +140,12 @@ export function AgentsPage() {
         </div>
         <div className="space-y-1">
           {agents.map(a => (
-            <div key={a.id} className={`flex items-center justify-between px-2 py-1 rounded text-sm cursor-pointer ${currentAgentId===a.id? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`} onClick={() => setCurrentAgent(a.id)}>
+            <div key={a.id} className={`flex items-center justify-between px-2 py-1 rounded text-sm cursor-pointer ${currentAgentId === a.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`} onClick={() => setCurrentAgent(a.id)}>
               <span className="line-clamp-1" title={a.name}>{a.name}</span>
-              <button onClick={(e)=>{e.stopPropagation(); deleteAgent(a.id);}} className="text-warm-700 hover:text-warm-900 dark:text-dark-surface-600 dark:hover:text-dark-bg-700"><Trash2 size={14} /></button>
+              <button onClick={(e) => { e.stopPropagation(); deleteAgent(a.id); }} className="text-warm-700 hover:text-warm-900 dark:text-dark-surface-600 dark:hover:text-dark-bg-700"><Trash2 size={14} /></button>
             </div>
           ))}
-          {agents.length===0 && <div className="text-xs text-warm-600">No agents yet</div>}
+          {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
         </div>
       </div>
       {/* Agent detail */}
@@ -133,11 +153,11 @@ export function AgentsPage() {
         {current ? (
           <>
             <div className="flex items-center gap-2">
-              <input className="px-3 py-2 border rounded w-80" value={current.name} onChange={e=>renameAgent(current.id, e.target.value)} />
+              <input className="px-3 py-2 border rounded w-80" value={current.name} onChange={e => renameAgent(current.id, e.target.value)} />
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-warm-700">System Prompt</label>
-              <textarea 
+              <textarea
                 className="w-full px-3 py-2 border rounded min-h-[100px] resize-y"
                 value={current.systemPrompt || ''}
                 onChange={e => useAgentStore.getState().setAgentSystemPrompt(current.id, e.target.value)}
@@ -146,7 +166,7 @@ export function AgentsPage() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-warm-700">Model</label>
-              <select 
+              <select
                 className="w-full px-3 py-2 border rounded"
                 value={current.model || 'qwen3:latest'}
                 onChange={e => useAgentStore.getState().setAgentModel(current.id, e.target.value)}
@@ -178,14 +198,14 @@ export function AgentsPage() {
             </div>
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="text-sm font-medium mb-2">Select tools for this agent</div>
-              
+
               {/* Loading and error states */}
               {toolsLoading && (
                 <div className="flex items-center justify-center py-8">
                   <div className="text-warm-600">Loading tools...</div>
                 </div>
               )}
-              
+
               {toolsError && (
                 <div className="flex items-center justify-center py-8">
                   <div className="text-red-600">Error loading tools: {toolsError.message}</div>
@@ -194,7 +214,7 @@ export function AgentsPage() {
                   </div>
                 </div>
               )}
-              
+
               {!toolsLoading && !toolsError && allTools && allTools.length === 0 && (
                 <div className="flex items-center justify-center py-8">
                   <div className="text-warm-600">No tools available</div>
@@ -203,17 +223,20 @@ export function AgentsPage() {
                   </div>
                 </div>
               )}
-              
+
               {!toolsLoading && !toolsError && allTools && allTools.length > 0 && (
                 <div className="flex-1 min-h-0 overflow-auto pr-2 pb-16">
                   <ToolsList
                     tools={allTools}
                     selectedTools={selected}
                     contexts={contexts}
+                    autoExecuteTools={autoExecuteSettings}
                     onToggleTool={handleToggle}
                     onContextChange={(toolName, context) => setContexts(prev => ({ ...prev, [toolName]: context }))}
+                    onToggleAutoExecute={handleToggleAutoExecute}
                     onClearProvider={clearProvider}
                     showContextInputs={true}
+                    showAutoExecuteToggles={true}
                   />
                 </div>
               )}
@@ -251,7 +274,7 @@ export function AgentsPage() {
                 </div>
               </div>
             </div>
-            
+
           </>
         ) : null}
       </div>

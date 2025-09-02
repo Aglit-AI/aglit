@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { ProposedAction } from '../components/chat/ActionProposal';
+import { ProposedTool as ProposedAction } from '../components/chat/ToolProposal';
 import { useChatStateStore } from './chatStateStore';
 // DEPRECATED: This store is deprecated. Use ActionExecutionProvider context instead.
 // Tool execution functionality has been moved to hooks in components.

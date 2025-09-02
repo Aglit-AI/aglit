@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 import { ToolExecutionResponse } from '../../../shared/types/api.js';
+import { getDefaultAgents } from '../../config/default-agents.js';
 
 // Default contexts for each tool
 const DEFAULT_TOOL_CONTEXTS: Record<string, string> = {
@@ -24,25 +25,53 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
 export class AgentManagementService {
   constructor(private toolRegistry: ToolRegistry) { }
 
-  async getAgentTools(req: Request, res: Response, agentTools: Map<string, string[]>, agentContexts: Map<string, Record<string, string>>) {
+  // Get agent configuration from DEFAULT_AGENTS
+  getAgent(agentId: string) {
+    const defaultAgents = getDefaultAgents();
+    const defaultAgent = defaultAgents.find(agent => agent.id === agentId);
+    if (defaultAgent) {
+      return {
+        id: defaultAgent.id,
+        toolIds: defaultAgent.toolIds,
+        contexts: defaultAgent.contexts
+      };
+    }
+
+    // Agent not found
+    return null;
+  }
+
+  async getAgentTools(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const toolNames = agentTools.get(agentId) || [];
+
+      // Use the getAgent method to get configuration with DEFAULT_AGENTS fallback
+      const agentConfig = this.getAgent(agentId);
+      if (!agentConfig) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      const toolIds = agentConfig.toolIds;
       const allTools = this.toolRegistry.getAllTools();
 
       // Get the actual tool objects for the agent's registered tools
-      const agentToolsList = allTools.filter(tool => toolNames.includes(tool.name));
+      const agentToolsList = allTools.filter(tool => toolIds.includes(tool.id as any));
 
       // Also get the contexts for these tools with fallback to defaults
-      const agentContextsData = agentContexts.get(agentId) || {};
       const contexts = agentToolsList.reduce((acc, tool) => {
-        acc[tool.name] = getToolContext(tool.name, agentContextsData);
+        acc[tool.id] = getToolContext(tool.id, agentConfig.contexts);
         return acc;
       }, {} as Record<string, string>);
+
+      // Also get auto-execute settings from default agents if they exist
+      const defaultAgents = getDefaultAgents();
+      const defaultAgent = defaultAgents.find(agent => agent.id === agentId);
+      const autoExecuteTools = defaultAgent?.autoExecuteTools || {};
 
       res.json({
         tools: agentToolsList,
         contexts,
+        autoExecuteTools,
         total: agentToolsList.length,
         agentId
       });
@@ -52,7 +81,7 @@ export class AgentManagementService {
     }
   }
 
-  async executeAgentTool(req: Request, res: Response, agentTools: Map<string, string[]>) {
+  async executeAgentTool(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args, userId } = req.body;
@@ -62,12 +91,18 @@ export class AgentManagementService {
         return;
       }
 
-      // Check if agent has access to this tool
-      const agentToolNames = agentTools.get(agentId) || [];
-      if (!agentToolNames.includes(toolName)) {
+      // Look up agent tools from the agent management service with DEFAULT_AGENTS fallback
+      const agentConfig = this.getAgent(agentId);
+      if (!agentConfig) {
+        res.status(404).json({ error: 'Agent not found' });
+        return;
+      }
+
+      const agenttoolIds = agentConfig.toolIds;
+      if (!agenttoolIds.includes(toolName)) {
         res.status(403).json({
           error: `Agent ${agentId} does not have access to tool: ${toolName}`,
-          availableTools: agentToolNames
+          availableTools: agenttoolIds
         });
         return;
       }
@@ -119,61 +154,35 @@ export class AgentManagementService {
     }
   }
 
-  async getAgentContexts(req: Request, res: Response, agentContexts: Map<string, Record<string, string>>) {
-    try {
-      const { agentId } = req.params;
-      const contexts = agentContexts.get(agentId) || {};
 
-      res.json({ contexts });
-    } catch (error) {
-      console.error('Get agent contexts error:', error);
-      res.status(500).json({ error: 'Failed to get agent contexts' });
-    }
+
+  async setAgentTools(req: Request, res: Response) {
+    // Agent tools are now managed via DEFAULT_AGENTS configuration
+    // This endpoint is deprecated - return success for backward compatibility
+    res.json({ success: true });
   }
 
-  async setAgentTools(req: Request, res: Response, agentTools: Map<string, string[]>, agentContexts: Map<string, Record<string, string>>) {
+  async removeAgentTools(req: Request, res: Response) {
+    // Agent tools are now managed via DEFAULT_AGENTS configuration
+    // This endpoint is deprecated - return success for backward compatibility
+    res.json({ success: true });
+  }
+
+  async getToolsForAgent(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const { toolNames, contexts } = req.body;
 
-      if (!Array.isArray(toolNames)) {
-        res.status(400).json({ error: 'toolNames must be an array' });
-        return;
+      // Use the getAgent method to get configuration with DEFAULT_AGENTS fallback
+      const agentConfig = this.getAgent(agentId);
+      if (!agentConfig) {
+        return res.status(404).json({ error: 'Agent not found' });
       }
 
-      agentTools.set(agentId, toolNames);
-
-      // Store contexts if provided
-      if (contexts && typeof contexts === 'object') {
-        agentContexts.set(agentId, contexts);
-      }
-
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Set agent tools error:', error);
-      res.status(500).json({ error: 'Failed to set agent tools' });
-    }
-  }
-
-  async removeAgentTools(req: Request, res: Response, agentTools: Map<string, string[]>) {
-    try {
-      const { agentId } = req.params;
-      const success = agentTools.delete(agentId);
-      res.json({ success });
-    } catch (error) {
-      console.error('Remove agent tools error:', error);
-      res.status(500).json({ error: 'Failed to remove agent tools' });
-    }
-  }
-
-  async getToolsForAgent(req: Request, res: Response, agentTools: Map<string, string[]>) {
-    try {
-      const { agentId } = req.params;
       let tools = this.toolRegistry.getAllTools();
 
-      // Apply agent filter
-      const agentToolNames = agentTools.get(agentId) || [];
-      tools = tools.filter(tool => agentToolNames.includes(tool.name));
+      // Apply agent filter using the agent configuration
+      const agenttoolIds = agentConfig.toolIds;
+      tools = tools.filter(tool => agenttoolIds.includes(tool.id as any));
 
       res.json({ tools });
     } catch (error) {

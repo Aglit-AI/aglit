@@ -9,7 +9,7 @@ export class SystemToolsProvider implements ToolProvider {
   getTools(): ExtendedTool[] {
     return [
       {
-        name: 'conversation_complete',
+        id: 'conversation_complete',
         description: 'Indicate that the conversation is complete and no further responses are needed. Use this when you have fully addressed the user\'s request and the conversation can naturally end.',
         category: 'system',
         providerId: 'system',
@@ -30,8 +30,8 @@ export class SystemToolsProvider implements ToolProvider {
         }
       },
       {
-        name: 'prompt_user',
-        description: 'Ask the user for clarification or additional information. CRITICAL: Only use this when you are 100% certain that ALL available tools have been considered and are completely insufficient to solve the task. This tool should be a last resort when no other tool can provide the needed information.',
+        id: 'prompt_user',
+        description: 'Ask the user for clarification or additional information. Only use this when you are 100% certain that it is impossible to solve the task with the available tools. Often times, you can get information from the other tools.',
         category: 'system',
         providerId: 'system',
         requiresAuth: false,

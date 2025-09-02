@@ -74,7 +74,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: currentUrl })
       });
-      
+
       if (response.ok) {
         setChromeWindowOpen(true);
         setIsRecording(true);
@@ -96,7 +96,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
       const response = await fetch('http://localhost:8080/api/selenium/stop-recording', {
         method: 'POST'
       });
-      
+
       if (response.ok) {
         const result = await response.json();
         setRecordedActions(result.actions || []);
@@ -112,7 +112,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // Poll for captured text during recording
   useEffect(() => {
     let interval: NodeJS.Timeout;
-    
+
     if (isRecording && chromeWindowOpen) {
       interval = setInterval(async () => {
         try {
@@ -128,7 +128,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
         }
       }, 1000);
     }
-    
+
     return () => {
       if (interval) clearInterval(interval);
     };
@@ -232,7 +232,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
 
   const addTemplateVariable = () => {
     if (!newVariableName.trim()) return;
-    
+
     const newVariable: TemplateVariable = {
       id: Date.now().toString(),
       name: newVariableName,
@@ -240,7 +240,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
       type: 'text',
       required: true
     };
-    
+
     setTemplateVariables(prev => [...prev, newVariable]);
     setNewVariableName('');
     setNewVariableDescription('');
@@ -265,7 +265,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
             {/* Tool Basic Info */}
             <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 border border-warm-300 dark:border-dark-surface-400">
               <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Tool Configuration</h3>
-              
+
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-warm-700 dark:text-dark-surface-600 mb-2">Tool Name</label>
@@ -307,7 +307,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
             {/* Template Variables */}
             <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 border border-warm-300 dark:border-dark-surface-400">
               <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Template Variables</h3>
-              
+
               <div className="space-y-3">
                 <div className="space-y-2">
                   <input
@@ -358,7 +358,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
             {/* Preview Output */}
             <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 border border-warm-300 dark:border-dark-surface-400">
               <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Preview Output</h3>
-              
+
               <div className="bg-warm-50 dark:bg-dark-surface-200 border border-warm-300 dark:border-dark-surface-400 rounded-lg p-4 h-24 overflow-y-auto">
                 {previewOutput ? (
                   <div className="font-mono text-xs text-warm-800 dark:text-dark-bg-700 whitespace-pre-wrap">
@@ -408,13 +408,13 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
             {customTools.length > 0 && (
               <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 border border-warm-300 dark:border-dark-surface-400">
                 <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Your Browser Tools</h3>
-                
+
                 <div className="space-y-2">
                   {customTools.map(tool => (
                     <div key={tool.id} className="p-3 border border-warm-300 dark:border-dark-surface-400 rounded-lg hover:bg-warm-50 dark:hover:bg-dark-surface-200">
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
-                          <div className="font-medium text-sm text-warm-900 dark:text-dark-bg-800">{tool.name}</div>
+                          <div className="font-medium text-sm text-warm-900 dark:text-dark-bg-800">{tool.id}</div>
                           <div className="text-xs text-warm-600 dark:text-dark-surface-600 mt-1">{tool.description}</div>
                           <div className="text-xs text-warm-500 dark:text-dark-surface-500 mt-2">
                             <span className="px-2 py-1 bg-warm-200 dark:bg-dark-surface-300 rounded">{tool.category}</span>
@@ -454,7 +454,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
                 placeholder="Enter URL to record from"
                 disabled={isRecording}
               />
-              <button 
+              <button
                 onClick={() => {
                   if (urlInput !== currentUrl) {
                     setCurrentUrl(urlInput);
@@ -465,16 +465,15 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
               >
                 Set URL
               </button>
-              
+
               <div className="w-px h-6 bg-warm-300 dark:bg-dark-surface-400"></div>
-              
+
               <button
                 onClick={isRecording ? stopChromeRecording : startChromeRecording}
-                className={`flex items-center gap-2 px-4 py-1 text-sm rounded font-medium transition-colors ${
-                  isRecording 
-                    ? 'bg-red-600 hover:bg-red-700 text-white' 
+                className={`flex items-center gap-2 px-4 py-1 text-sm rounded font-medium transition-colors ${isRecording
+                    ? 'bg-red-600 hover:bg-red-700 text-white'
                     : 'bg-blue-600 hover:bg-blue-700 text-white'
-                }`}
+                  }`}
               >
                 {isRecording ? (
                   <>
@@ -488,7 +487,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
                   </>
                 )}
               </button>
-              
+
               {previewOutput && !isRecording && (
                 <button
                   onClick={() => {
@@ -502,7 +501,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
                 </button>
               )}
             </div>
-            
+
             <div className="h-[600px] p-6 flex flex-col justify-center items-center bg-warm-50 dark:bg-dark-surface-200">
               {isRecording && chromeWindowOpen ? (
                 <div className="text-center max-w-md">

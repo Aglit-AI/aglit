@@ -101,7 +101,7 @@ export function GmailMessageList({ messages, className = '' }: GmailMessageListP
           >
             {/* Header - always visible */}
             <div
-              className="p-3 cursor-pointer hover:bg-warm-50 dark:hover:bg-dark-surface-100 rounded-lg"
+              className="p-3 cursor-pointer bg-white dark:bg-dark-surface-50 hover:bg-warm-50 dark:hover:bg-dark-surface-100 rounded-lg"
               onClick={() => toggleExpanded(message.id)}
             >
               <div className="flex items-start justify-between">

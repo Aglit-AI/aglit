@@ -197,104 +197,106 @@ export function ContactSearchResults({
   }
 
   return (
-    <div className={`w-full space-y-3 ${className}`}>
+    <div className={`space-y-3 ${className}`}>
       {data.results.map((contact, index) => (
-        <ToolCard key={index} hoverable={true}>
-          <div className="p-3">
-            <div className="flex items-start space-x-3">
-              {/* Avatar */}
-              <div className="flex-shrink-0">
-                {contact.photoUrl ? (
-                  <img
-                    src={contact.photoUrl}
-                    alt={contact.name}
-                    className="w-8 h-8 rounded-full object-cover"
-                    onError={e => {
-                      // Fallback to icon if image fails to load
-                      (e.target as HTMLImageElement).style.display = 'none';
-                      (e.target as HTMLImageElement).nextElementSibling!.classList.remove('hidden');
-                    }}
-                  />
-                ) : null}
-                <div
-                  className={`w-8 h-8 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}
-                >
-                  <User className="w-4 h-4 text-warm-600 dark:text-dark-surface-600" />
-                </div>
-              </div>
-
-              {/* Contact Info */}
-              <div className="flex-1 min-w-0 space-y-2">
-                {/* Name and source */}
-                <div className="flex items-center space-x-2">
-                  <h4 className="text-xs font-medium text-warm-900 dark:text-dark-surface-900 truncate">
-                    {contact.name}
-                  </h4>
-                  {getSourceBadge(contact.source)}
-                </div>
-
-                {/* Title and organization */}
-                {(contact.title || contact.organization) && (
-                  <div className="flex items-center space-x-1 text-xs text-warm-600 dark:text-dark-surface-600">
-                    <Building className="w-3 h-3 flex-shrink-0" />
-                    <span className="truncate">
-                      {[contact.title, contact.organization].filter(Boolean).join(' • ')}
-                    </span>
-                  </div>
-                )}
-
-                {/* Contact actions */}
-                <div className="flex items-center space-x-3">
-                  {/* Email */}
-                  {contact.emails.length > 0 && (
-                    <div className="flex items-center space-x-2">
-                      <div className="flex items-center space-x-1 text-xs text-warm-700 dark:text-dark-surface-700">
-                        <Mail className="w-3 h-3 text-warm-500" />
-                        <span className="truncate max-w-[120px]">{contact.emails[0]}</span>
-                      </div>
-                      <div className="flex items-center space-x-1">
-                        <ToolIconButton
-                          onClick={e => {
-                            e.stopPropagation();
-                            copyToClipboard(contact.emails[0], `email-${index}-0`);
-                          }}
-                          icon={copiedItems.has(`email-${index}-0`) ? CheckCircle : Copy}
-                          title="Copy email"
-                          isActive={copiedItems.has(`email-${index}-0`)}
-                        />
-                        <ToolIconButton
-                          onClick={e => {
-                            e.stopPropagation();
-                            composeEmail(contact.emails[0], contact.name);
-                          }}
-                          icon={ExternalLink}
-                          title="Compose email"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Phone */}
-                  {contact.phones.length > 0 && (
-                    <div className="flex items-center space-x-2">
-                      <div className="flex items-center space-x-1 text-xs text-warm-700 dark:text-dark-surface-700">
-                        <Phone className="w-3 h-3 text-warm-500" />
-                        <span>{contact.phones[0]}</span>
-                      </div>
-                      <ToolIconButton
-                        onClick={e => {
-                          e.stopPropagation();
-                          copyToClipboard(contact.phones[0], `phone-${index}-0`);
-                        }}
-                        icon={copiedItems.has(`phone-${index}-0`) ? CheckCircle : Copy}
-                        title="Copy phone"
-                        isActive={copiedItems.has(`phone-${index}-0`)}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
+        <ToolCard
+          key={index}
+          clickable={false}
+          className="flex items-center space-x-3 p-3 bg-white dark:bg-dark-surface-50"
+        >
+          {/* Avatar */}
+          <div className="flex-shrink-0">
+            {contact.photoUrl ? (
+              <img
+                src={contact.photoUrl}
+                alt={contact.name}
+                className="w-8 h-8 rounded-full object-cover"
+                onError={e => {
+                  // Fallback to icon if image fails to load
+                  (e.target as HTMLImageElement).style.display = 'none';
+                  (e.target as HTMLImageElement).nextElementSibling!.classList.remove('hidden');
+                }}
+              />
+            ) : null}
+            <div
+              className={`w-8 h-8 bg-warm-100 dark:bg-dark-surface-200 rounded-full flex items-center justify-center ${contact.photoUrl ? 'hidden' : ''}`}
+            >
+              <User className="w-4 h-4 text-warm-600 dark:text-dark-surface-600" />
             </div>
+          </div>
+
+          {/* Contact Info - Middle section that grows */}
+          <div className="flex-1 min-w-0">
+            {/* Name and title */}
+            <div className="flex items-center space-x-2 mb-1">
+              <h4 className="text-xs font-medium text-warm-800 dark:text-dark-surface-200 truncate">
+                {contact.name}
+              </h4>
+              {getSourceBadge(contact.source)}
+            </div>
+
+            {/* Contact details - More compact */}
+            <div className="flex items-center space-x-3 text-xs text-warm-500 dark:text-dark-surface-500">
+              {(contact.title || contact.organization) && (
+                <div className="flex items-center space-x-1">
+                  <Building className="w-3 h-3 flex-shrink-0" />
+                  <span className="truncate">
+                    {[contact.title, contact.organization].filter(Boolean).join(' • ')}
+                  </span>
+                </div>
+              )}
+
+              {contact.emails.length > 0 && (
+                <div className="flex items-center space-x-1">
+                  <Mail className="w-3 h-3 flex-shrink-0" />
+                  <span className="truncate max-w-[140px]">{contact.emails[0]}</span>
+                </div>
+              )}
+
+              {contact.phones.length > 0 && (
+                <div className="flex items-center space-x-1">
+                  <Phone className="w-3 h-3 flex-shrink-0" />
+                  <span>{contact.phones[0]}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Actions - Right side */}
+          <div className="flex items-center space-x-1">
+            {contact.emails.length > 0 && (
+              <>
+                <ToolIconButton
+                  onClick={e => {
+                    e.stopPropagation();
+                    copyToClipboard(contact.emails[0], `email-${index}-0`);
+                  }}
+                  icon={copiedItems.has(`email-${index}-0`) ? CheckCircle : Copy}
+                  title="Copy email"
+                  isActive={copiedItems.has(`email-${index}-0`)}
+                />
+                <ToolIconButton
+                  onClick={e => {
+                    e.stopPropagation();
+                    composeEmail(contact.emails[0], contact.name);
+                  }}
+                  icon={ExternalLink}
+                  title="Compose email"
+                />
+              </>
+            )}
+
+            {contact.phones.length > 0 && (
+              <ToolIconButton
+                onClick={e => {
+                  e.stopPropagation();
+                  copyToClipboard(contact.phones[0], `phone-${index}-0`);
+                }}
+                icon={copiedItems.has(`phone-${index}-0`) ? CheckCircle : Copy}
+                title="Copy phone"
+                isActive={copiedItems.has(`phone-${index}-0`)}
+              />
+            )}
           </div>
         </ToolCard>
       ))}

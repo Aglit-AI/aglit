@@ -12,8 +12,8 @@ interface ToolsStore {
 
 export const useToolsStore = create<ToolsStore>((set, get) => ({
   enabledTools: new Set(['Google Calendar', 'Google Directory']), // Default fallback
-  
-  toggleTool: (toolName: string) => 
+
+  toggleTool: (toolName: string) =>
     set((state) => {
       const newSet = new Set(state.enabledTools);
       if (newSet.has(toolName)) {
@@ -23,11 +23,11 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
       }
       return { enabledTools: newSet };
     }),
-  
-  setEnabledTools: (tools: string[]) => 
+
+  setEnabledTools: (tools: string[]) =>
     set({ enabledTools: new Set(tools) }),
-  
-  clearEnabledTools: () => 
+
+  clearEnabledTools: () =>
     set({ enabledTools: new Set() }),
 
   initializeFromConfig: async () => {
@@ -36,8 +36,8 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
       if (response.ok) {
         const data = await response.json();
         // Use all available tools as default enabled tools
-        const allToolNames = data.tools?.map((tool: any) => tool.name) || [];
-        set({ enabledTools: new Set(allToolNames) });
+        const alltoolIds = data.tools?.map((tool: any) => tool.id) || [];
+        set({ enabledTools: new Set(alltoolIds) });
       }
     } catch (error) {
       console.warn('Failed to load tools config, using defaults:', error);

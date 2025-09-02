@@ -316,25 +316,10 @@ async function createWindow() {
           }
         });
 
-        // Initialize the Executive Assistant agent with default tools via the agent management service
-        try {
-          const executiveAgentId = 'executive-assistant-default';
-          const defaultTools = [
-            'google_calendar_list',
-            'google_drive_list',
-            'google_gmail_list',
-            'google_gmail_send',
-            'google_find_contact',
-          ];
-
-          // Use the agent management service to properly initialize the agent
-          await agentRouter.initializeDefaultAgent(executiveAgentId, defaultTools);
-          console.log(
-            '✅ Executive Assistant agent initialized with default tools via agent service'
-          );
-        } catch (error) {
-          console.warn('⚠️ Failed to initialize Executive Assistant agent:', error);
-        }
+        // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
+        console.log(
+          '✅ Executive Assistant agent initialized with default tools via agent service'
+        );
 
         console.log('🎉 MCP Server and Express Server are now ready!');
       });

@@ -1,7 +1,7 @@
 import { injectable } from 'tsyringe';
 
 export interface Tool {
-  name: string;
+  id: string;
   description: string;
   category: string;
   inputSchema?: any;
@@ -39,8 +39,8 @@ export class ToolRegistry {
 
   // Registry methods
   registerTool(tool: Tool): void {
-    this.tools.set(tool.name, tool);
-    console.log(`🔧 Registered tool: ${tool.name} (${tool.category})`);
+    this.tools.set(tool.id, tool);
+    console.log(`🔧 Registered tool: ${tool.id} (${tool.category})`);
   }
 
   getTool(name: string): Tool | undefined {
@@ -57,29 +57,33 @@ export class ToolRegistry {
 
   async registerProvider(provider: ToolProvider): Promise<void> {
     this.providers.push(provider);
-    
+
     // Register all tools from the provider
     const tools = provider.getTools();
     for (const tool of tools) {
       // Create a tool with execute method that delegates to the provider
+      // Map ExtendedTool.id to tool.id for compatibility
       const toolWithExecute: Tool = {
         ...tool,
+        id: (tool as any).id || (tool as any).name, // Handle both ExtendedTool (id) and Tool (name) interfaces
         execute: async (parameters: any, context?: any) => {
           const userId = context?.userId;
           if (!userId) {
             throw new Error('User ID is required for tool execution');
           }
-          
+
           // Get the user connection for this provider
           const userConnection = this.getUserConnection ? this.getUserConnection(userId, tool.providerId || '') : undefined;
-          
-          return await provider.executeTool(tool.name, parameters, userConnection);
+
+          // Use the tool name for execution (whether it came from id or name field)
+          const toolName = (tool as any).id || (tool as any).name;
+          return await provider.executeTool(toolName, parameters, userConnection);
         }
       };
-      
+
       this.registerTool(toolWithExecute);
     }
-    
+
     console.log(`🔧 Registered provider: ${provider.name} with ${tools.length} tools`);
   }
 
@@ -112,7 +116,7 @@ export class ToolRegistry {
       return result;
     } catch (error: any) {
       console.error(`❌ Tool ${name} execution failed:`, error);
-      
+
       // Handle OAuth/scope errors specially
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
         console.log(`🔐 OAuth authentication required for tool: ${name}`);
@@ -131,7 +135,7 @@ export class ToolRegistry {
           }
         };
       }
-      
+
       return {
         success: false,
         content: `Tool execution failed: ${String(error)}`,
@@ -140,7 +144,7 @@ export class ToolRegistry {
     }
   }
 
-  getToolNames(): string[] {
+  gettoolIds(): string[] {
     return Array.from(this.tools.keys());
   }
 
@@ -151,7 +155,7 @@ export class ToolRegistry {
   // Convenience methods for backward compatibility
   toPrompt(): string {
     const toolsByCategory = new Map<string, Tool[]>();
-    
+
     // Group tools by category
     this.getAllTools().forEach(tool => {
       if (!toolsByCategory.has(tool.category)) {
@@ -159,13 +163,13 @@ export class ToolRegistry {
       }
       toolsByCategory.get(tool.category)!.push(tool);
     });
-    
+
     // Build prompt string
     let prompt = 'Available tools:\n\n';
     for (const [category, tools] of toolsByCategory) {
       prompt += `${category.toUpperCase()} TOOLS:\n`;
       tools.forEach(tool => {
-        prompt += `- ${tool.name}: ${tool.description}\n`;
+        prompt += `- ${tool.id}: ${tool.description}\n`;
         if (tool.parameters && tool.parameters.length > 0) {
           prompt += `  Parameters: ${tool.parameters.map(p => `${p.name} (${p.type})${p.required ? '' : '?'}`).join(', ')}\n`;
         }

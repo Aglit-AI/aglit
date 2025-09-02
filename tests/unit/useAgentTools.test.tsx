@@ -218,7 +218,7 @@ describe('useAgentTools', () => {
       expect(mockMakeRequest).toHaveBeenCalledWith('/agents/agent123/tools', {
         method: 'PUT',
         body: JSON.stringify({
-          toolNames: ['tool1', 'tool2'],
+          toolIds: ['tool1', 'tool2'],
           contexts: { tool1: 'context1' },
         }),
       });
@@ -273,7 +273,7 @@ describe('useAgentTools', () => {
 
       // Set an error first
       act(() => {
-        result.current.getUserTools('user123').catch(() => {});
+        result.current.getUserTools('user123').catch(() => { });
       });
 
       // Simulate error
@@ -281,7 +281,7 @@ describe('useAgentTools', () => {
       await act(async () => {
         try {
           await result.current.getUserTools('user123');
-        } catch {}
+        } catch { }
       });
 
       expect(result.current.error).toBe('First error');

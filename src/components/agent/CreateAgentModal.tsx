@@ -5,6 +5,7 @@ import { useTools, MCPTool } from '../../hooks/useTools';
 import { useToolVisibilityStore } from '../../stores/toolVisibilityStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { getFriendlyName } from '../../utils/toolsDisplay';
+import { ToolName } from '../../../shared/types/agent-types';
 
 interface CreateAgentModalProps {
   open: boolean;
@@ -48,8 +49,8 @@ export function CreateAgentModal({ open, onClose }: CreateAgentModalProps) {
       const names = previewTools.filter(t => selected[t.name]).map(t => t.name);
       const agent = createAgent(agentName.trim() || 'New Agent');
       const contextsToSave = Object.fromEntries(Object.entries(contextualizers).filter(([k]) => names.includes(k)));
-      setAgentTools(agent.id, names);
-      setAgentContexts(agent.id, contextsToSave);
+      setAgentTools(agent.id, names as ToolName[]);
+      setAgentContexts(agent.id, contextsToSave as Partial<Record<ToolName, string>>);
       try { 
         // Note: setAgentTools is now handled by the agent store
         // The MCP server will be updated when the agent is used

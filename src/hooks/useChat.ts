@@ -25,11 +25,11 @@ export interface ChatResponse {
 }
 
 export interface Tool {
-  name: string;
+  id: string;
   description: string;
   inputSchema?: Record<string, any>;
-  category: string;
-  providerId: string;
+  category?: string;
+  providerId?: string;
 }
 
 export interface ToolExecutionRequest {
@@ -74,7 +74,7 @@ export function useSendChatMessage() {
 
         // Convert tools to Vercel AI SDK format
         const aiTools = formatToolsForAI(availableTools);
-        
+
         console.log("🔧 Using Vercel AI SDK with Ollama (Qwen3:latest) for native tool calling");
         console.log("🔧 Tools available:", Object.keys(aiTools));
 
@@ -127,20 +127,20 @@ export function useExecuteTool() {
           'default-user',
           request.agentId
         );
-        
+
         return {
           success: true,
           result
         };
       } catch (error: any) {
         console.error('Tool execution failed:', error);
-        
+
         // Check if this is an OAuth error that should be re-thrown to trigger OAuth flow
         if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
           // Re-throw OAuth errors so they can be handled by ActionExecutionContext
           throw error;
         }
-        
+
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Unknown error'
@@ -187,9 +187,9 @@ export function useTools(agentId?: string) {
 function formatToolsForAI(tools: Tool[]): Record<string, any> {
   const toolSet: Record<string, any> = {};
   tools.forEach(tool => {
-    toolSet[tool.name] = {
+    toolSet[tool.id] = {
       type: 'function' as const,
-      name: tool.name,
+      name: tool.id,
       description: tool.description,
       parameters: tool.inputSchema || {}
     };
