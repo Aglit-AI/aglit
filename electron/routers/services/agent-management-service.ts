@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 
 import { ToolExecutionResponse } from '../../../shared/types/api.js';
+import { Agent } from '../../../src/stores/agentStore.js';
 import { getDefaultAgents } from '../../config/default-agents.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 
@@ -26,22 +27,19 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
 export class AgentManagementService {
   constructor(private toolRegistry: ToolRegistry) {}
 
-  // Get agent data (HTTP handler)
-  async getAgent(req: Request, res: Response) {
-    try {
-      const { agentId } = req.params;
-      const defaultAgents = getDefaultAgents();
-      const defaultAgent = defaultAgents.find(agent => agent.id === agentId);
+  private getDefaultAgent(agentId: string) {
+    const defaultAgents = getDefaultAgents();
+    return defaultAgents.find(agent => agent.id === agentId);
+  }
 
-      if (!defaultAgent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      res.json(defaultAgent);
-    } catch (error) {
-      console.error('Get agent error:', error);
-      res.status(500).json({ error: 'Failed to get agent' });
+  // Get agent data
+  async getAgent(agentId: string): Promise<Agent | null> {
+    const defaultAgent = this.getDefaultAgent(agentId);
+    if (defaultAgent) {
+      return defaultAgent;
     }
+    // TODO: Fallback to local database lookup
+    return null;
   }
 
   async executeAgentTool(req: Request, res: Response) {
@@ -55,7 +53,7 @@ export class AgentManagementService {
       }
 
       // Look up agent tools from the agent management service with DEFAULT_AGENTS fallback
-      const agentConfig = this.getAgent(agentId);
+      const agentConfig = await this.getAgent(agentId);
       if (!agentConfig) {
         res.status(404).json({ error: 'Agent not found' });
         return;
@@ -143,7 +141,7 @@ export class AgentManagementService {
       const { agentId } = req.params;
 
       // Use the getAgent method to get configuration with DEFAULT_AGENTS fallback
-      const agentConfig = this.getAgent(agentId);
+      const agentConfig = await this.getAgent(agentId);
       if (!agentConfig) {
         return res.status(404).json({ error: 'Agent not found' });
       }

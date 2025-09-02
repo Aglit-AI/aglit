@@ -37,11 +37,8 @@ export function useAgents() {
       // Get full agent data
       const agent = (await makeRequest(`/agents/${agentId}`)) as any;
 
-      // Return the agent data directly (with renamed contexts field for compatibility)
-      return {
-        ...agent,
-        contextsByTool: agent.contexts || {},
-      };
+      // Return the agent data as-is
+      return agent;
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       setError(errorMessage);

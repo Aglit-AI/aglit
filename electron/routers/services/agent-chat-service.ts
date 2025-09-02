@@ -73,7 +73,7 @@ export class AgentChatService {
         req.headers.accept?.includes('text/event-stream') || req.headers['x-streaming'] === 'true';
 
       // Look up agent configuration using AgentManagementService
-      const agentConfig = this.agentManagementService.getAgent(agentId);
+      const agentConfig = await this.agentManagementService.getAgent(agentId);
       const agenttoolIds = agentConfig?.toolIds || [];
       console.log(`🔧 Agent tool names for ${agentId}:`, agenttoolIds);
       const allTools = this.toolRegistry.getAllTools();

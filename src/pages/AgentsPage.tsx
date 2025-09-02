@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { Plus, Save, Trash2 } from 'lucide-react';
+import { Edit3, Plus, Save, Settings, Trash2 } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal, ToolsList } from '../components';
@@ -65,23 +65,20 @@ export function AgentsPage() {
         toolIds.forEach(t => (map[t] = true));
         setSelected(map);
 
-        // Set contexts (merge with tool descriptions as fallback)
+        // Set contexts from agent config (contexts field)
         const ctx: Record<string, string> = {};
         for (const t of allTools) {
-          ctx[t.id] =
-            agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] ||
-            t.description ||
-            '';
+          ctx[t.id] = agentConfig.contexts?.[t.id] || t.description || '';
         }
         setContexts(ctx);
 
         // Set auto-execute settings from backend
-        setAutoExecuteSettings(agentConfig.autoExecuteTools);
+        setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
 
         // Update the agent in the store with the loaded data
         setAgentTools(current.id, toolIds);
-        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool);
-        setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools);
+        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contexts || {});
+        setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools || {});
 
         // Update agent metadata if available from backend
         if (agentConfig.name) {
@@ -139,13 +136,10 @@ export function AgentsPage() {
       setSelected(sel);
       const ctx: Record<string, string> = {};
       for (const t of allTools) {
-        ctx[t.id] =
-          agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] ||
-          t.description ||
-          '';
+        ctx[t.id] = agentConfig.contexts?.[t.id] || t.description || '';
       }
       setContexts(ctx);
-      setAutoExecuteSettings(agentConfig.autoExecuteTools);
+      setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
       setSaveStatus('idle');
     } catch {
       // ignore
@@ -187,25 +181,26 @@ export function AgentsPage() {
             <Plus size={14} /> New Agent
           </button>
         </div>
-        <div className="space-y-1">
+        <div className="space-y-2">
           {agents.map(agent => (
             <div
               key={agent.id}
-              className={`flex items-center justify-between px-2 py-1 rounded text-sm cursor-pointer ${currentAgentId === agent.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`}
+              className={`px-3 py-3 rounded-lg text-sm cursor-pointer transition-colors ${currentAgentId === agent.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`}
               onClick={() => setCurrentAgent(agent.id)}
             >
-              <span className="line-clamp-1" title={agent.name}>
-                {agent.name}
-              </span>
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  deleteAgent(agent.id);
-                }}
-                className="text-warm-700 hover:text-warm-900 dark:text-dark-surface-600 dark:hover:text-dark-bg-700"
-              >
-                <Trash2 size={14} />
-              </button>
+              <div className="flex items-center justify-between mb-1">
+                <span
+                  className="font-medium text-sm text-warm-900 dark:text-dark-bg-800 truncate"
+                  title={agent.name}
+                >
+                  {agent.name}
+                </span>
+              </div>
+              {agent.description && (
+                <p className="text-xs text-warm-600 dark:text-dark-surface-600 leading-relaxed line-clamp-2">
+                  {agent.description}
+                </p>
+              )}
             </div>
           ))}
           {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
@@ -216,19 +211,60 @@ export function AgentsPage() {
         {current ? (
           <>
             {/* Agent Header */}
-            <div className="border-b border-warm-200 dark:border-dark-surface-400 p-8 pb-6">
-              <input
-                className="bg-transparent text-3xl font-light text-warm-900 dark:text-dark-bg-800 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 mb-2"
-                value={current.name}
-                onChange={e => renameAgent(current.id, e.target.value)}
-                placeholder="Agent name..."
-              />
-              <input
-                className="bg-transparent text-lg text-warm-600 dark:text-dark-surface-600 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400"
-                value={current.description || ''}
-                onChange={e => setAgentDescription(current.id, e.target.value)}
-                placeholder="What does this agent do?"
-              />
+            <div className="flex items-center justify-between p-4 border-b border-warm-200 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
+              <div className="flex items-center gap-4 flex-1 min-w-0">
+                <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
+                  {current.name || 'Agent'}
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        'Are you sure you want to delete this agent? This action cannot be undone.'
+                      )
+                    ) {
+                      deleteAgent(current.id);
+                    }
+                  }}
+                  className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
+                  title="Agent settings"
+                >
+                  <Settings size={16} />
+                  Settings
+                </button>
+              </div>
+            </div>
+
+            {/* Agent Content */}
+            <div className="p-8 pb-6">
+              <div className="relative group mb-2">
+                <input
+                  className="bg-transparent text-2xl font-light text-warm-900 dark:text-dark-bg-800 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 pr-8"
+                  value={current.name}
+                  onChange={e => renameAgent(current.id, e.target.value)}
+                  placeholder="Agent name..."
+                />
+                <Edit3
+                  size={16}
+                  className="absolute right-0 top-2 text-warm-400 dark:text-dark-surface-500 opacity-0 group-focus-within:opacity-100 transition-opacity"
+                />
+              </div>
+              <div className="relative group">
+                <textarea
+                  className="bg-transparent text-lg text-warm-600 dark:text-dark-surface-600 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 resize-none pr-8 leading-relaxed"
+                  value={current.description || ''}
+                  onChange={e => setAgentDescription(current.id, e.target.value)}
+                  placeholder="What does this agent do?"
+                  rows={2}
+                />
+                <Edit3
+                  size={16}
+                  className="absolute right-0 top-2 text-warm-400 dark:text-dark-surface-500 opacity-0 group-focus-within:opacity-100 transition-opacity"
+                />
+              </div>
             </div>
 
             <AgentTabs
