@@ -33,6 +33,11 @@ interface ToolExecutionProviderProps {
 const triggerContinuation = async (chatId: string, completedTools: any[]) => {
   const { sendMessage } = useMessageStore.getState();
 
+  console.log(
+    `🔍 [CONTINUATION-DEBUG] triggerContinuation called with ${completedTools.length} tools:`,
+    completedTools.map(t => ({ id: t.id, tool: t.tool, status: t.status }))
+  );
+
   // Check if this is a terminal event (tools awaiting approval/rejection or completed)
   const hasNotApproved = completedTools.some(
     tool => tool.approvalStatus === 'pending' || !!tool.approvalStatus
@@ -47,6 +52,11 @@ const triggerContinuation = async (chatId: string, completedTools: any[]) => {
       lastCompletedTool.tool === 'prompt_user' ||
       (lastCompletedTool.result &&
         (lastCompletedTool.result.conversationComplete || lastCompletedTool.result.userPrompt)));
+
+  console.log(
+    `🔍 [CONTINUATION-DEBUG] Terminal check - hasNotApproved: ${hasNotApproved}, hasTerminalTool: ${hasTerminalTool}, lastCompletedTool:`,
+    lastCompletedTool?.tool
+  );
 
   // Only send message if not terminal and not awaiting approval
   if (!hasNotApproved && !hasTerminalTool) {
