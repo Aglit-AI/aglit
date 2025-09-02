@@ -9,6 +9,7 @@ interface DriveFile {
   size?: string | number;
   createdTime?: string;
   modifiedTime?: string;
+  driveUrl?: string;
   owners?: Array<{
     displayName?: string;
     emailAddress?: string;
@@ -22,8 +23,8 @@ interface DriveFileListProps {
 
 export function DriveFileList({ files, className = '' }: DriveFileListProps) {
   console.log('🗂️ DriveFileList component rendered with:', files?.length || 0, 'files');
-  const openFileInDrive = (fileId: string) => {
-    const driveUrl = `https://drive.google.com/file/d/${fileId}/view`;
+  const openFileInDrive = (file: DriveFile) => {
+    const driveUrl = file.driveUrl || `https://drive.google.com/file/d/${file.id}/view`;
     // Use Electron's shell.openExternal to open in default browser
     if (window.electronAPI) {
       window.electronAPI.openExternal(driveUrl);
@@ -117,7 +118,7 @@ export function DriveFileList({ files, className = '' }: DriveFileListProps) {
         <ToolCard
           key={file.id || index}
           clickable={true}
-          onClick={() => openFileInDrive(file.id)}
+          onClick={() => openFileInDrive(file)}
           className="flex items-center space-x-3 p-3"
         >
           {/* File Icon */}

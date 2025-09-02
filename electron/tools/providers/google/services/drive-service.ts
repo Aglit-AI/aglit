@@ -87,6 +87,7 @@ export class DriveService {
         size: file.size,
         createdTime: file.createdTime,
         modifiedTime: file.modifiedTime,
+        driveUrl: `https://drive.google.com/file/d/${file.id}/view`,
         owners: file.owners?.map(owner => ({
           displayName: owner.displayName,
           emailAddress: owner.emailAddress
