@@ -22,27 +22,27 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   const toolDiscoveryService = new ToolDiscoveryService(deps.toolRegistry);
   const toolExecutionService = new ToolExecutionService(deps.toolRegistry);
   const agentManagementService = new AgentManagementService(deps.toolRegistry);
-  const agentChatService = new AgentChatService(deps.toolRegistry, deps.chatService, agentManagementService);
+  const agentChatService = new AgentChatService(
+    deps.toolRegistry,
+    deps.chatService,
+    agentManagementService
+  );
 
   // 1. /users/tools - Get all possible tools for a user
   router.get('/users/tools', (req, res) => userToolsService.getUserTools(req, res));
 
-  // 2. /agents/{agent_id}/tools - Get tools registered on a specific agent
-  router.get('/:agentId/tools', (req, res) =>
-    agentManagementService.getAgentTools(req, res)
-  );
+  // Get full agent data
+  router.get('/:agentId', (req, res) => agentManagementService.getAgent(req, res));
 
   // 3. /agents/{agent_id}/execute - Execute a tool based on agent configuration
-  router.post('/:agentId/execute', (req, res) =>
-    agentManagementService.executeAgentTool(req, res)
-  );
+  router.post('/:agentId/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
 
   // 4. /agents/{agent_id}/send - Send a chat message with agent tools
   router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));
 
   // Tool discovery routes
   router.get('/tools', (req, res) => {
-    // Handle agentId filtering at router level 
+    // Handle agentId filtering at router level
     const { agentId } = req.query;
     if (agentId) {
       const agentConfig = agentManagementService.getAgent(agentId as string);
@@ -86,14 +86,9 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   // Agent management routes
   router.get('/:userId', (req, res) => agentManagementService.listAgents(req, res));
 
+  router.put('/:agentId/tools', (req, res) => agentManagementService.setAgentTools(req, res));
 
-  router.put('/:agentId/tools', (req, res) =>
-    agentManagementService.setAgentTools(req, res)
-  );
-
-  router.delete('/:agentId/tools', (req, res) =>
-    agentManagementService.removeAgentTools(req, res)
-  );
+  router.delete('/:agentId/tools', (req, res) => agentManagementService.removeAgentTools(req, res));
 
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // No dynamic agent management needed

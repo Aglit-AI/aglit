@@ -1,17 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { useAgentStore } from '../stores/agentStore';
-import { Plus, Trash2, Save } from 'lucide-react';
-import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
-import { ToolsList, CreateAgentModal } from '../components';
-import { ScalableToolSelection } from '../components/agents/ScalableToolSelection';
-import { AgentTabs } from '../components/agents/AgentTabs';
-import { useTools } from '../hooks/useChat';
-import { useAgentTools, MCPTool } from '../hooks/useTools';
-import { useAgents } from '../hooks/useAgents';
+
+import { Plus, Save, Trash2 } from 'lucide-react';
+
 import { ToolName } from '../../shared/types/agent-types';
+import { CreateAgentModal, ToolsList } from '../components';
+import { AgentTabs } from '../components/agents/AgentTabs';
+import { ScalableToolSelection } from '../components/agents/ScalableToolSelection';
+import { useAgents } from '../hooks/useAgents';
+import { useTools } from '../hooks/useChat';
+import { MCPTool, useAgentTools } from '../hooks/useTools';
+import { useAgentStore } from '../stores/agentStore';
+import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 
 export function AgentsPage() {
-  const { agents, currentAgentId, createAgent, deleteAgent, renameAgent, setCurrentAgent, setAgentTools, setAgentAutoExecuteTools } = useAgentStore();
+  const {
+    agents,
+    currentAgentId,
+    createAgent,
+    deleteAgent,
+    renameAgent,
+    setCurrentAgent,
+    setAgentTools,
+    setAgentAutoExecuteTools,
+  } = useAgentStore();
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -21,14 +32,16 @@ export function AgentsPage() {
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'metrics' | 'publishing'>('configuration');
+  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'metrics' | 'publishing'>(
+    'configuration'
+  );
   const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
   const { getAgent } = useAgents();
 
   // Use the useTools hook with React Query - this automatically fetches tools
   // Don't pass agentId - we want to see ALL available tools for configuration
   const { data: allToolsRaw = [], isLoading: toolsLoading, error: toolsError } = useTools();
-  
+
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');
 
@@ -49,13 +62,16 @@ export function AgentsPage() {
 
         // Set selected tools
         const map: Record<string, boolean> = {};
-        toolIds.forEach(t => map[t] = true);
+        toolIds.forEach(t => (map[t] = true));
         setSelected(map);
 
         // Set contexts (merge with tool descriptions as fallback)
         const ctx: Record<string, string> = {};
         for (const t of allTools) {
-          ctx[t.id] = agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] || t.description || '';
+          ctx[t.id] =
+            agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] ||
+            t.description ||
+            '';
         }
         setContexts(ctx);
 
@@ -67,6 +83,13 @@ export function AgentsPage() {
         useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool);
         setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools);
 
+        // Update agent metadata if available from backend
+        if (agentConfig.name) {
+          renameAgent(current.id, agentConfig.name);
+        }
+        if (agentConfig.description) {
+          setAgentDescription(current.id, agentConfig.description);
+        }
       } catch (error) {
         console.error('Failed to load agent configuration:', error);
         // Fallback to empty state
@@ -77,10 +100,7 @@ export function AgentsPage() {
     })();
   }, [currentAgentId, allTools.length, getAgent, setAgentTools, setAgentAutoExecuteTools]);
 
-
   const openCreateAgentModal = () => setShowCreateAgent(true);
-
-
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
   const handleToggleAutoExecute = (name: string) => {
@@ -96,7 +116,9 @@ export function AgentsPage() {
 
     try {
       const contextsToSave: Record<string, string> = {};
-      for (const n of names) { contextsToSave[n] = contexts[n] || ''; }
+      for (const n of names) {
+        contextsToSave[n] = contexts[n] || '';
+      }
       await updateAgentTools(current.id, names, contextsToSave, autoExecuteSettings);
       // persist in local store as well
       useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
@@ -113,11 +135,14 @@ export function AgentsPage() {
     try {
       const agentConfig = await getAgent(current.id);
       const sel: Record<string, boolean> = {};
-      agentConfig.toolIds.forEach(toolName => sel[toolName] = true);
+      agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
       setSelected(sel);
       const ctx: Record<string, string> = {};
       for (const t of allTools) {
-        ctx[t.id] = agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] || t.description || '';
+        ctx[t.id] =
+          agentConfig.contextsByTool[t.id as keyof typeof agentConfig.contextsByTool] ||
+          t.description ||
+          '';
       }
       setContexts(ctx);
       setAutoExecuteSettings(agentConfig.autoExecuteTools);
@@ -149,22 +174,38 @@ export function AgentsPage() {
     }
   };
 
-
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
       <div className="pt-8 w-72 border-r border-warm-300 dark:border-dark-surface-400 p-4 space-y-2">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">Agents</div>
-          <button onClick={openCreateAgentModal} className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 text-[12px] text-warm-900">
+          <button
+            onClick={openCreateAgentModal}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 text-[12px] text-warm-900"
+          >
             <Plus size={14} /> New Agent
           </button>
         </div>
         <div className="space-y-1">
           {agents.map(agent => (
-            <div key={agent.id} className={`flex items-center justify-between px-2 py-1 rounded text-sm cursor-pointer ${currentAgentId === agent.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`} onClick={() => setCurrentAgent(agent.id)}>
-              <span className="line-clamp-1" title={agent.name}>{agent.name}</span>
-              <button onClick={(e) => { e.stopPropagation(); deleteAgent(agent.id); }} className="text-warm-700 hover:text-warm-900 dark:text-dark-surface-600 dark:hover:text-dark-bg-700"><Trash2 size={14} /></button>
+            <div
+              key={agent.id}
+              className={`flex items-center justify-between px-2 py-1 rounded text-sm cursor-pointer ${currentAgentId === agent.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`}
+              onClick={() => setCurrentAgent(agent.id)}
+            >
+              <span className="line-clamp-1" title={agent.name}>
+                {agent.name}
+              </span>
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  deleteAgent(agent.id);
+                }}
+                className="text-warm-700 hover:text-warm-900 dark:text-dark-surface-600 dark:hover:text-dark-bg-700"
+              >
+                <Trash2 size={14} />
+              </button>
             </div>
           ))}
           {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
@@ -176,15 +217,15 @@ export function AgentsPage() {
           <>
             {/* Agent Header */}
             <div className="border-b border-warm-200 dark:border-dark-surface-400 p-8 pb-6">
-              <input 
-                className="bg-transparent text-3xl font-light text-warm-900 dark:text-dark-bg-800 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 mb-2" 
-                value={current.name} 
+              <input
+                className="bg-transparent text-3xl font-light text-warm-900 dark:text-dark-bg-800 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400 mb-2"
+                value={current.name}
                 onChange={e => renameAgent(current.id, e.target.value)}
                 placeholder="Agent name..."
               />
-              <input 
-                className="bg-transparent text-lg text-warm-600 dark:text-dark-surface-600 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400" 
-                value={current.description || ''} 
+              <input
+                className="bg-transparent text-lg text-warm-600 dark:text-dark-surface-600 border-0 outline-0 focus:outline-0 w-full placeholder-warm-400"
+                value={current.description || ''}
                 onChange={e => setAgentDescription(current.id, e.target.value)}
                 placeholder="What does this agent do?"
               />
@@ -201,17 +242,20 @@ export function AgentsPage() {
               contexts={contexts}
               autoExecuteSettings={autoExecuteSettings}
               onToggleTool={handleToggle}
-              onContextChange={(toolName, context) => setContexts(prev => ({ ...prev, [toolName]: context }))}
+              onContextChange={(toolName, context) =>
+                setContexts(prev => ({ ...prev, [toolName]: context }))
+              }
               onToggleAutoExecute={handleToggleAutoExecute}
               onTestTool={handleTestTool}
               handleSave={handleSave}
               handleRevert={handleRevert}
               saveStatus={saveStatus}
-              onSystemPromptChange={(systemPrompt) => useAgentStore.getState().setAgentSystemPrompt(current.id, systemPrompt)}
-              onModelChange={(model) => useAgentStore.getState().setAgentModel(current.id, model)}
+              onSystemPromptChange={systemPrompt =>
+                useAgentStore.getState().setAgentSystemPrompt(current.id, systemPrompt)
+              }
+              onModelChange={model => useAgentStore.getState().setAgentModel(current.id, model)}
               isDevMode={isDevMode}
             />
-
           </>
         ) : null}
       </div>

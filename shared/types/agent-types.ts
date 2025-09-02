@@ -19,6 +19,11 @@ export interface AgentConfig {
   toolIds: ToolName[];
   contextsByTool: Partial<Record<ToolName, string>>;
   autoExecuteTools: Partial<Record<ToolName, boolean>>;
+  // Agent metadata
+  name?: string;
+  description?: string;
+  systemPrompt?: string;
+  model?: string;
 }
 
 export interface AgentMetadata {
