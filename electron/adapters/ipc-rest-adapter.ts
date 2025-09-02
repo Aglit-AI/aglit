@@ -18,7 +18,12 @@ export class IPCRestAdapter {
   /**
    * Create an IPC handler that calls a REST endpoint
    */
-  createIPCHandler(ipcChannel: string, restMethod: string, restPath: string, options: { streaming?: boolean } = {}) {
+  createIPCHandler(
+    ipcChannel: string,
+    restMethod: string,
+    restPath: string,
+    options: { streaming?: boolean } = {}
+  ) {
     if (options.streaming) {
       // Handle streaming responses using Node.js http module for better streaming support
       ipcMain.handle(ipcChannel, async (event, args) => {
@@ -32,9 +37,9 @@ export class IPCRestAdapter {
           // Use Node.js http module for streaming support
           const http = require('http');
           const urlObj = new URL(url);
-          
+
           const postData = restMethod !== 'GET' ? JSON.stringify(args) : '';
-          
+
           const options = {
             hostname: urlObj.hostname,
             port: urlObj.port,
@@ -42,9 +47,9 @@ export class IPCRestAdapter {
             method: restMethod.toUpperCase(),
             headers: {
               'Content-Type': 'application/json',
-              'Accept': 'text/event-stream',
-              'x-streaming': 'true'
-            }
+              Accept: 'text/event-stream',
+              'x-streaming': 'true',
+            },
           };
 
           return new Promise((resolve, reject) => {
@@ -55,15 +60,15 @@ export class IPCRestAdapter {
               }
 
               let buffer = '';
-              
+
               res.on('data', (chunk: Buffer) => {
                 const chunkStr = chunk.toString();
                 buffer += chunkStr;
-                
+
                 // Process Server-Sent Events
                 const lines = buffer.split('\n');
                 buffer = lines.pop() || ''; // Keep incomplete line in buffer
-                
+
                 for (const line of lines) {
                   if (line.startsWith('data: ')) {
                     try {
@@ -91,7 +96,7 @@ export class IPCRestAdapter {
                     }
                   }
                 }
-                
+
                 resolve({ success: true, streaming: true });
               });
             });
@@ -104,7 +109,7 @@ export class IPCRestAdapter {
             if (postData) {
               req.write(postData);
             }
-            
+
             req.end();
           });
         } catch (error) {
@@ -118,7 +123,7 @@ export class IPCRestAdapter {
         try {
           // Handle URL parameters (e.g., :agentId, :userId, :chatId, :messageIndex)
           let url = `${this.baseURL}${restPath}`;
-          
+
           // Replace all URL parameters
           if (args.agentId && restPath.includes(':agentId')) {
             url = url.replace(':agentId', args.agentId);
@@ -133,9 +138,6 @@ export class IPCRestAdapter {
             url = url.replace(':messageIndex', args.messageIndex.toString());
           }
 
-          console.log(`🌐 IPC-REST: ${restMethod.toUpperCase()} ${url}`);
-          console.log(`🌐 IPC-REST body:`, restMethod !== 'GET' ? JSON.stringify(args, null, 2) : 'N/A');
-
           const response = await fetch(url, {
             method: restMethod.toUpperCase(),
             headers: {
@@ -145,8 +147,6 @@ export class IPCRestAdapter {
           });
 
           if (!response.ok) {
-            console.error(`🌐 IPC-REST ERROR: ${response.status} ${response.statusText} for ${url}`);
-            console.error(`🌐 IPC-REST ERROR body:`, await response.text().catch(() => 'Could not read error body'));
             throw new Error(`HTTP error! status: ${response.status}`);
           }
 
@@ -163,7 +163,9 @@ export class IPCRestAdapter {
   /**
    * Create multiple IPC handlers from a route mapping
    */
-  createHandlers(routeMap: Array<{ ipc: string; method: string; path: string; streaming?: boolean }>) {
+  createHandlers(
+    routeMap: Array<{ ipc: string; method: string; path: string; streaming?: boolean }>
+  ) {
     routeMap.forEach(({ ipc, method, path, streaming }) => {
       this.createIPCHandler(ipc, method, path, { streaming });
     });
@@ -175,7 +177,7 @@ export class IPCRestAdapter {
  */
 export function createCommonIPCHandlers(router: Router, baseURL: string = 'http://localhost:8080') {
   const adapter = new IPCRestAdapter(router, baseURL);
-  
+
   // Define common IPC-to-REST mappings. Useful for when we want to expose
   // the same routes on a website or for enterprise use cases.
   const commonRoutes = [

@@ -1,8 +1,9 @@
 import React from 'react';
+
 import { ActionExecutionData } from './chat/ActionExecution';
 
 export interface Message {
-  role: "user" | "assistant" | "system";
+  role: 'user' | 'assistant' | 'system';
   content: string;
   rawContent?: string; // Raw unprocessed content from AI model
   toolExecutions?: ActionExecutionData[];
@@ -18,11 +19,11 @@ export interface Message {
 }
 
 export interface ChatMessage {
-  role: "user" | "assistant" | "system";
+  role: 'user' | 'assistant' | 'system';
   content: string;
 }
 
-export type Provider = "openai" | "anthropic" | "ollama";
+export type Provider = 'openai' | 'anthropic' | 'ollama';
 
 export interface IntegrationCard {
   key: string;
@@ -50,4 +51,5 @@ export interface Chat {
   isBrowserActive?: boolean;
   isStreaming?: boolean;
   hasNewMessages?: boolean;
+  needsUserInput?: boolean;
 }

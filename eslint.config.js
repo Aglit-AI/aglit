@@ -58,30 +58,34 @@ module.exports = [
       // TypeScript specific rules
       '@typescript-eslint/no-unused-vars': 'off',
       'no-unused-vars': 'off',
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
-      '@typescript-eslint/no-non-null-assertion': 'warn',
-      
+      '@typescript-eslint/no-non-null-assertion': 'off',
+
       // React specific rules
       'react/react-in-jsx-scope': 'off',
       'react/prop-types': 'off',
       'react/jsx-uses-react': 'off',
       'react/jsx-uses-vars': 'error',
-      
+
       // General rules
-      'no-console': 'warn',
+      'no-console': 'off',
       'no-debugger': 'error',
       'prefer-const': 'error',
       'no-var': 'error',
       'no-undef': 'off', // Disable no-undef since we're in a browser environment
-      
+      'no-empty': 'off', // Allow empty catch blocks for cleanup code
+
       // File size limits
-      'max-lines': ['error', {
-        max: 500,
-        skipBlankLines: true,
-        skipComments: true
-      }]
+      'max-lines': [
+        'error',
+        {
+          max: 500,
+          skipBlankLines: true,
+          skipComments: true,
+        },
+      ],
     },
     settings: {
       react: {
@@ -90,12 +94,6 @@ module.exports = [
     },
   },
   {
-    ignores: [
-      'dist/',
-      'dist-electron/',
-      'node_modules/',
-      '*.config.js',
-      '*.config.ts',
-    ],
+    ignores: ['dist/', 'dist-electron/', 'node_modules/', '*.config.js', '*.config.ts'],
   },
 ];

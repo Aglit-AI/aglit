@@ -4,11 +4,11 @@ export class GmailService {
   async listMessages(auth: any, args: Record<string, any>): Promise<any> {
     try {
       const gmail = google.gmail({ version: 'v1', auth });
-      
+
       const response = await gmail.users.messages.list({
         userId: 'me',
         q: args.query || '',
-        maxResults: args.maxResults || 10
+        maxResults: args.maxResults || 10,
       });
 
       const messages = response.data.messages || [];
@@ -18,7 +18,7 @@ export class GmailService {
       for (const message of messages.slice(0, limit)) {
         const detail = await gmail.users.messages.get({
           userId: 'me',
-          id: message.id!
+          id: message.id!,
         });
 
         const headers = detail.data.payload?.headers || [];
@@ -32,14 +32,14 @@ export class GmailService {
           subject,
           from,
           date,
-          snippet: detail.data.snippet
+          snippet: detail.data.snippet,
         });
       }
 
       return detailedMessages;
     } catch (error: any) {
       console.error('📧 Gmail List API error:', error);
-      
+
       if (error.code === 400) {
         return {
           success: false,
@@ -48,11 +48,11 @@ export class GmailService {
           fixTool: {
             type: 'restart_auth',
             message: 'Re-authenticate with Google',
-            providerId: 'google'
-          }
+            providerId: 'google',
+          },
         };
       }
-      
+
       if (error.code === 401 || error.code === 403) {
         return {
           success: false,
@@ -61,11 +61,11 @@ export class GmailService {
           fixTool: {
             type: 'restart_auth',
             message: 'Re-authenticate with Google',
-            providerId: 'google'
-          }
+            providerId: 'google',
+          },
         };
       }
-      
+
       throw error;
     }
   }
@@ -81,10 +81,15 @@ export class GmailService {
       if (args.bcc) message += `Bcc: ${args.bcc}\r\n`;
       message += `Subject: ${args.subject}\r\n`;
       message += '\r\n';
-      message += args.body || '';
+      // Convert escaped newlines to actual newlines in the email body
+      const bodyContent = args.body || '';
+      const formattedBody =
+        typeof bodyContent === 'string' ? bodyContent.replace(/\\n/g, '\n') : bodyContent;
+      message += formattedBody;
 
       // Encode the message
-      const encodedMessage = Buffer.from(message).toString('base64')
+      const encodedMessage = Buffer.from(message)
+        .toString('base64')
         .replace(/\+/g, '-')
         .replace(/\//g, '_')
         .replace(/=+$/, '');
@@ -106,11 +111,11 @@ export class GmailService {
         cc: args.cc,
         bcc: args.bcc,
         subject: args.subject,
-        body: args.body
+        body: args.body,
       };
     } catch (error: any) {
       console.error('📧 Gmail Send API error:', error);
-      
+
       if (error.code === 400) {
         return {
           success: false,
@@ -119,11 +124,11 @@ export class GmailService {
           fixTool: {
             type: 'restart_auth',
             message: 'Re-authenticate with Google',
-            providerId: 'google'
-          }
+            providerId: 'google',
+          },
         };
       }
-      
+
       if (error.code === 401 || error.code === 403) {
         return {
           success: false,
@@ -132,11 +137,11 @@ export class GmailService {
           fixTool: {
             type: 'restart_auth',
             message: 'Re-authenticate with Google',
-            providerId: 'google'
-          }
+            providerId: 'google',
+          },
         };
       }
-      
+
       throw error;
     }
   }

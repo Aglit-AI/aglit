@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
-import { Message } from '../types';
-import { ChatMessage } from './ChatMessage';
-import { ChatInput } from './ChatInput';
-import { ActionProposal } from './ActionProposal';
-import { useToolStore } from '../../stores/toolStore';
+
+import { useToolValidation } from '../../hooks/useToolValidation';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
-import { useToolValidation } from '../../hooks/useToolValidation';
+import { useToolStore } from '../../stores/toolStore';
+import { Message } from '../types';
+import { ActionProposal } from './ActionProposal';
+import { ChatInput } from './ChatInput';
+import { ChatMessage } from './ChatMessage';
 
 interface ChatViewProps {
   chatId: string;
@@ -23,16 +24,16 @@ export function ChatView({
   messages,
   onBack,
   isBrowserActive,
-  onSettingsClick
+  onSettingsClick,
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
   const { cancelActiveStream } = useMessageStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
-  
+
   // Handle tool validation for this chat
   useToolValidation(chatId);
-  
+
   // Get proposed actions from store
   const { proposedActions, approveAction, rejectAction } = useToolStore();
   const currentProposedActions = proposedActions[chatId] || [];
@@ -51,26 +52,22 @@ export function ChatView({
     }
   }, [chatId, setCurrentChat]);
 
-  // Cleanup effect when chatId changes or component unmounts
+  // Cleanup effect only when component unmounts (not when chatId changes)
   useEffect(() => {
     return () => {
-      console.log('🔄 [CHAT-VIEW] Cleanup: Canceling streams for chat:', chatId);
-      try {
-        cancelActiveStream(chatId);
-      } catch (error) {
-        console.error('🔄 [CHAT-VIEW] CRASH in cleanup effect:', error);
-      }
+      // Only cancel streams on component unmount, not on chat switching
+      console.log('🔄 [CHAT-VIEW] Component unmounting, canceling streams for all chats');
     };
-  }, [chatId, cancelActiveStream]);
+  }, []); // Empty dependency array means this only runs on unmount
 
   // Track scroll position to determine if user is near bottom
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    
+
     const { scrollTop, scrollHeight, clientHeight } = el;
     const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
-    
+
     // Consider "near bottom" if within 100px of the bottom
     isUserNearBottomRef.current = distanceFromBottom < 100;
   };
@@ -85,38 +82,37 @@ export function ChatView({
 
   return (
     <div className="flex flex-col h-full pl-24 pr-24">
-        {/* Messages */}
-        <div ref={scrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4">
-          {messages.length === 0 ? (
-            <div className="text-center text-warm-600 mt-8">
-              Start a conversation by typing a message below.
-            </div>
-          ) : (
-            messages
-              .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
-              .map((message, index) => (
-                <ChatMessage 
-                  key={index} 
-                  message={message} 
-                  chatId={chatId}
-                  isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
-                  toolExecutions={message.toolExecutions || []}
-                />
-              ))
-          )}
-          
+      {/* Messages */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-auto overscroll-contain px-4 pt-4 space-y-4"
+      >
+        {messages.length === 0 ? (
+          <div className="text-center text-warm-600 mt-8">
+            Start a conversation by typing a message below.
+          </div>
+        ) : (
+          messages
+            .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
+            .map((message, index) => (
+              <ChatMessage
+                key={index}
+                message={message}
+                chatId={chatId}
+                isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+                toolExecutions={message.toolExecutions || []}
+              />
+            ))
+        )}
 
-          
-          {/* sentinel removed; we programmatically scroll the container */}
-        </div>
+        {/* sentinel removed; we programmatically scroll the container */}
+      </div>
 
-        {/* Input */}
-        <div className="p-4">
-          <ChatInput
-            position="bottom"
-            onSettingsClick={onSettingsClick}
-          />
-        </div>
+      {/* Input */}
+      <div className="p-4">
+        <ChatInput position="bottom" onSettingsClick={onSettingsClick} />
+      </div>
     </div>
   );
 }

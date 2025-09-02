@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+
 import { ProposedAction } from '../components/chat/ActionProposal';
 import { useChatStateStore } from './chatStateStore';
 // DEPRECATED: This store is deprecated. Use ActionExecutionProvider context instead.
@@ -20,24 +21,51 @@ interface ToolState {
   proposedActions: { [chatId: string]: ProposedAction[] };
   sessionApprovals: { [tool: string]: boolean }; // Tools approved for the entire session
   executingActions: { [chatId: string]: ApprovedAction[] };
-  actionHistory: { [actionId: string]: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed' }; // Track approval/rejection history
-  
+  actionHistory: {
+    [actionId: string]: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed';
+  }; // Track approval/rejection history
+
   // Actions
   proposeActions: (chatId: string, actions: ProposedAction[]) => void;
-  approveAction: (chatId: string, actionId: string, approvalType: 'once' | 'session') => Promise<void>;
+  approveAction: (
+    chatId: string,
+    actionId: string,
+    approvalType: 'once' | 'session'
+  ) => Promise<void>;
   rejectAction: (chatId: string, actionId: string, feedback?: string) => void;
   clearProposedActions: (chatId: string) => void;
-  getActionStatus: (actionId: string) => 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed';
-  setActionStatus: (actionId: string, status: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed') => void;
+  getActionStatus: (
+    actionId: string
+  ) => 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed';
+  setActionStatus: (
+    actionId: string,
+    status: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed'
+  ) => void;
 }
 
 // Helper function to get provider ID for a tool
 const getProviderIdForTool = (toolName: string): string => {
   const t = toolName.toLowerCase();
-  if (t.startsWith('outlook_') || t.includes('outlook') || t.startsWith('onedrive_') || t.includes('onedrive') || t.includes('microsoft')) {
+  if (
+    t.startsWith('outlook_') ||
+    t.includes('outlook') ||
+    t.startsWith('onedrive_') ||
+    t.includes('onedrive') ||
+    t.includes('microsoft')
+  ) {
     return 'microsoft';
   }
-  if (t.startsWith('gmail_') || t.includes('gmail') || t.startsWith('calendar_') || (t.includes('calendar') && !t.includes('outlook')) || t.startsWith('drive_') || t.includes('drive') || t.includes('google') || t.startsWith('contacts_') || t === 'find_contact') {
+  if (
+    t.startsWith('gmail_') ||
+    t.includes('gmail') ||
+    t.startsWith('calendar_') ||
+    (t.includes('calendar') && !t.includes('outlook')) ||
+    t.startsWith('drive_') ||
+    t.includes('drive') ||
+    t.includes('google') ||
+    t.startsWith('contacts_') ||
+    t === 'find_contact'
+  ) {
     return 'google';
   }
   return 'unknown';
@@ -49,25 +77,25 @@ export const useToolStore = create<ToolState>((set, get) => ({
   sessionApprovals: {},
   executingActions: {},
   actionHistory: {},
-  
+
   // Actions
   proposeActions: (chatId: string, actions: ProposedAction[]) => {
     console.log('🔍 Proposing actions for chat:', chatId, actions);
     set(state => ({
       proposedActions: {
         ...state.proposedActions,
-        [chatId]: [...(state.proposedActions[chatId] || []), ...actions]
-      }
+        [chatId]: [...(state.proposedActions[chatId] || []), ...actions],
+      },
     }));
   },
 
   approveAction: async (chatId: string, actionId: string, approvalType: 'once' | 'session') => {
     console.log('🔍 Approving action:', actionId, 'for chat:', chatId, 'type:', approvalType);
-    
+
     const { proposedActions, executingActions } = get();
     const actions = proposedActions[chatId] || [];
     const action = actions.find(a => a.id === actionId);
-    
+
     if (!action) {
       console.error('Action not found:', actionId);
       return;
@@ -78,8 +106,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
       set(state => ({
         sessionApprovals: {
           ...state.sessionApprovals,
-          [action.tool]: true
-        }
+          [action.tool]: true,
+        },
       }));
     }
 
@@ -87,22 +115,22 @@ export const useToolStore = create<ToolState>((set, get) => ({
     const executingAction: ApprovedAction = {
       ...action,
       status: 'executing',
-      startTime: new Date()
+      startTime: new Date(),
     };
 
     set(state => ({
       executingActions: {
         ...state.executingActions,
-        [chatId]: [...(state.executingActions[chatId] || []), executingAction]
+        [chatId]: [...(state.executingActions[chatId] || []), executingAction],
       },
       proposedActions: {
         ...state.proposedActions,
-        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || []
+        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || [],
       },
       actionHistory: {
         ...state.actionHistory,
-        [actionId]: 'approved'
-      }
+        [actionId]: 'approved',
+      },
     }));
 
     // Execute the action
@@ -110,16 +138,21 @@ export const useToolStore = create<ToolState>((set, get) => ({
       set(state => ({
         actionHistory: {
           ...state.actionHistory,
-          [actionId]: 'executing'
-        }
+          [actionId]: 'executing',
+        },
       }));
 
       // Tool execution has been moved to hooks in components - this store only tracks action states now
-      console.warn('Tool execution through toolStore.approveAction is deprecated. Use ActionExecutionProvider context instead.');
-      const result = { message: 'This action was processed by the deprecated store. Please use the new hook-based system.' };
-      
+      console.warn(
+        'Tool execution through toolStore.approveAction is deprecated. Use ActionExecutionProvider context instead.'
+      );
+      const result = {
+        message:
+          'This action was processed by the deprecated store. Please use the new hook-based system.',
+      };
+
       console.log('🔍 Tool execution result:', result);
-      
+
       // DISABLED: Don't send completion messages that interfere with OAuth flow
       // const { sendMessage } = useMessageStore.getState();
       // const resultMessage = `Tool ${action.tool} completed successfully. Result: ${JSON.stringify(result)}`;
@@ -129,27 +162,26 @@ export const useToolStore = create<ToolState>((set, get) => ({
       set(state => ({
         actionHistory: {
           ...state.actionHistory,
-          [actionId]: 'completed'
-        }
+          [actionId]: 'completed',
+        },
       }));
 
-      // Clean up after a delay
-      setTimeout(() => {
-        set(state => ({
-          executingActions: {
-            ...state.executingActions,
-            [chatId]: state.executingActions[chatId]?.filter(a => a.id !== actionId) || []
-          }
-        }));
-      }, 3000);
-
+      // Clean up execution state immediately after completion
+      set(state => ({
+        executingActions: {
+          ...state.executingActions,
+          [chatId]: state.executingActions[chatId]?.filter(a => a.id !== actionId) || [],
+        },
+      }));
     } catch (error: any) {
       console.error('🔍 Tool execution failed:', error);
-      
+
       // Handle OAuth errors
-      if (error.message?.includes('SCOPE_REQUIRED') || 
-          error.message?.includes('Authentication required') ||
-          error.message?.includes('Please connect your account first')) {
+      if (
+        error.message?.includes('SCOPE_REQUIRED') ||
+        error.message?.includes('Authentication required') ||
+        error.message?.includes('Please connect your account first')
+      ) {
         const provider = getProviderIdForTool(action.tool);
         if (provider !== 'unknown') {
           try {
@@ -157,8 +189,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
             set(state => ({
               actionHistory: {
                 ...state.actionHistory,
-                [actionId]: 'pending'
-              }
+                [actionId]: 'pending',
+              },
             }));
 
             // DISABLED: Don't send OAuth messages that interfere with ActionExecutionProvider
@@ -167,23 +199,30 @@ export const useToolStore = create<ToolState>((set, get) => ({
 
             // Trigger OAuth flow
             // OAuth flow has been moved to hooks in components
-            console.warn('OAuth flow through toolStore is deprecated. Use ActionExecutionProvider context instead.');
-            
-            // Wait a bit for OAuth to complete, then retry
-            setTimeout(async () => {
+            console.warn(
+              'OAuth flow through toolStore is deprecated. Use ActionExecutionProvider context instead.'
+            );
+
+            // Retry immediately after OAuth trigger (no artificial delay needed)
+            (async () => {
               try {
                 console.log('🔄 Retrying action after OAuth...');
                 set(state => ({
                   actionHistory: {
                     ...state.actionHistory,
-                    [actionId]: 'executing'
-                  }
+                    [actionId]: 'executing',
+                  },
                 }));
 
-                // Tool execution has been moved to hooks in components  
-                console.warn('Tool retry execution through toolStore is deprecated. Use ActionExecutionProvider context instead.');
-                const retryResult = { message: 'This retry was processed by the deprecated store. Please use the new hook-based system.' };
-                
+                // Tool execution has been moved to hooks in components
+                console.warn(
+                  'Tool retry execution through toolStore is deprecated. Use ActionExecutionProvider context instead.'
+                );
+                const retryResult = {
+                  message:
+                    'This retry was processed by the deprecated store. Please use the new hook-based system.',
+                };
+
                 // DISABLED: Don't send completion messages that interfere with OAuth flow
                 // const { sendMessage } = useMessageStore.getState();
                 // await sendMessage(`✅ ${action.tool} completed successfully: ${retryResult.message || 'Done'}`, chatId, undefined);
@@ -192,8 +231,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
                 set(state => ({
                   actionHistory: {
                     ...state.actionHistory,
-                    [actionId]: 'completed'
-                  }
+                    [actionId]: 'completed',
+                  },
                 }));
               } catch (retryError: any) {
                 console.error('🔄 Retry after OAuth failed:', retryError);
@@ -203,11 +242,11 @@ export const useToolStore = create<ToolState>((set, get) => ({
                 set(state => ({
                   actionHistory: {
                     ...state.actionHistory,
-                    [actionId]: 'failed'
-                  }
+                    [actionId]: 'failed',
+                  },
                 }));
               }
-            }, 5000); // Wait 5 seconds for OAuth to complete
+            })(); // Execute immediately
 
             return; // Don't continue with error handling
           } catch (oauthError) {
@@ -226,29 +265,27 @@ export const useToolStore = create<ToolState>((set, get) => ({
       set(state => ({
         actionHistory: {
           ...state.actionHistory,
-          [actionId]: 'failed'
-        }
+          [actionId]: 'failed',
+        },
       }));
 
-      // Clean up after a delay
-      setTimeout(() => {
-        set(state => ({
-          executingActions: {
-            ...state.executingActions,
-            [chatId]: state.executingActions[chatId]?.filter(a => a.id !== actionId) || []
-          }
-        }));
-      }, 3000);
+      // Clean up execution state immediately after completion
+      set(state => ({
+        executingActions: {
+          ...state.executingActions,
+          [chatId]: state.executingActions[chatId]?.filter(a => a.id !== actionId) || [],
+        },
+      }));
     }
   },
 
   rejectAction: (chatId: string, actionId: string, feedback?: string) => {
     console.log('🔍 Rejecting action:', actionId, 'for chat:', chatId, 'feedback:', feedback);
-    
+
     const { proposedActions } = get();
     const actions = proposedActions[chatId] || [];
     const action = actions.find(a => a.id === actionId);
-    
+
     if (!action) {
       console.error('Action not found:', actionId);
       return;
@@ -258,12 +295,12 @@ export const useToolStore = create<ToolState>((set, get) => ({
     set(state => ({
       proposedActions: {
         ...state.proposedActions,
-        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || []
+        [chatId]: state.proposedActions[chatId]?.filter(a => a.id !== actionId) || [],
       },
       actionHistory: {
         ...state.actionHistory,
-        [actionId]: 'rejected'
-      }
+        [actionId]: 'rejected',
+      },
     }));
 
     // Add rejection feedback to chat if provided
@@ -278,8 +315,8 @@ export const useToolStore = create<ToolState>((set, get) => ({
     set(state => ({
       proposedActions: {
         ...state.proposedActions,
-        [chatId]: []
-      }
+        [chatId]: [],
+      },
     }));
   },
 
@@ -287,12 +324,15 @@ export const useToolStore = create<ToolState>((set, get) => ({
     return get().actionHistory[actionId] || 'pending';
   },
 
-  setActionStatus: (actionId: string, status: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed') => {
+  setActionStatus: (
+    actionId: string,
+    status: 'approved' | 'rejected' | 'pending' | 'executing' | 'completed' | 'failed'
+  ) => {
     set(state => ({
       actionHistory: {
         ...state.actionHistory,
-        [actionId]: status
-      }
+        [actionId]: status,
+      },
     }));
-  }
+  },
 }));
