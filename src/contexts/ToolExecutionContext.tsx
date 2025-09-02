@@ -190,6 +190,23 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
           `🔍 [CONTINUATION-DEBUG] Tools to continue with:`,
           messageWithCompletedTools.tools.map(t => ({ id: t.id, tool: t.tool, status: t.status }))
         );
+
+        // Mark chat with new message for green bubble if it's not the current chat
+        const { currentChatId } = useChatStateStore.getState();
+        const shouldShowBubble = chatId !== currentChatId;
+        if (shouldShowBubble) {
+          useChatStateStore.getState().markChatWithNewMessage(chatId, false);
+          console.log(
+            '🟢 Tools completed - marked inactive chat for new message indicator:',
+            chatId
+          );
+        } else {
+          console.log(
+            '🟢 Tools completed - skipping new message indicator for active chat:',
+            chatId
+          );
+        }
+
         // Use setTimeout to ensure state update is complete
         setTimeout(() => {
           triggerContinuation(chatId, messageWithCompletedTools.tools);
