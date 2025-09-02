@@ -5,23 +5,9 @@ import { Agent } from '../../../src/stores/agentStore.js';
 import { getDefaultAgents } from '../../config/default-agents.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 
-// Default contexts for each tool
-const DEFAULT_TOOL_CONTEXTS: Record<string, string> = {
-  // Google Workspace tools
-  google_calendar_list: 'Schedule meetings and manage calendar events',
-  google_drive_list: 'Organize and locate important documents',
-  google_gmail_list: 'Help with professional email management and reading',
-  google_gmail_send: 'Send professional emails and manage communication',
-  google_find_contact: 'Find and manage contacts in Google Workspace',
-  // Microsoft 365 tools
-  microsoft_calendar_list: 'Schedule meetings and manage calendar events in Microsoft 365',
-  microsoft_drive_list: 'Organize and locate important documents in OneDrive/SharePoint',
-  microsoft_mail_list: 'Help with professional email management and reading in Outlook',
-};
-
 // Helper function to get tool context with fallback to default
 const getToolContext = (toolName: string, agentContexts?: Record<string, string>): string => {
-  return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
+  return agentContexts?.[toolName] || `Use the ${toolName} tool`;
 };
 
 export class AgentManagementService {

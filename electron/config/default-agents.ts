@@ -15,7 +15,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.',
+      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc.',
     model: 'qwen3:latest',
     toolIds: [
       'google_calendar_list',
@@ -24,13 +24,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
       'google_gmail_send',
       'google_find_contact',
     ],
-    contexts: {
-      google_calendar_list: 'Schedule meetings and manage calendar events',
-      google_drive_list: 'Organize and locate important documents',
-      google_gmail_list: 'Help with professional email management and reading',
-      google_gmail_send: 'Send professional emails and manage communication',
-      google_find_contact: 'Find and manage contacts in Google Workspace',
-    },
+    contexts: {},
     autoExecuteTools: {
       google_calendar_list: true,
       google_drive_list: true,
