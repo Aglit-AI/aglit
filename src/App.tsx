@@ -5,7 +5,7 @@ import { ChatPage } from './pages/ChatPage';
 
 import { useChatStateStore, View } from "./stores/chatStateStore";
 import { HomePage } from './pages/HomePage';
-import { ActionExecutionProvider } from './contexts/ActionExecutionContext';
+import { ToolExecutionProvider } from './contexts/ToolExecutionContext';
 
 // Window typings are declared in src/electron.d.ts
 
@@ -45,7 +45,7 @@ export default function App() {
   const currentChat = getCurrentChat();
 
   return (
-    <ActionExecutionProvider>
+    <ToolExecutionProvider>
       <div
         className="relative flex h-screen text-warm-900 dark:text-dark-bg-800"
         style={{ 
@@ -86,6 +86,6 @@ export default function App() {
           )}
         </main>
       </div>
-    </ActionExecutionProvider>
+    </ToolExecutionProvider>
   );
 }

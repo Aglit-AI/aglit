@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ToolRegistry } from '../../tools/tool-registry.js';
+import { ToolExecutionResponse } from '../../../shared/types/api.js';
 
 // Default contexts for each tool
 const DEFAULT_TOOL_CONTEXTS: Record<string, string> = {
@@ -21,25 +22,25 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
 };
 
 export class AgentManagementService {
-  constructor(private toolRegistry: ToolRegistry) {}
+  constructor(private toolRegistry: ToolRegistry) { }
 
   async getAgentTools(req: Request, res: Response, agentTools: Map<string, string[]>, agentContexts: Map<string, Record<string, string>>) {
     try {
       const { agentId } = req.params;
       const toolNames = agentTools.get(agentId) || [];
       const allTools = this.toolRegistry.getAllTools();
-      
+
       // Get the actual tool objects for the agent's registered tools
       const agentToolsList = allTools.filter(tool => toolNames.includes(tool.name));
-      
+
       // Also get the contexts for these tools with fallback to defaults
       const agentContextsData = agentContexts.get(agentId) || {};
       const contexts = agentToolsList.reduce((acc, tool) => {
         acc[tool.name] = getToolContext(tool.name, agentContextsData);
         return acc;
       }, {} as Record<string, string>);
-      
-      res.json({ 
+
+      res.json({
         tools: agentToolsList,
         contexts,
         total: agentToolsList.length,
@@ -55,45 +56,50 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args, userId } = req.body;
-      
+
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
         return;
       }
-      
+
       // Check if agent has access to this tool
       const agentToolNames = agentTools.get(agentId) || [];
       if (!agentToolNames.includes(toolName)) {
-        res.status(403).json({ 
+        res.status(403).json({
           error: `Agent ${agentId} does not have access to tool: ${toolName}`,
           availableTools: agentToolNames
         });
         return;
       }
-      
+
       // Execute the tool
       const result = await this.toolRegistry.executeTool(toolName, args, userId);
-      res.json({ success: true, result });
+      console.log("result", result)
+      const response: ToolExecutionResponse = { success: true, data: result };
+      res.json(response);
     } catch (error: any) {
       console.error('Execute tool error:', error);
-      
+
       // Check if this is a SCOPE_REQUIRED error and preserve the OAuth details
-      if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
-        res.status(200).json({ 
-          success: false, 
+      if (error instanceof Error && error.message === 'SCOPE_REQUIRED' && (error as any).scopeError) {
+        const scopeError = (error as any).scopeError;
+        const response: ToolExecutionResponse = {
+          success: false,
           error: 'SCOPE_REQUIRED',
-          requiredScope: error.scopeError.requiredScope,
-          providerId: error.scopeError.providerId,
-          authUrl: error.scopeError.authUrl,
-          message: error.scopeError.message
-        });
+          requiredScope: scopeError.requiredScope,
+          providerId: scopeError.providerId,
+          authUrl: scopeError.authUrl,
+          message: scopeError.message
+        };
+        res.status(200).json(response);
         return;
       }
-      
-      res.status(500).json({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Failed to execute tool' 
-      });
+
+      const response: ToolExecutionResponse = {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to execute tool'
+      };
+      res.status(500).json(response);
     }
   }
 
@@ -105,7 +111,7 @@ export class AgentManagementService {
         { id: 'default', name: 'Default Agent', userId, tools: [] },
         { id: 'assistant', name: 'Assistant Agent', userId, tools: ['google_calendar_list', 'google_drive_list'] }
       ];
-      
+
       res.json({ agents });
     } catch (error) {
       console.error('List agents error:', error);
@@ -117,7 +123,7 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const contexts = agentContexts.get(agentId) || {};
-      
+
       res.json({ contexts });
     } catch (error) {
       console.error('Get agent contexts error:', error);
@@ -129,19 +135,19 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolNames, contexts } = req.body;
-      
+
       if (!Array.isArray(toolNames)) {
         res.status(400).json({ error: 'toolNames must be an array' });
         return;
       }
-      
+
       agentTools.set(agentId, toolNames);
-      
+
       // Store contexts if provided
       if (contexts && typeof contexts === 'object') {
         agentContexts.set(agentId, contexts);
       }
-      
+
       res.json({ success: true });
     } catch (error) {
       console.error('Set agent tools error:', error);
@@ -164,11 +170,11 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       let tools = this.toolRegistry.getAllTools();
-      
+
       // Apply agent filter
       const agentToolNames = agentTools.get(agentId) || [];
       tools = tools.filter(tool => agentToolNames.includes(tool.name));
-      
+
       res.json({ tools });
     } catch (error) {
       console.error('List tools error:', error);

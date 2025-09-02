@@ -4,7 +4,7 @@ export class AgentChatService {
   constructor(
     private toolRegistry: any,
     private chatService: any
-  ) {}
+  ) { }
 
   async sendMessage(req: Request, res: Response, agentTools: Map<string, string[]>) {
     try {
@@ -42,7 +42,7 @@ export class AgentChatService {
             const firstUserMessage = messages.find(m => m.role === 'user');
             const chatTitle = firstUserMessage
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-                (firstUserMessage.content.length > 50 ? '...' : '')
+              (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
 
             const newChat = {
@@ -98,11 +98,11 @@ export class AgentChatService {
         .map((tool: any) => {
           const params = tool.inputSchema?.properties
             ? Object.entries(tool.inputSchema.properties)
-                .map(
-                  ([key, value]: [string, any]) =>
-                    `${key}: ${value.description || value.type || 'string'}`
-                )
-                .join(', ')
+              .map(
+                ([key, value]: [string, any]) =>
+                  `${key}: ${value.description || value.type || 'string'}`
+              )
+              .join(', ')
             : '';
 
           return `${tool.name}(${params}) - ${tool.description}`;
@@ -112,7 +112,7 @@ export class AgentChatService {
       const fullSystemPrompt =
         systemPrompt +
         `      
-When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 50 words. You MUST be short and concise with your thinking.
+When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking.
 
 Example format:
 <think>
@@ -275,15 +275,15 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 
       console.log(`🔧 [${streamId}] Stream completed, processing tool calls asynchronously...`);
 
-      // Process tool calls asynchronously to not block stream completion
-      setImmediate(() => {
-        this.processToolCallsAsync(streamId, fullResponse, res);
-      });
+      // Process tool calls synchronously to handle auto-approval flow
+      await this.handleToolCallsWithApproval(streamId, fullResponse, res, req, chatId);
 
-      // Send final done event immediately
-      const doneData = JSON.stringify({ text: '', done: true, chatId });
-      res.write(`data: ${doneData}\n\n`);
-      res.end();
+      // Only end response if no auto-tools were executed (manual approval case)
+      if (!res.writableEnded) {
+        const doneData = JSON.stringify({ text: '', done: true, chatId });
+        res.write(`data: ${doneData}\n\n`);
+        res.end();
+      }
 
       console.log(`🔧 [${streamId}] Response completed and sent to client`);
     } catch (streamError) {
@@ -304,13 +304,15 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     return content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/<think>[\s\S]*$/g, '');
   }
 
-  private async processToolCallsAsync(
+  private async handleToolCallsWithApproval(
     streamId: string,
     fullResponse: string,
-    res: Response
+    res: Response,
+    req: Request,
+    chatId: string
   ): Promise<void> {
     try {
-      console.log(`🔧 [${streamId}] Processing tool calls asynchronously...`);
+      console.log(`🔧 [${streamId}] Processing tool calls with approval logic...`);
 
       // Clean up the full response by removing <think> tags
       const cleanResponse = fullResponse.replace(/<think>[\s\S]*?<\/think>/g, '');
@@ -336,23 +338,152 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
         }
       }
 
-      // Send tool calls if any were found (only if response is still writable)
       if (toolCalls.length > 0 && !res.writableEnded) {
-        console.log(`🔧 [${streamId}] Sending ${toolCalls.length} tool calls to frontend`);
-        // Extract chatId from the request context (we need to get this from the stream context)
-        // Since this is async, we'll need to pass the request context differently
-        // For now, I'll leave this as is and handle it in the frontend stream router
+        console.log(`🔧 [${streamId}] Found ${toolCalls.length} tool calls - sending for manual approval`);
+
+        // NEVER auto-execute tools - always send for manual approval
         const toolCallsData = JSON.stringify({
           text: '',
           done: false,
           toolCalls: toolCalls,
+          requiresApproval: true,
+          chatId
         });
         res.write(`data: ${toolCallsData}\n\n`);
+        console.log(`🔧 [${streamId}] Tool calls sent for manual approval, stream paused`);
       }
 
       console.log(`🔧 [${streamId}] Tool call processing completed`);
     } catch (error) {
       console.error(`🔧 [${streamId}] Tool call processing failed:`, error);
+    }
+  }
+
+
+
+  private async continueWithToolResults(
+    toolResults: any[],
+    req: Request,
+    res: Response,
+    streamId: string,
+    chatId: string
+  ): Promise<void> {
+    try {
+      console.log(`🔧 [${streamId}] Continuing AI response with tool results...`);
+
+      // Create a new message with the tool results to send to the AI
+      const toolResultMessage = {
+        role: 'user',
+        content: `Here are the results from the tools you requested:\n\n${toolResults.map(tr =>
+          `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
+        ).join('\n\n')}\n\nPlease continue with your response using these results.`
+      };
+
+      // Add tool results to the conversation
+      const { messages, systemPrompt, model } = req.body;
+      const updatedMessages = [...messages, toolResultMessage];
+
+      // Start a new AI request with the updated context
+      const newStreamId = `stream_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      console.log(`🔧 [${newStreamId}] Starting new stream with tool results`);
+
+      // Continue streaming the AI response with tool results using the same logic as handleStreamingResponse
+      const ollama_messages = updatedMessages.map(msg => ({
+        role: msg.role,
+        content: msg.content,
+      }));
+
+      // Add system prompt as first message
+      if (systemPrompt) {
+        ollama_messages.unshift({
+          role: 'system',
+          content: systemPrompt,
+        });
+      }
+
+      // Use direct Ollama API call with the same pattern as handleStreamingResponse
+      const response = await fetch('http://localhost:11434/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: model,
+          messages: ollama_messages,
+          stream: true,
+          options: {
+            temperature: 0.7,
+            keep_alive: '5m',
+          },
+        }),
+      });
+
+      if (!response.body) {
+        throw new Error('No response body from Ollama');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let fullResponse = '';
+      let isComplete = false;
+
+      try {
+        while (!isComplete) {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            isComplete = true;
+            break;
+          }
+
+          const chunk = decoder.decode(value);
+          const lines = chunk.split('\n').filter(line => line.trim());
+
+          for (const line of lines) {
+            try {
+              const data = JSON.parse(line);
+              if (data.message && data.message.content) {
+                const content = data.message.content;
+                fullResponse += content;
+
+                // Send the chunk to the frontend immediately without filtering
+                const streamData = JSON.stringify({ text: content, done: false, chatId });
+                res.write(`data: ${streamData}\n\n`);
+              }
+
+              if (data.done) {
+                isComplete = true;
+                break;
+              }
+            } catch (parseError) {
+              console.warn(`🔧 [${newStreamId}] Failed to parse chunk:`, line);
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      console.log(`🔧 [${newStreamId}] Stream completed, checking for new tool calls...`);
+
+      // Process any new tool calls in the continued response
+      await this.handleToolCallsWithApproval(newStreamId, fullResponse, res, req, chatId);
+
+      // Only end response if no new auto-tools were executed
+      if (!res.writableEnded) {
+        const doneData = JSON.stringify({ text: '', done: true, chatId });
+        res.write(`data: ${doneData}\n\n`);
+        res.end();
+      }
+
+      console.log(`🔧 [${newStreamId}] Response completed and sent to client`);
+
+    } catch (error) {
+      console.error(`🔧 [${streamId}] Failed to continue with tool results:`, error);
+      // End response with error
+      const errorData = JSON.stringify({ text: 'Error processing tool results', done: true, chatId });
+      res.write(`data: ${errorData}\n\n`);
+      res.end();
     }
   }
 

@@ -142,7 +142,6 @@ export class MessageStreamHandler {
               role: 'assistant',
               content: lastMessage.content,
               rawContent: lastMessage.rawContent,
-              proposedActions: lastMessage.proposedActions,
             });
             console.log('🔄 Assistant message saved to backend successfully');
           }
@@ -173,7 +172,6 @@ export class MessageStreamHandler {
   }
 
   static handleStreamToolCalls(targetChatId: string, toolCalls: any[]): void {
-    console.log(`🔍 Found ${toolCalls.length} tool calls in stream data`);
     const actions = StreamUtils.createActionProposals(toolCalls);
 
     // Add actions to toolStore and message
@@ -185,10 +183,7 @@ export class MessageStreamHandler {
       const updatedMessages = [...chatForActionUpdate.messages];
       const messageIndex = updatedMessages.length - 1;
       if (updatedMessages[messageIndex]) {
-        updatedMessages[messageIndex] = {
-          ...updatedMessages[messageIndex],
-          proposedActions: actions,
-        };
+        // Actions are now parsed dynamically from content, no need to store separately
       }
       useChatStateStore.getState().updateChat(targetChatId, {
         messages: updatedMessages,

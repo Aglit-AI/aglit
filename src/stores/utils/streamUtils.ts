@@ -26,12 +26,23 @@ export class StreamUtils {
 
   // Convert tool calls to action proposals
   static createActionProposals(toolCalls: Array<{ name: string; arguments: any }>): ProposedAction[] {
-    return toolCalls.map(toolCall => ({
-      id: `${toolCall.name}_${Math.random().toString(36).substr(2, 6)}`,
+    return toolCalls.map((toolCall, index) => ({
+      id: `${toolCall.name}_${index}_${this.hashString(JSON.stringify(toolCall.arguments || {}))}`,
       tool: toolCall.name,
       arguments: toolCall.arguments || {},
       description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
     }));
+  }
+
+  // Create a simple hash of a string for consistent ID generation
+  static hashString(str: string): string {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      const char = str.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash; // Convert to 32-bit integer
+    }
+    return Math.abs(hash).toString(36).substr(0, 6);
   }
 
   // Clean tool_use tags from content

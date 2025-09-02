@@ -73,18 +73,7 @@ export class MessageValidation {
 
           useToolStore.getState().proposeActions(targetChatId, actions);
 
-          const updatedMessages = [...chatForToolParsing.messages];
-          const messageIndex = updatedMessages.length - 1;
-          if (updatedMessages[messageIndex]) {
-            updatedMessages[messageIndex] = {
-              ...updatedMessages[messageIndex],
-              proposedActions: actions,
-            };
-          }
-          useChatStateStore.getState().updateChat(targetChatId, {
-            messages: updatedMessages,
-            updatedAt: new Date(),
-          });
+          // Actions are now parsed dynamically from content, no need to store separately
         }
       }
     }
