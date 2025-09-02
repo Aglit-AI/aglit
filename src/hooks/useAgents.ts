@@ -33,7 +33,7 @@ export function useAgents() {
       // Extract data from the response
       return {
         id: agentId,
-        toolIds: toolsResponse.tools?.map(t => t.id as any) || [],
+        toolIds: toolsResponse.tools?.map(t => t.name as any) || [],
         contextsByTool: toolsResponse.contexts || {},
         autoExecuteTools: toolsResponse.autoExecuteTools || {} as Partial<Record<ToolName, boolean>>
       };

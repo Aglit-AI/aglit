@@ -15,7 +15,10 @@ module.exports = [
         sourceType: 'module',
         ecmaFeatures: {
           jsx: true,
+          decorators: true,
         },
+        experimentalDecorators: true,
+        emitDecoratorMetadata: true,
       },
       globals: {
         window: 'readonly',

@@ -26,6 +26,7 @@ export interface ChatResponse {
 
 export interface Tool {
   id: string;
+  name: string;
   description: string;
   inputSchema?: Record<string, any>;
   category?: string;
