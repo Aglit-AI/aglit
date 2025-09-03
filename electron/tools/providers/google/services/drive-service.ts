@@ -1,6 +1,36 @@
 import { google } from 'googleapis';
 
+import { DoclingService } from '../../system/services/docling-service.js';
+
 export class DriveService {
+  private doclingService = new DoclingService();
+
+  private async generateSignedDownloadUrl(
+    auth: any,
+    fileId: string,
+    fileName?: string
+  ): Promise<string> {
+    try {
+      // Get the access token from the auth client
+      const accessToken = auth.credentials?.access_token;
+
+      if (!accessToken) {
+        console.warn('No access token available, falling back to public URL');
+        return `https://drive.google.com/uc?export=download&id=${fileId}`;
+      }
+
+      // Create a signed URL that includes the access token
+      // This URL will be valid as long as the access token is valid (typically 1 hour)
+      const signedUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&access_token=${accessToken}`;
+
+      console.log('✅ Generated signed download URL for file:', fileName || fileId);
+      return signedUrl;
+    } catch (error: any) {
+      console.error('Failed to generate signed download URL:', error);
+      // Fallback to public URL format
+      return `https://drive.google.com/uc?export=download&id=${fileId}`;
+    }
+  }
   async listFiles(auth: any, args: Record<string, any>): Promise<any> {
     try {
       console.log('📁 Drive API call with args:', JSON.stringify(args, null, 2));
@@ -269,7 +299,7 @@ export class DriveService {
           fileId: fileId,
           alt: 'media',
         });
-        content = response.data;
+        content = String(response.data || '');
       } else if (file.mimeType?.startsWith('application/vnd.google-apps.')) {
         // Export Google Docs formats to text
         let exportMimeType = 'text/plain';
@@ -286,7 +316,7 @@ export class DriveService {
           fileId: fileId,
           mimeType: exportMimeType,
         });
-        content = response.data;
+        content = String(response.data || '');
       } else if (microsoftOfficeFormats.includes(file.mimeType || '')) {
         // Enhanced Microsoft Office document handling
         console.log('📖 Attempting to process Microsoft Office document:', file.mimeType);
@@ -315,21 +345,49 @@ export class DriveService {
               fileId: fileId,
               mimeType: exportMimeType,
             });
-            content = response.data;
+            content = String(response.data || '');
             conversionSuccess = true;
             console.log('📖 Successfully exported Google Docs file');
           } catch (exportError) {
             console.log('📖 Google Docs export failed:', exportError);
           }
         } else {
-          // This is an uploaded Office file - Google Drive export won't work
-          console.log('📖 This is an uploaded Office file, export API will not work');
+          // This is an uploaded Office file - try using Docling to parse it
+          console.log('📖 This is an uploaded Office file, trying Docling parsing');
 
-          // For uploaded Office files, we cannot extract text content via Google Drive API
-          // The files.export API only works for Google Workspace files (Docs, Sheets, Slides)
-          // For uploaded .docx, .xlsx, .pptx files, we need to inform the user
-          console.log('📖 Cannot extract text from uploaded Office files via Google Drive API');
-          conversionSuccess = false;
+          try {
+            // Get the download URL
+            const downloadUrl = await this.generateSignedDownloadUrl(
+              auth,
+              fileId,
+              file.name || 'document'
+            );
+            console.log('📖 Generated download URL for Docling parsing');
+
+            // Check if Docling service is available
+            const healthCheck = await this.doclingService.checkServiceHealth();
+            if (healthCheck.status === 'healthy') {
+              console.log('📖 Docling service is healthy, attempting to parse document');
+
+              // Parse the document using Docling
+              const parseResult = await this.doclingService.parseFromUrl(downloadUrl);
+
+              if (parseResult.success && parseResult.content) {
+                console.log('📖 Successfully parsed document with Docling');
+                content = parseResult.content;
+                conversionSuccess = true;
+              } else {
+                console.log('📖 Docling parsing failed:', parseResult.error);
+                conversionSuccess = false;
+              }
+            } else {
+              console.log('📖 Docling service not available:', healthCheck.error);
+              conversionSuccess = false;
+            }
+          } catch (doclingError) {
+            console.log('📖 Docling parsing attempt failed:', doclingError);
+            conversionSuccess = false;
+          }
         }
 
         // If all export attempts failed, provide enhanced fallback
@@ -373,7 +431,12 @@ export class DriveService {
                       'Once converted to Google Docs format, the text content will be accessible via this tool',
                     ]
                   : ['Open the document in Google Drive to view its contents'],
-                viewerUrl: `https://drive.google.com/file/d/${fileId}/view`,
+                presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${fileId}/view`,
+                downloadableURL: await this.generateSignedDownloadUrl(
+                  auth,
+                  fileId,
+                  file.name || ''
+                ),
                 previewAvailable: false,
               },
               null,
@@ -407,7 +470,12 @@ export class DriveService {
                       'Once converted to Google Docs format, the text content will be accessible via this tool',
                     ]
                   : ['Open the document in Google Drive to view its contents'],
-                viewerUrl: `https://drive.google.com/file/d/${fileId}/view`,
+                presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${fileId}/view`,
+                downloadableURL: await this.generateSignedDownloadUrl(
+                  auth,
+                  fileId,
+                  file.name || ''
+                ),
                 previewAvailable: false,
                 metadataError: true,
               },
@@ -426,13 +494,21 @@ export class DriveService {
         );
       }
 
+      // Generate a signed download URL with authentication
+      const signedDownloadUrl = await this.generateSignedDownloadUrl(
+        auth,
+        file.id || '',
+        file.name || ''
+      );
+
       return {
         fileId: file.id,
         fileName: file.name,
         mimeType: file.mimeType,
         size: file.size,
         content: content,
-        driveUrl: `https://drive.google.com/file/d/${file.id}/view`,
+        downloadableURL: signedDownloadUrl,
+        presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${file.id}/view`,
       };
     } catch (error: any) {
       console.error('📖 Drive readFile error:', error);
@@ -484,7 +560,7 @@ export class DriveService {
 
       // Create the file
       const response = await drive.files.create({
-        resource: fileMetadata,
+        requestBody: fileMetadata,
         media: media,
         fields: 'id,name,mimeType,size,createdTime,webViewLink',
       });

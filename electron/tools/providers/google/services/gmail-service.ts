@@ -54,6 +54,16 @@ export class GmailService {
     } catch (error: any) {
       console.error('📧 Gmail List API error:', error);
 
+      // Check for authentication errors first
+      if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
+        return {
+          success: false,
+          error: 'Authentication required. Please re-authenticate with Google to access Gmail.',
+          errorType: 'auth',
+          needsAuth: true,
+        };
+      }
+
       if (error.code === 400) {
         return {
           success: false,

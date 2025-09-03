@@ -11,12 +11,16 @@ export interface AuthHandlerOptions {
 /**
  * Handle Google OAuth re-authentication
  */
-export const createGoogleReauthHandler = ({ startAuth, waitForAuth, setIsAuthenticating }: AuthHandlerOptions) => {
+export const createGoogleReauthHandler = ({
+  startAuth,
+  waitForAuth,
+  setIsAuthenticating,
+}: AuthHandlerOptions) => {
   return async () => {
     try {
       setIsAuthenticating(true);
-      await startAuth('google', 'current-user');
-      await waitForAuth('google', 'current-user');
+      await startAuth('google', 'default-user');
+      await waitForAuth('google', 'default-user');
       // Reload the page or trigger a re-execution of the tool
       window.location.reload();
     } catch (error) {

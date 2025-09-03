@@ -1,3 +1,4 @@
+import { ToolExecutionResponse } from '../../../shared/types/api.js';
 import { UserConnection } from './auth.js';
 
 export interface ExtendedTool {
@@ -35,7 +36,11 @@ export interface ToolProvider {
   requiresAuth: boolean;
   authProviderId?: string;
   getTools(): ExtendedTool[];
-  executeTool(toolName: string, args: Record<string, any>, userConnection?: UserConnection): Promise<any>;
+  executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: UserConnection
+  ): Promise<ToolExecutionResponse>;
   initialize?(): Promise<void>;
 }
 
@@ -45,12 +50,6 @@ export interface ToolExecutionRequest {
   userId: string;
   agentId?: string;
   provider?: string;
-}
-
-export interface ToolExecutionResponse {
-  success: boolean;
-  result?: any;
-  error?: string;
 }
 
 export interface ToolExecution {

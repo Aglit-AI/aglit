@@ -10,7 +10,8 @@ export type ToolName =
   | 'google_find_contact'
   // System tools
   | 'conversation_complete'
-  | 'prompt_user';
+  | 'prompt_user'
+  | 'parse_document';
 
 export interface AgentConfig {
   id: string;
