@@ -14,6 +14,7 @@ interface ElectronAPI {
     agentId?: string;
     userId?: string;
   }) => Promise<any>;
+  cancelChatStream: (args: { agentId: string; chatId: string }) => Promise<any>;
   onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
   removeChatStreamListener: () => void;
 

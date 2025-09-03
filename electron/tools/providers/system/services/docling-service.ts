@@ -10,8 +10,36 @@ interface ParseResponse {
     content_length?: number;
     file_size?: number;
     pages?: number;
+    total_citations?: number;
+    citations_enabled?: boolean;
+    parsing_method?: string;
   };
+  citations?: Citation[];
   error?: string;
+}
+
+interface Citation {
+  id: string;
+  page: number;
+  bbox?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    width: number;
+    height: number;
+    coordinate_system: string;
+  };
+  text: string;
+  text_snippet: string;
+  item_type: string;
+  char_span?: {
+    start: number;
+    end: number;
+    length?: number;
+  };
+  source_url: string;
+  extraction_timestamp?: string;
 }
 
 export class DoclingService {
@@ -52,6 +80,39 @@ export class DoclingService {
       return {
         success: false,
         error: `Document parsing failed: ${error.message}`,
+      };
+    }
+  }
+
+  async parseWithCitations(url: string, enableCitations: boolean = true): Promise<ParseResponse> {
+    try {
+      const response = await axios.post(`${this.baseUrl}/parse/cited`, 
+        { 
+          url,
+          enable_citations: enableCitations
+        },
+        { timeout: 60000 }
+      );
+      return response.data;
+    } catch (error: any) {
+      if (error.code === 'ECONNREFUSED') {
+        return {
+          success: false,
+          error:
+            'Docling service is not running. Please start the service with: ./services/docling/start.sh',
+        };
+      }
+
+      if (error.response?.status === 400) {
+        return {
+          success: false,
+          error: error.response.data?.detail || 'Invalid URL or document format',
+        };
+      }
+
+      return {
+        success: false,
+        error: `Citation-enabled parsing failed: ${error.message}`,
       };
     }
   }

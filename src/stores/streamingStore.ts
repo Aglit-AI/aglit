@@ -78,6 +78,17 @@ export const useStreamingStore = create<StreamState>((set, get) => ({
       return { activeStreams: newStreams };
     });
     useChatStateStore.getState().stopStreaming(chatId);
+
+    // Cancel the actual stream on the backend
+    const { currentAgentId } = useAgentStore.getState();
+    if (window.electronAPI?.cancelChatStream && currentAgentId) {
+      window.electronAPI.cancelChatStream({
+        agentId: currentAgentId,
+        chatId: chatId
+      }).catch(error => {
+        console.error('Failed to cancel stream on backend:', error);
+      });
+    }
   },
 
   isStreaming: (chatId: string) => {
@@ -221,15 +232,9 @@ const setupStreamHandler = () => {
     window.electronAPI.onChatStream((data: { text: string; done: boolean; chatId: string }) => {
       const { isStreaming, stopStream } = useStreamingStore.getState();
 
-      console.log(`🔥 [SIMPLE-STREAM] Received chunk:`, {
-        hasText: !!data.text,
-        done: data.done,
-        chatId: data.chatId,
-      });
 
       // Only process if we're expecting a stream for this chat
       if (!isStreaming(data.chatId)) {
-        console.log(`🔥 [SIMPLE-STREAM] Ignoring chunk for inactive chat: ${data.chatId}`);
         return;
       }
 
