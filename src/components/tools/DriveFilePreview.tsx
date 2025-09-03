@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 
-import { AlertCircle, File, FileText, Image } from 'lucide-react';
+import { AlertCircle, File, FileText, Image, Eye, Code } from 'lucide-react';
 
 import { ToolCard } from './ui';
 
@@ -12,12 +12,33 @@ interface DriveFilePreviewProps {
     size?: string | number;
     content: string;
     driveUrl?: string;
+    documentPreview?: {
+      hasParsedContent: boolean;
+      hasDocumentMetadata: boolean;
+      parsedContent: string | null;
+      documentMetadata: string | null;
+      originalDocument?: {
+        fileId: string;
+        fileName: string;
+        mimeType?: string;
+        size?: string | number;
+        webViewLink?: string;
+        downloadLink?: string;
+        createdTime?: string;
+        modifiedTime?: string;
+        description?: string;
+      };
+      supportsToggle: boolean;
+    };
   };
   className?: string;
 }
 
 export function DriveFilePreview({ result, className = '' }: DriveFilePreviewProps) {
   console.log('📖 DriveFilePreview component rendered for:', result?.fileName);
+  
+  // State for toggling between document view and parsed content
+  const [viewMode, setViewMode] = useState<'document' | 'parsed'>('document');
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
@@ -76,14 +97,60 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const hasPreviewableContent =
     result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
 
+  // Check if we should show toggle functionality
+  // Show toggle if we have parsed content OR if content looks like parsed text (not JSON)
+  const supportsToggle = (result.documentPreview?.hasParsedContent) ||
+                         (result.content && 
+                          result.content.length > 50 && 
+                          !result.content.startsWith('{') &&
+                          !result.content.includes('office_document_preview') &&
+                          !isConversionFailure);
+
+  // Determine what content to show based on view mode
+  const getActiveContent = () => {
+    if (!supportsToggle) return result.content;
+    
+    if (viewMode === 'parsed') {
+      // If we have structured parsed content, use it, otherwise use the main content
+      return result.documentPreview?.parsedContent || result.content;
+    } else {
+      // For document view, if we have metadata use it, otherwise create a simple iframe view
+      if (result.documentPreview?.documentMetadata) {
+        return result.documentPreview.documentMetadata;
+      }
+      // If no structured metadata, create a simple document view indicator
+      return JSON.stringify({
+        type: 'document_view',
+        fileName: result.fileName,
+        fileId: result.fileId,
+        mimeType: result.mimeType,
+        viewerUrl: `https://drive.google.com/file/d/${result.fileId}/preview`
+      }, null, 2);
+    }
+  };
+
   const getDocumentPreview = () => {
     const mimeType = result.mimeType || '';
-    const content = result.content || '';
+    const content = getActiveContent() || '';
+    
+    // If we're in parsed view and have parsed content, show it as plain text
+    if (viewMode === 'parsed' && supportsToggle) {
+      return (
+        <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-3 max-h-96 overflow-y-auto relative">
+          <pre className="text-xs whitespace-pre-wrap text-warm-700 dark:text-dark-surface-300">
+            {content}
+          </pre>
+          {content.length > 2000 && (
+            <div className="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-warm-50 dark:from-dark-surface-100 to-transparent rounded-b-md"></div>
+          )}
+        </div>
+      );
+    }
 
     // Handle enhanced Office document metadata preview with embedded viewer
     try {
       const parsed = JSON.parse(content);
-      if (parsed.type === 'office_document_preview') {
+      if (parsed.type === 'office_document_preview' || parsed.type === 'document_view') {
         // Create Google Drive viewer URL for embedded preview
         const fileId = parsed.viewerUrl?.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] || result.fileId;
         const googleViewerUrl = `https://drive.google.com/file/d/${fileId}/preview`;
@@ -277,9 +344,38 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
               <h4 className="text-sm font-medium text-warm-800 dark:text-dark-surface-200">
                 Document Preview
               </h4>
-              <span className="text-xs text-warm-500 dark:text-dark-surface-500">
-                {result.content?.length || 0} characters
-              </span>
+              <div className="flex items-center space-x-3">
+                {/* Toggle Controls */}
+                {supportsToggle && (
+                  <div className="flex items-center space-x-1 bg-warm-100 dark:bg-dark-surface-300 rounded-md p-0.5">
+                    <button
+                      onClick={() => setViewMode('document')}
+                      className={`flex items-center space-x-1 px-2 py-1 text-xs rounded ${
+                        viewMode === 'document'
+                          ? 'bg-white dark:bg-dark-surface-100 text-warm-700 dark:text-dark-surface-200 shadow-sm'
+                          : 'text-warm-600 dark:text-dark-surface-400 hover:text-warm-700 dark:hover:text-dark-surface-300'
+                      }`}
+                    >
+                      <Eye size={12} />
+                      <span>Document</span>
+                    </button>
+                    <button
+                      onClick={() => setViewMode('parsed')}
+                      className={`flex items-center space-x-1 px-2 py-1 text-xs rounded ${
+                        viewMode === 'parsed'
+                          ? 'bg-white dark:bg-dark-surface-100 text-warm-700 dark:text-dark-surface-200 shadow-sm'
+                          : 'text-warm-600 dark:text-dark-surface-400 hover:text-warm-700 dark:hover:text-dark-surface-300'
+                      }`}
+                    >
+                      <Code size={12} />
+                      <span>Text</span>
+                    </button>
+                  </div>
+                )}
+                <span className="text-xs text-warm-500 dark:text-dark-surface-500">
+                  {getActiveContent()?.length || 0} characters
+                </span>
+              </div>
             </div>
 
             {getDocumentPreview()}

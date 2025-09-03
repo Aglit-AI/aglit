@@ -5,6 +5,7 @@ import { ModelManagementService } from './model-management-service.js';
 
 export class AgentChatService {
   private modelManagementService: ModelManagementService;
+  private activeStreams: Map<string, AbortController> = new Map();
 
   constructor(
     private toolRegistry: any,
@@ -12,6 +13,30 @@ export class AgentChatService {
     private agentManagementService: AgentManagementService
   ) {
     this.modelManagementService = new ModelManagementService();
+  }
+
+  // Method to cancel a stream for a specific chat
+  cancelStream(chatId: string): boolean {
+    const controller = this.activeStreams.get(chatId);
+    if (controller) {
+      console.log(`🛑 Cancelling stream for chat ${chatId}`);
+      controller.abort();
+      this.activeStreams.delete(chatId);
+      return true;
+    }
+    return false;
+  }
+
+  // Method to cancel all active streams
+  cancelAllStreams(): number {
+    let cancelled = 0;
+    for (const [chatId, controller] of this.activeStreams.entries()) {
+      console.log(`🛑 Cancelling stream for chat ${chatId}`);
+      controller.abort();
+      cancelled++;
+    }
+    this.activeStreams.clear();
+    return cancelled;
   }
 
   async sendMessage(req: Request, res: Response) {
@@ -166,6 +191,15 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     const { chatId } = req.body;
     const streamId = `stream_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
+    // Create abort controller for this stream
+    const abortController = new AbortController();
+    if (chatId) {
+      // Cancel any existing stream for this chat
+      this.cancelStream(chatId);
+      // Store new controller
+      this.activeStreams.set(chatId, abortController);
+    }
+
     // Set up SSE headers
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -173,6 +207,13 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       Connection: 'keep-alive',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Cache-Control',
+    });
+
+    // Clean up controller when client disconnects
+    req.on('close', () => {
+      if (chatId) {
+        this.cancelStream(chatId);
+      }
     });
 
     // Prepare messages for Ollama chat API - format for chat completion
@@ -190,7 +231,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     }
 
     try {
-      // Use direct Ollama API call with concurrent support
+      // Use direct Ollama API call with concurrent support and abort controller
       const response = await fetch('http://localhost:11434/api/chat', {
         method: 'POST',
         headers: {
@@ -202,6 +243,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           stream: true,
           options: modelConfig.options || {},
         }),
+        signal: abortController.signal,
       });
 
       if (!response.body) {
@@ -249,6 +291,10 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
         }
       } finally {
         reader.releaseLock();
+        // Clean up this stream from active streams
+        if (chatId) {
+          this.activeStreams.delete(chatId);
+        }
       }
 
       console.log(`🔧 [${streamId}] Stream completed, processing tool calls asynchronously...`);
@@ -261,16 +307,39 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       }
 
       console.log(`🔧 [${streamId}] Response completed and sent to client`);
-    } catch (streamError) {
+    } catch (streamError: any) {
+      // Clean up active stream
+      if (chatId) {
+        this.activeStreams.delete(chatId);
+      }
+      
+      // Handle AbortError (stream was cancelled)
+      if (streamError.name === 'AbortError') {
+        console.log(`🛑 [${streamId}] Stream was cancelled for chat ${chatId}`);
+        if (!res.writableEnded) {
+          const cancelledData = JSON.stringify({
+            text: '',
+            done: true,
+            chatId,
+            cancelled: true,
+          });
+          res.write(`data: ${cancelledData}\n\n`);
+          res.end();
+        }
+        return;
+      }
+      
       console.error(`🔧 [${streamId}] Streaming failed:`, streamError);
-      const errorData = JSON.stringify({
-        text: 'Sorry, I encountered an error while processing your request. Please try again.',
-        done: true,
-        chatId,
-        error: streamError instanceof Error ? streamError.message : 'Unknown error',
-      });
-      res.write(`data: ${errorData}\n\n`);
-      res.end();
+      if (!res.writableEnded) {
+        const errorData = JSON.stringify({
+          text: 'Sorry, I encountered an error while processing your request. Please try again.',
+          done: true,
+          chatId,
+          error: streamError instanceof Error ? streamError.message : 'Unknown error',
+        });
+        res.write(`data: ${errorData}\n\n`);
+        res.end();
+      }
     }
   }
 

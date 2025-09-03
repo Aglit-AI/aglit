@@ -22,7 +22,6 @@ export function ChatPage({
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
   
-  console.log('🔄 [CHAT-PAGE] Rendering ChatPage with chat:', chat?.id, chat?.title);
   
   // Early return with error state if chat is null/undefined
   if (!chat) {

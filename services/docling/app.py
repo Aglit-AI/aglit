@@ -41,7 +41,13 @@ class ParseResponse(BaseModel):
     success: bool
     content: Optional[str] = None
     metadata: Optional[dict] = None
+    citations: Optional[list] = None
     error: Optional[str] = None
+
+class ParseWithCitationsRequest(BaseModel):
+    url: HttpUrl
+    enable_citations: bool = True
+    format: Optional[str] = None
 
 # Initialize document converter
 converter = DocumentConverter()
@@ -74,17 +80,46 @@ async def parse_url(request: ParseURLRequest):
             
             # Extract content and metadata
             content = result.document.export_to_markdown()
+            
+            # Extract citation information from document structure
+            citations = []
+            try:
+                for page_idx, page in enumerate(result.document.pages):
+                    for item in page.children:
+                        if hasattr(item, 'prov') and item.prov:
+                            citation = {
+                                "page": page_idx + 1,
+                                "bbox": {
+                                    "x1": item.prov.bbox.l,
+                                    "y1": item.prov.bbox.t,
+                                    "x2": item.prov.bbox.r,
+                                    "y2": item.prov.bbox.b,
+                                    "coordinate_system": getattr(item.prov.bbox, 'coord_origin', 'top_left')
+                                } if item.prov.bbox else None,
+                                "text_snippet": item.text[:100] if hasattr(item, 'text') and item.text else "",
+                                "item_type": item.__class__.__name__,
+                                "char_span": {
+                                    "start": item.prov.span.start,
+                                    "end": item.prov.span.end
+                                } if hasattr(item.prov, 'span') and item.prov.span else None
+                            }
+                            citations.append(citation)
+            except Exception as citation_error:
+                print(f"Citation extraction warning: {citation_error}")
+            
             metadata = {
                 "source_url": str(request.url),
                 "file_type": file_extension,
                 "content_length": len(content),
-                "pages": len(result.document.pages) if hasattr(result.document, 'pages') else None
+                "pages": len(result.document.pages) if hasattr(result.document, 'pages') else None,
+                "total_citations": len(citations)
             }
             
             return ParseResponse(
                 success=True,
                 content=content,
-                metadata=metadata
+                metadata=metadata,
+                citations=citations
             )
             
         finally:
@@ -125,24 +160,146 @@ async def parse_upload(file: UploadFile = File(...)):
             
             # Extract content and metadata
             markdown_content = result.document.export_to_markdown()
+            
+            # Extract citation information from document structure
+            citations = []
+            try:
+                for page_idx, page in enumerate(result.document.pages):
+                    for item in page.children:
+                        if hasattr(item, 'prov') and item.prov:
+                            citation = {
+                                "page": page_idx + 1,
+                                "bbox": {
+                                    "x1": item.prov.bbox.l,
+                                    "y1": item.prov.bbox.t,
+                                    "x2": item.prov.bbox.r,
+                                    "y2": item.prov.bbox.b,
+                                    "coordinate_system": getattr(item.prov.bbox, 'coord_origin', 'top_left')
+                                } if item.prov.bbox else None,
+                                "text_snippet": item.text[:100] if hasattr(item, 'text') and item.text else "",
+                                "item_type": item.__class__.__name__,
+                                "char_span": {
+                                    "start": item.prov.span.start,
+                                    "end": item.prov.span.end
+                                } if hasattr(item.prov, 'span') and item.prov.span else None
+                            }
+                            citations.append(citation)
+            except Exception as citation_error:
+                print(f"Citation extraction warning: {citation_error}")
+            
             metadata = {
                 "filename": file.filename,
                 "file_type": file_extension,
                 "content_length": len(markdown_content),
                 "file_size": len(content),
-                "pages": len(result.document.pages) if hasattr(result.document, 'pages') else None
+                "pages": len(result.document.pages) if hasattr(result.document, 'pages') else None,
+                "total_citations": len(citations)
             }
             
             return ParseResponse(
                 success=True,
                 content=markdown_content,
-                metadata=metadata
+                metadata=metadata,
+                citations=citations
             )
             
         finally:
             # Clean up temporary file
             os.unlink(tmp_path)
             
+    except Exception as e:
+        return ParseResponse(
+            success=False,
+            error=f"Document parsing failed: {str(e)}"
+        )
+
+@app.post("/parse/cited", response_model=ParseResponse)
+async def parse_with_citations(request: ParseWithCitationsRequest):
+    """Parse a document with enhanced citation tracking"""
+    try:
+        # Download the file from URL
+        response = requests.get(str(request.url), timeout=30)
+        response.raise_for_status()
+        
+        # Get file extension from URL
+        parsed_url = urlparse(str(request.url))
+        file_extension = Path(parsed_url.path).suffix.lower()
+        
+        # Create temporary file
+        with tempfile.NamedTemporaryFile(suffix=file_extension, delete=False) as tmp_file:
+            tmp_file.write(response.content)
+            tmp_path = tmp_file.name
+        
+        try:
+            # Parse the document with enhanced options
+            result = converter.convert(tmp_path)
+            
+            # Extract content with citation markers if enabled
+            content = result.document.export_to_markdown()
+            
+            # Enhanced citation extraction with more details
+            citations = []
+            if request.enable_citations:
+                try:
+                    for page_idx, page in enumerate(result.document.pages):
+                        for item in page.children:
+                            if hasattr(item, 'prov') and item.prov:
+                                # Create unique citation ID
+                                citation_id = f"cite_{page_idx + 1}_{len(citations) + 1}"
+                                
+                                citation = {
+                                    "id": citation_id,
+                                    "page": page_idx + 1,
+                                    "bbox": {
+                                        "x1": item.prov.bbox.l,
+                                        "y1": item.prov.bbox.t,
+                                        "x2": item.prov.bbox.r,
+                                        "y2": item.prov.bbox.b,
+                                        "width": item.prov.bbox.r - item.prov.bbox.l,
+                                        "height": item.prov.bbox.b - item.prov.bbox.t,
+                                        "coordinate_system": getattr(item.prov.bbox, 'coord_origin', 'top_left')
+                                    } if item.prov.bbox else None,
+                                    "text": item.text if hasattr(item, 'text') else "",
+                                    "text_snippet": (item.text[:100] + "...") if hasattr(item, 'text') and len(item.text) > 100 else (item.text if hasattr(item, 'text') else ""),
+                                    "item_type": item.__class__.__name__,
+                                    "char_span": {
+                                        "start": item.prov.span.start,
+                                        "end": item.prov.span.end,
+                                        "length": item.prov.span.end - item.prov.span.start if hasattr(item.prov.span, 'start') and hasattr(item.prov.span, 'end') else None
+                                    } if hasattr(item.prov, 'span') and item.prov.span else None,
+                                    "source_url": str(request.url),
+                                    "extraction_timestamp": None  # Could add timestamp if needed
+                                }
+                                citations.append(citation)
+                except Exception as citation_error:
+                    print(f"Enhanced citation extraction warning: {citation_error}")
+            
+            metadata = {
+                "source_url": str(request.url),
+                "file_type": file_extension,
+                "content_length": len(content),
+                "pages": len(result.document.pages) if hasattr(result.document, 'pages') else None,
+                "total_citations": len(citations),
+                "citations_enabled": request.enable_citations,
+                "parsing_method": "enhanced_with_coordinates"
+            }
+            
+            return ParseResponse(
+                success=True,
+                content=content,
+                metadata=metadata,
+                citations=citations if request.enable_citations else None
+            )
+            
+        finally:
+            # Clean up temporary file
+            os.unlink(tmp_path)
+            
+    except requests.RequestException as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to download document: {str(e)}"
+        )
     except Exception as e:
         return ParseResponse(
             success=False,

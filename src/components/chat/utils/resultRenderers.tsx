@@ -102,8 +102,18 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
   },
   google_drive_read_file: {
     component: DriveFilePreview,
-    validator: result => result && typeof result === 'object' && result.fileId && result.fileName,
-    propMapper: result => ({ result }),
+    validator: result => {
+      // Handle both wrapped and unwrapped result formats
+      const data = result && typeof result === 'object' && result.success === true && result.data
+        ? result.data
+        : result;
+      return data && typeof data === 'object' && data.fileId && data.fileName;
+    },
+    propMapper: result => ({ 
+      result: result && typeof result === 'object' && result.success === true && result.data
+        ? result.data
+        : result
+    }),
   },
 
   // System tools

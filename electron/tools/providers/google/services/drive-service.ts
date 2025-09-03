@@ -292,6 +292,7 @@ export class DriveService {
       ];
 
       let content = '';
+      let conversionSuccess = false;
 
       if (supportedMimeTypes.includes(file.mimeType || '')) {
         // Direct download for supported text formats
@@ -356,28 +357,70 @@ export class DriveService {
           console.log('📖 This is an uploaded Office file, trying Docling parsing');
 
           try {
-            // Get the download URL
-            const downloadUrl = await this.generateSignedDownloadUrl(
-              auth,
-              fileId,
-              file.name || 'document'
-            );
-            console.log('📖 Generated download URL for Docling parsing');
-
-            // Check if Docling service is available
+            // Check if Docling service is available first
             const healthCheck = await this.doclingService.checkServiceHealth();
             if (healthCheck.status === 'healthy') {
-              console.log('📖 Docling service is healthy, attempting to parse document');
+              console.log('📖 Docling service is healthy, attempting to download and parse document');
 
-              // Parse the document using Docling
-              const parseResult = await this.doclingService.parseFromUrl(downloadUrl);
+              // Download the file directly using Google Drive API
+              const fileResponse = await drive.files.get({
+                fileId: fileId,
+                alt: 'media',
+              });
 
-              if (parseResult.success && parseResult.content) {
-                console.log('📖 Successfully parsed document with Docling');
-                content = parseResult.content;
-                conversionSuccess = true;
+              if (fileResponse.data) {
+                console.log('📖 Successfully downloaded file from Google Drive');
+                
+                // Create a temporary file path
+                const fs = require('fs');
+                const path = require('path');
+                const os = require('os');
+                
+                const tempDir = os.tmpdir();
+                const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
+                const tempFilePath = path.join(tempDir, tempFileName);
+                
+                // Convert data to Buffer if it's a Blob or other format
+                let fileBuffer;
+                if (fileResponse.data instanceof Buffer) {
+                  fileBuffer = fileResponse.data;
+                } else if (typeof fileResponse.data === 'string') {
+                  fileBuffer = Buffer.from(fileResponse.data);
+                } else {
+                  // Handle Blob or other object types by converting to Buffer
+                  console.log('📖 Converting response data to Buffer, type:', typeof fileResponse.data);
+                  const arrayBuffer = await fileResponse.data.arrayBuffer();
+                  fileBuffer = Buffer.from(arrayBuffer);
+                }
+                
+                // Write the file data to temp location
+                fs.writeFileSync(tempFilePath, fileBuffer);
+                console.log('📖 Wrote file to temporary location:', tempFilePath);
+
+                // Parse the document using Docling file upload
+                const parseResult = await this.doclingService.parseFromFile(tempFilePath, file.name || 'document');
+
+                if (parseResult.success && parseResult.content) {
+                  console.log('📖 Successfully parsed document with Docling');
+                  console.log('📖 Content length:', parseResult.content.length);
+                  console.log('📖 Content preview:', parseResult.content.substring(0, 200));
+                  content = parseResult.content;
+                  conversionSuccess = true;
+                } else {
+                  console.log('📖 Docling parsing failed:', parseResult.error);
+                  console.log('📖 Parse result:', JSON.stringify(parseResult, null, 2));
+                  conversionSuccess = false;
+                }
+
+                // Clean up temp file
+                try {
+                  fs.unlinkSync(tempFilePath);
+                  console.log('📖 Cleaned up temporary file');
+                } catch (cleanupError) {
+                  console.log('📖 Failed to clean up temporary file:', cleanupError);
+                }
               } else {
-                console.log('📖 Docling parsing failed:', parseResult.error);
+                console.log('📖 No file data received from Google Drive');
                 conversionSuccess = false;
               }
             } else {
@@ -421,22 +464,8 @@ export class DriveService {
                 webViewLink: metadata.webViewLink,
                 thumbnailLink: metadata.thumbnailLink,
                 isUploadedOfficeFile: isUploadedOfficeFile,
-                message: isUploadedOfficeFile
-                  ? 'This is an uploaded Microsoft Office document. Google Drive can only extract text from files that have been converted to Google Docs format.'
-                  : 'This document could not be converted to text, but you can view it directly in Google Drive.',
-                suggestions: isUploadedOfficeFile
-                  ? [
-                      'Open the document in Google Drive to view its contents',
-                      'To extract text in the future, right-click the file in Google Drive and select "Open with > Google Docs" to convert it',
-                      'Once converted to Google Docs format, the text content will be accessible via this tool',
-                    ]
-                  : ['Open the document in Google Drive to view its contents'],
-                presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${fileId}/view`,
-                downloadableURL: await this.generateSignedDownloadUrl(
-                  auth,
-                  fileId,
-                  file.name || ''
-                ),
+                url: `https://drive.google.com/file/d/${fileId}/view`,
+                data: content,
                 previewAvailable: false,
               },
               null,
@@ -465,17 +494,13 @@ export class DriveService {
                   : 'This document could not be converted to text, but you can view it directly in Google Drive.',
                 suggestions: isUploadedOfficeFile
                   ? [
-                      'Open the document in Google Drive to view its contents',
-                      'To extract text in the future, right-click the file in Google Drive and select "Open with > Google Docs" to convert it',
-                      'Once converted to Google Docs format, the text content will be accessible via this tool',
-                    ]
+                    'Open the document in Google Drive to view its contents',
+                    'To extract text in the future, right-click the file in Google Drive and select "Open with > Google Docs" to convert it',
+                    'Once converted to Google Docs format, the text content will be accessible via this tool',
+                  ]
                   : ['Open the document in Google Drive to view its contents'],
-                presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${fileId}/view`,
-                downloadableURL: await this.generateSignedDownloadUrl(
-                  auth,
-                  fileId,
-                  file.name || ''
-                ),
+                url: `https://drive.google.com/file/d/${fileId}/view`,
+                content,
                 previewAvailable: false,
                 metadataError: true,
               },
@@ -501,6 +526,13 @@ export class DriveService {
         file.name || ''
       );
 
+      console.log('📖 Final content length before return:', content ? content.length : 'null/undefined');
+      console.log('📖 Final content type:', typeof content);
+      console.log('📖 Final content preview:', content ? content.substring(0, 100) : 'no content');
+
+      // Determine if we have parsed text content vs document metadata
+      const isParsedContent = conversionSuccess && content && typeof content === 'string' && !content.startsWith('{');
+      
       return {
         fileId: file.id,
         fileName: file.name,
@@ -509,6 +541,25 @@ export class DriveService {
         content: content,
         downloadableURL: signedDownloadUrl,
         presentationURLToBeUsedOnlyByFrontend: `https://drive.google.com/file/d/${file.id}/view`,
+        // Enhanced preview data for toggle functionality
+        documentPreview: {
+          hasParsedContent: isParsedContent,
+          hasDocumentMetadata: !isParsedContent && content,
+          parsedContent: isParsedContent ? content : null,
+          documentMetadata: !isParsedContent && content ? content : null,
+          originalDocument: {
+            fileId: file.id,
+            fileName: file.name,
+            mimeType: file.mimeType,
+            size: file.size,
+            webViewLink: `https://drive.google.com/file/d/${file.id}/view`,
+            downloadLink: signedDownloadUrl,
+            createdTime: file.createdTime,
+            modifiedTime: file.modifiedTime,
+            description: file.description
+          },
+          supportsToggle: true
+        }
       };
     } catch (error: any) {
       console.error('📖 Drive readFile error:', error);

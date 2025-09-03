@@ -265,20 +265,12 @@ export function ChatMessage({
     const content = message.rawContent || message.content;
     // If we have incomplete think tags, we're still thinking (even if not loading)
     if (content.includes('<think>') && !content.includes('</think>')) {
-      console.log('🤔 Message showing thinking box due to incomplete think tags:', {
-        content: content.substring(0, 100),
-        isLoading: message.isLoading,
-      });
       return true;
     }
 
     if (message.isLoading) {
       // If we're loading but have no content yet, assume we'll be thinking
       if (!content.trim()) {
-        console.log('🤔 Message showing thinking box due to loading with no content:', {
-          isLoading: message.isLoading,
-          hasContent: !!content.trim(),
-        });
         return true;
       }
     }
@@ -361,6 +353,12 @@ export function ChatMessage({
               `🔐 [EXECUTION-DEBUG] About to execute tool: ${actionToExecute.tool} for action ${actionToExecute.id}`
             );
             console.log(`🔐 [EXECUTION-DEBUG] Action details:`, actionToExecute);
+
+            // Set status to executing before starting tool execution
+            updateToolInMessages(targetChatId, actionToExecute.id, {
+              status: 'executing',
+              startTime: new Date(),
+            });
 
             // Use executeTool directly instead of executeAction wrapper
             const response = await executeTool(

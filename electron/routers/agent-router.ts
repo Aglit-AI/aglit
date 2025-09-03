@@ -51,8 +51,31 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   // Send message to agent
   router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));
 
+  // Cancel stream for a specific chat
+  router.post('/:agentId/cancel-stream', (req, res) => {
+    try {
+      const { chatId } = req.body;
+      if (!chatId) {
+        return res.status(400).json({ error: 'chatId is required' });
+      }
+      
+      const cancelled = agentChatService.cancelStream(chatId);
+      res.json({ 
+        success: true, 
+        cancelled,
+        message: cancelled ? 'Stream cancelled' : 'No active stream found'
+      });
+    } catch (error) {
+      console.error('Cancel stream error:', error);
+      res.status(500).json({ error: 'Failed to cancel stream' });
+    }
+  });
+
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // No dynamic agent management needed
+
+  // Expose the agentChatService for external access
+  (router as any).agentChatService = agentChatService;
 
   return router;
 }

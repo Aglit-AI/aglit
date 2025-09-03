@@ -30,7 +30,8 @@ export class StreamUtils {
       id: `${toolCall.name}_${index}_${this.hashString(JSON.stringify(toolCall.arguments || {}))}`,
       tool: toolCall.name,
       arguments: toolCall.arguments || {},
-      description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`
+      description: `Execute ${toolCall.name} with arguments: ${JSON.stringify(toolCall.arguments || {})}`,
+      status: 'pending' as const
     }));
   }
 
