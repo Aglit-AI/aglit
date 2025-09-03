@@ -11,7 +11,8 @@ export type ToolName =
   // System tools
   | 'conversation_complete'
   | 'prompt_user'
-  | 'cite_document';
+  | 'cite_document'
+  | 'search_conversation';
 
 export interface AgentConfig {
   id: string;

@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useCallback, useContext, useState } from 'react';
+import { ReactNode, createContext, useCallback, useContext, useRef, useState } from 'react';
 
 import { ToolExecutionData } from '../components/chat/ToolExecution';
 import { useChatStateStore } from '../stores/chatStateStore';
@@ -19,6 +19,11 @@ interface ToolExecutionContextType {
   getToolResult: (toolId: string, chatId: string) => any;
   getToolError: (toolId: string, chatId: string) => string | undefined;
   isExecuting: boolean;
+  // New methods for tracking tool execution state across chat switches
+  isToolAutoApproved: (toolId: string, chatId: string) => boolean;
+  markToolAutoApproved: (toolId: string, chatId: string) => void;
+  hasToolSentContinuation: (toolId: string, chatId: string) => boolean;
+  markToolContinuationSent: (toolId: string, chatId: string) => void;
 }
 
 const ToolExecutionContext = createContext<ToolExecutionContextType | undefined>(undefined);
@@ -28,10 +33,16 @@ interface ToolExecutionProviderProps {
 }
 
 export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) {
+  // Persistent tracking sets that survive component re-renders and chat switches
+  const autoApprovedTools = useRef<Set<string>>(new Set());
+  const continuationSentTools = useRef<Set<string>>(new Set());
+  
+  // Helper function to create a unique key for chatId + toolId
+  const getToolKey = useCallback((toolId: string, chatId: string) => `${chatId}:${toolId}`, []);
+
   // Helper function to find and update a tool in messages
   const updateToolInMessages = useCallback(
     (chatId: string, toolId: string, updates: Partial<ToolExecutionData>) => {
-      console.log(`🔍 [TOOL-DEBUG] Updating tool ${toolId} in chat ${chatId} with:`, updates);
       const chatState = useChatStateStore.getState();
       const chat = chatState.chats.find(c => c.id === chatId);
       if (!chat) return;
@@ -46,9 +57,6 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
           const toolExists = actions.some(action => action.id === toolId);
           if (toolExists) {
             // For now, we'll store the updates in a separate field since we can't modify the parsed content
-            console.log(
-              `🔍 [TOOL-DEBUG] Storing updates for tool ${toolId} in message field _tool_${toolId}`
-            );
             const updatedMessage = { ...message, [`_tool_${toolId}`]: updates };
 
             // Note: Continuation logic moved to auto-execution useEffect for cleaner timing
@@ -84,18 +92,6 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
             // Apply any stored updates from the _tool_${toolId} field
             const updates = (message as any)[`_tool_${toolId}`];
             const finalTool = updates ? { ...tool, ...updates } : tool;
-            console.log(`🔍 [TOOL-DEBUG] Found tool ${toolId}:`, {
-              hasUpdates: !!updates,
-              updates,
-              finalTool: {
-                id: finalTool.id,
-                approvalStatus: finalTool.approvalStatus,
-                status: finalTool.status,
-                hasResult: !!finalTool.result,
-                resultType: typeof finalTool.result,
-                resultValue: finalTool.result,
-              },
-            });
             return finalTool;
           }
         }
@@ -158,6 +154,39 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
     [findToolInMessages]
   );
 
+  // New tracking methods for preventing duplicate executions across chat switches
+  const isToolAutoApproved = useCallback(
+    (toolId: string, chatId: string) => {
+      const key = getToolKey(toolId, chatId);
+      return autoApprovedTools.current.has(key);
+    },
+    [getToolKey]
+  );
+
+  const markToolAutoApproved = useCallback(
+    (toolId: string, chatId: string) => {
+      const key = getToolKey(toolId, chatId);
+      autoApprovedTools.current.add(key);
+    },
+    [getToolKey]
+  );
+
+  const hasToolSentContinuation = useCallback(
+    (toolId: string, chatId: string) => {
+      const key = getToolKey(toolId, chatId);
+      return continuationSentTools.current.has(key);
+    },
+    [getToolKey]
+  );
+
+  const markToolContinuationSent = useCallback(
+    (toolId: string, chatId: string) => {
+      const key = getToolKey(toolId, chatId);
+      continuationSentTools.current.add(key);
+    },
+    [getToolKey]
+  );
+
   // Check if any tools are currently executing (simplified check)
   const isExecuting = false; // TODO: Implement proper execution tracking if needed
 
@@ -169,6 +198,10 @@ export function ToolExecutionProvider({ children }: ToolExecutionProviderProps) 
     getToolResult,
     getToolError,
     isExecuting,
+    isToolAutoApproved,
+    markToolAutoApproved,
+    hasToolSentContinuation,
+    markToolContinuationSent,
   };
 
   return (

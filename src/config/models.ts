@@ -55,7 +55,7 @@ export const AVAILABLE_MODELS: Model[] = [
     ollamaParams: {
       temperature: 0.7,
       num_predict: 512,        // Balanced response length
-      num_ctx: 8192,           // Medium context window
+      num_ctx: 32768,          // Larger context window (32K) for complex tasks
       num_thread: -1,          // Use all CPU threads
       top_k: 40,               // Balanced sampling
       top_p: 0.9,              // Good token diversity
@@ -87,7 +87,7 @@ export const AVAILABLE_MODELS: Model[] = [
     ollamaParams: {
       temperature: 0.7,
       num_predict: 512,        // Balanced response length
-      num_ctx: 8192,           // Medium context window
+      num_ctx: 32768,          // Larger context window (32K) for complex tasks
       num_thread: -1,          // Use all CPU threads
       top_k: 40,               // Balanced sampling
       top_p: 0.9,              // Good token diversity
@@ -119,7 +119,7 @@ export const AVAILABLE_MODELS: Model[] = [
     ollamaParams: {
       temperature: 0.7,
       num_predict: 512,        // Balanced response length
-      num_ctx: 4096,           // Medium context window
+      num_ctx: 16384,          // Increased context window (16K)
       num_thread: -1,          // Use all CPU threads
       top_k: 40,               // Balanced sampling
       top_p: 0.9,              // Good token diversity
@@ -150,7 +150,7 @@ export const AVAILABLE_MODELS: Model[] = [
     ollamaParams: {
       temperature: 0.7,
       num_predict: 256,        // Very short responses for speed
-      num_ctx: 2048,           // Small context window for speed
+      num_ctx: 8192,           // Increased context window (8K)
       num_thread: -1,          // Use all CPU threads
       top_k: 20,               // Very narrow sampling for speed
       top_p: 0.8,              // Focus on high-probability tokens

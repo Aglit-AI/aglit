@@ -107,13 +107,41 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
       const data = result && typeof result === 'object' && result.success === true && result.data
         ? result.data
         : result;
-      return data && typeof data === 'object' && data.fileId && data.fileName;
+      // New clean format: just check for required fields
+      return data && typeof data === 'object' && data.fileId && data.fileName && data.url && data.signedUrl;
     },
-    propMapper: result => ({ 
-      result: result && typeof result === 'object' && result.success === true && result.data
+    propMapper: result => {
+      const data = result && typeof result === 'object' && result.success === true && result.data
         ? result.data
-        : result
-    }),
+        : result;
+      
+      // Map new clean format to the format the original component expects
+      return { 
+        result: {
+          fileId: data.fileId,
+          fileName: data.fileName,
+          mimeType: data.mimeType,
+          size: data.size,
+          content: data.parsedContent || '', // Map parsedContent to content
+          driveUrl: data.url,
+          documentPreview: {
+            hasParsedContent: !!data.parsedContent,
+            hasDocumentMetadata: true, // Always show iframe option
+            parsedContent: data.parsedContent || null,
+            documentMetadata: `https://drive.google.com/file/d/${data.fileId}/preview`, // iframe URL
+            originalDocument: {
+              fileId: data.fileId,
+              fileName: data.fileName,
+              mimeType: data.mimeType,
+              size: data.size,
+              webViewLink: data.url,
+              downloadLink: data.signedUrl,
+            },
+            supportsToggle: !!data.parsedContent
+          }
+        }
+      };
+    },
   },
 
   // System tools

@@ -13,7 +13,6 @@ import { createChatRouter } from './routers/chat-router.js';
 import { createMCPRouter } from './routers/mcp-router.js';
 import { createModelRouter } from './routers/model-router.js';
 import { createUserRouter } from './routers/user-router.js';
-import { aiRequestQueue } from './services/ai-request-queue.js';
 import { ChatService } from './services/chat-service.js';
 
 dotenv.config();
@@ -228,26 +227,6 @@ async function createWindow() {
         });
       });
 
-      // Add AI queue status endpoint for debugging
-      expressApp.get('/debug/queue', (req: any, res: any) => {
-        const status = aiRequestQueue.getQueueStatus();
-        res.json({
-          status: 'ok',
-          queue: status,
-          timestamp: new Date().toISOString(),
-        });
-      });
-
-      // Add endpoint to clear the queue (emergency use)
-      expressApp.post('/debug/queue/clear', (req: any, res: any) => {
-        const cleared = aiRequestQueue.clearQueue();
-        res.json({
-          status: 'ok',
-          cleared,
-          message: `Cleared ${cleared} requests from queue`,
-          timestamp: new Date().toISOString(),
-        });
-      });
 
       // Mount routers
       expressApp.use('/mcp', mcpRouter);

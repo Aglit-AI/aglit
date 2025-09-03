@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { AlertCircle, File, FileText, Image, Eye, Code } from 'lucide-react';
+import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'lucide-react';
 
 import { ToolCard } from './ui';
 
@@ -86,16 +86,15 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     return 'Document';
   };
 
-  const isBinaryContent =
-    result.content?.startsWith('[Binary file content') ||
-    result.content?.includes('cannot display as text');
-
-  const isConversionFailure =
-    result.content?.includes('Microsoft Office document') &&
-    result.content?.includes('convert it to Google Docs format');
-
-  const hasPreviewableContent =
-    result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
+  // Function to open URL in native browser
+  const openInNativeBrowser = (url: string) => {
+    if (typeof window !== 'undefined' && (window as any).electronAPI?.openExternal) {
+      (window as any).electronAPI.openExternal(url);
+    } else {
+      // Fallback for web environment
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   // Check if we should show toggle functionality
   // Show toggle if we have parsed content OR if content looks like parsed text (not JSON)
@@ -128,6 +127,17 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
       }, null, 2);
     }
   };
+  
+  const isBinaryContent =
+    result.content?.startsWith('[Binary file content') ||
+    result.content?.includes('cannot display as text');
+
+  const isConversionFailure =
+    result.content?.includes('Microsoft Office document') &&
+    result.content?.includes('convert it to Google Docs format');
+
+  const hasPreviewableContent =
+    result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
 
   const getDocumentPreview = () => {
     const mimeType = result.mimeType || '';
@@ -143,6 +153,24 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
           {content.length > 2000 && (
             <div className="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-warm-50 dark:from-dark-surface-100 to-transparent rounded-b-md"></div>
           )}
+        </div>
+      );
+    }
+
+    // If we have document metadata (iframe URL), show iframe
+    if (result.documentPreview?.hasDocumentMetadata && result.documentPreview?.documentMetadata) {
+      return (
+        <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
+          <iframe
+            src={result.documentPreview.documentMetadata}
+            width="100%"
+            height="300"
+            frameBorder="0"
+            className="rounded"
+            title={`Preview of ${result.fileName}`}
+            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+            loading="lazy"
+          />
         </div>
       );
     }
@@ -304,7 +332,10 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   return (
     <div className={`w-full space-y-3 ${className}`}>
       {/* File Header */}
-      <ToolCard className="p-4">
+      <ToolCard 
+        className="p-4 cursor-pointer hover:bg-warm-50 dark:hover:bg-dark-surface-50 transition-colors"
+        onClick={() => openInNativeBrowser(result?.documentPreview?.originalDocument?.webViewLink || result?.driveUrl || `https://drive.google.com/file/d/${result?.fileId}/view`)}
+      >
         <div className="flex items-start space-x-3">
           {/* File Icon */}
           <div className="flex-shrink-0 mt-0.5">{getFileIcon(result.mimeType)}</div>
@@ -332,6 +363,11 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
                 </>
               )}
             </div>
+          </div>
+
+          {/* External link icon */}
+          <div className="flex items-center">
+            <ExternalLink size={14} className="text-warm-500 dark:text-dark-surface-400" />
           </div>
         </div>
       </ToolCard>
