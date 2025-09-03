@@ -43,6 +43,7 @@ function ThoughtProcess({
   // Always start expanded, and stay expanded when streaming
   const [isExpanded, setIsExpanded] = React.useState(true);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [showScrollIndicator, setShowScrollIndicator] = React.useState(false);
 
   // When streaming ends and we have complete content, keep expanded by default
   React.useEffect(() => {
@@ -52,12 +53,27 @@ function ThoughtProcess({
     }
   }, [isStreaming, content]);
 
-  // Auto-scroll to bottom when content changes
+  // Auto-scroll to bottom when content changes and check if scrollable
   React.useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+
+      // Initially don't show indicator (will be set by scroll handler if user scrolls)
+      setShowScrollIndicator(false);
     }
   }, [content]);
+
+  // Handle scroll to show/hide indicator
+  const handleScroll = React.useCallback(() => {
+    if (scrollRef.current) {
+      const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
+      const isScrollable = scrollHeight > clientHeight;
+      const hasScrolledFromTop = scrollTop > 10; // Show gradient only after scrolling 10px from top
+
+      // Show indicator if scrollable and has scrolled from top
+      setShowScrollIndicator(isScrollable && hasScrolledFromTop);
+    }
+  }, []);
 
   if (!content.trim() && !isStreaming) return null;
 
@@ -128,11 +144,18 @@ function ThoughtProcess({
 
         {(isExpanded || isStreaming) && content.trim() && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
-            <div
-              ref={scrollRef}
-              className="text-xs text-warm-800 dark:text-dark-surface-700 whitespace-pre-wrap leading-relaxed max-h-20 overflow-y-auto"
-            >
-              {content.trim()}
+            <div className="relative">
+              <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed max-h-14 overflow-y-auto scrollbar-thin scrollbar-thumb-warm-300 dark:scrollbar-thumb-dark-surface-400 scrollbar-track-transparent"
+              >
+                {content.trim().replace(/\n+/g, ' ')}
+              </div>
+              {/* Fade gradient to indicate more content below - only show when scrollable and not at bottom */}
+              {showScrollIndicator && (
+                <div className="absolute top-0 left-0 right-0 h-4 bg-gradient-to-b from-warm-50 dark:from-dark-surface-100 via-warm-50/50 dark:via-dark-surface-100/50 to-transparent pointer-events-none"></div>
+              )}
             </div>
           </div>
         )}

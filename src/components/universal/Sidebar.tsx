@@ -11,6 +11,7 @@ import {
   Settings,
   Trash2,
   User,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -156,6 +157,13 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           >
             <Bot size={16} />
             Agents
+          </button>
+          <button
+            onClick={() => onNavigate?.('tools')}
+            className={`w-full flex items-center gap-2 px-2 py-2 rounded-md text-sm transition ${isActiveView('tools') ? 'bg-warm-200 dark:bg-dark-surface-300 text-warm-900 dark:text-dark-bg-800' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70 text-warm-800 dark:text-dark-surface-700'}`}
+          >
+            <Wrench size={16} />
+            Tools
           </button>
         </nav>
 

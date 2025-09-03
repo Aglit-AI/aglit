@@ -13,28 +13,11 @@ import {
   Users,
 } from 'lucide-react';
 
+import { ContactSearchResult, hasResults, isIntegrationError } from '../../types/toolResult';
 import { ToolButton, ToolCard, ToolIconButton } from './ui';
 
-interface Contact {
-  name: string;
-  emails: string[];
-  phones: string[];
-  organization: string;
-  source: string;
-  title?: string;
-  department?: string;
-  photoUrl?: string;
-}
-
 interface ContactSearchResultsProps {
-  data: {
-    count: number;
-    results: Contact[];
-    query: string;
-    searchMethods?: string[];
-    message?: string;
-    error?: string;
-  };
+  data: ContactSearchResult;
   className?: string;
   onReauth?: () => void;
 }
@@ -44,6 +27,7 @@ export function ContactSearchResults({
   className = '',
   onReauth,
 }: ContactSearchResultsProps) {
+  console.log('ContactSearchResults received data:', data);
   const [copiedItems, setCopiedItems] = useState<Set<string>>(new Set());
 
   const copyToClipboard = async (text: string, itemId: string) => {
@@ -162,7 +146,35 @@ export function ContactSearchResults({
     );
   }
 
-  if (!data.results || data.results.length === 0) {
+  if (!hasResults(data)) {
+    // Check if this is an auth/integration error vs. genuinely no results
+    const hasIntegrationError = isIntegrationError(data);
+
+    if (hasIntegrationError) {
+      return (
+        <div className={`p-6 text-center ${className}`}>
+          <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-6 border border-red-200 dark:border-red-800">
+            <Search className="w-12 h-12 mx-auto mb-4 text-red-400 dark:text-red-500 opacity-60" />
+            <h3 className="text-xs font-semibold text-red-800 dark:text-red-300 mb-2">
+              Integration Error
+            </h3>
+            <p className="text-xs text-red-700 dark:text-red-400 mb-4">
+              {data.error || 'The Google integration is not working properly.'}
+            </p>
+            <div className="text-xs text-red-600 dark:text-red-500 bg-red-100 dark:bg-red-900/30 rounded p-3">
+              <strong>What happened:</strong>
+              <ul className="mt-2 space-y-1 text-left list-disc list-inside">
+                <li>The connection to Google services failed</li>
+                <li>Authentication may have expired</li>
+                <li>Required permissions may be missing</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Genuinely no results found
     return (
       <div className={`p-6 text-center ${className}`}>
         <div className="bg-warm-25 dark:bg-dark-surface-75 rounded-lg p-6 border border-warm-200 dark:border-dark-surface-300">

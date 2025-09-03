@@ -1,3 +1,4 @@
+import { ToolExecutionResponse } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 
@@ -43,28 +44,35 @@ export class SystemToolsProvider implements ToolProvider {
     toolName: string,
     args: Record<string, any>,
     userConnection?: UserConnection
-  ): Promise<any> {
+  ): Promise<ToolExecutionResponse> {
     switch (toolName) {
       case 'conversation_complete':
         return {
           success: true,
-          message: 'Conversation marked as complete',
-          summary: args.summary || 'Task completed',
-          reason: args.reason || 'User request fulfilled',
-          conversationComplete: true,
+          data: {
+            message: 'Conversation marked as complete',
+            summary: args.summary || 'Task completed',
+            reason: args.reason || 'User request fulfilled',
+            conversationComplete: true,
+          },
         };
       case 'prompt_user':
         return {
           success: true,
-          message: 'User input requested',
-          question: args.question,
-          context: args.context,
-          reason: args.reason,
-          conversationComplete: true, // Stop the conversation so user can respond
-          userPrompt: true,
+          data: {
+            message: 'User input requested',
+            question: args.question,
+            context: args.context,
+            reason: args.reason,
+            conversationComplete: true, // Stop the conversation so user can respond
+            userPrompt: true,
+          },
         };
       default:
-        throw new Error(`Unknown tool: ${toolName}`);
+        return {
+          success: false,
+          error: `Unknown tool: ${toolName}`,
+        };
     }
   }
 }

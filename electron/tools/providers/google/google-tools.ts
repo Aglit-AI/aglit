@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 
+import { ToolExecutionResponse } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 import { CalendarService } from './services/calendar-service.js';
@@ -206,7 +207,7 @@ export class GoogleToolsProvider implements ToolProvider {
         id: 'google_find_contact',
         name: 'Google Contacts (Read)',
         description:
-          'Find contacts by name or email using Google contacts and Gmail history. Use larger pageSize (10-20) for better results.',
+          'Find contacts by name or email with Gmail-like autocomplete suggestions. Uses Google Contacts, Other Contacts, Google Workspace Directory (Admin SDK), and Gmail interaction history with frequency-based ranking. Includes organization colleagues like Gmail. Use larger pageSize (10-20) for comprehensive results.',
         category: 'contacts',
         providerId: 'google',
         requiresAuth: true,
@@ -234,18 +235,52 @@ export class GoogleToolsProvider implements ToolProvider {
     ];
   }
 
+  /**
+   * Wrapper to handle Google tool results consistently
+   * Checks for error/needsAuth fields and converts them to proper ToolExecutionResponse format
+   */
+  private wrapToolResult(result: any): ToolExecutionResponse {
+    // Check if result has error or needsAuth fields (common in our Google services)
+    if (result && typeof result === 'object') {
+      if (result.error || result.needsAuth) {
+        return {
+          success: false,
+          error: result.error || 'Authentication required',
+          errorType: 'auth',
+          ...(result.needsAuth && {
+            requiredScope: 'https://www.googleapis.com/auth/contacts.readonly',
+            providerId: 'google',
+          }),
+        };
+      }
+
+      // If no error, it's a successful result
+      return {
+        success: true,
+        data: result,
+      };
+    }
+
+    // For simple results (arrays, strings, etc.)
+    return {
+      success: true,
+      data: result,
+    };
+  }
+
   async executeTool(
     toolName: string,
     args: Record<string, any>,
     userConnection?: UserConnection
-  ): Promise<any> {
+  ): Promise<ToolExecutionResponse> {
     if (!userConnection) {
       const scopeError = new Error('SCOPE_REQUIRED');
       (scopeError as any).scopeError = {
-        requiredScope: 'gmail.readonly',
+        requiredScope:
+          'gmail.readonly contacts contacts.readonly contacts.other.readonly directory.readonly profile userinfo.email userinfo.profile',
         providerId: 'google',
         message:
-          'This tool requires Google authentication. Please authenticate with your Google account to access Gmail data for contact searches.',
+          'This tool requires comprehensive Google authentication with access to Gmail, Contacts, Other Contacts, Directory, and Profile information. Please re-authenticate to enable all contact search features.',
       };
       throw scopeError;
     }
@@ -263,21 +298,24 @@ export class GoogleToolsProvider implements ToolProvider {
 
     switch (toolName) {
       case 'google_calendar_list':
-        return this.calendarService.listEvents(auth, args);
+        return this.wrapToolResult(await this.calendarService.listEvents(auth, args));
       case 'google_drive_list':
-        return this.driveService.listFiles(auth, args);
+        return this.wrapToolResult(await this.driveService.listFiles(auth, args));
       case 'google_drive_read_file':
-        return this.driveService.readFile(auth, args);
+        return this.wrapToolResult(await this.driveService.readFile(auth, args));
       case 'google_drive_write_file':
-        return this.driveService.writeFile(auth, args);
+        return this.wrapToolResult(await this.driveService.writeFile(auth, args));
       case 'google_gmail_list':
-        return this.gmailService.listMessages(auth, args);
+        return this.wrapToolResult(await this.gmailService.listMessages(auth, args));
       case 'google_gmail_send':
-        return this.gmailService.sendMessage(auth, args);
+        return this.wrapToolResult(await this.gmailService.sendMessage(auth, args));
       case 'google_find_contact':
-        return this.contactsService.findContact(auth, args);
+        return this.wrapToolResult(await this.contactsService.findContact(auth, args));
       default:
-        throw new Error(`Unknown tool: ${toolName}`);
+        return {
+          success: false,
+          error: `Unknown tool: ${toolName}`,
+        };
     }
   }
 }

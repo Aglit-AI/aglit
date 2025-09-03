@@ -27,8 +27,16 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
   // Gmail tools
   google_gmail_list: {
     component: GmailMessageList,
-    validator: result => Array.isArray(result),
-    propMapper: result => ({ messages: result }),
+    validator: result =>
+      Array.isArray(result) ||
+      (result &&
+        typeof result === 'object' &&
+        result.success === true &&
+        Array.isArray(result.data)),
+    propMapper: result => ({
+      messages:
+        result && typeof result === 'object' && result.success === true ? result.data : result,
+    }),
   },
   google_gmail_send: {
     component: GenericResult,
@@ -54,22 +62,43 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
   // Contact tools
   google_find_contact: {
     component: ContactSearchResults,
-    validator: result => result && typeof result === 'object',
-    propMapper: (result, toolName, onReauth) => ({ data: result, onReauth }),
+    validator: result =>
+      result &&
+      typeof result === 'object' &&
+      (result.success === true || result.results !== undefined),
+    propMapper: (result, toolName, onReauth) => ({
+      data: result.success === true ? result.data : result,
+      onReauth,
+    }),
   },
 
   // Calendar tools
   google_calendar_list: {
     component: CalendarEventsList,
-    validator: result => Array.isArray(result),
-    propMapper: result => ({ events: result }),
+    validator: result =>
+      Array.isArray(result) ||
+      (result &&
+        typeof result === 'object' &&
+        result.success === true &&
+        Array.isArray(result.data)),
+    propMapper: result => ({
+      events:
+        result && typeof result === 'object' && result.success === true ? result.data : result,
+    }),
   },
 
   // Drive tools
   google_drive_list: {
     component: DriveFileList,
-    validator: result => Array.isArray(result),
-    propMapper: result => ({ files: result }),
+    validator: result =>
+      Array.isArray(result) ||
+      (result &&
+        typeof result === 'object' &&
+        result.success === true &&
+        Array.isArray(result.data)),
+    propMapper: result => ({
+      files: result && typeof result === 'object' && result.success === true ? result.data : result,
+    }),
   },
   google_drive_read_file: {
     component: DriveFilePreview,
@@ -127,21 +156,45 @@ export function renderSpecializedResult(
     resultType: typeof result,
     isArray: Array.isArray(result),
     resultLength: Array.isArray(result) ? result.length : 'N/A',
+    hasSuccess: result && typeof result === 'object' && 'success' in result,
+    successValue: result && typeof result === 'object' ? result.success : 'N/A',
   });
 
-  const renderer = findToolRenderer(toolName);
+  // Handle error results first
+  if (result && typeof result === 'object' && result.success === false) {
+    console.log(`❌ Error result detected for "${toolName}", showing GenericResult`);
+    return (
+      <GenericResult
+        result={{
+          success: false,
+          message: result.error || 'Operation failed',
+          errorType: result.errorType,
+          providerId: result.providerId,
+        }}
+        onReauth={onReauth}
+      />
+    );
+  }
 
+  const renderer = findToolRenderer(toolName);
   if (!renderer) {
-    console.log(`❌ No renderer found for tool "${toolName}"`);
+    console.log(`❌ No renderer found for "${toolName}"`);
     return null;
   }
 
-  console.log(`🔍 Found renderer, checking validation...`);
-  const isValidResult = renderer.validator(result);
-  console.log(`🔍 Validation result:`, isValidResult);
+  console.log(`✅ Found renderer for "${toolName}":`, renderer.component.name);
+
+  // For wrapped successful results, validate against the inner data
+  const dataToValidate =
+    result && typeof result === 'object' && result.success === true && result.data
+      ? result.data
+      : result;
+
+  const isValidResult = renderer.validator(dataToValidate);
+  console.log(`🔍 Validation result for "${toolName}":`, isValidResult, 'on data:', dataToValidate);
 
   if (!isValidResult) {
-    console.log(`❌ Validation failed for tool "${toolName}"`);
+    console.log(`❌ Validation failed, returning null for "${toolName}"`);
     return null;
   }
 

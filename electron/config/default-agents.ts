@@ -15,7 +15,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc. You write professionally and show information clearly. Avoid emojis and etc. Use links whenever possible and organize things cleanly into tables.',
+      'You are a professional executive assistant with Google Workspace access and document parsing capabilities. Help users efficiently manage email, calendar, contacts, and documents. You can parse and analyze documents (PDF, DOCX, PPTX, XLSX, etc.) from URLs or files to extract structured content. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc. You write professionally and show information clearly. Avoid emojis and etc. Use links whenever possible and organize things cleanly into tables.',
     model: 'qwen3:latest',
     toolIds: [
       'google_calendar_list',
@@ -25,6 +25,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
       'google_gmail_list',
       'google_gmail_send',
       'google_find_contact',
+      'parse_document',
     ],
     contexts: {},
     autoExecuteTools: {
@@ -35,6 +36,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
       google_gmail_list: true,
       google_find_contact: true,
       google_gmail_send: false, // Email sending requires approval
+      parse_document: true, // Document parsing is safe to auto-execute
     },
   },
 ];

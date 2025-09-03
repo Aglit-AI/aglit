@@ -61,7 +61,7 @@ const saveChatToBackend = async (chat: Chat) => {
   }
 };
 
-export type View = 'home' | 'agents' | 'chat' | 'settings';
+export type View = 'home' | 'agents' | 'tools' | 'chat' | 'settings';
 
 interface ChatState {
   // Basic state

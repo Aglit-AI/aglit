@@ -1,10 +1,9 @@
 // Shared API types between frontend and backend
-
-import { 
-  GoogleDriveFile, 
-  GoogleCalendarEvent, 
-  GoogleGmailMessage, 
-  ContactSearchResult 
+import {
+  ContactSearchResult,
+  GoogleCalendarEvent,
+  GoogleDriveFile,
+  GoogleGmailMessage,
 } from './tool-types';
 
 // Base response interface
@@ -25,6 +24,7 @@ export interface ToolExecutionSuccessResponse<T = unknown> extends ApiResponse<T
 export interface ToolExecutionErrorResponse extends ApiResponse<never> {
   success: false;
   error: string;
+  errorType?: 'auth' | 'validation' | 'network' | 'unknown';
   message?: string;
   // OAuth-specific error fields
   requiredScope?: string;
@@ -32,13 +32,18 @@ export interface ToolExecutionErrorResponse extends ApiResponse<never> {
   authUrl?: string;
 }
 
-export type ToolExecutionResponse<T = unknown> = ToolExecutionSuccessResponse<T> | ToolExecutionErrorResponse;
+export type ToolExecutionResponse<T = unknown> =
+  | ToolExecutionSuccessResponse<T>
+  | ToolExecutionErrorResponse;
 
 // Tool-specific response types
 export type GoogleDriveListResponse = ToolExecutionResponse<GoogleDriveFile[]>;
 export type GoogleCalendarListResponse = ToolExecutionResponse<GoogleCalendarEvent[]>;
 export type GoogleGmailListResponse = ToolExecutionResponse<GoogleGmailMessage[]>;
-export type GoogleGmailSendResponse = ToolExecutionResponse<{ messageId: string; success: boolean }>;
+export type GoogleGmailSendResponse = ToolExecutionResponse<{
+  messageId: string;
+  success: boolean;
+}>;
 export type GoogleContactSearchResponse = ToolExecutionResponse<ContactSearchResult>;
 
 // Re-export commonly used types

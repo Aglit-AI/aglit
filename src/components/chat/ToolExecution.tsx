@@ -249,6 +249,7 @@ export function ToolExecution({
   });
 
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
+  const hasAuthError = hasFailedResult && result.errorType === 'auth';
   const fixTool = hasFailedResult ? result.fixTool : null;
 
   // Automatically trigger fix tool when detected (once)
@@ -431,26 +432,43 @@ export function ToolExecution({
             {/* Failed Result */}
             {shouldShowExecutionDetails &&
               ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
-              (result || error) && (
-                <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
-                  <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
-                    {hasFailedResult ? 'Result:' : 'Error:'}
-                  </div>
-                  <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
-                    {hasFailedResult
-                      ? typeof result === 'string'
-                        ? result
-                        : JSON.stringify(result, null, 2)
-                      : error}
-                  </div>
-                  {fixTool && isAuthenticating && (
-                    <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
-                      <Loader2 size={12} className="mr-1 animate-spin" />
-                      Authenticating...
+              (result || error) &&
+              (() => {
+                // Try to render with specialized result renderer first
+                if (hasFailedResult) {
+                  const specializedResult = renderSpecializedResult(
+                    result,
+                    toolName,
+                    handleGoogleReauth,
+                    tool.arguments
+                  );
+                  if (specializedResult) {
+                    return specializedResult;
+                  }
+                }
+
+                // Fallback to basic error display
+                return (
+                  <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
+                    <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
+                      {hasFailedResult ? 'Result:' : 'Error:'}
                     </div>
-                  )}
-                </div>
-              )}
+                    <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
+                      {hasFailedResult
+                        ? typeof result === 'string'
+                          ? result
+                          : JSON.stringify(result, null, 2)
+                        : error}
+                    </div>
+                    {fixTool && isAuthenticating && (
+                      <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
+                        <Loader2 size={12} className="mr-1 animate-spin" />
+                        Authenticating...
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
         )}
       </div>
