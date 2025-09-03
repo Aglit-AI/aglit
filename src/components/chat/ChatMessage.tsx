@@ -571,9 +571,9 @@ export function ChatMessage({
                 <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>
               ),
               ol: ({ children }) => (
-                <ol className="list-decimal list-inside mb-2 space-y-1">{children}</ol>
+                <ol className="list-decimal list-outside mb-2 space-y-1 ml-6">{children}</ol>
               ),
-              li: ({ children }) => <li className="ml-2">{children}</li>,
+              li: ({ children }) => <li className="leading-relaxed">{children}</li>,
               blockquote: ({ children }) => (
                 <blockquote className="border-l-4 border-warm-400 dark:border-dark-surface-400 pl-4 italic text-warm-600 dark:text-dark-surface-600 mb-2">
                   {children}

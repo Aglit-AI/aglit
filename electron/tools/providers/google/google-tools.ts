@@ -58,7 +58,7 @@ export class GoogleToolsProvider implements ToolProvider {
         id: 'google_drive_list',
         name: 'Google Drive List (Read)',
         description:
-          'Search and list Google Drive files. Use "search" for general text search in file names and content, or "ownerName" to find files owned by a specific person. Do not use regex patterns or complex query syntax.',
+          'Search and list Google Drive files. Use "search" for simple text search in file names and content, or "ownerName" to find files owned by a specific person. DO NOT USE OR, AND, or other complex query operators.',
         category: 'files',
         providerId: 'google',
         requiresAuth: true,
@@ -72,7 +72,7 @@ export class GoogleToolsProvider implements ToolProvider {
             search: {
               type: 'string',
               description:
-                'Search text to find in file names and content. Use simple text only, no regex patterns or special syntax.',
+                'Search text to find in file names and content. Use simple text only - NO OR, AND, quotes, regex patterns, or boolean operators. For multiple terms like "resume OR cv", make separate calls with "resume" and "cv".',
             },
             ownerName: {
               type: 'string',

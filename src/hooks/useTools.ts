@@ -563,6 +563,7 @@ export function useToolExecution() {
           userId,
           agentId,
           provider,
+          chatId,
         };
 
         console.log(`🔍 MCP executeTool request:`, requestBody);

@@ -139,6 +139,18 @@ export class AgentChatService {
 
     const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
 
+    // Generate conversation context if chatId is provided
+    const { chatId: requestChatId } = req.body;
+    let conversationContext = '';
+    if (requestChatId && this.chatService?.getRAGService) {
+      try {
+        const ragService = this.chatService.getRAGService();
+        conversationContext = await ragService.generateAutoContext(requestChatId);
+      } catch (error) {
+        console.error('Failed to generate conversation context:', error);
+      }
+    }
+
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agentConfig.toolIds || [];
     const allTools = this.toolRegistry.getAllTools();
@@ -161,6 +173,8 @@ export class AgentChatService {
       .join('\n');
 
     const systemPrompt = `${agentDescription}
+
+${conversationContext ? `${conversationContext}\n` : ''}
 
 When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
 
@@ -228,6 +242,17 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
         role: 'system',
         content: systemPrompt,
       });
+    }
+
+    // Log context sizes for debugging
+    const systemPromptLength = systemPrompt.length;
+    const totalContentLength = ollama_messages.reduce((total, msg) => total + msg.content.length, 0);
+    const estimatedTokens = Math.ceil(totalContentLength / 4); // Rough estimation
+    console.log(`📏 Streaming context sizes: System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Est. tokens: ${estimatedTokens}`);
+    
+    if (conversationContext) {
+      console.log(`🎯 Streaming injected context (${conversationContext.length} chars):`);
+      console.log(conversationContext.substring(0, 200) + (conversationContext.length > 200 ? '...' : ''));
     }
 
     try {
@@ -363,6 +388,18 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 
     const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
 
+    // Generate conversation context if chatId is provided
+    const { chatId: requestChatId } = req.body;
+    let conversationContext = '';
+    if (requestChatId && this.chatService?.getRAGService) {
+      try {
+        const ragService = this.chatService.getRAGService();
+        conversationContext = await ragService.generateAutoContext(requestChatId);
+      } catch (error) {
+        console.error('Failed to generate conversation context:', error);
+      }
+    }
+
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agentConfig.toolIds || [];
     const allTools = this.toolRegistry.getAllTools();
@@ -385,6 +422,8 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       .join('\n');
 
     const systemPrompt = `${agentDescription}
+
+${conversationContext ? `${conversationContext}\n` : ''}
 
 When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Do everything for the user. Avoid asking the users questions. Do everything yourself and never ask for user help unless it's impossible.
 
@@ -430,6 +469,17 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       `🔧 Non-streaming: Starting AI with ${aiMessages.length} messages and ${agentToolsList.length} tools...`
     );
     console.log(`🔧 Non-streaming model:`, modelConfig.id);
+    
+    // Log context sizes for debugging
+    const systemPromptLength = systemPrompt.length;
+    const totalContentLength = aiMessages.reduce((total, msg) => total + msg.content.length, 0);
+    const estimatedTokens = Math.ceil(totalContentLength / 4); // Rough estimation
+    console.log(`📏 Context sizes: System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Est. tokens: ${estimatedTokens}`);
+    
+    if (conversationContext) {
+      console.log(`🎯 Injected conversation context (${conversationContext.length} chars):`);
+      console.log(conversationContext.substring(0, 200) + (conversationContext.length > 200 ? '...' : ''));
+    }
 
     // Build prompt from messages for Ollama
     let prompt = '';

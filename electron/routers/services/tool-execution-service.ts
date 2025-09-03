@@ -8,7 +8,7 @@ export class ToolExecutionService {
 
   async executeTool(req: Request, res: Response) {
     try {
-      const { toolName, arguments: args, userId, agentId } = req.body;
+      const { toolName, arguments: args, userId, agentId, chatId } = req.body;
 
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
@@ -18,7 +18,13 @@ export class ToolExecutionService {
       // Note: Agent tool validation would need to be handled by the main router
       // since it has access to the agentTools map
 
-      const result = await this.toolRegistry.executeTool(toolName, args || {}, userId);
+      // Pass chatId in args for system tools that need conversation context
+      const argsWithContext = {
+        ...args,
+        chatId: chatId || args?.chatId
+      };
+
+      const result = await this.toolRegistry.executeTool(toolName, argsWithContext, userId);
 
       // If the tool provider returns a ToolExecutionResponse, use it directly
       if (result && typeof result === 'object' && 'success' in result) {

@@ -273,20 +273,6 @@ export function ToolExecution({
   const result = getToolResult(tool.id, chatId || 'default') ?? tool.result;
   const error = getToolError(tool.id, chatId || 'default') ?? tool.error;
 
-  // Debug logging
-  console.log(`🔍 [TOOL-DEBUG] Tool ${tool.id}:`, {
-    currentStatus,
-    status: tool.status,
-    approvalStatus: tool.approvalStatus,
-    shouldShowApprovalUI,
-    shouldShowExecutionDetails,
-    hasResult: !!result,
-    hasError: !!error,
-    resultFromContext: getToolResult(tool.id, chatId || 'default'),
-    errorFromContext: getToolError(tool.id, chatId || 'default'),
-    resultFromTool: tool.result,
-    errorFromTool: tool.error,
-  });
 
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
   const hasAuthError = hasFailedResult && result.errorType === 'auth';
@@ -533,29 +519,19 @@ export function ToolExecutionList({
   chatId,
   showAsProposals = false,
 }: ToolExecutionListProps) {
-  console.log('🔧 [COMPONENT-DEBUG] ToolExecutionList rendered with:', {
-    toolsCount: tools.length,
-    hasOnApprove: !!onApprove,
-    chatId,
-    showAsProposals,
-    toolDetails: tools.map(t => ({ 
-      id: t.id, 
-      tool: t.tool, 
-      status: t.status, 
-      hasResult: !!t.result,
-      result: t.result,
-      approvalStatus: t.approvalStatus,
-      executionResult: t.executionResult,
-      fullTool: t
-    }))
-  });
   
   const { getAgent } = useAgents();
-  const { getToolStatus, getToolResult } = useToolExecutionContext();
-
-  // Track which tools we've already auto-approved and sent continuations for
-  const autoApprovedToolIds = React.useRef<Set<string>>(new Set());
-  const continuationSentToolIds = React.useRef<Set<string>>(new Set());
+  const { 
+    getToolStatus, 
+    getToolResult,
+    isToolAutoApproved,
+    markToolAutoApproved,
+    hasToolSentContinuation,
+    markToolContinuationSent
+  } = useToolExecutionContext();
+  
+  // Create stable tool IDs signature to avoid unnecessary re-runs
+  const toolIds = tools.map(t => t.id).sort().join(',');
 
   // Track tool status changes to trigger useEffect re-runs
   const toolStatusSignature = useMemo(() => {
@@ -601,7 +577,6 @@ export function ToolExecutionList({
         console.log(`🔧 Agent configuration for ${chat.agentId}:`, agentConfig);
 
         // Continuation logic: only send messages for autoexecute tools
-        console.log(`🔍 [CONTINUATION-DEBUG] Checking autoexecute tools for continuation`);
         
         // Check each tool to see if it should trigger a continuation message
         for (const tool of tools) {
@@ -616,37 +591,20 @@ export function ToolExecutionList({
           // Get the result using the same method as individual component
           const result = getToolResult(tool.id, chatId || 'default') ?? tool.result;
           
-          console.log(`🔍 [CONTINUATION-DEBUG] Processing tool ${tool.id}:`, {
-            tool: tool.tool,
-            status: tool.status,
-            actualStatus: actualStatus,
-            hasResult: !!result,
-            resultType: typeof result,
-            alreadySentContinuation: continuationSentToolIds.current.has(tool.id),
-            autoExecuteTools: agentConfig.autoExecuteTools
-          });
           
           // Skip if we've already sent a continuation for this tool
-          if (continuationSentToolIds.current.has(tool.id)) {
-            console.log(`🔍 [CONTINUATION-DEBUG] Skipping ${tool.id} - continuation already sent`);
+          if (hasToolSentContinuation(tool.id, chatId || 'default')) {
             continue;
           }
           
           // Check if tool is completed and has results
           if (actualStatus === 'completed' && result) {
-            console.log(`🔍 [CONTINUATION-DEBUG] Tool ${tool.id} is completed with results, checking autoexecute...`);
             
             const toolName = tool.tool || tool.id || '';
             const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
             
-            console.log(`🔍 [CONTINUATION-DEBUG] Tool ${toolName} autoExecute check:`, {
-              toolName,
-              shouldAutoExecute,
-              agentAutoExecuteConfig: agentConfig.autoExecuteTools
-            });
             
             if (shouldAutoExecute) {
-              console.log(`🔍 [CONTINUATION-DEBUG] Tool ${tool.id} (${toolName}) has autoexecute and results, sending continuation`);
               
               // Simple continuation message for this specific tool
               const toolResult = formatToolResultForAI(tool.tool, tool.arguments, result);
@@ -659,22 +617,17 @@ export function ToolExecutionList({
               });
               
               // Mark this tool as having sent a continuation to avoid duplicates
-              continuationSentToolIds.current.add(tool.id);
+              markToolContinuationSent(tool.id, chatId || 'default');
             } else {
-              console.log(`🔍 [CONTINUATION-DEBUG] Tool ${toolName} does not have autoexecute enabled - not sending continuation`);
             }
           } else {
-            console.log(`🔍 [CONTINUATION-DEBUG] Tool ${tool.id} not ready for continuation:`, {
-              status: tool.status,
-              hasResult: !!tool.result
-            });
           }
         }
       } catch (error) {
         console.error('Failed to get agent configuration for auto-execute:', error);
       }
     })();
-  }, [tools, chatId, onApprove, showAsProposals, toolStatusSignature]); // Include status changes to trigger continuation check
+  }, [toolIds, chatId, onApprove, showAsProposals, toolStatusSignature]); // Use stable toolIds instead of tools array
 
   // Separate useEffect for auto-approval that runs immediately when tools are created
   React.useEffect(() => {
@@ -712,38 +665,25 @@ export function ToolExecutionList({
         tools.forEach(tool => {
           const toolName = tool.tool || tool.id || '';
 
-          console.log(`🔧 [AUTO-APPROVAL-DEBUG] Checking auto-approval for ${toolName}:`, {
-            toolId: tool.id,
-            toolName,
-            approvalStatus: tool.approvalStatus,
-            alreadyAutoApproved: autoApprovedToolIds.current.has(tool.id),
-            agentAutoExecuteConfig: agentConfig.autoExecuteTools,
-            shouldAutoExecute: agentConfig.autoExecuteTools?.[toolName] === true
-          });
 
           // Skip if we've already auto-approved this tool
-          if (autoApprovedToolIds.current.has(tool.id)) {
-            console.log(`🔧 [AUTO-APPROVAL-DEBUG] Skipping ${tool.id} - already auto-approved`);
+          if (isToolAutoApproved(tool.id, chatId || 'default')) {
             return;
           }
 
           const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
           if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
             console.log(`🚀 [AUTO-APPROVAL] Auto-approving tool: ${toolName}`);
-            autoApprovedToolIds.current.add(tool.id);
+            markToolAutoApproved(tool.id, chatId || 'default');
             onApprove(tool.id, 'once');
           } else {
-            console.log(`🔧 [AUTO-APPROVAL-DEBUG] Not auto-approving ${toolName}:`, {
-              shouldAutoExecute,
-              approvalStatus: tool.approvalStatus
-            });
           }
         });
       } catch (error) {
         console.error('Failed to get agent configuration for auto-approval:', error);
       }
     })();
-  }, [tools, chatId, onApprove]); // Run immediately when tools are created
+  }, [toolIds, chatId]); // Use stable toolIds instead of tools array, remove onApprove to avoid re-runs
 
   if (tools.length === 0) return null;
 

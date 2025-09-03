@@ -1,11 +1,14 @@
 import { ToolExecutionResponse } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
+import { ConversationRAGService } from '../../../services/conversation-rag-service.js';
 
 export class SystemToolsProvider implements ToolProvider {
   name = 'System';
   requiresAuth = false;
   authProviderId = '';
+  
+  private ragService = new ConversationRAGService();
 
   getTools(): ExtendedTool[] {
     return [
@@ -87,6 +90,33 @@ export class SystemToolsProvider implements ToolProvider {
           required: ['content', 'sourceDocument']
         },
       },
+      {
+        id: 'search_conversation',
+        name: 'Search Conversation History',
+        description: 'Search through conversation history using regex, keywords, or grep patterns. Use this to find relevant information from previous messages when you need context or references.',
+        category: 'memory',
+        providerId: 'system',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description: 'Search query or pattern'
+            },
+            type: {
+              type: 'string',
+              enum: ['regex', 'keyword', 'grep'],
+              description: 'Type of search to perform'
+            },
+            limit: {
+              type: 'number',
+              description: 'Maximum number of results to return'
+            }
+          },
+          required: ['query']
+        },
+      },
     ];
   }
 
@@ -127,6 +157,51 @@ export class SystemToolsProvider implements ToolProvider {
             formatted: this.formatCitationResponse(args)
           }
         };
+      case 'search_conversation':
+        try {
+          // Get chatId from user connection or context (you'll need to pass this)
+          const chatId = args.chatId || 'default'; // TODO: Get from session context
+          
+          const results = await this.ragService.searchConversation(
+            chatId,
+            args.query,
+            args.type || 'keyword',
+            args.limit || 5
+          );
+
+          return {
+            success: true,
+            data: {
+              query: args.query,
+              type: args.type || 'keyword',
+              resultsCount: results.length,
+              results: results.map((r: any) => ({
+                role: r.entry.role,
+                content: r.matchedText,
+                timestamp: r.entry.timestamp,
+                relevanceScore: r.relevanceScore,
+                turnNumber: r.entry.turnNumber,
+                context: {
+                  before: r.context.before ? {
+                    role: r.context.before.role,
+                    content: r.context.before.content.substring(0, 100) + '...'
+                  } : null,
+                  after: r.context.after ? {
+                    role: r.context.after.role,
+                    content: r.context.after.content.substring(0, 100) + '...'
+                  } : null
+                }
+              })),
+              formatted: this.formatSearchResults(results, args.query)
+            }
+          };
+        } catch (error: any) {
+          return {
+            success: false,
+            error: `Search failed: ${error.message}`
+          };
+        }
+
       default:
         return {
           success: false,
@@ -222,5 +297,34 @@ export class SystemToolsProvider implements ToolProvider {
       : `This citation has **limited verification** - no coordinates or page number provided.`;
     
     return response;
+  }
+
+  private formatSearchResults(results: any[], query: string): string {
+    if (results.length === 0) {
+      return `No results found for "${query}".`;
+    }
+
+    let formatted = `## 🔍 Search Results for "${query}"\n\n`;
+    formatted += `Found ${results.length} relevant message${results.length > 1 ? 's' : ''}:\n\n`;
+
+    results.forEach((result, i) => {
+      const timestamp = result.entry.timestamp;
+      const role = result.entry.role === 'user' ? '👤 User' : '🤖 Assistant';
+      
+      formatted += `### ${i + 1}. ${role} (${timestamp})\n`;
+      formatted += `**Relevance:** ${Math.round(result.relevanceScore * 100)}%\n`;
+      formatted += `**Content:** "${result.matchedText}"\n`;
+      
+      if (result.context.before) {
+        formatted += `**Context Before:** "${result.context.before.content.substring(0, 100)}..."\n`;
+      }
+      if (result.context.after) {
+        formatted += `**Context After:** "${result.context.after.content.substring(0, 100)}..."\n`;
+      }
+      
+      formatted += '\n---\n\n';
+    });
+
+    return formatted;
   }
 }
