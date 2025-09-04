@@ -68,7 +68,7 @@ export function AgentsPage() {
         // Set contexts from agent config (contexts field)
         const ctx: Record<string, string> = {};
         for (const t of allTools) {
-          ctx[t.id] = agentConfig.contexts?.[t.id] || t.description || '';
+          ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
         }
         setContexts(ctx);
 
@@ -77,7 +77,7 @@ export function AgentsPage() {
 
         // Update the agent in the store with the loaded data
         setAgentTools(current.id, toolIds);
-        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contexts || {});
+        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool || {});
         setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools || {});
 
         // Update agent metadata if available from backend
@@ -136,7 +136,7 @@ export function AgentsPage() {
       setSelected(sel);
       const ctx: Record<string, string> = {};
       for (const t of allTools) {
-        ctx[t.id] = agentConfig.contexts?.[t.id] || t.description || '';
+        ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
       }
       setContexts(ctx);
       setAutoExecuteSettings(agentConfig.autoExecuteTools || {});

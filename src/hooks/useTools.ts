@@ -506,8 +506,8 @@ function findCachedToolResult(
                       console.log(`🔄 [CACHE] Found cached result for ${toolName}:`, result);
                       return {
                         success: true,
-                        result,
-                      } as ToolExecutionSuccess;
+                        data: result,
+                      } as ToolExecutionSuccessResponse;
                     } catch {
                       // Continue if we can't parse result
                     }

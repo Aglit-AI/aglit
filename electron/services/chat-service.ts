@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConversationRAGService } from './conversation-rag-service.js';
 
 export interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -25,7 +24,6 @@ export interface Chat {
 export class ChatService {
   private dataDir: string;
   private chats: Map<string, Chat> = new Map();
-  private ragService: ConversationRAGService;
 
   constructor() {
     // Create data directory in user's home directory
@@ -36,9 +34,6 @@ export class ChatService {
     if (!fs.existsSync(this.dataDir)) {
       fs.mkdirSync(this.dataDir, { recursive: true });
     }
-
-    // Initialize RAG service
-    this.ragService = new ConversationRAGService();
 
     // Load existing chats
     this.loadChats();
@@ -201,28 +196,6 @@ export class ChatService {
     this.chats.set(key, chat);
     this.saveChats(userId);
 
-    // Index the message in RAG service
-    try {
-      await this.ragService.indexMessage(chatId, messageWithTimestamp, chat.messages.length);
-      
-      // If this is an assistant message, extract context automatically
-      if (message.role === 'assistant') {
-        // Find the most recent user message for context
-        const lastUserMessage = chat.messages
-          .slice()
-          .reverse()
-          .find(msg => msg.role === 'user');
-        
-        await this.ragService.extractAndUpdateContextFromResponse(
-          chatId,
-          message.content,
-          lastUserMessage?.content
-        );
-      }
-    } catch (error) {
-      console.error('Failed to index message in RAG service:', error);
-    }
-
     return messageWithTimestamp;
   }
 
@@ -323,8 +296,4 @@ export class ChatService {
     );
   }
 
-  // Get the RAG service instance for external access
-  getRAGService(): ConversationRAGService {
-    return this.ragService;
-  }
 }

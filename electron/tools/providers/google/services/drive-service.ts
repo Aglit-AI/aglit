@@ -15,6 +15,99 @@ export class DriveService {
     return this.doclingService;
   }
 
+  // Local enhanced Word document parsing using python-docx directly
+  private async parseWordDocumentWithHeaders(filePath: string): Promise<string | null> {
+    try {
+      // Use Node.js to call python-docx directly
+      const { spawn } = require('child_process');
+      const path = require('path');
+      
+      // Create a simple Python script to extract headers, content, and footers
+      const pythonScript = `
+import sys
+import docx
+
+def extract_word_content(file_path):
+    try:
+        doc = docx.Document(file_path)
+        full_text = []
+        
+        # Extract headers from all sections
+        for section in doc.sections:
+            if section.header:
+                header_text = []
+                for paragraph in section.header.paragraphs:
+                    if paragraph.text.strip():
+                        header_text.append(paragraph.text.strip())
+                if header_text:
+                    full_text.extend(header_text)
+        
+        # Extract main document text
+        for paragraph in doc.paragraphs:
+            if paragraph.text.strip():
+                full_text.append(paragraph.text.strip())
+        
+        # Extract footers from all sections
+        for section in doc.sections:
+            if section.footer:
+                footer_text = []
+                for paragraph in section.footer.paragraphs:
+                    if paragraph.text.strip():
+                        footer_text.append(paragraph.text.strip())
+                if footer_text:
+                    full_text.extend(footer_text)
+        
+        return '\\n'.join(full_text)
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return None
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        print("Usage: python script.py <file_path>", file=sys.stderr)
+        sys.exit(1)
+    
+    result = extract_word_content(sys.argv[1])
+    if result:
+        print(result)
+    else:
+        sys.exit(1)
+`;
+
+      return new Promise((resolve, reject) => {
+        const pythonProcess = spawn('python3', ['-c', pythonScript, filePath]);
+        
+        let output = '';
+        let error = '';
+        
+        pythonProcess.stdout.on('data', (data: any) => {
+          output += data.toString();
+        });
+        
+        pythonProcess.stderr.on('data', (data: any) => {
+          error += data.toString();
+        });
+        
+        pythonProcess.on('close', (code: any) => {
+          if (code === 0 && output.trim()) {
+            resolve(output.trim());
+          } else {
+            console.log('📖 Python docx extraction failed:', error);
+            resolve(null);
+          }
+        });
+        
+        pythonProcess.on('error', (err: any) => {
+          console.log('📖 Python process error:', err);
+          resolve(null);
+        });
+      });
+    } catch (error) {
+      console.log('📖 Local enhanced parsing error:', error);
+      return null;
+    }
+  }
+
   private async generateSignedDownloadUrl(
     auth: any,
     fileId: string,
@@ -321,45 +414,81 @@ export class DriveService {
           const serviceReady = await doclingService.ensureServiceRunning();
           
           if (serviceReady) {
-            const fileResponse = await drive.files.get({
-              fileId: fileId,
-              alt: 'media',
-            });
-
-            if (fileResponse.data) {
-              const fs = require('fs');
-              const path = require('path');
-              const os = require('os');
-              
-              const tempDir = os.tmpdir();
-              const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
-              const tempFilePath = path.join(tempDir, tempFileName);
-              
-              let fileBuffer: Buffer;
-              if (fileResponse.data instanceof Buffer) {
-                fileBuffer = fileResponse.data;
-              } else if (typeof fileResponse.data === 'string') {
-                fileBuffer = Buffer.from(fileResponse.data);
-              } else if (fileResponse.data && typeof (fileResponse.data as any).arrayBuffer === 'function') {
-                const arrayBuffer = await (fileResponse.data as any).arrayBuffer();
-                fileBuffer = Buffer.from(arrayBuffer);
-              } else {
-                throw new Error(`Unsupported file data type: ${typeof fileResponse.data}`);
-              }
-              
-              fs.writeFileSync(tempFilePath, fileBuffer);
-              
-              const parseResult = await doclingService.parseFromFile(tempFilePath, file.name || 'document');
-              
-              if (parseResult.success && parseResult.content) {
-                parsedContent = parseResult.content;
-              }
-              
-              // Clean up
+            // For Word documents, try the enhanced parsing first
+            if (file.mimeType?.includes('wordprocessingml') || file.mimeType?.includes('msword')) {
               try {
-                fs.unlinkSync(tempFilePath);
-              } catch (cleanupError) {
-                // Ignore cleanup errors
+                const enhancedResult = await doclingService.parseEnhanced(signedUrl);
+                if (enhancedResult.success && enhancedResult.content) {
+                  parsedContent = enhancedResult.content;
+                  console.log('📖 Used enhanced parsing for Word document');
+                } else {
+                  console.log('📖 Enhanced parsing failed, falling back to file-based parsing');
+                  throw new Error('Enhanced parsing failed');
+                }
+              } catch (enhancedError) {
+                console.log('📖 Enhanced parsing error:', enhancedError);
+                // Fall back to original file-based parsing
+              }
+            }
+            
+            // If enhanced parsing didn't work or wasn't applicable, use file-based parsing
+            if (!parsedContent) {
+              const fileResponse = await drive.files.get({
+                fileId: fileId,
+                alt: 'media',
+              });
+
+              if (fileResponse.data) {
+                const fs = require('fs');
+                const path = require('path');
+                const os = require('os');
+                
+                const tempDir = os.tmpdir();
+                const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
+                const tempFilePath = path.join(tempDir, tempFileName);
+                
+                let fileBuffer: Buffer;
+                if (fileResponse.data instanceof Buffer) {
+                  fileBuffer = fileResponse.data;
+                } else if (typeof fileResponse.data === 'string') {
+                  fileBuffer = Buffer.from(fileResponse.data);
+                } else if (fileResponse.data && typeof (fileResponse.data as any).arrayBuffer === 'function') {
+                  const arrayBuffer = await (fileResponse.data as any).arrayBuffer();
+                  fileBuffer = Buffer.from(arrayBuffer);
+                } else {
+                  throw new Error(`Unsupported file data type: ${typeof fileResponse.data}`);
+                }
+                
+                fs.writeFileSync(tempFilePath, fileBuffer);
+                
+                // For Word documents, try enhanced parsing first using the local file
+                if (file.mimeType?.includes('wordprocessingml') || file.mimeType?.includes('msword')) {
+                  try {
+                    console.log('📖 Attempting local enhanced parsing for Word document:', file.name);
+                    const enhancedResult = await this.parseWordDocumentWithHeaders(tempFilePath);
+                    if (enhancedResult) {
+                      parsedContent = enhancedResult;
+                      console.log('📖 Successfully used local enhanced parsing for Word document');
+                    }
+                  } catch (enhancedError) {
+                    console.log('📖 Local enhanced parsing failed, falling back to Docling');
+                  }
+                }
+                
+                // If enhanced parsing didn't work, use regular Docling
+                if (!parsedContent) {
+                  const parseResult = await doclingService.parseFromFile(tempFilePath, file.name || 'document');
+                  if (parseResult.success && parseResult.content) {
+                    parsedContent = parseResult.content;
+                  }
+                }
+                
+                // Clean up
+                try {
+                  fs.unlinkSync(tempFilePath);
+                } catch (cleanupError) {
+                  // Ignore cleanup errors
+                }
               }
             }
           }

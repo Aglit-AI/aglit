@@ -1,6 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { streamText } from 'ai';
-import { createOllama } from 'ollama-ai-provider';
 
 import { useToolExecution, useTools as useToolsHook } from './useTools';
 
@@ -57,46 +55,34 @@ export const chatKeys = {
 // Chat hook for sending messages
 export function useSendChatMessage() {
   const queryClient = useQueryClient();
-  const { getAllTools } = useToolsHook();
 
   return useMutation({
     mutationFn: async (request: ChatRequest): Promise<ChatResponse> => {
       try {
-        // Get available tools for this agent
-        let availableTools: Tool[] = [];
-        try {
-          availableTools = await getAllTools(request.agentId);
-        } catch (error) {
-          console.warn('Failed to load tools:', error);
+        // Send request to backend agent chat service
+        const response = await fetch(`http://localhost:8080/agents/${request.agentId || 'default'}/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messages: request.messages,
+            userId: 'default-user', // TODO: Get from auth context
+            chatId: undefined, // TODO: Pass chatId if needed
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
         }
 
-        // Use Ollama with Qwen2.5:7b-instruct
-        const ollama = createOllama({
-          baseURL: 'http://localhost:11434/api',
-        });
-
-        // Convert tools to Vercel AI SDK format
-        const aiTools = formatToolsForAI(availableTools);
-
-        console.log('🔧 Using Vercel AI SDK with Ollama (Qwen3:latest) for native tool calling');
-        console.log('🔧 Tools available:', Object.keys(aiTools));
-
-        const result = await streamText({
-          model: ollama('qwen3:latest') as any,
-          messages: request.messages,
-          tools: aiTools,
-          temperature: 0.7,
-        });
-
-        // Return response with Vercel AI SDK's native tool calls
-        const toolCalls = await result.toolCalls;
+        const result = await response.json();
+        
         return {
-          success: true,
-          content: 'Response generated successfully',
-          toolCalls: toolCalls?.map(call => ({
-            name: call.toolName,
-            arguments: (call as any).args || (call as any).arguments || {},
-          })),
+          success: result.success,
+          content: result.content,
+          toolCalls: result.toolCalls,
+          error: result.error,
         };
       } catch (error) {
         console.error('Chat request failed:', error);
@@ -187,16 +173,3 @@ export function useTools(agentId?: string) {
   return useAvailableTools(agentId);
 }
 
-// Helper function to format tools for Vercel AI SDK
-function formatToolsForAI(tools: Tool[]): Record<string, any> {
-  const toolSet: Record<string, any> = {};
-  tools.forEach(tool => {
-    toolSet[tool.id] = {
-      type: 'function' as const,
-      name: tool.id,
-      description: tool.description,
-      parameters: tool.inputSchema || {},
-    };
-  });
-  return toolSet;
-}

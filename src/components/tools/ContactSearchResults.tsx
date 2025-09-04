@@ -159,7 +159,7 @@ export function ContactSearchResults({
               Integration Error
             </h3>
             <p className="text-xs text-red-700 dark:text-red-400 mb-4">
-              {data.error || 'The Google integration is not working properly.'}
+              {(data as ContactSearchResult).error || 'The Google integration is not working properly.'}
             </p>
             <div className="text-xs text-red-600 dark:text-red-500 bg-red-100 dark:bg-red-900/30 rounded p-3">
               <strong>What happened:</strong>
@@ -185,12 +185,12 @@ export function ContactSearchResults({
           <p className="text-xs text-warm-600 dark:text-dark-surface-600 mb-4">
             No contacts found for "
             <span className="font-semibold text-warm-800 dark:text-dark-surface-800">
-              {data.query}
+              {(data as ContactSearchResult).query}
             </span>
             "
           </p>
-          {data.message && (
-            <p className="text-xs text-warm-500 dark:text-dark-surface-500 mb-4">{data.message}</p>
+          {(data as ContactSearchResult).message && (
+            <p className="text-xs text-warm-500 dark:text-dark-surface-500 mb-4">{(data as ContactSearchResult).message}</p>
           )}
           <div className="text-xs text-warm-600 dark:text-dark-surface-600 bg-warm-50 dark:bg-dark-surface-100 rounded p-3">
             <strong>Search suggestions:</strong>
@@ -198,8 +198,8 @@ export function ContactSearchResults({
               <li>Try searching by first name, last name, or email</li>
               <li>Check spelling and try variations</li>
               <li>Use partial names (e.g., "john" instead of "john smith")</li>
-              {data.searchMethods && data.searchMethods.length > 0 && (
-                <li>Searched in: {data.searchMethods.join(', ')}</li>
+              {(data as ContactSearchResult).searchMethods && (data as ContactSearchResult).searchMethods!.length > 0 && (
+                <li>Searched in: {(data as ContactSearchResult).searchMethods!.join(', ')}</li>
               )}
             </ul>
           </div>

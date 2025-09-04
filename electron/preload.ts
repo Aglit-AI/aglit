@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, shell } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -85,7 +85,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // },
   
   // OAuth and external URL support
-  openExternal: (url: string) => shell.openExternal(url),
+  openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
   
   // Notification support
   showNotification: (args: { title?: string, body?: string, silent?: boolean }) => 

@@ -10,7 +10,7 @@ export function BuiltinTools() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
   // Get all tools and filter for first-party only
-  const { data: allTools = [], isLoading, error } = useTools();
+  const { tools: allTools = [], loading: isLoading, error } = useTools();
 
   // Filter for built-in tools (system tools and first-party integrations)
   const builtinTools = useMemo(() => {
@@ -78,7 +78,7 @@ export function BuiltinTools() {
       <div className="flex items-center justify-center py-16">
         <div className="text-center max-w-md">
           <div className="text-red-600 font-medium mb-2">Error loading tools</div>
-          <div className="text-sm text-warm-500">{error.message}</div>
+          <div className="text-sm text-warm-500">{error}</div>
         </div>
       </div>
     );

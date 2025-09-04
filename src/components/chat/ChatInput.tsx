@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Bot, ChevronDown, Paperclip, Plus, Square } from 'lucide-react';
 
 import { useAgentTools } from '../../hooks/useTools';
-import { useChatRouter } from '../../router/chat-router';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
@@ -39,7 +38,6 @@ export function ChatInput({
   const { stopStream } = useStreamingStore();
   const { currentChatId, chats } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
-  const chatRouter = useChatRouter();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
 

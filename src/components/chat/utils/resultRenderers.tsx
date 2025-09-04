@@ -103,12 +103,28 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
   google_drive_read_file: {
     component: DriveFilePreview,
     validator: result => {
+      console.log('🔍 google_drive_read_file validator called with result:', result);
+      
       // Handle both wrapped and unwrapped result formats
       const data = result && typeof result === 'object' && result.success === true && result.data
         ? result.data
         : result;
+        
+      console.log('🔍 google_drive_read_file extracted data:', data);
+      console.log('🔍 google_drive_read_file validation checks:', {
+        hasData: !!data,
+        isObject: typeof data === 'object',
+        hasFileId: data && data.fileId,
+        hasFileName: data && data.fileName,
+        hasUrl: data && data.url,
+        hasSignedUrl: data && data.signedUrl
+      });
+      
       // New clean format: just check for required fields
-      return data && typeof data === 'object' && data.fileId && data.fileName && data.url && data.signedUrl;
+      const isValid = data && typeof data === 'object' && data.fileId && data.fileName && data.url && data.signedUrl;
+      console.log('🔍 google_drive_read_file validation result:', isValid);
+      
+      return isValid;
     },
     propMapper: result => {
       const data = result && typeof result === 'object' && result.success === true && result.data
@@ -197,6 +213,11 @@ export function renderSpecializedResult(
     hasSuccess: result && typeof result === 'object' && 'success' in result,
     successValue: result && typeof result === 'object' ? result.success : 'N/A',
   });
+  
+  // Special debug for google_drive_read_file
+  if (toolName === 'google_drive_read_file') {
+    console.log(`🔍🔍 SPECIAL DEBUG - google_drive_read_file result:`, JSON.stringify(result, null, 2));
+  }
 
   // Handle error results first
   if (result && typeof result === 'object' && result.success === false) {

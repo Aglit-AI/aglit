@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import { streamText } from 'ai';
+import { createOllama } from 'ollama-ai-provider';
 
 import { AgentManagementService } from './agent-management-service.js';
 import { ModelManagementService } from './model-management-service.js';
@@ -68,7 +70,7 @@ export class AgentChatService {
             const firstUserMessage = messages.find(m => m.role === 'user');
             const chatTitle = firstUserMessage
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-                (firstUserMessage.content.length > 50 ? '...' : '')
+              (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
 
             const newChat = {
@@ -107,8 +109,8 @@ export class AgentChatService {
         // Handle streaming requests directly
         return await this.handleStreamingResponse(req, res, messages, agentId);
       } else {
-        // Handle non-streaming requests directly
-        return await this.handleNonStreamingResponse(req, res, messages, agentId);
+        // Handle non-streaming requests using Vercel AI SDK
+        return await this.handleStreamTextResponse(req, res, messages, agentId);
       }
     } catch (error) {
       console.error('Agent send error:', error);
@@ -117,6 +119,85 @@ export class AgentChatService {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
     }
+  }
+
+  // New method using Vercel AI SDK's streamText
+  private async handleStreamTextResponse(
+    req: Request,
+    res: Response,
+    messages: any[],
+    agentId: string
+  ) {
+    // Look up agent and model configuration
+    const agentConfig = await this.agentManagementService.getAgent(agentId);
+    if (!agentConfig) {
+      throw new Error(`Agent ${agentId} not found`);
+    }
+
+    const modelId = agentConfig.model || this.modelManagementService.getDefaultModelId();
+    const modelConfig = await this.modelManagementService.getModel(modelId);
+    if (!modelConfig) {
+      throw new Error(`Model ${modelId} not found`);
+    }
+
+    // Get available tools for this agent
+    const agentToolIds = agentConfig.toolIds || [];
+    const allTools = this.toolRegistry.getAllTools();
+    const systemTools = ['conversation_complete', 'prompt_user'];
+    const allRequiredTools = [...new Set([...agentToolIds, ...systemTools])];
+    const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
+
+    // Convert tools to Vercel AI SDK format
+    const aiTools = this.formatToolsForAI(agentToolsList);
+
+    // Create Ollama instance
+    const ollama = createOllama({
+      baseURL: 'http://localhost:11434/api',
+    });
+
+    try {
+      console.log(`🔧 Using Vercel AI SDK streamText with model: ${modelConfig.id}`);
+      console.log('🔧 Tools available:', Object.keys(aiTools));
+
+      const result = await streamText({
+        model: ollama(modelConfig.id) as any,
+        messages: messages,
+        tools: aiTools,
+        temperature: modelConfig.options?.temperature || 0.1,
+        topP: modelConfig.options?.top_p,
+        // Note: top_k, max_tokens, frequency_penalty, presence_penalty are not supported by Vercel AI SDK streamText
+        // These would need to be passed through the model provider directly
+      });
+
+      // Return response with Vercel AI SDK's native tool calls
+      const toolCalls = await result.toolCalls;
+
+      return res.json({
+        success: true,
+        content: 'Response generated successfully',
+        toolCalls: toolCalls?.map(call => ({
+          name: call.toolName,
+          arguments: (call as any).args || (call as any).arguments || {},
+        })),
+      });
+    } catch (error) {
+      console.error(`🔧 StreamText error:`, error);
+      throw error;
+    }
+  }
+
+  // Helper function to format tools for Vercel AI SDK
+  private formatToolsForAI(tools: any[]): Record<string, any> {
+    const toolSet: Record<string, any> = {};
+    tools.forEach(tool => {
+      toolSet[tool.id] = {
+        type: 'function' as const,
+        name: tool.id,
+        description: tool.description,
+        parameters: tool.inputSchema || {},
+      };
+    });
+    return toolSet;
   }
 
   private async handleStreamingResponse(
@@ -139,17 +220,6 @@ export class AgentChatService {
 
     const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
 
-    // Generate conversation context if chatId is provided
-    const { chatId: requestChatId } = req.body;
-    let conversationContext = '';
-    if (requestChatId && this.chatService?.getRAGService) {
-      try {
-        const ragService = this.chatService.getRAGService();
-        conversationContext = await ragService.generateAutoContext(requestChatId);
-      } catch (error) {
-        console.error('Failed to generate conversation context:', error);
-      }
-    }
 
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agentConfig.toolIds || [];
@@ -162,19 +232,17 @@ export class AgentChatService {
       .map((tool: any) => {
         const params = tool.inputSchema?.properties
           ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+            .map(
+              ([key, value]: [string, any]) =>
+                `${key}: ${value.description || value.type || 'string'}`
+            )
+            .join(', ')
           : '';
         return `${tool.id}(${params}) - ${tool.description}`;
       })
       .join('\n');
 
     const systemPrompt = `${agentDescription}
-
-${conversationContext ? `${conversationContext}\n` : ''}
 
 When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Be user eccentric. Try to do everything yourself if you can and rarely ask the user for help.
 
@@ -249,11 +317,6 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
     const totalContentLength = ollama_messages.reduce((total, msg) => total + msg.content.length, 0);
     const estimatedTokens = Math.ceil(totalContentLength / 4); // Rough estimation
     console.log(`📏 Streaming context sizes: System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Est. tokens: ${estimatedTokens}`);
-    
-    if (conversationContext) {
-      console.log(`🎯 Streaming injected context (${conversationContext.length} chars):`);
-      console.log(conversationContext.substring(0, 200) + (conversationContext.length > 200 ? '...' : ''));
-    }
 
     try {
       // Use direct Ollama API call with concurrent support and abort controller
@@ -266,7 +329,25 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           model: modelConfig.id,
           messages: ollama_messages,
           stream: true,
-          options: modelConfig.options || {},
+          options: {
+            temperature: modelConfig.options?.temperature || 0.1,
+            top_p: modelConfig.options?.top_p,
+            // Type-safe access to Ollama-specific options
+            ...(modelConfig.apiType === 'ollama' && {
+              top_k: (modelConfig.options as any).top_k,
+              keep_alive: (modelConfig.options as any).keep_alive,
+            }),
+            // Type-safe access to OpenAI-specific options
+            ...(modelConfig.apiType === 'openai' && {
+              max_tokens: (modelConfig.options as any).max_tokens,
+              frequency_penalty: (modelConfig.options as any).frequency_penalty,
+              presence_penalty: (modelConfig.options as any).presence_penalty,
+            }),
+            // Type-safe access to Anthropic-specific options
+            ...(modelConfig.apiType === 'anthropic' && {
+              max_tokens: (modelConfig.options as any).max_tokens,
+            }),
+          },
         }),
         signal: abortController.signal,
       });
@@ -337,7 +418,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       if (chatId) {
         this.activeStreams.delete(chatId);
       }
-      
+
       // Handle AbortError (stream was cancelled)
       if (streamError.name === 'AbortError') {
         console.log(`🛑 [${streamId}] Stream was cancelled for chat ${chatId}`);
@@ -353,7 +434,7 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
         }
         return;
       }
-      
+
       console.error(`🔧 [${streamId}] Streaming failed:`, streamError);
       if (!res.writableEnded) {
         const errorData = JSON.stringify({
@@ -388,17 +469,6 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
 
     const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
 
-    // Generate conversation context if chatId is provided
-    const { chatId: requestChatId } = req.body;
-    let conversationContext = '';
-    if (requestChatId && this.chatService?.getRAGService) {
-      try {
-        const ragService = this.chatService.getRAGService();
-        conversationContext = await ragService.generateAutoContext(requestChatId);
-      } catch (error) {
-        console.error('Failed to generate conversation context:', error);
-      }
-    }
 
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agentConfig.toolIds || [];
@@ -411,19 +481,17 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       .map((tool: any) => {
         const params = tool.inputSchema?.properties
           ? Object.entries(tool.inputSchema.properties)
-              .map(
-                ([key, value]: [string, any]) =>
-                  `${key}: ${value.description || value.type || 'string'}`
-              )
-              .join(', ')
+            .map(
+              ([key, value]: [string, any]) =>
+                `${key}: ${value.description || value.type || 'string'}`
+            )
+            .join(', ')
           : '';
         return `${tool.id}(${params}) - ${tool.description}`;
       })
       .join('\n');
 
     const systemPrompt = `${agentDescription}
-
-${conversationContext ? `${conversationContext}\n` : ''}
 
 When working through complex requests, use <think></think> tags to show your reasoning process. ALWAYS provide a clear one-sentence summary after your thinking to explain what you'll do next that it OUTSIDE of the <think></think> tags. The thinking in the think tags should always be under 100 words. You MUST be short and concise with your thinking but have full plan that ensures tool inputs are properly populated. Do everything for the user. Avoid asking the users questions. Do everything yourself and never ask for user help unless it's impossible.
 
@@ -469,17 +537,12 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
       `🔧 Non-streaming: Starting AI with ${aiMessages.length} messages and ${agentToolsList.length} tools...`
     );
     console.log(`🔧 Non-streaming model:`, modelConfig.id);
-    
+
     // Log context sizes for debugging
     const systemPromptLength = systemPrompt.length;
     const totalContentLength = aiMessages.reduce((total, msg) => total + msg.content.length, 0);
     const estimatedTokens = Math.ceil(totalContentLength / 4); // Rough estimation
     console.log(`📏 Context sizes: System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Est. tokens: ${estimatedTokens}`);
-    
-    if (conversationContext) {
-      console.log(`🎯 Injected conversation context (${conversationContext.length} chars):`);
-      console.log(conversationContext.substring(0, 200) + (conversationContext.length > 200 ? '...' : ''));
-    }
 
     // Build prompt from messages for Ollama
     let prompt = '';
@@ -505,7 +568,25 @@ IMPORTANT: To use a tool, format it EXACTLY as a code block like this:
           model: modelConfig.id,
           prompt: prompt,
           stream: false,
-          options: modelConfig.options || {},
+          options: {
+            temperature: modelConfig.options?.temperature || 0.1,
+            top_p: modelConfig.options?.top_p,
+            // Type-safe access to Ollama-specific options
+            ...(modelConfig.apiType === 'ollama' && {
+              top_k: (modelConfig.options as any).top_k,
+              keep_alive: (modelConfig.options as any).keep_alive,
+            }),
+            // Type-safe access to OpenAI-specific options
+            ...(modelConfig.apiType === 'openai' && {
+              max_tokens: (modelConfig.options as any).max_tokens,
+              frequency_penalty: (modelConfig.options as any).frequency_penalty,
+              presence_penalty: (modelConfig.options as any).presence_penalty,
+            }),
+            // Type-safe access to Anthropic-specific options
+            ...(modelConfig.apiType === 'anthropic' && {
+              max_tokens: (modelConfig.options as any).max_tokens,
+            }),
+          },
         }),
       });
 
