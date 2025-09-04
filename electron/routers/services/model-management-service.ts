@@ -34,7 +34,7 @@ const DEFAULT_MODELS: ModelConfig[] = [
     endpoint: 'http://localhost:11434',
     apiType: 'ollama',
     options: {
-      temperature: 0.7,
+      temperature: 0.1,
       keep_alive: '5m',
     },
   },
@@ -47,7 +47,6 @@ const DEFAULT_MODELS: ModelConfig[] = [
       temperature: 0.1,
       top_p: 0.8,
       top_k: 20,
-      keep_alive: '5m',
     },
   },
 ];

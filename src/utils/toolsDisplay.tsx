@@ -24,7 +24,7 @@ export function getFriendlyName(toolName: string): string {
 
 export function getToolIcon(
   toolName: string
-): React.ComponentType<{ className?: string; size?: number }> {
+): React.ComponentType<{ className?: string; size?: string | number }> {
   const n = (toolName || '').toLowerCase();
   // Prefer brand marks where available
   if (n.startsWith('gmail_') || n.includes('gmail')) return SiGmail;
@@ -52,7 +52,7 @@ export function getCompanyName(providerId: string): string {
 
 export function getCompanyIcon(
   providerId: string
-): React.ComponentType<{ className?: string; size?: number }> {
+): React.ComponentType<{ className?: string; size?: string | number }> {
   const id = (providerId || '').toLowerCase();
   if (id === 'google') return SiGoogle;
   if (id === 'datadog') return DatadogLogo;

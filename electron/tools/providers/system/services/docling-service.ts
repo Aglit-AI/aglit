@@ -354,6 +354,88 @@ export class DoclingService {
     }
   }
 
+  async parseEnhanced(url: string): Promise<ParseResponse> {
+    // Ensure service is running before making request
+    const serviceReady = await this.ensureServiceRunning();
+    if (!serviceReady) {
+      return {
+        success: false,
+        error: 'Failed to start Docling service'
+      };
+    }
+
+    try {
+      const response = await axios.post(
+        `${this.baseUrl}/parse/enhanced`,
+        {
+          url: url,
+        },
+        {
+          timeout: 180000,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+
+      return response.data;
+    } catch (error: any) {
+      if (error.code === 'ECONNREFUSED') {
+        return {
+          success: false,
+          error:
+            'Docling service is not running. Please start the service with: ./services/docling/start.sh',
+        };
+      }
+
+      return {
+        success: false,
+        error: `Enhanced parsing failed: ${error.message}`,
+      };
+    }
+  }
+
+  async parseDebug(url: string): Promise<ParseResponse> {
+    // Ensure service is running before making request
+    const serviceReady = await this.ensureServiceRunning();
+    if (!serviceReady) {
+      return {
+        success: false,
+        error: 'Failed to start Docling service'
+      };
+    }
+
+    try {
+      const response = await axios.post(
+        `${this.baseUrl}/parse/debug`,
+        {
+          url: url,
+        },
+        {
+          timeout: 180000,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+
+      return response.data;
+    } catch (error: any) {
+      if (error.code === 'ECONNREFUSED') {
+        return {
+          success: false,
+          error:
+            'Docling service is not running. Please start the service with: ./services/docling/start.sh',
+        };
+      }
+
+      return {
+        success: false,
+        error: `Debug parsing failed: ${error.message}`,
+      };
+    }
+  }
+
   async getSupportedFormats(): Promise<string[]> {
     try {
       const response = await axios.get(`${this.baseUrl}/formats`, {

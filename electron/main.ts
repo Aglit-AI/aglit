@@ -295,6 +295,23 @@ async function createWindow() {
           }
         });
 
+        // Add openExternal handler for opening URLs in browser
+        ipcMain.handle('openExternal', async (event, url) => {
+          try {
+            console.log('📖 Main process: openExternal called with URL:', url);
+            const { shell } = require('electron');
+            await shell.openExternal(url);
+            console.log('📖 Main process: Successfully opened URL in external browser');
+            return { success: true, message: 'URL opened in external browser' };
+          } catch (error) {
+            console.error('📖 Main process: Failed to open external URL:', error);
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : 'Unknown error',
+            };
+          }
+        });
+
         // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
         console.log(
           '✅ Executive Assistant agent initialized with default tools via agent service'

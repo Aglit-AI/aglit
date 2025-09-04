@@ -3,8 +3,6 @@ export { BrandIcon } from './universal/BrandIcon';
 export { ChatInput } from './chat/ChatInput';
 export { ChatMessage } from './chat/ChatMessage';
 export { ChatView } from './chat/ChatView';
-export { ModelDownloadPopup } from './chat/ModelDownloadPopup';
-export { ModelSelector } from './chat/ModelSelector';
 export { Sidebar } from './universal/Sidebar';
 export { ToolExecution, ToolExecutionList } from './chat/ToolExecution';
 export { ToolsList } from './chat/ToolsList';

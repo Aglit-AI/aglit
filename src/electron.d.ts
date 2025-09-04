@@ -41,6 +41,9 @@ interface ElectronAPI {
   
   // OAuth and external URL support
   openExternal: (url: string) => Promise<void>;
+  
+  // Notification support
+  showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
 }
 
 declare global {

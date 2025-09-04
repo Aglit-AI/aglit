@@ -88,14 +88,23 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
 
   // Function to open URL in native browser
   const openInNativeBrowser = (url: string) => {
-    if (typeof window !== 'undefined' && (window as any).electronAPI?.openExternal) {
-      (window as any).electronAPI.openExternal(url);
+    console.log('📖 Attempting to open URL:', url);
+    // Use the same approach as DriveFileList
+    if (window.electronAPI) {
+      console.log('📖 Using electronAPI.openExternal');
+      window.electronAPI.openExternal(url);
     } else {
-      // Fallback for web environment
-      window.open(url, '_blank', 'noopener,noreferrer');
+      console.log('📖 Using window.open fallback');
+      // Fallback for non-Electron environments
+      window.open(url, '_blank');
     }
   };
 
+  // Check for various content states first
+  const isConversionFailure =
+    result.content?.includes('Microsoft Office document') &&
+    result.content?.includes('convert it to Google Docs format');
+  
   // Check if we should show toggle functionality
   // Show toggle if we have parsed content OR if content looks like parsed text (not JSON)
   const supportsToggle = (result.documentPreview?.hasParsedContent) ||
@@ -131,10 +140,6 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const isBinaryContent =
     result.content?.startsWith('[Binary file content') ||
     result.content?.includes('cannot display as text');
-
-  const isConversionFailure =
-    result.content?.includes('Microsoft Office document') &&
-    result.content?.includes('convert it to Google Docs format');
 
   const hasPreviewableContent =
     result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
@@ -334,7 +339,19 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
       {/* File Header */}
       <ToolCard 
         className="p-4 cursor-pointer hover:bg-warm-50 dark:hover:bg-dark-surface-50 transition-colors"
-        onClick={() => openInNativeBrowser(result?.documentPreview?.originalDocument?.webViewLink || result?.driveUrl || `https://drive.google.com/file/d/${result?.fileId}/view`)}
+        onClick={() => {
+          // Determine the best URL to use for opening the document
+          const url = result?.documentPreview?.originalDocument?.webViewLink || 
+                      result?.driveUrl || 
+                      `https://drive.google.com/file/d/${result?.fileId}/view`;
+          console.log('📖 Opening document with URL prioritization:', {
+            webViewLink: result?.documentPreview?.originalDocument?.webViewLink,
+            driveUrl: result?.driveUrl,
+            constructedUrl: `https://drive.google.com/file/d/${result?.fileId}/view`,
+            finalUrl: url
+          });
+          openInNativeBrowser(url);
+        }}
       >
         <div className="flex items-start space-x-3">
           {/* File Icon */}

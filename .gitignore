@@ -2,6 +2,7 @@ node_modules
 credentials.json
 dist
 dist-electron
+dist-test
 out
 *.log
 .env
