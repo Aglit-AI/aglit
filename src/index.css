@@ -247,6 +247,34 @@ body {
   );
 }
 
+/* Arc-style app background - darker gradient for outer areas */
+.app-background {
+  background: linear-gradient(
+    135deg,
+    #047857 0%,
+    /* emerald-700 */ #0891b2 50%,
+    /* cyan-600 */ #2563eb 100% /* blue-600 */
+  );
+}
+
+.app-background.dark {
+  background: linear-gradient(
+    135deg,
+    #064e3b 0%,
+    /* emerald-900 */ #164e63 50%,
+    /* cyan-900 */ #1e3a8a 100% /* blue-900 */
+  );
+}
+
+/* Sidebar selected item - lighter gradient */
+.sidebar-selected {
+  background: linear-gradient(90deg, #10b981 0%, /* emerald-500 */ #06b6d4 100% /* cyan-500 */);
+}
+
+.sidebar-selected.dark {
+  background: linear-gradient(90deg, #34d399 0%, /* emerald-400 */ #22d3ee 100% /* cyan-400 */);
+}
+
 .gradient-border {
   position: relative;
   background: white;

@@ -148,23 +148,23 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
         >
           <button
             onClick={() => onNavigate?.('home')}
-            className={`w-full flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg animate-pulse-glow' : 'hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300 hover:shadow-md'}`}
+            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
           >
-            <Home size={14} />
+            <Home size={12} />
             Home
           </button>
           <button
             onClick={() => onNavigate?.('agents')}
-            className={`w-full flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg animate-pulse-glow' : 'hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300 hover:shadow-md'}`}
+            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
           >
-            <Bot size={14} />
+            <Bot size={12} />
             Agents
           </button>
           <button
             onClick={() => onNavigate?.('tools')}
-            className={`w-full flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg animate-pulse-glow' : 'hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300 hover:shadow-md'}`}
+            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
           >
-            <Wrench size={14} />
+            <Wrench size={12} />
             Tools
           </button>
         </nav>
@@ -174,7 +174,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <div className="flex items-center justify-between px-2 mb-2">
-            <div className="text-xs font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            <div className="text-xs font-medium uppercase tracking-wider text-white/70">
               Conversations
             </div>
             <button
@@ -183,7 +183,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                 selectChat(chatId);
                 setCurrentView('chat');
               }}
-              className="p-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300"
+              className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
               title="New conversation"
             >
               <Plus size={14} />
@@ -191,9 +191,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
           </div>
           <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
             {chats.length === 0 ? (
-              <div className="text-sm text-neutral-500 dark:text-neutral-400 px-3 py-2">
-                No conversations yet
-              </div>
+              <div className="text-sm text-white/70 px-3 py-2">No conversations yet</div>
             ) : (
               chats.map(c => {
                 const updatedAt =
@@ -205,8 +203,8 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                     key={c.id}
                     className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-lg text-xs transition-all duration-300 text-left group ${
                       isSelected
-                        ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg'
-                        : 'hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300 hover:shadow-md'
+                        ? 'sidebar-selected text-white shadow-lg'
+                        : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-md'
                     }`}
                   >
                     <button
@@ -219,7 +217,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                           console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
                         }
                       }}
-                      className="flex-1 flex items-start gap-1.5 min-w-0"
+                      className="flex-1 flex items-start gap-1.5 min-w-0 relative"
                       title={c.title}
                       disabled={editingChatId === c.id}
                     >
@@ -259,7 +257,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                           </div>
                         )}
                         <div
-                          className={`flex items-center gap-1 mt-0.5 text-[10px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-neutral-500 dark:text-neutral-400'}`}
+                          className={`flex items-center gap-1 mt-0.5 text-[10px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
                         >
                           <Clock size={10} className="flex-shrink-0" />
                           <span className="flex-shrink-0">{formatRelativeTime(updatedAt)}</span>
@@ -275,23 +273,24 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                           )}
                         </div>
                       </div>
+                      {/* Action buttons positioned absolutely over title area only */}
+                      <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                        <button
+                          onClick={e => handleEditClick(e, c.id, c.title)}
+                          className={`p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-white/20 text-white/60 hover:text-white'}`}
+                          title="Rename conversation"
+                        >
+                          <Edit2 size={10} />
+                        </button>
+                        <button
+                          onClick={e => handleDeleteClick(e, c.id)}
+                          className={`p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-red-500/20 text-white/60 hover:text-red-300'}`}
+                          title="Delete conversation"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
                     </button>
-                    <div className="flex gap-0.5">
-                      <button
-                        onClick={e => handleEditClick(e, c.id, c.title)}
-                        className={`opacity-0 group-hover:opacity-100 p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-primary-100 dark:hover:bg-primary-900/20 text-neutral-400 hover:text-primary-600 dark:text-neutral-500 dark:hover:text-primary-400'}`}
-                        title="Rename conversation"
-                      >
-                        <Edit2 size={10} />
-                      </button>
-                      <button
-                        onClick={e => handleDeleteClick(e, c.id)}
-                        className={`opacity-0 group-hover:opacity-100 p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-red-100 dark:hover:bg-red-900/20 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400'}`}
-                        title="Delete conversation"
-                      >
-                        <X size={10} />
-                      </button>
-                    </div>
                   </div>
                 );
               })
@@ -312,14 +311,10 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
               G
             </div>
             <div className="flex-1 text-left min-w-0">
-              <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                Guest
-              </div>
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                Free plan
-              </div>
+              <div className="text-xs font-medium text-white truncate">Guest</div>
+              <div className="text-xs text-emerald-300 truncate">Free plan</div>
             </div>
-            <Settings size={12} className="text-neutral-400 dark:text-neutral-500" />
+            <Settings size={12} className="text-white/60" />
           </button>
         </div>
       </aside>
