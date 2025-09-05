@@ -1,5 +1,7 @@
-import React, { useState, useMemo } from 'react';
-import { Search, Filter, Plus, Minus, Check, X, Play } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Filter, Play, Search } from 'lucide-react';
+
 import { MCPTool } from '../../hooks/useTools';
 
 interface ScalableToolSelectionProps {
@@ -23,13 +25,16 @@ export function ScalableToolSelection({
   onContextChange,
   onToggleAutoExecute,
   onTestTool,
-  showTestButtons = false
+  showTestButtons = false,
 }: ScalableToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedProvider, setSelectedProvider] = useState<string>('all');
   const [showOnlySelected, setShowOnlySelected] = useState(false);
-  const [expandedTool, setExpandedTool] = useState<string | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 4;
+  const filterDropdownRef = useRef<HTMLDivElement>(null);
 
   // Get unique categories and providers
   const categories = useMemo(() => {
@@ -48,7 +53,7 @@ export function ScalableToolSelection({
       // Search filter
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
-        const matchesSearch = 
+        const matchesSearch =
           tool.name?.toLowerCase().includes(query) ||
           tool.id.toLowerCase().includes(query) ||
           tool.description?.toLowerCase().includes(query);
@@ -74,6 +79,35 @@ export function ScalableToolSelection({
     });
   }, [tools, searchQuery, selectedCategory, selectedProvider, showOnlySelected, selectedTools]);
 
+  // Pagination
+  const totalPages = Math.ceil(filteredTools.length / itemsPerPage);
+  const paginatedTools = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return filteredTools.slice(startIndex, startIndex + itemsPerPage);
+  }, [filteredTools, currentPage, itemsPerPage]);
+
+  // Reset to first page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedCategory, selectedProvider, showOnlySelected]);
+
+  // Close filter dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(event.target as Node)) {
+        setShowFilters(false);
+      }
+    };
+
+    if (showFilters) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [showFilters]);
+
   const selectedCount = Object.values(selectedTools).filter(Boolean).length;
   const totalTools = tools.length;
 
@@ -90,216 +124,295 @@ export function ScalableToolSelection({
   return (
     <div className="flex flex-col h-full">
       {/* Header with search and filters */}
-      <div className="pb-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-lg font-semibold text-warm-900">Available Tools</h3>
-            <p className="text-sm text-warm-600">
-              {selectedCount} of {totalTools} tools selected
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowOnlySelected(!showOnlySelected)}
-              className={`px-4 py-2 rounded-full text-sm font-medium transition-all duration-200 ${
-                showOnlySelected
-                  ? 'bg-yellow-600 text-white shadow-md'
-                  : 'bg-white text-warm-700 hover:shadow-md border border-warm-200'
-              }`}
-            >
-              {showOnlySelected ? 'Show All' : 'Show Selected'}
-            </button>
-          </div>
-        </div>
-
-        {/* Search and filters row */}
-        <div className="flex items-center gap-4">
+      <div className="pb-4">
+        {/* Search and filter row */}
+        <div className="flex items-center gap-3">
           <div className="flex-1 relative">
-            <Search size={16} className="absolute left-4 top-1/2 transform -translate-y-1/2 text-warm-400" />
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400"
+            />
             <input
               type="text"
               placeholder="Search tools..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-white rounded-full border-0 shadow-sm focus:shadow-md focus:ring-2 focus:ring-yellow-500 transition-all duration-200"
+              onChange={e => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-white dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm focus:shadow-md focus:ring-2 focus:ring-emerald-500 transition-all duration-200 text-sm text-neutral-900 dark:text-neutral-100"
             />
           </div>
-          
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-4 py-3 bg-white rounded-full border-0 shadow-sm focus:shadow-md focus:ring-2 focus:ring-yellow-500 transition-all duration-200 appearance-none cursor-pointer"
-          >
-            {categories.map(cat => (
-              <option key={cat} value={cat}>
-                {cat === 'all' ? 'All Categories' : cat.charAt(0).toUpperCase() + cat.slice(1)}
-              </option>
-            ))}
-          </select>
 
-          <select
-            value={selectedProvider}
-            onChange={(e) => setSelectedProvider(e.target.value)}
-            className="px-4 py-3 bg-white rounded-full border-0 shadow-sm focus:shadow-md focus:ring-2 focus:ring-yellow-500 transition-all duration-200 appearance-none cursor-pointer"
-          >
-            {providers.map(prov => (
-              <option key={prov} value={prov}>
-                {prov === 'all' ? 'All Providers' : prov.charAt(0).toUpperCase() + prov.slice(1)}
-              </option>
-            ))}
-          </select>
+          {/* Filter dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => setShowFilters(!showFilters)}
+              className="flex items-center gap-2 px-3 py-2 bg-white dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm hover:shadow-md transition-all duration-200 text-sm text-neutral-900 dark:text-neutral-100"
+            >
+              <Filter size={14} />
+              Filters
+              <ChevronDown
+                size={14}
+                className={`transition-transform ${showFilters ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showFilters && (
+              <div className="absolute right-0 top-full mt-2 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-600 rounded-lg shadow-xl p-3 min-w-[200px] z-20">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                      Category
+                    </label>
+                    <select
+                      value={selectedCategory}
+                      onChange={e => setSelectedCategory(e.target.value)}
+                      className="w-full px-2 py-1 bg-white dark:bg-neutral-700 rounded border border-neutral-200 dark:border-neutral-600 text-xs"
+                    >
+                      {categories.map(cat => (
+                        <option key={cat} value={cat}>
+                          {cat === 'all'
+                            ? 'All Categories'
+                            : cat.charAt(0).toUpperCase() + cat.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                      Provider
+                    </label>
+                    <select
+                      value={selectedProvider}
+                      onChange={e => setSelectedProvider(e.target.value)}
+                      className="w-full px-2 py-1 bg-white dark:bg-neutral-700 rounded border border-neutral-200 dark:border-neutral-600 text-xs"
+                    >
+                      {providers.map(prov => (
+                        <option key={prov} value={prov}>
+                          {prov === 'all'
+                            ? 'All Providers'
+                            : prov.charAt(0).toUpperCase() + prov.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showOnlySelected}
+                        onChange={e => setShowOnlySelected(e.target.checked)}
+                        className="w-3 h-3 text-emerald-600 bg-white dark:bg-neutral-700 border-neutral-300 dark:border-neutral-600 rounded focus:ring-emerald-500"
+                      />
+                      <span className="text-xs text-neutral-700 dark:text-neutral-300">
+                        Show only selected
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Tools list */}
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 flex flex-col min-h-0">
         {filteredTools.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="text-center">
-              <Filter size={24} className="mx-auto text-warm-400 mb-2" />
-              <p className="text-warm-600">No tools match your filters</p>
-              <p className="text-sm text-warm-500 mt-1">Try adjusting your search or filters</p>
+              <Filter size={20} className="mx-auto text-neutral-400 mb-2" />
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                No tools match your filters
+              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1">
+                Try adjusting your search or filters
+              </p>
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            {filteredTools.map(tool => (
-              <div 
-                key={tool.id}
-                className={`
-                    rounded-2xl transition-all duration-200 hover:shadow-lg group cursor-pointer
-                    ${selectedTools[tool.id] 
-                      ? 'bg-yellow-600 text-white shadow-md transform hover:scale-[1.01]' 
-                      : 'bg-white hover:shadow-md transform hover:scale-[1.01]'
+          <>
+            <div className="flex-1 overflow-auto">
+              <div className="grid grid-cols-2 gap-3">
+                {paginatedTools.map(tool => (
+                  <div
+                    key={tool.id}
+                    className={`
+                    min-w-56 rounded-lg transition-all duration-200 hover:shadow-md group cursor-pointer border
+                    ${
+                      selectedTools[tool.id]
+                        ? 'sidebar-selected text-white shadow-md border-emerald-500'
+                        : 'bg-white dark:bg-neutral-800 hover:shadow-md border-neutral-200 dark:border-neutral-600'
                     }
                   `}
-                >
-                  {/* Tool header */}
-                  <div 
-                    className="flex items-center gap-4 p-5"
-                    onClick={() => onToggleTool(tool.id)}
                   >
-                    <div className={`
-                      flex items-center justify-center w-6 h-6 rounded-full transition-all duration-200
-                      ${selectedTools[tool.id]
-                        ? 'bg-white text-yellow-600 shadow-sm'
-                        : 'bg-yellow-100 text-yellow-600 group-hover:bg-yellow-200'
-                      }
-                    `}>
-                      {selectedTools[tool.id] && <Check size={14} />}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-3 mb-1">
-                        <h4 className={`font-semibold truncate ${
-                          selectedTools[tool.id] ? 'text-white' : 'text-warm-900'
-                        }`}>
+                    {/* Tool header */}
+                    <div
+                      className="flex items-start justify-between p-3"
+                      onClick={() => onToggleTool(tool.id)}
+                    >
+                      <div className="flex-1 min-w-0 pr-3">
+                        <h4
+                          className={`text-sm font-semibold ${
+                            selectedTools[tool.id]
+                              ? 'text-white'
+                              : 'text-neutral-900 dark:text-neutral-100'
+                          }`}
+                        >
                           {tool.name || tool.id}
                         </h4>
-                        {tool.category && (
-                          <span className={`
-                            inline-flex items-center px-3 py-1 rounded-full text-xs font-medium capitalize
-                            ${selectedTools[tool.id] 
-                              ? 'bg-white/20 text-white' 
-                              : 'bg-warm-100 text-warm-700'
-                            }
-                          `}>
-                            {tool.category}
-                          </span>
+                      </div>
+
+                      <div
+                        className={`
+                      flex items-center justify-center w-5 h-5 rounded-full transition-all duration-200 shrink-0
+                      ${
+                        selectedTools[tool.id]
+                          ? 'bg-white text-emerald-600 shadow-sm'
+                          : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-200 dark:group-hover:bg-emerald-900/50'
+                      }
+                    `}
+                      >
+                        {selectedTools[tool.id] && <Check size={12} />}
+                      </div>
+                    </div>
+
+                    {/* Tool content */}
+                    <div className="px-3 pb-3">
+                      <div className="mb-2">
+                        {selectedTools[tool.id] ? (
+                          <textarea
+                            rows={3}
+                            value={contexts[tool.id] || tool.description || ''}
+                            onChange={e => {
+                              e.stopPropagation();
+                              onContextChange(tool.id, e.target.value);
+                            }}
+                            onClick={e => e.stopPropagation()}
+                            placeholder={tool.description || 'Context for this tool...'}
+                            className="w-full px-2 py-1 bg-white/20 border-0 rounded text-xs resize-none text-white placeholder-white/60 focus:ring-1 focus:ring-white/30 focus:bg-white/25 transition-all duration-200 mb-2"
+                          />
+                        ) : (
+                          tool.description && (
+                            <p
+                              className={`text-xs leading-relaxed mb-2 text-neutral-600 dark:text-neutral-400`}
+                            >
+                              {tool.description}
+                            </p>
+                          )
+                        )}
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            {showTestButtons && (
+                              <button
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  handleTestTool(tool);
+                                }}
+                                className={`
+                                flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors
+                                ${
+                                  selectedTools[tool.id]
+                                    ? 'bg-white/20 text-white hover:bg-white/30'
+                                    : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900/50'
+                                }
+                              `}
+                                title="Test this tool"
+                              >
+                                <Play className="h-3 w-3" />
+                                Test
+                              </button>
+                            )}
+                          </div>
+                          {selectedTools[tool.id] && (
+                            <label className="flex items-center gap-2 cursor-pointer group">
+                              <span className="text-xs font-medium text-white/90 group-hover:text-white transition-colors">
+                                Autoapprove
+                              </span>
+                              <div className="relative">
+                                <input
+                                  type="checkbox"
+                                  className="sr-only"
+                                  checked={!!autoExecuteTools[tool.id]}
+                                  onChange={e => {
+                                    e.stopPropagation();
+                                    onToggleAutoExecute(tool.id);
+                                  }}
+                                />
+                                <div
+                                  className={`
+                                w-8 h-4 rounded-full transition-all duration-200 flex items-center
+                                ${autoExecuteTools[tool.id] ? 'bg-white/30' : 'bg-white/10'}
+                              `}
+                                >
+                                  <div
+                                    className={`
+                                  w-3 h-3 bg-white rounded-full shadow-sm transition-transform duration-200
+                                  ${autoExecuteTools[tool.id] ? 'transform translate-x-4' : 'transform translate-x-0.5'}
+                                `}
+                                  />
+                                </div>
+                              </div>
+                            </label>
+                          )}
+                        </div>
+                        {(tool.category || tool.providerId) && (
+                          <div className="mt-1">
+                            <p
+                              className={`text-xs opacity-60 ${
+                                selectedTools[tool.id]
+                                  ? 'text-white'
+                                  : 'text-neutral-500 dark:text-neutral-400'
+                              }`}
+                            >
+                              {[tool.category, tool.providerId].filter(Boolean).join(', ')}
+                            </p>
+                          </div>
                         )}
                       </div>
-                      {tool.description && (
-                        <p className={`text-sm line-clamp-2 ${
-                          selectedTools[tool.id] ? 'text-white/80' : 'text-warm-600'
-                        }`}>
-                          {tool.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {showTestButtons && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleTestTool(tool);
-                          }}
-                          className={`
-                            inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-colors
-                            ${selectedTools[tool.id]
-                              ? 'bg-white/20 text-white hover:bg-white/30'
-                              : 'bg-yellow-100 text-yellow-700 hover:bg-yellow-200'
-                            }
-                          `}
-                          title="Test this tool"
-                        >
-                          <Play className="h-3 w-3" />
-                          Test
-                        </button>
-                      )}
-
-                      {selectedTools[tool.id] && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedTool(expandedTool === tool.id ? null : tool.id);
-                          }}
-                          className="p-2 rounded-full hover:bg-white/20 transition-colors text-white"
-                          title="Configure tool"
-                        >
-                          {expandedTool === tool.id ? <Minus size={16} /> : <Plus size={16} />}
-                        </button>
-                      )}
                     </div>
                   </div>
-
-                  {/* Expanded configuration */}
-                  {selectedTools[tool.id] && expandedTool === tool.id && (
-                    <div className="bg-white/10 backdrop-blur-sm p-5 space-y-4">
-                      {/* Context input */}
-                      <div>
-                        <label className="block text-sm font-medium text-white/90 mb-3">
-                          Context
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={contexts[tool.id] || ''}
-                          onChange={(e) => onContextChange(tool.id, e.target.value)}
-                          placeholder="Provide context about when and how to use this tool..."
-                          className="w-full px-4 py-3 bg-white/20 border-0 rounded-xl text-sm resize-none text-white placeholder-white/60 focus:ring-2 focus:ring-white/30 focus:bg-white/25 transition-all duration-200"
-                        />
-                      </div>
-
-                      {/* Auto-execute toggle */}
-                      <div>
-                        <label className="flex items-center gap-3 cursor-pointer group">
-                          <div className="relative">
-                            <input
-                              type="checkbox"
-                              className="sr-only"
-                              checked={!!autoExecuteTools[tool.id]}
-                              onChange={() => onToggleAutoExecute(tool.id)}
-                            />
-                            <div className={`
-                              w-11 h-6 rounded-full transition-all duration-200
-                              ${autoExecuteTools[tool.id] ? 'bg-white/30' : 'bg-white/10'}
-                            `}>
-                              <div className={`
-                                w-5 h-5 bg-white rounded-full shadow-sm transition-transform duration-200 mt-0.5
-                                ${autoExecuteTools[tool.id] ? 'transform translate-x-5' : 'transform translate-x-0.5'}
-                              `} />
-                            </div>
-                          </div>
-                          <span className="text-sm font-medium text-white/90 group-hover:text-white transition-colors">
-                            Auto-execute without approval
-                          </span>
-                        </label>
-                      </div>
-                    </div>
-                  )}
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-end py-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setCurrentPage(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="p-1 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronLeft size={12} />
+                  </button>
+
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+                    <button
+                      key={page}
+                      onClick={() => setCurrentPage(page)}
+                      className={`w-6 h-6 flex items-center justify-center text-xs font-medium rounded transition-colors ${
+                        page === currentPage
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                      }`}
+                    >
+                      {page}
+                    </button>
+                  ))}
+
+                  <button
+                    onClick={() => setCurrentPage(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="p-1 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronRight size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

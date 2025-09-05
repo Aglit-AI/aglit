@@ -53,9 +53,82 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 relative overflow-hidden">
-      {/* Clean gradient background */}
+      {/* Abstract flowing waves background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
+        {/* Base gradient */}
         <div className="absolute inset-0 bg-gradient-to-br from-neutral-200 via-neutral-100 to-neutral-200 dark:from-emerald-950/20 dark:via-cyan-950/10 dark:to-blue-950/20"></div>
+
+        {/* Top left flowing waves */}
+        <div className="absolute top-0 left-0 w-full h-60 opacity-25 dark:opacity-30">
+          <svg
+            width="100%"
+            height="240"
+            viewBox="0 0 1200 240"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="animate-pulse"
+            style={{ animationDuration: '6s' }}
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <linearGradient id="topWaveGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#10b981" stopOpacity="1" />
+                <stop offset="50%" stopColor="#06b6d4" stopOpacity="0.8" />
+                <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.6" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,120 Q300,60 600,90 Q900,120 1200,75 L1200,0 L0,0 Z"
+              fill="url(#topWaveGradient)"
+            />
+            <path
+              d="M0,150 Q300,90 600,120 Q900,150 1200,105 L1200,0 L0,0 Z"
+              fill="url(#topWaveGradient)"
+              opacity="0.7"
+            />
+            <path
+              d="M0,180 Q300,120 600,150 Q900,180 1200,135 L1200,0 L0,0 Z"
+              fill="url(#topWaveGradient)"
+              opacity="0.5"
+            />
+          </svg>
+        </div>
+
+        {/* Bottom right flowing waves */}
+        <div className="absolute bottom-0 right-0 w-full h-60 opacity-25 dark:opacity-30">
+          <svg
+            width="100%"
+            height="240"
+            viewBox="0 0 1200 240"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="animate-pulse"
+            style={{ animationDuration: '8s', animationDelay: '2s' }}
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <linearGradient id="bottomWaveGradient" x1="100%" y1="100%" x2="0%" y2="0%">
+                <stop offset="0%" stopColor="#3b82f6" stopOpacity="1" />
+                <stop offset="50%" stopColor="#06b6d4" stopOpacity="0.8" />
+                <stop offset="100%" stopColor="#10b981" stopOpacity="0.6" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M1200,120 Q900,180 600,150 Q300,120 0,165 L0,240 L1200,240 Z"
+              fill="url(#bottomWaveGradient)"
+            />
+            <path
+              d="M1200,90 Q900,150 600,120 Q300,90 0,135 L0,240 L1200,240 Z"
+              fill="url(#bottomWaveGradient)"
+              opacity="0.7"
+            />
+            <path
+              d="M1200,60 Q900,120 600,90 Q300,60 0,105 L0,240 L1200,240 Z"
+              fill="url(#bottomWaveGradient)"
+              opacity="0.5"
+            />
+          </svg>
+        </div>
       </div>
       <div className="w-full max-w-4xl space-y-8 relative">
         {/* Hero Section */}

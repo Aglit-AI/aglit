@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Bot,
   Building,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Edit2,
   Home,
@@ -26,9 +28,17 @@ interface SidebarProps {
   onNavigate?: (view: View) => void;
   currentView?: View;
   className?: string;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
-export function Sidebar({ onNavigate, currentView = 'home', className = '' }: SidebarProps) {
+export function Sidebar({
+  onNavigate,
+  currentView = 'home',
+  className = '',
+  collapsed = false,
+  onToggleCollapse,
+}: SidebarProps) {
   const {
     chats,
     currentChatId,
@@ -137,144 +147,161 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
   return (
     <>
       <aside
-        className={`h-full w-56 px-3 pt-6 pb-3 flex-shrink-0 flex flex-col ${className}`}
+        className={`h-full ${collapsed ? 'w-14' : 'w-56'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 ${className}`}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        {/* Navigation - including New Agent */}
+        {/* Collapse Toggle Button */}
+        {onToggleCollapse && (
+          <button
+            onClick={onToggleCollapse}
+            className={`${collapsed ? 'mx-auto p-1.5' : 'self-end p-1'} rounded-md hover:bg-white/10 text-white/60 hover:text-white transition-colors`}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <ChevronRight size={12} /> : <ChevronLeft size={14} />}
+          </button>
+        )}
 
+        {/* Navigation - including New Agent */}
         <nav
-          className="space-y-1 pt-4"
+          className={`${collapsed ? 'space-y-2' : 'space-y-1'} pt-4`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <button
             onClick={() => onNavigate?.('home')}
-            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Home' : undefined}
           >
             <Home size={12} />
-            Home
+            {!collapsed && 'Home'}
           </button>
           <button
             onClick={() => onNavigate?.('agents')}
-            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Agents' : undefined}
           >
             <Bot size={12} />
-            Agents
+            {!collapsed && 'Agents'}
           </button>
           <button
             onClick={() => onNavigate?.('tools')}
-            className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Tools' : undefined}
           >
             <Wrench size={12} />
-            Tools
+            {!collapsed && 'Tools'}
           </button>
         </nav>
 
-        <div
-          className="mt-6 flex-1 flex flex-col min-h-0"
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          <div className="flex items-center justify-between px-2 mb-2">
-            <div className="text-xs font-medium uppercase tracking-wider text-white/70">
-              Conversations
+        {!collapsed && (
+          <div
+            className="mt-6 flex-1 flex flex-col min-h-0"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
+            <div className="flex items-center justify-between px-2 mb-2">
+              <div className="text-xs font-medium uppercase tracking-wider text-white/70">
+                Conversations
+              </div>
+              <button
+                onClick={async () => {
+                  const chatId = await createChat();
+                  selectChat(chatId);
+                  setCurrentView('chat');
+                }}
+                className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
+                title="New conversation"
+              >
+                <Plus size={14} />
+              </button>
             </div>
-            <button
-              onClick={async () => {
-                const chatId = await createChat();
-                selectChat(chatId);
-                setCurrentView('chat');
-              }}
-              className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
-              title="New conversation"
-            >
-              <Plus size={14} />
-            </button>
-          </div>
-          <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
-            {chats.length === 0 ? (
-              <div className="text-sm text-white/70 px-3 py-2">No conversations yet</div>
-            ) : (
-              chats.map(c => {
-                const updatedAt =
-                  (c as any).updatedAt || (c as any).lastUpdated || (c as any).createdAt;
-                const messageCount = (c as any).messageCount ?? (c as any).messages?.length ?? 0;
-                const isSelected = currentChatId === c.id && currentView === 'chat';
-                return (
-                  <div
-                    key={c.id}
-                    className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-lg text-xs transition-all duration-300 text-left group ${
-                      isSelected
-                        ? 'sidebar-selected text-white shadow-lg'
-                        : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-md'
-                    }`}
-                  >
-                    <button
-                      onClick={() => {
-                        console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
-                        try {
-                          selectChat(c.id);
-                          setCurrentView('chat');
-                        } catch (error) {
-                          console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
-                        }
-                      }}
-                      className="flex-1 flex items-start gap-1.5 min-w-0 relative"
-                      title={c.title}
-                      disabled={editingChatId === c.id}
+            <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
+              {chats.length === 0 ? (
+                <div className="text-sm text-white/70 px-3 py-2">No conversations yet</div>
+              ) : (
+                chats.map(c => {
+                  const updatedAt =
+                    (c as any).updatedAt || (c as any).lastUpdated || (c as any).createdAt;
+                  const messageCount = (c as any).messageCount ?? (c as any).messages?.length ?? 0;
+                  const isSelected = currentChatId === c.id && currentView === 'chat';
+                  return (
+                    <div
+                      key={c.id}
+                      className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-lg text-xs transition-all duration-300 text-left group relative ${
+                        isSelected
+                          ? 'sidebar-selected text-white shadow-lg'
+                          : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-md'
+                      }`}
                     >
-                      <div className="relative">
-                        {isStreaming(c.id) ? (
-                          <span
-                            className={`mt-0.5 flex-shrink-0 text-xs animate-pulse ${isSelected ? 'text-white/70' : 'text-neutral-400 dark:text-neutral-500'}`}
-                          >
-                            •••
-                          </span>
-                        ) : (
-                          <MessageSquare
-                            size={14}
-                            className={`mt-0.5 flex-shrink-0 ${isSelected ? 'text-white/80' : 'text-neutral-400 dark:text-neutral-500'}`}
-                          />
-                        )}
-                        {c.hasNewMessages && !isSelected && c.needsUserInput && (
-                          <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        {editingChatId === c.id ? (
-                          <input
-                            type="text"
-                            value={editingTitle}
-                            onChange={e => setEditingTitle(e.target.value)}
-                            onKeyDown={handleTitleKeyDown}
-                            onBlur={handleTitleSave}
-                            className="w-full bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 rounded-md px-2 py-1 text-sm font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-primary-500"
-                            autoFocus
-                          />
-                        ) : (
-                          <div
-                            className={`truncate font-medium leading-tight text-left ${isSelected ? '' : ''}`}
-                          >
-                            {c.title}
-                          </div>
-                        )}
-                        <div
-                          className={`flex items-center gap-1 mt-0.5 text-[10px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
-                        >
-                          <Clock size={10} className="flex-shrink-0" />
-                          <span className="flex-shrink-0">{formatRelativeTime(updatedAt)}</span>
-                          {messageCount > 0 && (
-                            <>
-                              <span className="flex-shrink-0">•</span>
-                              <Mail size={8} className="flex-shrink-0" />
-                              <span className="flex-shrink-0">{messageCount}</span>
-                              <span className="flex-shrink-0">•</span>
-                              <Building size={8} className="flex-shrink-0" />
-                              <span className="flex-shrink-0">agency</span>
-                            </>
+                      <button
+                        onClick={() => {
+                          console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
+                          try {
+                            selectChat(c.id);
+                            setCurrentView('chat');
+                          } catch (error) {
+                            console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
+                          }
+                        }}
+                        className="flex-1 flex items-start gap-1.5 min-w-0"
+                        title={c.title}
+                        disabled={editingChatId === c.id}
+                      >
+                        <div className="relative">
+                          {isStreaming(c.id) ? (
+                            <span
+                              className={`mt-0.5 flex-shrink-0 text-xs animate-pulse ${isSelected ? 'text-white/70' : 'text-neutral-400 dark:text-neutral-500'}`}
+                            >
+                              •••
+                            </span>
+                          ) : (
+                            <MessageSquare
+                              size={14}
+                              className={`mt-0.5 flex-shrink-0 ${isSelected ? 'text-white/80' : 'text-white/60'}`}
+                            />
+                          )}
+                          {c.hasNewMessages && !isSelected && c.needsUserInput && (
+                            <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
                           )}
                         </div>
-                      </div>
+                        <div className="flex-1 min-w-0">
+                          {editingChatId === c.id ? (
+                            <input
+                              type="text"
+                              value={editingTitle}
+                              onChange={e => setEditingTitle(e.target.value)}
+                              onKeyDown={handleTitleKeyDown}
+                              onBlur={handleTitleSave}
+                              className="w-full bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 rounded-md px-2 py-1 text-sm font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-primary-500"
+                              autoFocus
+                            />
+                          ) : (
+                            <div
+                              className={`truncate font-medium leading-tight text-left ${isSelected ? '' : ''}`}
+                            >
+                              {c.title}
+                            </div>
+                          )}
+                          <div
+                            className={`flex items-center gap-1 mt-0.5 text-[10px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
+                          >
+                            <Clock size={10} className="flex-shrink-0" />
+                            <span className="flex-shrink-0">{formatRelativeTime(updatedAt)}</span>
+                            {messageCount > 0 && (
+                              <>
+                                <span className="flex-shrink-0">•</span>
+                                <Mail size={8} className="flex-shrink-0" />
+                                <span className="flex-shrink-0">{messageCount}</span>
+                                <span className="flex-shrink-0">•</span>
+                                <Building size={8} className="flex-shrink-0" />
+                                <span className="flex-shrink-0">agency</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
                       {/* Action buttons positioned absolutely over title area only */}
-                      <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
                         <button
                           onClick={e => handleEditClick(e, c.id, c.title)}
                           className={`p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-white/20 text-white/60 hover:text-white'}`}
@@ -290,31 +317,37 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
                           <X size={10} />
                         </button>
                       </div>
-                    </button>
-                  </div>
-                );
-              })
-            )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* User Profile - Claude Style */}
+        {/* User Profile - At Bottom */}
         <div
-          className="flex-shrink-0"
+          className="flex-shrink-0 mt-auto"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <button
             onClick={() => setShowUserModal(true)}
-            className="w-full flex items-center gap-2 p-2 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors max-w-full overflow-hidden"
+            className={`w-full flex items-center ${collapsed ? 'justify-center p-1.5' : 'gap-2 p-2'} rounded-lg hover:bg-white/10 text-white/60 hover:text-white transition-colors max-w-full overflow-hidden`}
+            title={collapsed ? 'Settings' : undefined}
           >
-            <div className="w-6 h-6 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-xs">
-              G
-            </div>
-            <div className="flex-1 text-left min-w-0">
-              <div className="text-xs font-medium text-white truncate">Guest</div>
-              <div className="text-xs text-emerald-300 truncate">Free plan</div>
-            </div>
-            <Settings size={12} className="text-white/60" />
+            <User
+              size={collapsed ? 12 : 16}
+              className="text-white/60 hover:text-white transition-colors"
+            />
+            {!collapsed && (
+              <>
+                <div className="flex-1 text-left min-w-0">
+                  <div className="text-xs font-medium text-white truncate">Guest</div>
+                  <div className="text-xs text-white/60 truncate">Free plan</div>
+                </div>
+                <Settings size={12} className="text-white/60" />
+              </>
+            )}
           </button>
         </div>
       </aside>

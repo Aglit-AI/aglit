@@ -25,83 +25,48 @@ export function BrandIcon({ small = false, className = '' }: BrandIconProps) {
           </linearGradient>
         </defs>
 
-        {/* Abstract squares arrangement - outline style */}
+        {/* Simple 4-square Nanoa logo */}
+        {/* Top-left square */}
         <rect
-          x="8"
-          y="8"
-          width="12"
-          height="12"
-          rx="2"
-          fill="none"
-          stroke="url(#nanoaGradient)"
-          strokeWidth="1.5"
-          opacity="0.9"
-          transform="rotate(15 14 14)"
-        />
-
-        <rect
-          x="25"
-          y="12"
-          width="16"
-          height="16"
+          x="10"
+          y="10"
+          width="15"
+          height="15"
           rx="3"
-          fill="none"
+          fill="url(#nanoaGradient)"
+          opacity="0.95"
+        />
+        {/* Top-right square */}
+        <rect
+          x="27"
+          y="10"
+          width="13"
+          height="13"
+          rx="3"
+          fill="url(#nanoaGradient)"
+          opacity="0.75"
+        />
+        {/* Bottom-left square */}
+        <rect
+          x="10"
+          y="27"
+          width="13"
+          height="13"
+          rx="3"
+          fill="url(#nanoaGradient)"
+          opacity="0.75"
+        />
+        {/* Bottom-right square */}
+        <rect
+          x="27"
+          y="27"
+          width="11"
+          height="11"
+          rx="3"
           stroke="url(#nanoaGradient)"
           strokeWidth="2"
-          opacity="0.8"
-          transform="rotate(-8 33 20)"
-        />
-
-        <rect
-          x="15"
-          y="28"
-          width="10"
-          height="10"
-          rx="2"
           fill="none"
-          stroke="url(#nanoaGradient)"
-          strokeWidth="1.5"
-          opacity="0.9"
-          transform="rotate(25 20 33)"
-        />
-
-        <rect
-          x="32"
-          y="30"
-          width="8"
-          height="8"
-          rx="1.5"
-          fill="none"
-          stroke="url(#nanoaGradient)"
-          strokeWidth="1.2"
-          opacity="0.7"
-          transform="rotate(-20 36 34)"
-        />
-
-        <rect
-          x="18"
-          y="18"
-          width="6"
-          height="6"
-          rx="1"
-          fill="none"
-          stroke="url(#nanoaGradient)"
-          strokeWidth="1"
-          opacity="0.8"
-          transform="rotate(35 21 21)"
-        />
-
-        <rect
-          x="35"
-          y="15"
-          width="4"
-          height="4"
-          rx="0.5"
-          fill="none"
-          stroke="url(#nanoaGradient)"
-          strokeWidth="0.8"
-          opacity="0.6"
-          transform="rotate(-30 37 17)"
+          opacity="0.75"
         />
       </svg>
     </div>

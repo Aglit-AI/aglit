@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Sidebar } from './components';
 import { AgentsPage } from './pages/AgentsPage';
@@ -21,6 +21,35 @@ export default function App() {
     getCurrentChat,
     loadChatsFromBackend,
   } = useChatStateStore();
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const trafficLightRef = useRef<HTMLDivElement>(null);
+
+  // Handle traffic light hover
+  useEffect(() => {
+    const handleMouseEnter = () => {
+      if (window.electronAPI?.send) {
+        window.electronAPI.send('traffic-lights-hover', true);
+      }
+    };
+
+    const handleMouseLeave = () => {
+      if (window.electronAPI?.send) {
+        window.electronAPI.send('traffic-lights-hover', false);
+      }
+    };
+
+    const trafficLightElement = trafficLightRef.current;
+    if (trafficLightElement) {
+      trafficLightElement.addEventListener('mouseenter', handleMouseEnter);
+      trafficLightElement.addEventListener('mouseleave', handleMouseLeave);
+
+      return () => {
+        trafficLightElement.removeEventListener('mouseenter', handleMouseEnter);
+        trafficLightElement.removeEventListener('mouseleave', handleMouseLeave);
+      };
+    }
+  }, []);
 
   // Load chats from backend only if no local chats exist (avoid overwriting persisted data)
   useEffect(() => {
@@ -53,21 +82,36 @@ export default function App() {
     >
       {/* Sidebar */}
       <div className="relative z-10 float-left h-full">
-        <Sidebar onNavigate={handleSidebarClick} currentView={currentView} />
+        <Sidebar
+          onNavigate={handleSidebarClick}
+          currentView={currentView}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+        />
       </div>
 
       {/* Main Content Area with Arc-style card layout */}
-      <main className="relative z-10 ml-56 p-4 pl-0 h-full">
+      <main
+        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} p-4 pl-0 h-full transition-all duration-300`}
+      >
         {/* Content card container */}
         <div className="h-full bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 overflow-hidden relative">
+          {/* macOS traffic light safe area with hover zone */}
+          <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
+            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>
+          </div>
+
           {/* Draggable zones for window movement */}
           <div
-            className="absolute top-0 left-0 right-0 h-8 z-10"
+            className="absolute top-0 left-20 right-0 h-6 z-10"
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
           />
 
           {/* Page content with transitions */}
-          <div className="h-full w-full relative">
+          <div
+            className="h-full w-full relative"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
             {currentView === 'home' && (
               <div className="absolute inset-0 animate-page-transition">
                 <HomePage onNavigateToAgents={() => handleSidebarClick('agents')} />
