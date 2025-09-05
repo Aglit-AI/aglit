@@ -275,6 +275,14 @@ body {
   background: linear-gradient(90deg, #34d399 0%, /* emerald-400 */ #22d3ee 100% /* cyan-400 */);
 }
 
+/* Sidebar selected text color for tabs */
+.sidebar-selected-text {
+  background: linear-gradient(90deg, #10b981 0%, /* emerald-500 */ #06b6d4 100% /* cyan-500 */);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
 .gradient-border {
   position: relative;
   background: white;
@@ -338,4 +346,19 @@ body {
 
 .scrollbar-hide::-webkit-scrollbar {
   display: none; /* Safari and Chrome */
+}
+
+/* macOS traffic light controls styling */
+@media (-webkit-min-device-pixel-ratio: 1) {
+  /* Hide traffic lights by default */
+  ::-webkit-window-controls-overlay-area {
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  /* Show on hover */
+  body:hover ::-webkit-window-controls-overlay-area,
+  .hover-traffic-lights:hover ::-webkit-window-controls-overlay-area {
+    opacity: 1;
+  }
 }

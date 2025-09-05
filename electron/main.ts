@@ -32,7 +32,7 @@ async function createWindow() {
     backgroundColor: '#f1f5f9',
     title: 'Enterprise Desktop',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 12, y: 12 } as any,
+    trafficLightPosition: { x: 4, y: 4 } as any,
     resizable: true,
     minimizable: true,
     maximizable: true,
@@ -359,6 +359,40 @@ async function createWindow() {
   } catch (error) {
     console.error('❌ Failed to initialize services:', error);
   }
+
+  // Handle traffic light visibility
+  let trafficLightVisible = false;
+  
+  const showTrafficLights = () => {
+    if (mainWindow && !trafficLightVisible) {
+      mainWindow.setTrafficLightPosition({ x: 4, y: 4 });
+      trafficLightVisible = true;
+    }
+  };
+  
+  const hideTrafficLights = () => {
+    if (mainWindow && trafficLightVisible) {
+      // Move off-screen to hide
+      mainWindow.setTrafficLightPosition({ x: -100, y: 4 });
+      trafficLightVisible = false;
+    }
+  };
+  
+  // Initially hide traffic lights
+  setTimeout(hideTrafficLights, 100);
+  
+  // Show/hide based on mouse position
+  ipcMain.on('traffic-lights-hover', (event, isHovering) => {
+    if (isHovering) {
+      showTrafficLights();
+    } else {
+      // Delay hiding to prevent flicker
+      setTimeout(() => {
+        if (!trafficLightVisible) return;
+        hideTrafficLights();
+      }, 500);
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;

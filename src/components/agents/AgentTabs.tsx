@@ -1,15 +1,17 @@
 import React from 'react';
 
-import { Save } from 'lucide-react';
+import { Save, Settings, Upload, Wrench } from 'lucide-react';
 
 import { MCPTool } from '../../hooks/useTools';
 import { Agent } from '../../stores/agentStore';
+import { GradientButton } from '../universal/GradientButton';
+import { TabNavigation } from '../universal/TabNavigation';
 import { ScalableToolSelection } from './ScalableToolSelection';
 
 interface AgentTabsProps {
   agent: Agent;
-  activeTab: 'configuration' | 'tools' | 'metrics' | 'publishing';
-  setActiveTab: (tab: 'configuration' | 'tools' | 'metrics' | 'publishing') => void;
+  activeTab: 'configuration' | 'tools' | 'publishing';
+  setActiveTab: (tab: 'configuration' | 'tools' | 'publishing') => void;
 
   // Tools tab props
   allTools: MCPTool[];
@@ -60,32 +62,19 @@ export function AgentTabs({
   isDevMode,
 }: AgentTabsProps) {
   const tabs = [
-    { id: 'configuration', name: 'Configuration', icon: '⚙️' },
-    { id: 'tools', name: 'Tools', icon: '🔧' },
-    { id: 'metrics', name: 'Metrics', icon: '📊' },
-    { id: 'publishing', name: 'Publishing', icon: '🚀' },
+    { id: 'configuration', name: 'Configuration', icon: <Settings size={14} /> },
+    { id: 'tools', name: 'Tools', icon: <Wrench size={14} /> },
+    { id: 'publishing', name: 'Publishing', icon: <Upload size={14} /> },
   ];
 
   return (
     <>
       {/* Tab Navigation */}
-      <div className="px-8 pt-2 border-b border-warm-200 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
-        <nav className="flex space-x-8" aria-label="Tabs">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`pb-2 border-b-2 font-medium text-sm transition-colors ${
-                activeTab === tab.id
-                  ? 'border-yellow-500 text-yellow-600 dark:text-yellow-400'
-                  : 'border-transparent text-warm-600 dark:text-dark-surface-600 hover:text-warm-900 dark:hover:text-dark-bg-800 hover:border-warm-300 dark:hover:border-dark-surface-500'
-              }`}
-            >
-              {tab.name}
-            </button>
-          ))}
-        </nav>
-      </div>
+      <TabNavigation
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={tabId => setActiveTab(tabId as any)}
+      />
 
       {/* Tab Content */}
       <div className="flex-1 min-h-0 flex flex-col">
@@ -93,14 +82,14 @@ export function AgentTabs({
           <div className="p-8 pb-0 space-y-8">
             <div className="max-w-4xl">
               <div className="mb-6">
-                <h3 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                   Description
                 </h3>
-                <p className="text-sm text-warm-600 dark:text-dark-surface-600 mb-3">
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
                   Describe what this agent does and how it should behave
                 </p>
                 <textarea
-                  className="w-full px-3 py-3 border border-warm-300 dark:border-dark-surface-400 rounded-xl min-h-[200px] resize-y focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-warm-900 dark:text-dark-bg-800 placeholder-warm-400 dark:placeholder-dark-surface-500 bg-white dark:bg-dark-surface-50"
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
                   value={agent.description || ''}
                   onChange={e => onDescriptionChange(e.target.value)}
                   placeholder="Describe what this agent does, its purpose, and how it should behave..."
@@ -110,11 +99,11 @@ export function AgentTabs({
 
             {isDevMode && (
               <div className="max-w-2xl">
-                <label className="block text-sm font-medium text-warm-900 dark:text-dark-bg-800 mb-3">
-                  Model <span className="text-xs text-warm-500">(Developer)</span>
+                <label className="block text-xs font-medium text-neutral-900 dark:text-neutral-100 mb-3">
+                  Model <span className="text-xs text-neutral-500">(Developer)</span>
                 </label>
                 <select
-                  className="w-full px-4 py-3 border border-warm-300 dark:border-dark-surface-400 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 transition-colors text-warm-900 dark:text-dark-bg-800"
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                   value={agent.model || 'qwen3:latest'}
                   onChange={e => onModelChange(e.target.value)}
                 >
@@ -133,25 +122,33 @@ export function AgentTabs({
           <div className="flex-1 min-h-0 flex flex-col">
             {toolsLoading ? (
               <div className="flex items-center justify-center py-16">
-                <div className="text-warm-600">Loading tools...</div>
+                <div className="text-sm text-neutral-600 dark:text-neutral-400">
+                  Loading tools...
+                </div>
               </div>
             ) : toolsError ? (
               <div className="flex items-center justify-center py-16">
                 <div className="text-center max-w-md">
-                  <div className="text-red-600 font-medium mb-2">Error loading tools</div>
-                  <div className="text-sm text-warm-500">{toolsError.message}</div>
+                  <div className="text-sm text-red-600 font-medium mb-2">Error loading tools</div>
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {toolsError.message}
+                  </div>
                 </div>
               </div>
             ) : !allTools?.length ? (
               <div className="flex items-center justify-center py-16">
                 <div className="text-center">
-                  <div className="text-warm-600 mb-2">No tools available</div>
-                  <div className="text-sm text-warm-500">Connect to an MCP server to see tools</div>
+                  <div className="text-sm text-neutral-600 dark:text-neutral-400 mb-2">
+                    No tools available
+                  </div>
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Connect to an MCP server to see tools
+                  </div>
                 </div>
               </div>
             ) : (
               <>
-                <div className="flex-1 p-8">
+                <div className="flex-1 min-h-0 px-8 pt-8 pb-0">
                   <ScalableToolSelection
                     tools={allTools}
                     selectedTools={selectedTools}
@@ -165,26 +162,28 @@ export function AgentTabs({
                   />
                 </div>
 
-                <div className="border-t border-warm-200 dark:border-dark-surface-400 p-8">
-                  <div className="flex justify-between max-w-2xl">
+                <div className="border-t border-neutral-200 dark:border-neutral-700 px-8 py-2">
+                  <div className="flex justify-between">
                     <button
                       onClick={handleRevert}
                       disabled={saveStatus === 'saving'}
-                      className="px-6 py-3 border border-warm-300 dark:border-dark-surface-400 rounded-lg text-warm-700 dark:text-dark-surface-700 hover:bg-warm-50 dark:hover:bg-dark-surface-200 font-medium transition-colors"
+                      className="px-3 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-lg text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
                     >
                       Reset
                     </button>
-                    <button
+                    <GradientButton
                       onClick={handleSave}
                       disabled={saveStatus === 'saving'}
-                      className="px-6 py-3 bg-yellow-600 hover:bg-yellow-700 disabled:opacity-50 text-white rounded-lg font-medium transition-colors"
+                      variant="light"
+                      size="sm"
                     >
+                      <Save size={14} />
                       {saveStatus === 'saving'
                         ? 'Saving...'
                         : saveStatus === 'saved'
                           ? 'Saved'
                           : 'Save Changes'}
-                    </button>
+                    </GradientButton>
                   </div>
                 </div>
               </>
@@ -192,36 +191,23 @@ export function AgentTabs({
           </div>
         )}
 
-        {activeTab === 'metrics' && (
-          <div className="flex items-center justify-center flex-1">
-            <div className="text-center max-w-md">
-              <div className="text-warm-600 dark:text-dark-surface-600 font-medium mb-3">
-                Analytics Coming Soon
-              </div>
-              <div className="text-sm text-warm-500 dark:text-dark-surface-600">
-                Track conversations, tool usage, and performance metrics for this agent.
-              </div>
-            </div>
-          </div>
-        )}
-
         {activeTab === 'publishing' && (
           <div className="p-8 pb-0 space-y-8">
             <div className="max-w-4xl">
               <div className="mb-6">
-                <h3 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                   MCP Connection
                 </h3>
-                <p className="text-sm text-warm-600 dark:text-dark-surface-600 mb-4">
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-4">
                   Connect this agent to your favorite applications
                 </p>
 
-                <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-xl p-6 mb-6">
+                <div className="bg-neutral-50 dark:bg-neutral-800 rounded-xl p-6 mb-6">
                   <div className="flex items-center gap-3 mb-4">
                     <input
                       readOnly
                       value={`http://localhost:8080/mcp/agents/${agent.id}`}
-                      className="flex-1 px-3 py-2 bg-white dark:bg-dark-surface-50 border border-warm-300 dark:border-dark-surface-400 rounded-lg font-mono text-sm text-warm-700 dark:text-dark-surface-700"
+                      className="flex-1 px-3 py-2 bg-white dark:bg-neutral-700 border border-neutral-300 dark:border-neutral-600 rounded-lg font-mono text-xs text-neutral-700 dark:text-neutral-300"
                     />
                     <button
                       onClick={() =>
@@ -229,7 +215,7 @@ export function AgentTabs({
                           `http://localhost:8080/mcp/agents/${agent.id}`
                         )
                       }
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                      className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors"
                     >
                       Copy URL
                     </button>
@@ -237,7 +223,7 @@ export function AgentTabs({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="border border-warm-300 dark:border-dark-surface-400 rounded-xl p-6 hover:shadow-md transition-all">
+                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
                     <div className="flex items-center gap-3 mb-4">
                       <div className="w-10 h-10 bg-orange-100 dark:bg-orange-900/20 rounded-lg flex items-center justify-center">
                         <span className="text-orange-600 dark:text-orange-400 font-bold text-lg">
@@ -245,20 +231,20 @@ export function AgentTabs({
                         </span>
                       </div>
                       <div>
-                        <h4 className="font-semibold text-warm-900 dark:text-dark-bg-800">
+                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                           Claude Desktop
                         </h4>
-                        <p className="text-xs text-warm-600 dark:text-dark-surface-600">
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
                           Anthropic's desktop app
                         </p>
                       </div>
                     </div>
-                    <button className="w-full px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-medium transition-colors">
+                    <GradientButton variant="subtle" className="w-full" size="sm">
                       Configure Claude
-                    </button>
+                    </GradientButton>
                   </div>
 
-                  <div className="border border-warm-300 dark:border-dark-surface-400 rounded-xl p-6 hover:shadow-md transition-all">
+                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
                     <div className="flex items-center gap-3 mb-4">
                       <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/20 rounded-lg flex items-center justify-center">
                         <span className="text-blue-600 dark:text-blue-400 font-bold text-lg">
@@ -266,20 +252,20 @@ export function AgentTabs({
                         </span>
                       </div>
                       <div>
-                        <h4 className="font-semibold text-warm-900 dark:text-dark-bg-800">
+                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                           Cursor
                         </h4>
-                        <p className="text-xs text-warm-600 dark:text-dark-surface-600">
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
                           AI code editor
                         </p>
                       </div>
                     </div>
-                    <button className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors">
+                    <GradientButton variant="subtle" className="w-full" size="sm">
                       Configure Cursor
-                    </button>
+                    </GradientButton>
                   </div>
 
-                  <div className="border border-warm-300 dark:border-dark-surface-400 rounded-xl p-6 hover:shadow-md transition-all">
+                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
                     <div className="flex items-center gap-3 mb-4">
                       <div className="w-10 h-10 bg-green-100 dark:bg-green-900/20 rounded-lg flex items-center justify-center">
                         <span className="text-green-600 dark:text-green-400 font-bold text-lg">
@@ -287,20 +273,22 @@ export function AgentTabs({
                         </span>
                       </div>
                       <div>
-                        <h4 className="font-semibold text-warm-900 dark:text-dark-bg-800">Other</h4>
-                        <p className="text-xs text-warm-600 dark:text-dark-surface-600">
+                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          Other
+                        </h4>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
                           Manual configuration
                         </p>
                       </div>
                     </div>
-                    <button className="w-full px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors">
+                    <GradientButton variant="subtle" className="w-full" size="sm">
                       Setup Guide
-                    </button>
+                    </GradientButton>
                   </div>
                 </div>
 
-                <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/10 rounded-lg">
-                  <p className="text-sm text-blue-800 dark:text-blue-200">
+                <div className="mt-6 p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-lg">
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200">
                     <strong>Note:</strong> Your MCP server must be running for these connections to
                     work. Each application will need to be configured to connect to the endpoint
                     above.

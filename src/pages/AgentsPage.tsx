@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 
-import { Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { PlusIcon } from '../components/universal/CustomIcons';
+import { GradientButton } from '../components/universal/GradientButton';
 import { useGetAgent } from '../hooks/useAgents';
 import { useTools } from '../hooks/useChat';
 import { MCPTool, useAgentTools } from '../hooks/useTools';
@@ -30,9 +31,10 @@ export function AgentsPage() {
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'metrics' | 'publishing'>(
+  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'publishing'>(
     'configuration'
   );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
   const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
 
@@ -148,51 +150,63 @@ export function AgentsPage() {
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
-      <div className="pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 space-y-2 glass-light">
+      <div
+        className={`pt-8 ${sidebarCollapsed ? 'w-16' : 'w-72'} border-r border-primary-200/30 dark:border-primary-700/30 p-4 space-y-2 glass-light transition-all duration-300`}
+      >
         <div className="flex items-center justify-between mb-4">
-          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-            Agents
-          </div>
+          {!sidebarCollapsed && (
+            <>
+              <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+                Agents
+              </div>
+              <GradientButton onClick={openCreateAgentModal} variant="subtle">
+                <PlusIcon size={16} /> New Agent
+              </GradientButton>
+            </>
+          )}
           <button
-            onClick={openCreateAgentModal}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gradient-to-r from-primary-500 to-cyan-500 hover:from-primary-600 hover:to-cyan-600 text-white text-sm transition-all duration-300 transform hover:scale-105 shadow-lg"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            className={`p-2 rounded-lg hover:bg-primary-50/50 dark:hover:bg-primary-900/20 transition-colors ${sidebarCollapsed ? 'mx-auto' : ''}`}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            <PlusIcon size={16} /> New Agent
+            {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
         </div>
-        <div className="space-y-2">
-          {agents.map(agent => (
-            <div
-              key={agent.id}
-              className={`px-4 py-3 rounded-xl text-sm cursor-pointer transition-all duration-300 transform hover:scale-102 ${currentAgentId === agent.id ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
-              onClick={() => setCurrentAgent(agent.id)}
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span
-                  className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
-                  title={agent.name}
-                >
-                  {agent.name}
-                </span>
+        {!sidebarCollapsed && (
+          <div className="space-y-2">
+            {agents.map(agent => (
+              <div
+                key={agent.id}
+                className={`px-4 py-3 rounded-xl text-sm cursor-pointer transition-all duration-300 transform hover:scale-102 ${currentAgentId === agent.id ? 'sidebar-selected text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
+                onClick={() => setCurrentAgent(agent.id)}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span
+                    className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
+                    title={agent.name}
+                  >
+                    {agent.name}
+                  </span>
+                </div>
+                {agent.description && (
+                  <p
+                    className={`text-xs leading-relaxed line-clamp-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
+                  >
+                    {agent.description}
+                  </p>
+                )}
               </div>
-              {agent.description && (
-                <p
-                  className={`text-xs leading-relaxed line-clamp-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
-                >
-                  {agent.description}
-                </p>
-              )}
-            </div>
-          ))}
-          {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
-        </div>
+            ))}
+            {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
+          </div>
+        )}
       </div>
       {/* Agent detail */}
       <div className="flex-1 flex flex-col min-h-0">
         {current ? (
           <>
             {/* Agent Header */}
-            <div className="flex items-center justify-between p-4 bg-white dark:bg-dark-surface-100">
+            <div className="flex items-center justify-between px-4 pt-4 pb-2 bg-white dark:bg-dark-surface-100">
               <div className="flex items-center gap-4 flex-1 min-w-0">
                 <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
                   {current.name || 'Agent'}

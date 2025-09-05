@@ -166,3 +166,36 @@ export function MessageIcon({ size = 16, className = '' }: IconProps) {
     </svg>
   );
 }
+
+// Nanoa Logo - Simple 4 Squares
+export function NanoaIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+    >
+      {/* Top-left square */}
+      <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" className="opacity-90" />
+      {/* Top-right square */}
+      <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" className="opacity-70" />
+      {/* Bottom-left square */}
+      <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" className="opacity-70" />
+      {/* Bottom-right square */}
+      <rect
+        x="9"
+        y="9"
+        width="5"
+        height="5"
+        rx="1"
+        stroke="currentColor"
+        strokeWidth="1"
+        fill="none"
+        className="opacity-70"
+      />
+    </svg>
+  );
+}
