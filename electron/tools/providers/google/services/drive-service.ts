@@ -227,13 +227,13 @@ if __name__ == "__main__":
       }
 
       // When searching for a person, increase results to get more potential matches
-      const maxResults = args.maxResults || 50;
+      const maxResults = args.maxResults || 5;
       const offset = args.offset || 0;
 
       // Fetch more results than needed to handle offset (simple approach)
       const searchSize = isOwnerSearch
         ? Math.min(maxResults + offset || 100, 1000)
-        : Math.min(maxResults + offset || 50, 1000);
+        : Math.min(maxResults + offset || 5, 1000);
 
       const driveParams = {
         q: query,
@@ -376,6 +376,16 @@ if __name__ == "__main__":
 
     if (!fileId) {
       throw new Error('fileId is required');
+    }
+
+    // Validate file ID format - Google Drive file IDs should not have repetitive patterns like hallucinated IDs
+    if (fileId.length < 10 || fileId.length > 50 || !/^[a-zA-Z0-9_-]+$/.test(fileId)) {
+      throw new Error(`Invalid file ID format: "${fileId}". Google Drive file IDs should be 10-50 characters containing only letters, numbers, hyphens, and underscores. This looks like a hallucinated ID - please use the google_drive_list tool to find the correct file ID first.`);
+    }
+    
+    // Check for repetitive patterns that indicate hallucination
+    if (/(.{3,})\1{2,}/.test(fileId)) {
+      throw new Error(`Invalid file ID: "${fileId}". This appears to be a hallucinated file ID with repetitive patterns. Please use the google_drive_list tool to find the correct file ID first.`);
     }
 
     try {

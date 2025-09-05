@@ -70,7 +70,7 @@ export class AgentChatService {
             console.log(`🔄 Chat ${chatId} not found, creating it manually for user ${userId}`);
             // Manually create chat entry with specific chatId to avoid ID mismatch
             const firstUserMessage = messages.find(m => m.from?.id === 'user');
-            const chatTitle = firstUserMessage
+            const chatTitle = firstUserMessage && typeof firstUserMessage.content === 'string'
               ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
               (firstUserMessage.content.length > 50 ? '...' : '')
               : 'New Chat';
@@ -196,10 +196,19 @@ I'll start by searching in drive.
       }
     });
 
+    // Filter messages to only include from latest startChatFromHere flag
+    let messagesToProcess = messages;
+    
+    // Find the latest message with startChatFromHere flag
+    const latestSummaryIndex = messages.findLastIndex((msg: any) => msg.startChatFromHere);
+    if (latestSummaryIndex !== -1) {
+      messagesToProcess = messages.slice(latestSummaryIndex);
+      console.log(`🔄 [CONTEXT FILTER] Found startChatFromHere at index ${latestSummaryIndex}, using ${messagesToProcess.length} messages instead of ${messages.length}`);
+    }
+    
     // Prepare messages for Ollama chat API - format for chat completion
     // Convert participant-based messages to role-based for Ollama
-    
-    const ollama_messages = messages.map(msg => {
+    const ollama_messages = messagesToProcess.map(msg => {
       let originalRole = msg.from?.id || 'user';
       let role = originalRole;
       
@@ -231,7 +240,9 @@ I'll start by searching in drive.
     // Log context sizes for debugging
     const systemPromptLength = systemPrompt.length;
     const totalContentLength = ollama_messages.reduce((total, msg) => total + msg.content.length, 0);
-    const estimatedTokens = Math.ceil(totalContentLength / 4); // Rough estimation
+    const estimatedInputTokens = Math.ceil(totalContentLength / 4); // Rough estimation
+    
+    console.log(`📊 [TOKEN INFO] System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Estimated input tokens: ${estimatedInputTokens}, Messages: ${ollama_messages.length} (filtered from ${messages.length})`);
 
     try {
       // Use direct Ollama API call with concurrent support and abort controller
@@ -251,6 +262,7 @@ I'll start by searching in drive.
             ...(modelConfig.apiType === 'ollama' && {
               top_k: (modelConfig.options as any).top_k,
               keep_alive: (modelConfig.options as any).keep_alive,
+              num_predict: (modelConfig.options as any).num_predict || 4096, // Set max tokens for response
             }),
             // Type-safe access to OpenAI-specific options
             ...(modelConfig.apiType === 'openai' && {
@@ -348,13 +360,14 @@ I'll start by searching in drive.
         return;
       }
 
-      console.error(`🔧 [${streamId}] Streaming failed:`, streamError);
+      const errorMessage = streamError instanceof Error ? streamError.message : 'Unknown error';
+      console.error(`🔧 [${streamId}] Streaming failed:`, errorMessage);
       if (!res.writableEnded) {
         const errorData = JSON.stringify({
-          text: 'Sorry, I encountered an error while processing your request. Please try again.',
+          text: `Error: ${errorMessage}`,
           done: true,
           chatId,
-          error: streamError instanceof Error ? streamError.message : 'Unknown error',
+          error: errorMessage,
         });
         res.write(`data: ${errorData}\n\n`);
         res.end();

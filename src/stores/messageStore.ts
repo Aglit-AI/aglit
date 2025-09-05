@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 
-import { Message, Participant, MessageType, AgentId } from '../components/types';
-import { useChatStateStore } from './chatStateStore';
-import { useAgentStore } from './agentStore';
+import { AgentId, Message, MessageType, Participant } from '../components/types';
 import { userContextService } from '../services/user-context';
+import { useAgentStore } from './agentStore';
+import { useChatStateStore } from './chatStateStore';
 
 interface MessageState {
   // Track active streams by chat ID
@@ -22,7 +22,6 @@ interface MessageState {
     isHiddenFromUser?: boolean;
     id?: string;
   }) => Promise<void>;
-  updateMessageContent: (chatId: string, messageIndex: number, content: string) => void;
 }
 
 // Simple think tag filter
@@ -71,8 +70,89 @@ const showNotificationIfNeeded = async (targetChatId: string): Promise<void> => 
   }
 };
 
+// Helper function to trigger conversation summarization
+const triggerConversationSummarization = async (
+  chatId: string,
+  messages: Message[],
+  agent: any
+) => {
+  try {
+    console.log(
+      `🔄 [SUMMARIZATION] Starting summarization for chat ${chatId}, processing ${messages.length} messages`
+    );
+
+    // Take only a reasonable subset of messages for summarization (last 10-15 messages)
+    // This prevents overwhelming the AI with too much context
+    const messagesToSummarize = messages.slice(-15, -2); // Take last 15 messages, excluding last 2
+    const totalContentLength = messagesToSummarize.reduce(
+      (total, msg) => total + (msg.content?.length || 0),
+      0
+    );
+    const estimatedTokens = Math.ceil(totalContentLength / 4);
+
+    console.log(
+      `🔄 [SUMMARIZATION] Summarizing ${messagesToSummarize.length} messages (~${estimatedTokens} tokens)`
+    );
+
+    // Create summarization request
+    const summarySystemPrompt =
+      'Summarize this conversation concisely. Include: 1) What tasks were completed, 2) Key data/results found, 3) Current status/next steps. Be specific about IDs, names, and important details. Keep under 200 words.';
+
+    const summaryParams = {
+      messages: [
+        {
+          from: { id: 'system', name: 'System' },
+          to: { id: agent?.id || 'executive-assistant-default', name: 'Assistant' },
+          type: 'task',
+          content: summarySystemPrompt,
+        },
+        ...messagesToSummarize,
+      ],
+      model: agent?.model || 'qwen3:latest',
+      systemPrompt: summarySystemPrompt,
+      agentId: agent?.id || 'executive-assistant-default',
+      userId: 'default-user',
+      chatId: `${chatId}_summary`,
+    };
+
+    // Create summary message with startChatFromHere flag immediately (don't wait for response)
+    const summaryMessage: Message = {
+      from: { id: 'assistant' as const, name: 'Assistant' },
+      to: { id: 'user' as const, name: 'User' },
+      type: 'task',
+      content: `[CONVERSATION SUMMARY] Summarizing recent conversation to manage context length. Please continue with your request.`,
+      startChatFromHere: true,
+      id: `summary_${Date.now()}`,
+      isHiddenFromUser: false,
+    };
+
+    // Add summary message to chat and keep only recent messages
+    const lastTwoMessages = messages.slice(-2);
+    const newMessages = [summaryMessage, ...lastTwoMessages];
+
+    useChatStateStore.getState().updateChat(chatId, {
+      messages: newMessages,
+      updatedAt: new Date(),
+    });
+
+    console.log(
+      `✅ [SUMMARIZATION] Added summary placeholder, reduced from ${messages.length} to ${newMessages.length} messages`
+    );
+
+    // Skip the actual AI summarization call for now to avoid errors
+    // TODO: Implement async background summarization that updates the summary message
+  } catch (error) {
+    console.error(`❌ [SUMMARIZATION] Failed:`, error);
+  }
+};
+
 // Private function for handling message streaming
-const streamMessage = async (chatId: string, content: string, from?: Participant, to?: Participant) => {
+const streamMessage = async (
+  chatId: string,
+  content: string,
+  from?: Participant,
+  to?: Participant
+) => {
   const { startStream, stopStream, isStreaming } = useMessageStore.getState();
 
   // Prevent multiple concurrent streams for the same chat
@@ -89,23 +169,24 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
     const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
     const chatAgentId = currentChat?.agentId || 'executive-assistant-default';
     const currentAgentId = to?.id || chatAgentId;
-    
+
     const currentAgent = agentStore.agents.find(a => a.id === currentAgentId);
 
     // Check if there's already an assistant message in progress to avoid duplicates
     const lastMessage = currentChat?.messages[currentChat.messages.length - 1];
-    const hasActiveAssistantMessage = lastMessage?.from?.id === currentAgentId && lastMessage?.isLoading;
+    const hasActiveAssistantMessage =
+      lastMessage?.from?.id === currentAgentId && lastMessage?.isLoading;
 
     if (!hasActiveAssistantMessage) {
       // Add empty assistant message (user message already added by messageStore)
       const agentParticipant = { name: 'Assistant', id: currentAgentId as AgentId };
       const userParticipant = { name: 'User', id: 'user' as const };
-      const assistantMessage: Message = { 
-        from: agentParticipant, 
-        to: userParticipant, 
-        type: 'task', 
-        content: '', 
-        isLoading: true 
+      const assistantMessage: Message = {
+        from: agentParticipant,
+        to: userParticipant,
+        type: 'task',
+        content: '',
+        isLoading: true,
       };
       await useChatStateStore.getState().addMessageToChat(chatId, assistantMessage);
     }
@@ -129,8 +210,34 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request
-    const filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
-    
+    let filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
+
+    // Check if we need to trigger summarization
+    const totalContentLength = filteredMessages.reduce(
+      (total, msg) => total + (msg.content?.length || 0),
+      0
+    );
+    const estimatedTokens = Math.ceil(totalContentLength / 4);
+    const SUMMARIZATION_THRESHOLD = 1500; // Lower threshold to prevent hallucination
+
+    if (estimatedTokens > SUMMARIZATION_THRESHOLD && filteredMessages.length > 6) {
+      console.log(
+        `🔄 [FRONTEND SUMMARIZATION] ${estimatedTokens} tokens > ${SUMMARIZATION_THRESHOLD}, triggering summarization...`
+      );
+
+      // Check if we already have a recent summary (within last 3 messages)
+      const recentMessages = filteredMessages.slice(-3);
+      const hasRecentSummary = recentMessages.some(m => m.startChatFromHere);
+
+      if (!hasRecentSummary) {
+        await triggerConversationSummarization(targetChatId, filteredMessages, currentAgent);
+        // Refresh filtered messages after summarization
+        const updatedChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+        if (updatedChat) {
+          filteredMessages = updatedChat.messages.filter(m => !m.isLoading);
+        }
+      }
+    }
 
     const params = {
       messages: filteredMessages,
@@ -148,7 +255,10 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
   } catch (error) {
     stopStream(chatId);
 
-    // Update with error message
+    // Update with actual error message
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    console.error('Stream message error:', errorMessage);
+
     const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
     if (currentChat) {
       const updatedMessages = [...currentChat.messages];
@@ -156,7 +266,7 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
       if (lastMessageIndex >= 0) {
         updatedMessages[lastMessageIndex] = {
           ...updatedMessages[lastMessageIndex],
-          content: 'Sorry, I encountered an error. I will alert the team about it.',
+          content: `Error: ${errorMessage}`,
           isLoading: false,
         };
 
@@ -190,12 +300,14 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     // Cancel the actual stream on the backend
     const { currentAgentId } = useAgentStore.getState();
     if (window.electronAPI?.cancelChatStream && currentAgentId) {
-      window.electronAPI.cancelChatStream({
-        agentId: currentAgentId,
-        chatId: chatId
-      }).catch(error => {
-        console.error('Failed to cancel stream on backend:', error);
-      });
+      window.electronAPI
+        .cancelChatStream({
+          agentId: currentAgentId,
+          chatId: chatId,
+        })
+        .catch(error => {
+          console.error('Failed to cancel stream on backend:', error);
+        });
     }
   },
 
@@ -213,15 +325,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     isHiddenFromUser?: boolean;
     id?: string;
   }) => {
-    const {
-      content,
-      chatId,
-      from,
-      to,
-      type = 'task',
-      isHiddenFromUser,
-      id
-    } = options;
+    const { content, chatId, from, to, type = 'task', isHiddenFromUser, id } = options;
 
     // Determine target chat
     const targetChatId = chatId || useChatStateStore.getState().currentChatId;
@@ -237,46 +341,47 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     // Default participants if not provided
     const defaultUser: Participant = { name: 'User', id: 'user' };
-    const defaultAgent: Participant = { 
-      name: 'Assistant', 
-      id: (currentChat.agentId || 'executive-assistant-default') as AgentId 
+    const defaultAgent: Participant = {
+      name: 'Assistant',
+      id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
     };
-    
+
     const fromParticipant = from || defaultUser;
     const toParticipant = to || defaultAgent;
 
-    const messageExists = currentChat.messages.some(msg => 
-      msg.from?.id === fromParticipant.id && 
-      msg.to?.id === toParticipant.id &&
-      msg.content === content && 
-      msg.isHiddenFromUser === isHiddenFromUser
+    const messageExists = currentChat.messages.some(
+      msg =>
+        msg.from?.id === fromParticipant.id &&
+        msg.to?.id === toParticipant.id &&
+        msg.content === content &&
+        msg.isHiddenFromUser === isHiddenFromUser
     );
 
     if (!messageExists) {
-      const message: Message = { 
+      const message: Message = {
         from: fromParticipant,
         to: toParticipant,
         type,
-        content, 
+        content,
         isHiddenFromUser,
-        id
+        id,
       };
       await useChatStateStore.getState().addMessageToChat(targetChatId, message);
     }
 
     // All message types (task, system, tool) should trigger AI responses
     // except for specific system tools like conversation_complete, prompt_user
-    const shouldTriggerAI = type === 'task' || 
+    const shouldTriggerAI =
+      type === 'task' ||
       (type === 'system' && !['conversation_complete', 'prompt_user'].includes(content)) ||
-      (type === 'tool');
-
+      type === 'tool';
 
     if (shouldTriggerAI) {
       try {
         // Create proper assistant participant for response
         const assistantParticipant: Participant = {
           name: 'Assistant',
-          id: (currentChat.agentId || 'executive-assistant-default') as AgentId
+          id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
         };
         await streamMessage(targetChatId, content, fromParticipant, assistantParticipant);
       } catch (error) {

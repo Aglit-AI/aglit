@@ -5,7 +5,7 @@ export class GmailService {
     try {
       const gmail = google.gmail({ version: 'v1', auth });
 
-      const maxResults = args.maxResults || 10;
+      const maxResults = args.maxResults || 5;
       const offset = args.offset || 0;
 
       // Fetch more messages than needed to handle offset
