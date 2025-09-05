@@ -1,21 +1,11 @@
-import { ToolName } from '../../shared/types/agent-types';
+import { ToolName, AgentConfig } from '../../shared/types/agent-types';
 
-interface DefaultAgent {
-  id: string;
-  name: string;
-  description: string;
-  model: string;
-  toolIds: ToolName[];
-  contexts: Partial<Record<ToolName, string>>;
-  autoExecuteTools: Partial<Record<ToolName, boolean>>;
-}
-
-const DEFAULT_AGENTS: DefaultAgent[] = [
+const DEFAULT_AGENTS: AgentConfig[] = [
   {
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. The Google Drive tool automatically attempts to extract text content from documents (PDF, DOCX, PPTX, XLSX, etc.) when reading files. You can create proper citations for specific content using the cite_document tool. You are talented at writing and organizing documents. In my drive, I keep documents including resumes and images, and etc. You write professionally and show information clearly. Avoid emojis and etc. Use links whenever possible and organize things cleanly into tables.',
+      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
     model: 'qwen3:latest',
     toolIds: [
       'google_calendar_list',
@@ -27,7 +17,7 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
       'google_find_contact',
       'cite_document',
     ],
-    contexts: {},
+    contextsByTool: {},
     autoExecuteTools: {
       google_calendar_list: true,
       google_drive_list: true,
@@ -41,6 +31,6 @@ const DEFAULT_AGENTS: DefaultAgent[] = [
   },
 ];
 
-export function getDefaultAgents(): DefaultAgent[] {
+export function getDefaultAgents(): AgentConfig[] {
   return DEFAULT_AGENTS;
 }

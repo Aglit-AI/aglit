@@ -62,12 +62,7 @@ export function ChatPage({
       updatedAt: chat.updatedAt,
       messages: chat.messages.map((message, index) => ({
         index,
-        role: message.role,
-        content: message.rawContent || message.content, // Use raw content for export if available, fallback to cleaned content
-        // proposedActions now parsed dynamically from content
-        toolExecutions: message.toolExecutions,
-        confidence: message.confidence,
-        isLoading: message.isLoading
+        ...message,
       }))
     };
     

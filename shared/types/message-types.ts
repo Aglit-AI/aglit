@@ -1,0 +1,45 @@
+export type AgentId = string & { readonly __brand: unique symbol };
+
+export interface Participant {
+  name: string;
+  id: AgentId | 'user' | 'system';
+}
+
+export type MessageType = 'task' | 'tool' | 'system';
+
+export interface Message {
+  from: Participant;
+  to: Participant;
+  type?: MessageType;
+  content: string;
+  rawContent?: string; // Raw unprocessed content from AI model
+  toolExecutions?: any[]; // Will be typed more specifically later
+  isLoading?: boolean; // Show loading animation while waiting for response
+  isHiddenFromUser?: boolean; // Hide message from UI but keep for AI context
+  isSystemValidation?: boolean; // System message for tool validation reminders
+  id?: string; // Unique message identifier
+  timestamp?: string; // Message timestamp
+  oauthTriggered?: boolean; // Flag to prevent repeated OAuth triggers
+  role?: 'user' | 'system' | 'assistant'; // Legacy role field for compatibility
+  needsToolValidation?: boolean; // Flag for tool validation requirements
+}
+
+export interface ChatMessage {
+  from: Participant;
+  to: Participant;
+  content: string;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  messages: Message[];
+  createdAt: Date;
+  updatedAt: Date;
+  userId: string;
+  agentId?: string;
+  browserViewId?: string;
+  isBrowserActive?: boolean;
+  isStreaming?: boolean;
+  needsUserInput?: boolean;
+}

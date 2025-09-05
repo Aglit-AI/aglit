@@ -17,7 +17,7 @@ import {
 
 import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
-import { useStreamingStore } from '../../stores/streamingStore';
+import { useMessageStore } from '../../stores/messageStore';
 import { ConfirmDialog } from './Dialog';
 
 interface SidebarProps {
@@ -38,7 +38,7 @@ export function Sidebar({ onNavigate, currentView = 'home', className = '' }: Si
     clearChats,
   } = useChatStateStore();
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { isStreaming } = useStreamingStore();
+  const { isStreaming } = useMessageStore();
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
   const [showDeleteAllModal, setShowDeleteAllModal] = React.useState(false);
   const [showUserModal, setShowUserModal] = React.useState(false);

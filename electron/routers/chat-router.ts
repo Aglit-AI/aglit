@@ -76,13 +76,13 @@ export function createChatRouter(deps: ChatRouterDependencies) {
   router.post('/:userId/:chatId/messages', async (req: Request, res: Response) => {
     try {
       const { userId, chatId } = req.params;
-      const { role, content, rawContent, proposedActions, toolExecutions } = req.body;
+      const { from, to, content, rawContent, toolExecutions } = req.body;
       
       const message = await deps.chatService.addMessage(userId, chatId, {
-        role,
+        from,
+        to,
         content,
         rawContent,
-        proposedActions,
         toolExecutions
       });
       

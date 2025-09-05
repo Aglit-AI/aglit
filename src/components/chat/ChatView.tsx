@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { useStreamingStore } from '../../stores/streamingStore';
+import { useMessageStore } from '../../stores/messageStore';
 import { useToolStore } from '../../stores/toolStore';
 import { Message } from '../types';
 import { ChatInput } from './ChatInput';
@@ -26,7 +26,7 @@ export function ChatView({
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { setCurrentChat } = useChatStateStore();
-  const { stopStream } = useStreamingStore();
+  const { stopStream } = useMessageStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
 
   // // Handle tool validation for this chat
@@ -37,15 +37,12 @@ export function ChatView({
 
   // Set the current chat when this component mounts
   useEffect(() => {
-    console.log('🔄 [CHAT-VIEW] Setting current chat:', chatId);
     try {
       if (chatId) {
         setCurrentChat(chatId);
       } else {
-        console.warn('🔄 [CHAT-VIEW] No chatId provided to ChatView');
       }
     } catch (error) {
-      console.error('🔄 [CHAT-VIEW] CRASH in useEffect setCurrentChat:', error);
     }
   }, [chatId, setCurrentChat]);
 
@@ -53,7 +50,6 @@ export function ChatView({
   useEffect(() => {
     return () => {
       // Only cancel streams on component unmount, not on chat switching
-      console.log('🔄 [CHAT-VIEW] Component unmounting, canceling streams for all chats');
     };
   }, []); // Empty dependency array means this only runs on unmount
 

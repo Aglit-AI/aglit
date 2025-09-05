@@ -135,9 +135,38 @@ if __name__ == "__main__":
     }
   }
 
+  private async generateSignedPreviewUrl(
+    auth: any,
+    fileId: string,
+    fileName?: string
+  ): Promise<string> {
+    try {
+      // Get the access token from the auth client
+      const accessToken = auth.credentials?.access_token;
+
+      if (!accessToken) {
+        console.warn('No access token available for preview, falling back to public URL');
+        return `https://drive.google.com/file/d/${fileId}/preview`;
+      }
+
+      // Use our local proxy service for authenticated previews
+      // This allows us to handle authentication properly while avoiding CORS issues
+      const serverPort = process.env.SERVER_PORT || '8080';
+      const serverHost = process.env.SERVER_HOST || 'localhost';
+      
+      const proxyUrl = `http://${serverHost}:${serverPort}/proxy/preview/google/${fileId}?access_token=${accessToken}&user_id=default-user`;
+
+      console.log('✅ Generated proxy preview URL for file:', fileName || fileId);
+      return proxyUrl;
+    } catch (error: any) {
+      console.error('Failed to generate signed preview URL:', error);
+      // Fallback to public URL format
+      return `https://drive.google.com/file/d/${fileId}/preview`;
+    }
+  }
+
   async listFiles(auth: any, args: Record<string, any>): Promise<any> {
     try {
-      console.log('📁 Drive API call with args:', JSON.stringify(args, null, 2));
 
       const drive = google.drive({ version: 'v3', auth });
 
@@ -149,7 +178,6 @@ if __name__ == "__main__":
       // Handle simple search parameter
       if (args.search && typeof args.search === 'string') {
         const searchTerm = args.search.trim();
-        console.log('📁 Simple text search for:', searchTerm);
         query = `fullText contains '${searchTerm}' or name contains '${searchTerm}'`;
       }
 
@@ -206,9 +234,6 @@ if __name__ == "__main__":
       const searchSize = isOwnerSearch
         ? Math.min(maxResults + offset || 100, 1000)
         : Math.min(maxResults + offset || 50, 1000);
-      console.log(
-        `📁 Fetching ${searchSize} files to handle offset ${offset} and return ${maxResults} results`
-      );
 
       const driveParams = {
         q: query,
@@ -217,11 +242,9 @@ if __name__ == "__main__":
         orderBy: 'modifiedTime desc',
       };
 
-      console.log('📁 Drive API params being sent:', JSON.stringify(driveParams, null, 2));
 
       const response = await drive.files.list(driveParams);
 
-      console.log(`📁 Drive API returned ${response.data.files?.length || 0} files`);
 
       let files =
         response.data.files?.map(file => ({
@@ -241,7 +264,6 @@ if __name__ == "__main__":
       // If this was an owner search, filter and prioritize files owned by people matching the search term
       if (isOwnerSearch && ownerSearchTerm) {
         const searchTerm = ownerSearchTerm.toLowerCase();
-        console.log('📁 Filtering and prioritizing results for owner:', searchTerm);
 
         // Separate files into those owned by matching people and others
         const ownedByPerson: typeof files = [];
@@ -286,7 +308,6 @@ if __name__ == "__main__":
           '📁 Sample of files owned by matching person:',
           ownedByPerson.slice(0, 3).map(f => f.name)
         );
-        console.log('📁 Final result count before offset:', files.length);
       }
 
       // Apply offset and limit to results
@@ -360,22 +381,30 @@ if __name__ == "__main__":
     try {
       const drive = google.drive({ version: 'v3', auth });
       
-      // Get file metadata
+      // Get file metadata - include all fields we need for the frontend
       const fileMetadata = await drive.files.get({
         fileId: fileId,
-        fields: 'id,name,mimeType,size',
+        fields: 'id,name,mimeType,size,createdTime,modifiedTime,owners,webViewLink',
       });
 
       const file: DriveFileMetadata = {
         id: fileMetadata.data.id || '',
         name: fileMetadata.data.name || '',
         mimeType: fileMetadata.data.mimeType || '',
-        size: fileMetadata.data.size ? parseInt(fileMetadata.data.size) : undefined
+        size: fileMetadata.data.size ? parseInt(fileMetadata.data.size) : undefined,
+        createdTime: fileMetadata.data.createdTime || undefined,
+        modifiedTime: fileMetadata.data.modifiedTime || undefined,
+        webViewLink: fileMetadata.data.webViewLink || undefined,
+        owners: fileMetadata.data.owners?.map(owner => ({
+          displayName: owner.displayName || undefined,
+          emailAddress: owner.emailAddress || undefined,
+        })) || undefined
       };
       
       // Generate URLs
       const url = `https://drive.google.com/file/d/${file.id}/view`;
       const signedUrl = await this.generateSignedDownloadUrl(auth, file.id, file.name || '');
+      const signedPreviewUrl = await this.generateSignedPreviewUrl(auth, file.id, file.name || '');
       
       // Try to get parsed content for supported formats
       let parsedContent: string | undefined;
@@ -504,7 +533,11 @@ if __name__ == "__main__":
         size: file.size,
         url,
         signedUrl,
-        parsedContent
+        signedPreviewUrl,
+        parsedContent,
+        createdTime: file.createdTime,
+        modifiedTime: file.modifiedTime,
+        owners: file.owners
       };
 
     } catch (error: any) {

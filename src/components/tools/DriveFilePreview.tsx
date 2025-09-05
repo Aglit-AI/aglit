@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 
 import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'lucide-react';
 
 import { ToolCard } from './ui';
+import { DriveFileCard, DriveFileData } from './DriveFileCard';
 
 interface DriveFilePreviewProps {
   result: {
@@ -27,6 +28,10 @@ interface DriveFilePreviewProps {
         createdTime?: string;
         modifiedTime?: string;
         description?: string;
+        owners?: Array<{
+          displayName?: string;
+          emailAddress?: string;
+        }>;
       };
       supportsToggle: boolean;
     };
@@ -35,10 +40,13 @@ interface DriveFilePreviewProps {
 }
 
 export function DriveFilePreview({ result, className = '' }: DriveFilePreviewProps) {
-  console.log('📖 DriveFilePreview component rendered for:', result?.fileName);
   
   // State for toggling between document view and parsed content
   const [viewMode, setViewMode] = useState<'document' | 'parsed'>('document');
+  
+  // State for iframe loading errors
+  const [iframeError, setIframeError] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
@@ -86,17 +94,33 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     return 'Document';
   };
 
-  // Function to open URL in native browser
-  const openInNativeBrowser = (url: string) => {
-    console.log('📖 Attempting to open URL:', url);
+  // Convert result to DriveFileData format for the shared component
+  const convertToFileData = (): DriveFileData => {
+    const originalDoc = result.documentPreview?.originalDocument;
+    
+    return {
+      id: result.fileId,
+      name: result.fileName,
+      mimeType: result.mimeType,
+      size: result.size,
+      driveUrl: originalDoc?.webViewLink || 
+                result.driveUrl || 
+                `https://drive.google.com/file/d/${result.fileId}/view`,
+      // Include timestamps and owner data from originalDocument if available
+      createdTime: originalDoc?.createdTime,
+      modifiedTime: originalDoc?.modifiedTime,
+      owners: originalDoc?.owners,
+    };
+  };
+
+  // Custom click handler for the shared component
+  const handleFileCardClick = (file: DriveFileData) => {
+    
     // Use the same approach as DriveFileList
     if (window.electronAPI) {
-      console.log('📖 Using electronAPI.openExternal');
-      window.electronAPI.openExternal(url);
+      window.electronAPI.openExternal(file.driveUrl!);
     } else {
-      console.log('📖 Using window.open fallback');
-      // Fallback for non-Electron environments
-      window.open(url, '_blank');
+      window.open(file.driveUrl, '_blank');
     }
   };
 
@@ -164,9 +188,43 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
 
     // If we have document metadata (iframe URL), show iframe
     if (result.documentPreview?.hasDocumentMetadata && result.documentPreview?.documentMetadata) {
+      const handleIframeError = () => {
+        setIframeError(true);
+      };
+
+      if (iframeError) {
+        // Show fallback with link to open in Drive
+        return (
+          <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-6 text-center">
+            <div className="text-warm-600 dark:text-dark-surface-400 mb-3">
+              <FileText className="w-12 h-12 mx-auto mb-2" />
+              <p className="text-sm">Preview not available for this document</p>
+              <p className="text-xs text-warm-500 dark:text-dark-surface-500 mt-1">
+                This may be due to privacy settings or file type restrictions
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                const url = `https://drive.google.com/file/d/${result.fileId}/view`;
+                if (window.electronAPI) {
+                  window.electronAPI.openExternal(url);
+                } else {
+                  window.open(url, '_blank');
+                }
+              }}
+              className="inline-flex items-center space-x-1 px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-md text-xs transition-colors"
+            >
+              <ExternalLink size={12} />
+              <span>Open in Google Drive</span>
+            </button>
+          </div>
+        );
+      }
+
       return (
-        <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
+        <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1 relative">
           <iframe
+            ref={iframeRef}
             src={result.documentPreview.documentMetadata}
             width="100%"
             height="300"
@@ -175,7 +233,32 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
             title={`Preview of ${result.fileName}`}
             sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
             loading="lazy"
+            onError={handleIframeError}
+            onLoad={() => {}}
           />
+          
+          {/* Debug info and reload button - positioned in top-right corner */}
+          <div className="absolute top-2 right-2 flex items-center space-x-2">
+            <button
+              onClick={() => {
+                setIframeError(false);
+                if (iframeRef.current) {
+                  iframeRef.current.src = result.documentPreview?.documentMetadata || '';
+                }
+              }}
+              className="px-2 py-1 bg-white/80 hover:bg-white text-xs text-warm-600 border border-warm-300 rounded shadow-sm"
+              title="Reload preview"
+            >
+              ↻
+            </button>
+            <button
+              onClick={() => setIframeError(true)}
+              className="px-2 py-1 bg-white/80 hover:bg-white text-xs text-warm-600 border border-warm-300 rounded shadow-sm"
+              title="Show fallback view"
+            >
+              ⚠
+            </button>
+          </div>
         </div>
       );
     }
@@ -336,58 +419,12 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
 
   return (
     <div className={`w-full space-y-3 ${className}`}>
-      {/* File Header */}
-      <ToolCard 
-        className="p-4 cursor-pointer hover:bg-warm-50 dark:hover:bg-dark-surface-50 transition-colors"
-        onClick={() => {
-          // Determine the best URL to use for opening the document
-          const url = result?.documentPreview?.originalDocument?.webViewLink || 
-                      result?.driveUrl || 
-                      `https://drive.google.com/file/d/${result?.fileId}/view`;
-          console.log('📖 Opening document with URL prioritization:', {
-            webViewLink: result?.documentPreview?.originalDocument?.webViewLink,
-            driveUrl: result?.driveUrl,
-            constructedUrl: `https://drive.google.com/file/d/${result?.fileId}/view`,
-            finalUrl: url
-          });
-          openInNativeBrowser(url);
-        }}
-      >
-        <div className="flex items-start space-x-3">
-          {/* File Icon */}
-          <div className="flex-shrink-0 mt-0.5">{getFileIcon(result.mimeType)}</div>
-
-          {/* File Info */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center space-x-2 mb-1">
-              <h3 className="text-sm font-medium text-warm-800 dark:text-dark-surface-200 truncate">
-                {result.fileName}
-              </h3>
-
-              <span className="flex-shrink-0 px-2 py-0.5 text-xs bg-warm-100 dark:bg-dark-surface-300 text-warm-600 dark:text-dark-surface-600 rounded">
-                {getFileTypeFromMimeType(result.mimeType)}
-              </span>
-            </div>
-
-            {/* File Details */}
-            <div className="flex items-center space-x-3 text-xs text-warm-500 dark:text-dark-surface-500">
-              {result.size && <span>{formatFileSize(result.size)}</span>}
-
-              {result.mimeType && (
-                <>
-                  <span>•</span>
-                  <span className="font-mono text-xs">{result.mimeType}</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* External link icon */}
-          <div className="flex items-center">
-            <ExternalLink size={14} className="text-warm-500 dark:text-dark-surface-400" />
-          </div>
-        </div>
-      </ToolCard>
+      {/* File Header - Using shared DriveFileCard component */}
+      <DriveFileCard 
+        file={convertToFileData()}
+        onClick={handleFileCardClick}
+        className="p-4"
+      />
 
       {/* Content Preview - Only show if there's previewable content */}
       {hasPreviewableContent && (

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { Chat, Message, Provider } from '../components/types';
+import { Chat, Message, Provider, AgentId } from '../components/types';
 
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';
@@ -122,16 +122,9 @@ export const useChatStateStore = create<ChatState>()(
 
       // Actions
       createChat: async (initialMessage?: string, agentId?: string) => {
-        console.log('🔄 Creating chat with message:', initialMessage);
-        console.log('🔄 electronAPI available:', !!window.electronAPI);
-        console.log(
-          '🔄 createChat available:',
-          !!(window.electronAPI && 'createChat' in window.electronAPI)
-        );
         try {
           // Create chat on backend
           if (window.electronAPI && 'createChat' in window.electronAPI) {
-            console.log('🔄 Calling backend createChat...');
             const result = await (window.electronAPI as any).createChat(
               DEFAULT_USER_ID,
               initialMessage ? generateChatTitle(initialMessage) : undefined,
@@ -145,6 +138,7 @@ export const useChatStateStore = create<ChatState>()(
                 messages: result.chat.messages || [],
                 createdAt: new Date(result.chat.createdAt),
                 updatedAt: new Date(result.chat.updatedAt),
+                userId: result.chat.userId || 'default-user',
                 agentId,
                 isStreaming: false,
                 hasNewMessages: false,
@@ -157,12 +151,22 @@ export const useChatStateStore = create<ChatState>()(
 
               // If there's an initial message, trigger the AI response
               if (initialMessage) {
-                console.log('🔄 Triggering AI response for initial message...');
                 // Import and call sendMessage to trigger AI response
                 const { useMessageStore } = await import('./messageStore');
                 // Use microtask to ensure chat is fully set up
                 await Promise.resolve();
-                useMessageStore.getState().sendMessage(initialMessage, newChat.id);
+                
+                // Create default participants for the initial message
+                const userParticipant = { name: 'User', id: 'user' as const };
+                const agentParticipant = { name: 'Assistant', id: (newChat.agentId || 'executive-assistant-default') as AgentId };
+                
+                useMessageStore.getState().sendMessage({
+                  content: initialMessage,
+                  chatId: newChat.id,
+                  from: userParticipant,
+                  to: agentParticipant,
+                  type: 'task'
+                });
               }
 
               return newChat.id;
@@ -179,9 +183,15 @@ export const useChatStateStore = create<ChatState>()(
         const newChat: Chat = {
           id: chatId,
           title,
-          messages: initialMessage ? [{ role: 'user', content: initialMessage }] : [],
+          messages: initialMessage ? [{
+            from: { name: 'User', id: 'user' as const },
+            to: { name: 'Assistant', id: agentId as AgentId },
+            content: initialMessage,
+            role: 'user'
+          }] : [],
           createdAt: new Date(),
           updatedAt: new Date(),
+          userId: 'default-user',
           agentId,
           isStreaming: false,
           hasNewMessages: false,
@@ -194,12 +204,26 @@ export const useChatStateStore = create<ChatState>()(
 
         // If there's an initial message, trigger the AI response
         if (initialMessage) {
-          console.log('🔄 Triggering AI response for initial message (fallback)...');
           // Import and call sendMessage to trigger AI response
           const { useMessageStore } = await import('./messageStore');
           // Use microtask to ensure chat is fully set up
           await Promise.resolve();
-          useMessageStore.getState().sendMessage(initialMessage, chatId);
+          
+          // Get the chat to find the agentId
+          const currentChat = get().chats.find(c => c.id === chatId);
+          const agentId = currentChat?.agentId || 'executive-assistant-default';
+          
+          // Create default participants for the initial message
+          const userParticipant = { name: 'User', id: 'user' as const };
+          const agentParticipant = { name: 'Assistant', id: agentId as AgentId };
+          
+          useMessageStore.getState().sendMessage({
+            content: initialMessage,
+            chatId: chatId,
+            from: userParticipant,
+            to: agentParticipant,
+            type: 'task'
+          });
         }
 
         return chatId;
@@ -365,6 +389,8 @@ export const useChatStateStore = create<ChatState>()(
             title: 'Welcome to Enterprise Desktop',
             messages: [
               {
+                from: { name: 'Assistant', id: 'executive-assistant-default' as AgentId },
+                to: { name: 'User', id: 'user' as const },
                 role: 'assistant',
                 content:
                   "Hello! I'm your AI assistant. I can help you with various tasks like sending emails, scheduling meetings, and managing your workspace. What would you like to do today?",
@@ -372,6 +398,7 @@ export const useChatStateStore = create<ChatState>()(
             ],
             createdAt: new Date(),
             updatedAt: new Date(),
+            userId: 'default-user',
             isStreaming: false,
             hasNewMessages: false,
           },
@@ -386,7 +413,6 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // Try IPC first
           if (window.electronAPI && 'getChats' in window.electronAPI) {
-            console.log('🔄 Calling backend getChats via IPC...');
             const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
             console.log('🔄 Backend result:', result);
             if (result?.chats) {
@@ -453,7 +479,7 @@ export const useChatStateStore = create<ChatState>()(
             messages: [...state.chats[chatIndex].messages, message],
             updatedAt: new Date(),
             // Clear needsUserInput flag when user responds
-            ...(message.role === 'user' && !message.isHiddenFromUser && { needsUserInput: false }),
+            ...(message.from?.id === 'user' && !message.isHiddenFromUser && { needsUserInput: false }),
           };
 
           const newChats = [...state.chats];

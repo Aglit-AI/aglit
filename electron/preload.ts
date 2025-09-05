@@ -1,12 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { Message } from '../shared/types/message-types'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  sendChatMessage: (args: { messages: {role:'user'|'assistant'|'system', content:string}[], provider?: string, model?: string, agentId?: string, userId?: string }) =>
+  sendChatMessage: (args: { messages: Message[], model?: string, agentId?: string, userId?: string }) =>
     ipcRenderer.invoke('sendChatMessage', args),
   cancelChatStream: (args: { agentId: string, chatId: string }) =>
     ipcRenderer.invoke('cancelChatStream', args),
-  chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
+  chat: (args: { messages: Message[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),
   // Chat persistence API
   getChats: (userId: string) => ipcRenderer.invoke('getChats', { userId }),
@@ -94,7 +95,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
 // Also expose as api for backward compatibility
 contextBridge.exposeInMainWorld('api', {
-  chat: (args: { provider: 'openai'|'anthropic'|'ollama', messages: {role:'user'|'assistant'|'system', content:string}[], model?: string }) =>
+  chat: (args: { messages: Message[], model?: string }) =>
     ipcRenderer.invoke('chat:send', args),
   onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
     // Listen for both event names for compatibility

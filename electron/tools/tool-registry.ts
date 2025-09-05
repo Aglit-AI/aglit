@@ -112,16 +112,13 @@ export class ToolRegistry {
     }
 
     try {
-      console.log(`🔧 Executing tool: ${name} for user: ${userId}`);
       const result = await tool.execute(parameters, { userId });
-      console.log(`✅ Tool ${name} executed successfully`);
       return result;
     } catch (error: any) {
       console.error(`❌ Tool ${name} execution failed:`, error);
 
       // Handle OAuth/scope errors specially
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
-        console.log(`🔐 OAuth authentication required for tool: ${name}`);
         return {
           success: false,
           error: 'SCOPE_REQUIRED',

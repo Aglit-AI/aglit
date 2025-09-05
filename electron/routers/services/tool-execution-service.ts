@@ -31,7 +31,7 @@ export class ToolExecutionService {
         res.json(result);
       } else {
         // For backward compatibility with tools that return raw data
-        const response: ToolExecutionResponse = { success: true, data: result };
+        const response: ToolExecutionResponse = { success: true, data: result, executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}` };
         res.json(response);
       }
     } catch (error: unknown) {
@@ -51,6 +51,7 @@ export class ToolExecutionService {
           providerId: scopeError.providerId,
           authUrl: scopeError.authUrl,
           message: scopeError.message,
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
         res.status(200).json(response);
         return;
@@ -59,6 +60,7 @@ export class ToolExecutionService {
       const response: ToolExecutionResponse = {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
+        executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       };
       res.status(500).json(response);
     }

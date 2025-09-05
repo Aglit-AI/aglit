@@ -12,6 +12,7 @@ import {
   ToolCategoriesResponse,
   UserToolsResponse,
 } from '../../shared/types/agent-types';
+import { useChatStateStore } from '../stores/chatStateStore';
 import {
   RequestOptions,
   ToolExecutionErrorResponse,
@@ -457,67 +458,36 @@ export type ToolExecutionError = ToolExecutionErrorResponse;
 function findCachedToolResult(
   chatId: string,
   toolName: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  chatStateStore?: any
 ): ToolExecutionResult | null {
+  if (!chatStateStore) {
+    return null;
+  }
+
   try {
-    // Import here to avoid circular dependency issues
-    const { useChatStateStore } = require('../stores/chatStateStore');
-    const chatState = useChatStateStore.getState();
-    const chat = chatState.chats.find(c => c.id === chatId);
+    const chatState = chatStateStore.getState();
+    const chat = chatState.chats.find((c: any) => c.id === chatId);
 
     if (!chat) return null;
 
-    // Look for hidden messages that contain tool results
+    // Look for tool messages that contain raw tool result JSON
     for (const message of chat.messages) {
-      if (
-        message.role === 'user' &&
-        message.isHiddenFromUser &&
-        message.content.includes('[TOOL RESULTS]')
-      ) {
+      if (message.type === 'tool') {
         try {
-          // Parse tool results from the message content
-          const lines = message.content.split('\n');
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            if (line.includes(`Tool: ${toolName}`)) {
-              // Check if arguments match (next few lines should contain arguments)
-              let argsMatch = false;
-              for (let j = i + 1; j < Math.min(i + 10, lines.length); j++) {
-                if (lines[j].includes('Arguments:')) {
-                  try {
-                    const argsStr = lines[j].replace('Arguments: ', '');
-                    const storedArgs = JSON.parse(argsStr);
-                    // Simple deep equality check for arguments
-                    argsMatch = JSON.stringify(storedArgs) === JSON.stringify(args);
-                  } catch {
-                    // Continue if we can't parse arguments
-                  }
-                  break;
-                }
-              }
-
-              if (argsMatch) {
-                // Look for the result in subsequent lines
-                for (let j = i + 1; j < Math.min(i + 20, lines.length); j++) {
-                  if (lines[j].includes('Result:')) {
-                    try {
-                      const resultStr = lines[j].replace('Result: ', '');
-                      const result = JSON.parse(resultStr);
-                      console.log(`🔄 [CACHE] Found cached result for ${toolName}:`, result);
-                      return {
-                        success: true,
-                        data: result,
-                      } as ToolExecutionSuccessResponse;
-                    } catch {
-                      // Continue if we can't parse result
-                    }
-                  }
-                }
-              }
+          // Try to parse the message content as JSON
+          const toolResult = JSON.parse(message.content);
+          
+          // Check if this is a tool result with matching name and arguments
+          if (toolResult.toolName === toolName && toolResult.arguments) {
+            // Compare arguments using JSON string comparison
+            if (JSON.stringify(toolResult.arguments) === JSON.stringify(args)) {
+              console.log(`🔄 [CACHE] Found cached result for ${toolName}:`, toolResult.result);
+              return toolResult.result as ToolExecutionResult;
             }
           }
-        } catch (error) {
-          console.warn('Failed to parse tool results from message:', error);
+        } catch {
+          // Not a JSON message, continue
         }
       }
     }
@@ -533,6 +503,7 @@ function findCachedToolResult(
 export function useToolExecution() {
   const [executing, setExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const chatStateStore = useChatStateStore;
 
   const executeTool = useCallback(
     async (
@@ -549,7 +520,7 @@ export function useToolExecution() {
 
         // Check for cached results if chatId is provided
         if (chatId) {
-          const cachedResult = findCachedToolResult(chatId, toolName, args);
+          const cachedResult = findCachedToolResult(chatId, toolName, args, chatStateStore);
           if (cachedResult) {
             console.log(`🔄 [CACHE] Using cached result for ${toolName}, skipping execution`);
             setExecuting(false);
@@ -566,7 +537,6 @@ export function useToolExecution() {
           chatId,
         };
 
-        console.log(`🔍 MCP executeTool request:`, requestBody);
 
         const response = (await makeRequest(
           `/agents/${agentId || 'executive-assistant-default'}/execute`,
@@ -576,7 +546,6 @@ export function useToolExecution() {
           }
         )) as ToolExecutionResponse;
 
-        console.log(`🔍 MCP executeTool response:`, response);
 
         if (response.success) {
           return response as ToolExecutionSuccess;
@@ -650,7 +619,7 @@ export function useToolExecution() {
         setExecuting(false);
       }
     },
-    []
+    [chatStateStore]
   );
 
   return {
