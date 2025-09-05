@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 
-import { Plus, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
+import { PlusIcon } from '../components/universal/CustomIcons';
 import { useGetAgent } from '../hooks/useAgents';
 import { useTools } from '../hooks/useChat';
 import { MCPTool, useAgentTools } from '../hooks/useTools';
@@ -78,7 +79,14 @@ export function AgentsPage() {
     if (agentConfig.description) {
       setAgentDescription(current.id, agentConfig.description);
     }
-  }, [currentAgentId, agentConfig, agentLoading, allTools.length, setAgentTools, setAgentAutoExecuteTools]);
+  }, [
+    currentAgentId,
+    agentConfig,
+    agentLoading,
+    allTools.length,
+    setAgentTools,
+    setAgentAutoExecuteTools,
+  ]);
 
   const openCreateAgentModal = () => setShowCreateAgent(true);
 
@@ -112,7 +120,7 @@ export function AgentsPage() {
 
   const handleRevert = async () => {
     if (!current || !agentConfig) return;
-    
+
     const sel: Record<string, boolean> = {};
     agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
     setSelected(sel);
@@ -124,7 +132,6 @@ export function AgentsPage() {
     setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
     setSaveStatus('idle');
   };
-
 
   const handleTestTool = async (tool: MCPTool) => {
     // For now, just test the tool with empty parameters
@@ -141,33 +148,37 @@ export function AgentsPage() {
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
-      <div className="pt-8 w-72 border-r border-warm-300 dark:border-dark-surface-400 p-4 space-y-2">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-medium">Agents</div>
+      <div className="pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 space-y-2 glass-light">
+        <div className="flex items-center justify-between mb-4">
+          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+            Agents
+          </div>
           <button
             onClick={openCreateAgentModal}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-gradient-to-r from-warm-100 to-cream-200 border border-warm-300 text-[12px] text-warm-900"
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gradient-to-r from-primary-500 to-cyan-500 hover:from-primary-600 hover:to-cyan-600 text-white text-sm transition-all duration-300 transform hover:scale-105 shadow-lg"
           >
-            <Plus size={14} /> New Agent
+            <PlusIcon size={16} /> New Agent
           </button>
         </div>
         <div className="space-y-2">
           {agents.map(agent => (
             <div
               key={agent.id}
-              className={`px-3 py-3 rounded-lg text-sm cursor-pointer transition-colors ${currentAgentId === agent.id ? 'bg-warm-200 dark:bg-dark-surface-300' : 'hover:bg-warm-200/70 dark:hover:bg-dark-surface-300/70'}`}
+              className={`px-4 py-3 rounded-xl text-sm cursor-pointer transition-all duration-300 transform hover:scale-102 ${currentAgentId === agent.id ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
               onClick={() => setCurrentAgent(agent.id)}
             >
               <div className="flex items-center justify-between mb-1">
                 <span
-                  className="font-medium text-sm text-warm-900 dark:text-dark-bg-800 truncate"
+                  className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
                   title={agent.name}
                 >
                   {agent.name}
                 </span>
               </div>
               {agent.description && (
-                <p className="text-xs text-warm-600 dark:text-dark-surface-600 leading-relaxed line-clamp-2">
+                <p
+                  className={`text-xs leading-relaxed line-clamp-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
+                >
                   {agent.description}
                 </p>
               )}

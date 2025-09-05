@@ -1,9 +1,11 @@
 import React from 'react';
+
+import { Download, Settings } from 'lucide-react';
+
+import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
-import { Download, Settings } from 'lucide-react';
 import { useChatStateStore } from '../stores/chatStateStore';
-import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 
 interface ChatPageProps {
   chat: Chat;
@@ -21,23 +23,22 @@ export function ChatPage({
   onSettingsClick,
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
-  
-  
+
   // Early return with error state if chat is null/undefined
   if (!chat) {
     console.error('🔄 [CHAT-PAGE] ERROR: No chat provided to ChatPage');
     return (
       <div className="flex flex-col items-center justify-center h-full p-4">
-        <div className="text-center">
-          <h2 className="text-xl font-semibold text-warm-900 dark:text-dark-bg-800 mb-2">
+        <div className="text-center glass-light p-8 rounded-xl border border-primary-200/30">
+          <h2 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
             Chat Not Found
           </h2>
-          <p className="text-warm-600 dark:text-dark-surface-600 mb-4">
+          <p className="text-neutral-600 dark:text-neutral-400 mb-4">
             The requested chat could not be loaded.
           </p>
           <button
             onClick={onBack}
-            className="px-4 py-2 bg-warm-200 hover:bg-warm-300 dark:bg-dark-surface-300 dark:hover:bg-dark-surface-400 text-warm-900 dark:text-dark-bg-800 rounded-lg transition-colors"
+            className="px-6 py-3 bg-gradient-to-r from-primary-500 to-cyan-500 hover:from-primary-600 hover:to-cyan-600 text-white rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg"
           >
             Back to Home
           </button>
@@ -45,7 +46,7 @@ export function ChatPage({
       </div>
     );
   }
-  
+
   const handleSettingsClick = () => {
     setShowSettings(true);
   };
@@ -53,7 +54,7 @@ export function ChatPage({
   const handleCloseSettings = () => {
     setShowSettings(false);
   };
-  
+
   const handleExport = () => {
     const exportData = {
       chatId: chat.id,
@@ -63,9 +64,9 @@ export function ChatPage({
       messages: chat.messages.map((message, index) => ({
         index,
         ...message,
-      }))
+      })),
     };
-    
+
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
 
     const url = URL.createObjectURL(blob);
@@ -82,17 +83,17 @@ export function ChatPage({
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-warm-200 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100">
+      <div className="flex items-center justify-between p-4 border-b border-primary-200/30 dark:border-primary-700/30 glass-light">
         <div className="flex items-center gap-4 flex-1 min-w-0">
-          <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
+          <h1 className="text-lg font-semibold bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent truncate">
             {chat.title || 'Chat'}
           </h1>
         </div>
-        
+
         <div className="flex items-center gap-2">
           <button
             onClick={handleSettingsClick}
-            className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
+            className="flex items-center gap-2 px-3 py-2 glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300 rounded-lg transition-all duration-300 transform hover:scale-105"
             title="Chat settings"
           >
             <Settings size={16} />
@@ -100,7 +101,7 @@ export function ChatPage({
           </button>
           <button
             onClick={handleExport}
-            className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
+            className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-primary-500 to-cyan-500 hover:from-primary-600 hover:to-cyan-600 text-white rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg"
             title="Export conversation as JSON"
           >
             <Download size={16} />
@@ -108,7 +109,7 @@ export function ChatPage({
           </button>
         </div>
       </div>
-      
+
       {/* Chat Content */}
       <div className="flex-1 overflow-hidden">
         <ChatView

@@ -1,5 +1,5 @@
 {
-  "name": "enterprise-desktop",
+  "name": "nanoa",
   "version": "0.3.0",
   "private": true,
   "main": "dist-electron/electron/main.js",
@@ -100,7 +100,7 @@
     "wait-on": "^7.2.0"
   },
   "build": {
-    "appId": "com.example.enterprisedesktop",
+    "appId": "com.example.nanoa",
     "files": [
       "dist/**",
       "dist-electron/**"

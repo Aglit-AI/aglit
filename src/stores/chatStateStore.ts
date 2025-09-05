@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { Chat, Message, Provider, AgentId } from '../components/types';
+import { AgentId, Chat, Message, Provider } from '../components/types';
 
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';
@@ -155,17 +155,20 @@ export const useChatStateStore = create<ChatState>()(
                 const { useMessageStore } = await import('./messageStore');
                 // Use microtask to ensure chat is fully set up
                 await Promise.resolve();
-                
+
                 // Create default participants for the initial message
                 const userParticipant = { name: 'User', id: 'user' as const };
-                const agentParticipant = { name: 'Assistant', id: (newChat.agentId || 'executive-assistant-default') as AgentId };
-                
+                const agentParticipant = {
+                  name: 'Assistant',
+                  id: (newChat.agentId || 'executive-assistant-default') as AgentId,
+                };
+
                 useMessageStore.getState().sendMessage({
                   content: initialMessage,
                   chatId: newChat.id,
                   from: userParticipant,
                   to: agentParticipant,
-                  type: 'task'
+                  type: 'task',
                 });
               }
 
@@ -183,12 +186,16 @@ export const useChatStateStore = create<ChatState>()(
         const newChat: Chat = {
           id: chatId,
           title,
-          messages: initialMessage ? [{
-            from: { name: 'User', id: 'user' as const },
-            to: { name: 'Assistant', id: agentId as AgentId },
-            content: initialMessage,
-            role: 'user'
-          }] : [],
+          messages: initialMessage
+            ? [
+                {
+                  from: { name: 'User', id: 'user' as const },
+                  to: { name: 'Assistant', id: agentId as AgentId },
+                  content: initialMessage,
+                  role: 'user',
+                },
+              ]
+            : [],
           createdAt: new Date(),
           updatedAt: new Date(),
           userId: 'default-user',
@@ -208,21 +215,21 @@ export const useChatStateStore = create<ChatState>()(
           const { useMessageStore } = await import('./messageStore');
           // Use microtask to ensure chat is fully set up
           await Promise.resolve();
-          
+
           // Get the chat to find the agentId
           const currentChat = get().chats.find(c => c.id === chatId);
           const agentId = currentChat?.agentId || 'executive-assistant-default';
-          
+
           // Create default participants for the initial message
           const userParticipant = { name: 'User', id: 'user' as const };
           const agentParticipant = { name: 'Assistant', id: agentId as AgentId };
-          
+
           useMessageStore.getState().sendMessage({
             content: initialMessage,
             chatId: chatId,
             from: userParticipant,
             to: agentParticipant,
-            type: 'task'
+            type: 'task',
           });
         }
 
@@ -386,7 +393,7 @@ export const useChatStateStore = create<ChatState>()(
         const exampleChats: Chat[] = [
           {
             id: 'example-1',
-            title: 'Welcome to Enterprise Desktop',
+            title: 'Welcome to Nanoa',
             messages: [
               {
                 from: { name: 'Assistant', id: 'executive-assistant-default' as AgentId },
@@ -479,7 +486,8 @@ export const useChatStateStore = create<ChatState>()(
             messages: [...state.chats[chatIndex].messages, message],
             updatedAt: new Date(),
             // Clear needsUserInput flag when user responds
-            ...(message.from?.id === 'user' && !message.isHiddenFromUser && { needsUserInput: false }),
+            ...(message.from?.id === 'user' &&
+              !message.isHiddenFromUser && { needsUserInput: false }),
           };
 
           const newChats = [...state.chats];
