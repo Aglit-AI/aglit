@@ -67,7 +67,7 @@ export class GoogleToolsProvider implements ToolProvider {
           properties: {
             folderId: {
               type: 'string',
-              description: 'Folder ID (default: root)',
+              description: 'Folder ID',
             },
             search: {
               type: 'string',
@@ -240,6 +240,8 @@ export class GoogleToolsProvider implements ToolProvider {
    * Checks for error/needsAuth fields and converts them to proper ToolExecutionResponse format
    */
   private wrapToolResult(result: any): ToolExecutionResponse {
+    const executionId = `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    
     // Check if result has error or needsAuth fields (common in our Google services)
     if (result && typeof result === 'object') {
       if (result.error || result.needsAuth) {
@@ -247,6 +249,7 @@ export class GoogleToolsProvider implements ToolProvider {
           success: false,
           error: result.error || 'Authentication required',
           errorType: 'auth',
+          executionId,
           ...(result.needsAuth && {
             requiredScope: 'https://www.googleapis.com/auth/contacts.readonly',
             providerId: 'google',
@@ -254,10 +257,16 @@ export class GoogleToolsProvider implements ToolProvider {
         };
       }
 
-      // If no error, it's a successful result
+      // Check if result is already in ToolExecutionResponse format
+      if (result.hasOwnProperty('success') && result.hasOwnProperty('data')) {
+        return { ...result, executionId };
+      }
+      
+      // If no error, it's a successful result that needs wrapping
       return {
         success: true,
         data: result,
+        executionId,
       };
     }
 
@@ -265,6 +274,7 @@ export class GoogleToolsProvider implements ToolProvider {
     return {
       success: true,
       data: result,
+      executionId,
     };
   }
 
@@ -315,6 +325,7 @@ export class GoogleToolsProvider implements ToolProvider {
         return {
           success: false,
           error: `Unknown tool: ${toolName}`,
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
     }
   }

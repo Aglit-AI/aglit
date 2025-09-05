@@ -1,16 +1,14 @@
 import React, { useEffect, useState } from 'react';
 
-import { Edit3, Plus, Save, Settings, Trash2 } from 'lucide-react';
+import { Plus, Settings } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
-import { CreateAgentModal, ToolsList } from '../components';
+import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
-import { ScalableToolSelection } from '../components/agents/ScalableToolSelection';
-import { useAgents } from '../hooks/useAgents';
+import { useGetAgent } from '../hooks/useAgents';
 import { useTools } from '../hooks/useChat';
 import { MCPTool, useAgentTools } from '../hooks/useTools';
 import { useAgentStore } from '../stores/agentStore';
-import { useToolVisibilityStore } from '../stores/toolVisibilityStore';
 
 export function AgentsPage() {
   const {
@@ -27,7 +25,6 @@ export function AgentsPage() {
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
-  const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -36,7 +33,7 @@ export function AgentsPage() {
     'configuration'
   );
   const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
-  const { getAgent } = useAgents();
+  const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
 
   // Use the useTools hook with React Query - this automatically fetches tools
   // Don't pass agentId - we want to see ALL available tools for configuration
@@ -49,53 +46,39 @@ export function AgentsPage() {
   const [showCreateAgent, setShowCreateAgent] = useState(false);
 
   useEffect(() => {
-    if (!current) return;
+    if (!current || !agentConfig || agentLoading) return;
 
-    // Load agent configuration from backend
-    (async () => {
-      try {
-        // Load agent configuration from backend
-        const agentConfig = await getAgent(current.id);
+    // Extract tool names from the agent config
+    const toolIds = agentConfig.toolIds;
 
-        // Extract tool names from the agent config
-        const toolIds = agentConfig.toolIds;
+    // Set selected tools
+    const map: Record<string, boolean> = {};
+    toolIds.forEach(t => (map[t] = true));
+    setSelected(map);
 
-        // Set selected tools
-        const map: Record<string, boolean> = {};
-        toolIds.forEach(t => (map[t] = true));
-        setSelected(map);
+    // Set contexts from agent config (contexts field)
+    const ctx: Record<string, string> = {};
+    for (const t of allTools) {
+      ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
+    }
+    setContexts(ctx);
 
-        // Set contexts from agent config (contexts field)
-        const ctx: Record<string, string> = {};
-        for (const t of allTools) {
-          ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
-        }
-        setContexts(ctx);
+    // Set auto-execute settings from backend
+    setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
 
-        // Set auto-execute settings from backend
-        setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
+    // Update the agent in the store with the loaded data
+    setAgentTools(current.id, toolIds);
+    useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool || {});
+    setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools || {});
 
-        // Update the agent in the store with the loaded data
-        setAgentTools(current.id, toolIds);
-        useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool || {});
-        setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools || {});
-
-        // Update agent metadata if available from backend
-        if (agentConfig.name) {
-          renameAgent(current.id, agentConfig.name);
-        }
-        if (agentConfig.description) {
-          setAgentDescription(current.id, agentConfig.description);
-        }
-      } catch (error) {
-        console.error('Failed to load agent configuration:', error);
-        // Fallback to empty state
-        setSelected({});
-        setContexts({});
-        setAutoExecuteSettings({});
-      }
-    })();
-  }, [currentAgentId, allTools.length, getAgent, setAgentTools, setAgentAutoExecuteTools]);
+    // Update agent metadata if available from backend
+    if (agentConfig.name) {
+      renameAgent(current.id, agentConfig.name);
+    }
+    if (agentConfig.description) {
+      setAgentDescription(current.id, agentConfig.description);
+    }
+  }, [currentAgentId, agentConfig, agentLoading, allTools.length, setAgentTools, setAgentAutoExecuteTools]);
 
   const openCreateAgentModal = () => setShowCreateAgent(true);
 
@@ -128,33 +111,20 @@ export function AgentsPage() {
   };
 
   const handleRevert = async () => {
-    if (!current) return;
-    try {
-      const agentConfig = await getAgent(current.id);
-      const sel: Record<string, boolean> = {};
-      agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
-      setSelected(sel);
-      const ctx: Record<string, string> = {};
-      for (const t of allTools) {
-        ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
-      }
-      setContexts(ctx);
-      setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
-      setSaveStatus('idle');
-    } catch {
-      // ignore
+    if (!current || !agentConfig) return;
+    
+    const sel: Record<string, boolean> = {};
+    agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
+    setSelected(sel);
+    const ctx: Record<string, string> = {};
+    for (const t of allTools) {
+      ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
     }
+    setContexts(ctx);
+    setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
+    setSaveStatus('idle');
   };
 
-  const clearProvider = (tools: MCPTool[]) => {
-    setSelected(prev => {
-      const next = { ...prev };
-      for (const t of tools) {
-        delete next[t.id];
-      }
-      return next;
-    });
-  };
 
   const handleTestTool = async (tool: MCPTool) => {
     // For now, just test the tool with empty parameters

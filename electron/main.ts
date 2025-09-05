@@ -12,8 +12,10 @@ import { createAgentRouter } from './routers/agent-router.js';
 import { createChatRouter } from './routers/chat-router.js';
 import { createMCPRouter } from './routers/mcp-router.js';
 import { createModelRouter } from './routers/model-router.js';
+import { createProxyRouter } from './routers/proxy-router.js';
 import { createUserRouter } from './routers/user-router.js';
 import { ChatService } from './services/chat-service.js';
+import { ProxyService } from './services/proxy-service.js';
 
 dotenv.config();
 
@@ -38,16 +40,16 @@ async function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      plugins: true,
+      nodeIntegration: false, // Keep disabled for security
+      webSecurity: true, // Keep enabled for security
+      allowRunningInsecureContent: false, // Keep disabled for security
+      plugins: false, // Disable plugins for security
       experimentalFeatures: false,
-      webviewTag: true,
-      ...(process.env.NODE_ENV === 'development' && {
-        webSecurity: false,
-        allowRunningInsecureContent: true,
-      }),
+      webviewTag: false, // Disable unless specifically needed
+      // Add proper Content Security Policy
+      additionalArguments: [
+        '--enable-features=ElectronSerialChooser,ElectronWebUSB'
+      ],
     },
   });
 
@@ -193,7 +195,18 @@ async function createWindow() {
       // Setup middleware
       expressApp.use(
         helmet({
-          contentSecurityPolicy: false, // We need to disable this for OAuth redirects
+          contentSecurityPolicy: {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'", "'unsafe-inline'"], // Removed 'unsafe-eval' for security
+              styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+              fontSrc: ["'self'", "https://fonts.gstatic.com"],
+              imgSrc: ["'self'", "data:", "https:"],
+              connectSrc: ["'self'", "http://localhost:*", "https://api.anthropic.com", "https://*.googleapis.com", "https://accounts.google.com"],
+              frameSrc: ["'self'", "http://localhost:*", "https://drive.google.com", "https://*.googleapis.com", "https://accounts.google.com"],
+            },
+          },
+          frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
         })
       );
       expressApp.use(
@@ -217,6 +230,12 @@ async function createWindow() {
         ollamaInstaller,
       });
 
+      // Create and mount the proxy router
+      const proxyService = container.resolve(ProxyService);
+      const proxyRouter = createProxyRouter({
+        proxyService,
+      });
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -234,6 +253,7 @@ async function createWindow() {
       expressApp.use('/users', userRouter);
       expressApp.use('/chats', chatRouter);
       expressApp.use('/models', modelRouter);
+      expressApp.use('/proxy', proxyRouter);
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '8080');
@@ -247,6 +267,7 @@ async function createWindow() {
         console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
         console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
         console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
+        console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
 
         // Create IPC handlers AFTER the server is listening
         console.log('🔧 Setting up IPC-to-REST adapter...');

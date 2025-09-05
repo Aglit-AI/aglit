@@ -105,6 +105,7 @@ export class SystemToolsProvider implements ToolProvider {
             reason: args.reason || 'User request fulfilled',
             conversationComplete: true,
           },
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
       case 'prompt_user':
         return {
@@ -117,6 +118,7 @@ export class SystemToolsProvider implements ToolProvider {
             conversationComplete: true, // Stop the conversation so user can respond
             userPrompt: true,
           },
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
       case 'cite_document':
         return {
@@ -125,13 +127,15 @@ export class SystemToolsProvider implements ToolProvider {
             citation: this.formatCitation(args),
             sourceVerification: this.createSourceVerification(args),
             formatted: this.formatCitationResponse(args)
-          }
+          },
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
 
       default:
         return {
           success: false,
           error: `Unknown tool: ${toolName}`,
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
     }
   }

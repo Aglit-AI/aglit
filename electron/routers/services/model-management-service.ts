@@ -38,17 +38,6 @@ const DEFAULT_MODELS: ModelConfig[] = [
       keep_alive: '5m',
     },
   },
-  {
-    id: 'qwen2.5:7b-instruct',
-    name: 'Qwen 2.5 7B Instruct',
-    endpoint: 'http://localhost:11434',
-    apiType: 'ollama',
-    options: {
-      temperature: 0.1,
-      top_p: 0.8,
-      top_k: 20,
-    },
-  },
 ];
 
 export class ModelManagementService {

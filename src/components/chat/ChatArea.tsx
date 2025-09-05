@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 
-import { Message } from '../types';
 import { ChatInput } from './ChatInput';
 import { ChatMessage } from './ChatMessage';
+import { Message } from '../../../shared/types/message-types';
 
 interface ChatAreaProps {
   messages: Message[];

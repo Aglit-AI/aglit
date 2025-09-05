@@ -1,25 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export interface Message {
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  rawContent?: string;
-  proposedActions?: any[];
-  toolExecutions?: any[];
-  isLoading?: boolean;
-  createdAt?: Date;
-}
-
-export interface Chat {
-  id: string;
-  title: string;
-  messages: Message[];
-  createdAt: Date;
-  updatedAt: Date;
-  userId: string;
-  agentId?: string;
-}
+import { Message, Chat } from '../../shared/types/message-types';
 
 export class ChatService {
   private dataDir: string;
@@ -114,7 +96,7 @@ export class ChatService {
     return this.chats.get(key) || null;
   }
 
-  async createChat(userId: string, title?: string, initialMessage?: string): Promise<Chat> {
+  async createChat(userId: string, title?: string, initialMessage?: string, agentId?: string): Promise<Chat> {
     const chatId = `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const chatTitle =
       title || (initialMessage ? this.generateChatTitle(initialMessage) : 'New Chat');
@@ -125,15 +107,16 @@ export class ChatService {
       messages: initialMessage
         ? [
             {
-              role: 'user',
+              from: { name: 'User', id: 'user' },
+              to: { name: `Assistant`, id: (agentId || 'executive-assistant-default') as any },
               content: initialMessage,
-              createdAt: new Date(),
             },
           ]
         : [],
       createdAt: new Date(),
       updatedAt: new Date(),
       userId,
+      agentId,
     };
 
     const key = `${userId}:${chatId}`;
@@ -189,7 +172,7 @@ export class ChatService {
     chat.updatedAt = new Date();
 
     // Update chat title if it's still "New Chat" and this is the first user message
-    if (chat.title === 'New Chat' && message.role === 'user' && chat.messages.length === 1) {
+    if (chat.title === 'New Chat' && message.from?.id === 'user' && chat.messages.length === 1) {
       chat.title = this.generateChatTitle(message.content);
     }
 

@@ -3,8 +3,7 @@ import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 
 import { CheckCircle, Clock, Loader2, Mail, XCircle } from 'lucide-react';
 
-import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
-import { useAgents } from '../../hooks/useAgents';
+import { useGetAgent } from '../../hooks/useAgents';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
@@ -36,40 +35,30 @@ export const ToolProposal = React.memo(
   ({ actions, onApprove, onReject, className = '', chatId }: ToolProposalProps) => {
     const [rejectionFeedback, setRejectionFeedback] = React.useState<{ [key: string]: string }>({});
     const [showFeedback, setShowFeedback] = React.useState<{ [key: string]: boolean }>({});
-    const { getToolStatus } = useToolExecutionContext();
     const { agents } = useAgentStore();
     const { chats } = useChatStateStore();
-    const { getAgent } = useAgents();
+    
+    // Get agent ID from chat state
+    const chat = chats.find(c => c.id === chatId);
+    const agentId = chat?.agentId;
+    const { data: agentConfig } = useGetAgent(agentId || '');
 
     // Auto-execution effect
     useEffect(() => {
-      if (!chatId) return;
+      if (!chatId || !agentConfig) return;
 
-      const chat = chats.find(c => c.id === chatId);
-      if (!chat || !chat.agentId) return;
-
-      // Get agent configuration from backend
-      (async () => {
-        try {
-          const agentConfig = await getAgent(chat.agentId);
-          console.log(`🔧 Agent configuration for ${chat.agentId}:`, agentConfig);
-
-          // Auto-approve tools that are marked for auto-execution
-          actions.forEach(action => {
-            const shouldAutoExecute = agentConfig.autoExecuteTools?.[action.tool] === true;
-            if (
-              shouldAutoExecute &&
-              (!action.approvalStatus || action.approvalStatus === 'pending')
-            ) {
-              console.log(`🚀 Auto-approving tool: ${action.tool}`);
-              onApprove(action.id, 'once');
-            }
-          });
-        } catch (error) {
-          console.error('Failed to get agent configuration for auto-execute:', error);
+      // Auto-approve tools that are marked for auto-execution
+      actions.forEach(action => {
+        const shouldAutoExecute = agentConfig.autoExecuteTools?.[action.tool] === true;
+        if (
+          shouldAutoExecute &&
+          (!action.approvalStatus || action.approvalStatus === 'pending')
+        ) {
+          console.log(`🚀 Auto-approving tool: ${action.tool}`);
+          onApprove(action.id, 'once');
         }
-      })();
-    }, [actions, chats, chatId, onApprove, getAgent]);
+      });
+    }, [actions, chatId, onApprove, agentConfig]);
 
     const emailSendActions = actions.filter(
       a => a && a.tool && /gmail.*send|outlook.*send|send_message|send.*email/i.test(a.tool)
@@ -118,7 +107,7 @@ export const ToolProposal = React.memo(
                           ? 'approved'
                           : action.approvalStatus === 'rejected'
                             ? 'rejected'
-                            : getToolStatus(action.id, chatId || 'default');
+                            : 'pending';
                 const isProcessed = [
                   'approved',
                   'rejected',
@@ -188,7 +177,7 @@ export const ToolProposal = React.memo(
                       ? 'approved'
                       : a.approvalStatus === 'rejected'
                         ? 'rejected'
-                        : getToolStatus(a.id, chatId || 'default');
+                        : 'pending';
             const isProcessed = [
               'approved',
               'rejected',

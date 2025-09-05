@@ -6,7 +6,7 @@ import { useAgentTools } from '../../hooks/useTools';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
-import { useStreamingStore } from '../../stores/streamingStore';
+import { AgentId } from '../types';
 
 interface ChatInputProps {
   placeholder?: string;
@@ -34,12 +34,12 @@ export function ChatInput({
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { sendMessage } = useMessageStore();
-  const { stopStream } = useStreamingStore();
+  const { sendMessage, stopStream } = useMessageStore();
   const { currentChatId, chats } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // Check if there's an active stream for the current chat
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
@@ -73,12 +73,10 @@ export function ChatInput({
 
     // If there's no current chat ID, create a new chat and send the message
     if (!currentChatId) {
-      console.log('🆕 No current chat, creating new chat...');
       try {
         const { createChat, setCurrentView } = useChatStateStore.getState();
         const chatId = await createChat(contentToSend, currentAgentId);
         setCurrentView('chat');
-        console.log('🆕 Created new chat:', chatId);
         return;
       } catch (error) {
         console.error('Failed to create new chat:', error);
@@ -100,7 +98,17 @@ export function ChatInput({
     });
 
     try {
-      await sendMessage(contentToSend, currentChatId, currentAgentId);
+      // Create default participants for the conversation
+      const userParticipant = { name: 'User', id: 'user' as const };
+      const agentParticipant = { name: 'Assistant', id: currentAgentId as AgentId };
+      
+      await sendMessage({
+        content: contentToSend,
+        chatId: currentChatId,
+        from: userParticipant,
+        to: agentParticipant,
+        type: 'task'
+      });
     } catch (error) {
       // Restore the input if sending failed
       setCurrentInput(content);
@@ -108,6 +116,16 @@ export function ChatInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Handle cmd+a (macOS) or ctrl+a (Windows/Linux) for select all
+    if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      // Programmatically select all text
+      if (inputRef.current) {
+        inputRef.current.select();
+      }
+      return;
+    }
+    
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (isStreamActive) {
@@ -197,6 +215,7 @@ export function ChatInput({
       )}
 
       <input
+        ref={inputRef}
         placeholder={placeholder}
         className="w-full h-16 rounded-2xl px-4 text-[15px] focus:outline-none placeholder:text-warm-600 dark:placeholder:text-dark-surface-500 bg-transparent text-warm-900 dark:text-dark-bg-800"
         value={currentInput}

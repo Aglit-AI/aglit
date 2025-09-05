@@ -1,75 +1,22 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 
 import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
-import { useToolExecutionContext } from '../../contexts/ToolExecutionContext';
-import { useAgents } from '../../hooks/useAgents';
-import { useOAuth } from '../../hooks/useTools';
-import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
+import { useOAuth, useToolExecution } from '../../hooks/useTools';
+import { useGetAgent } from '../../hooks/useAgents';
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { useMessageStore } from '../../stores/messageStore';
-import { StreamUtils } from '../../stores/utils/streamUtils';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
+import { ToolExecutionResponse } from '../../../shared/types/api';
+import { Message } from '../../../shared/types/message-types';
+import { StreamUtils } from '../../stores/utils/streamUtils';
+import { ProposedTool } from './ToolProposal';
 
 
-// Helper function to format tool results for AI continuation
-function formatToolResultForAI(
-  toolName: string,
-  args: Record<string, any>,
-  result: any
-): string {
-  switch (toolName) {
-    case 'google_drive_list': {
-      // Handle wrapped backend response format
-      const files = result && typeof result === 'object' && result.success === true && Array.isArray(result.data)
-        ? result.data
-        : Array.isArray(result) ? result : null;
 
-      if (files && files.length > 0) {
-        const filesList = files
-          .slice(0, 5)
-          .map((file: any) => {
-            const fileType = file.mimeType?.split('.').pop() || 'unknown type';
-            const owner =
-              file.owners && file.owners.length > 0
-                ? ` - Owner: ${file.owners[0].displayName} (${file.owners[0].emailAddress})`
-                : '';
-            const driveLink = file.driveUrl ? ` - Link: ${file.driveUrl}` : '';
-            return `- ${file.name || 'Untitled'} (${fileType})${owner}${driveLink}`;
-          })
-          .join('\n');
-        const moreText = files.length > 5 ? `\n... and ${files.length - 5} more files` : '';
-        return `Tool execution result for ${toolName}:\n\nFound ${files.length} file(s):\n${filesList}${moreText}\n\nPlease present this information to the user in a helpful way. Include the Google Drive links so users can directly access the files.`;
-      }
-      return `Tool execution result for ${toolName}:\n\nNo files found. Please let the user know.`;
-    }
-    default: {
-      return `Tool execution result for ${toolName}:\n\nResult: ${JSON.stringify(result)}\n\nPlease continue with your response.`;
-    }
-  }
-}
-
-// Helper function to check if a tool has already been executed in this chat
-function checkIfToolAlreadyExecutedInChat(chatId: string, toolName: string): boolean {
-  const { chats } = useChatStateStore.getState();
-  const chat = chats.find(c => c.id === chatId);
-  if (!chat) return false;
-
-  // Look for tool results messages that contain this specific tool name
-  const toolResultsMessages = chat.messages.filter(
-    msg => msg.role === 'user' && msg.isHiddenFromUser && msg.content.includes(toolName)
-  );
-
-  const hasResults = toolResultsMessages.length > 0;
-  console.log(
-    `🔧 Auto-exec check for ${toolName}: found ${toolResultsMessages.length} result messages`
-  );
-  return hasResults;
-}
 
 export interface ToolExecutionData {
   id: string;
@@ -78,81 +25,243 @@ export interface ToolExecutionData {
   arguments: Record<string, unknown>;
   reasoning?: string;
   timestamp?: number;
-  executionResult?: any;
+  executionResult?: unknown;
   executionError?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
   rejectionReason?: string;
-  startTime?: Date;
-  endTime?: Date;
   name?: string; // alias for tool
   status?: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth'; // alias for status
-  result?: any; // alias for executionResult
+  result?: unknown; // alias for executionResult
   error?: string; // alias for executionError
+  startTime?: Date | string;
+  endTime?: Date | string;
 }
 
 interface ToolExecutionProps {
-  tool: ToolExecutionData;
-  onApprove?: (actionId: string, approvalType: 'once') => void;
-  onReject?: (actionId: string, feedback?: string) => void;
+  tool?: ToolExecutionData; // Optional now since we might parse from message
   className?: string;
   chatId?: string;
   showAsProposal?: boolean; // If true, show approval UI regardless of status
   isInlineLayout?: boolean; // If true, use flexible width for inline display
+  message?: Message; // Message containing the tool call for parsing
 }
 
-export function ToolExecution({
+export const ToolExecution = React.memo(function ToolExecution({
   tool,
-  onApprove,
-  onReject,
   className = '',
   chatId,
   showAsProposal = false,
   isInlineLayout = false,
+  message,
 }: ToolExecutionProps) {
   const [rejectionFeedback, setRejectionFeedback] = React.useState('');
   const [showFeedback, setShowFeedback] = React.useState(false);
   const [isExpanded, setIsExpanded] = React.useState(true);
   const [isAuthenticating, setIsAuthenticating] = React.useState(false);
   const [hasTriggeredFix, setHasTriggeredFix] = React.useState(false);
-  const { getToolStatus, getToolResult, getToolError } = useToolExecutionContext();
-  const { preferredEmailProvider, setPreferredEmailProvider } = useActionPreferencesStore();
-  const { startAuth, waitForAuth } = useOAuth();
+  const executionStarted = React.useRef(false);
 
-  // Determine the actual status to display
-  const currentStatus: 'pending' | 'executing' | 'completed' | 'failed' | 'approved' | 'rejected' =
-    tool.status === 'executing'
-      ? 'executing'
-      : tool.status === 'completed'
-        ? 'completed'
-        : tool.status === 'failed'
-          ? 'failed'
-          : tool.approvalStatus === 'approved'
-            ? 'approved'
-            : tool.approvalStatus === 'rejected'
-              ? 'rejected'
-              : (getToolStatus(tool.id, chatId || 'default') as
-                | 'pending'
-                | 'approved'
-                | 'rejected'
-                | 'executing'
-                | 'completed'
-                | 'failed') || 'pending';
+  // Get agent ID from chat state
+  const { chats } = useChatStateStore();
+  const chat = chats.find(c => c.id === chatId);
+  const agentId = chat?.agentId;
+  
+  // ToolExecutionContext only handles auto-approval tracking now
+  const { startAuth, waitForAuth } = useOAuth();
+  const { executeTool } = useToolExecution();
+  const { data: agentConfig } = useGetAgent(agentId || '');
+
+  // Parse tool from message if not provided directly
+  const parsedTool = React.useMemo(() => {
+    if (tool) return tool;
+    if (!message) return null;
+
+    const rawContent = message.rawContent || message.content || '';
+    const toolCalls = StreamUtils.parseToolCallsFromText(rawContent);
+    if (toolCalls.length > 0) {
+      const actionProposals = StreamUtils.createActionProposals(toolCalls);
+      return actionProposals[0] || null;
+    }
+    return null;
+  }, [tool, message]);
+
+  // Use the parsed or provided tool
+  const currentTool: ProposedTool | ToolExecutionData | null = parsedTool || tool;
+  if (!currentTool) return null;
+
+  // Determine if we should show as proposal based on agent config
+  const shouldShowAsProposalComputed = React.useMemo(() => {
+    if (showAsProposal !== undefined) return showAsProposal;
+    if (!agentConfig) return true; // Default to showing proposal if no agent config
+    const toolName = currentTool.tool || currentTool.id || '';
+    return agentConfig.autoExecuteTools?.[toolName] !== true;
+  }, [showAsProposal, agentConfig, currentTool]);
 
   // Get tool name with legacy compatibility
-  const toolName = tool.tool || tool.id || '';
+  const toolName = currentTool.tool || currentTool.id || '';
+
+  // Helper function to determine provider for a tool
+  const getProviderForTool = (toolName: string): string => {
+    const tool = toolName.toLowerCase();
+    if (tool.startsWith('google_') || tool.includes('gmail') || tool.includes('google')) {
+      return 'google';
+    }
+    if (tool.startsWith('microsoft_') || tool.includes('outlook') || tool.includes('microsoft')) {
+      return 'microsoft';
+    }
+    return 'unknown';
+  };
+
+  // Handle tool approval
+  const handleApproveAction = React.useCallback(
+    async (actionId: string, approvalType: 'once'): Promise<ToolExecutionResponse> => {
+      const targetChatId = chatId || 'default';
+
+      try {
+        // Use executeTool directly to execute the specific action
+        const response = await executeTool(
+          currentTool.tool || currentTool.id,
+          currentTool.arguments,
+          'default-user',
+          'executive-assistant-default',
+          getProviderForTool(currentTool.tool || currentTool.id),
+          targetChatId
+        );
+
+        return response;
+      } catch (error: unknown) {
+        console.error('Tool execution error:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to execute tool',
+          executionId: currentTool.id
+        };
+      }
+    },
+    [chatId, executeTool, currentTool]
+  );
+
+  // Handle tool rejection
+  const handleRejectAction = React.useCallback(
+    (actionId: string, feedback?: string) => {
+      console.log('Tool rejected:', actionId, feedback);
+      if (feedback) {
+        console.log('Tool rejected with feedback:', actionId, feedback);
+        // In a full implementation, you might send this feedback to the AI
+      }
+    },
+    []
+  );
 
   const actionConfig = getActionConfig(toolName);
-  const isEmailSendAction = actionConfig.type === 'email_send';
+
+  // Auto-execution for this single tool
+  React.useEffect(() => {
+    if (!chatId || !agentConfig) {
+      return;
+    }
+
+    // Check if this specific execution ID was already processed
+    const isAlreadyExecuted = chat?.messages.some(message =>
+      message.isHiddenFromUser && message.id === currentTool.id
+    );
+
+    if (isAlreadyExecuted) {
+      return;
+    }
+
+    const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+
+    if (shouldAutoExecute && !executionStarted.current) {
+      // Mark execution as started
+      executionStarted.current = true;
+      
+      handleApproveAction(currentTool.id, 'once').then(response => {
+        // Store the execution result in chat history for UI updates
+        if (response && chatId) {
+          const resultMessage: Message = {
+            id: response.executionId || `result-${currentTool.id}`,
+            content: JSON.stringify(response.success ? response.data : { error: response.error }),
+            from: { id: 'system' as const, name: 'System' },
+            to: { id: 'user' as const, name: 'User' },
+            timestamp: Date.now().toString(),
+            isHiddenFromUser: true,
+          };
+
+          useChatStateStore.getState().addMessageToChat(chatId, resultMessage);
+        }
+      }).catch(error => {
+        console.error('Failed to auto-execute tool:', error);
+      });
+    }
+  }, [chatId, agentConfig, toolName, currentTool.id, chat?.messages, handleApproveAction]);
+
+  // Track tool result with useState to avoid infinite recursion
+  const [toolResult, setToolResult] = React.useState(null);
+
+  // Check for tool results in chat messages
+  React.useEffect(() => {
+    if (!chatId) return;
+
+    const checkForResult = () => {
+      const chatState = useChatStateStore.getState();
+      const chat = chatState.chats.find(c => c.id === chatId);
+      if (!chat) return;
+
+      const resultMessage = chat.messages.find(message =>
+        message.isHiddenFromUser && message.id === currentTool.id
+      );
+
+      if (resultMessage) {
+        try {
+          const result = JSON.parse(resultMessage.content);
+          setToolResult(result);
+        } catch (error) {
+          console.error('Failed to parse tool result:', error);
+        }
+      }
+    };
+
+    // Check immediately
+    checkForResult();
+
+    // Subscribe to store changes
+    const unsubscribe = useChatStateStore.subscribe(checkForResult);
+    return unsubscribe;
+  }, [chatId, currentTool.id]);
+
+  const result = toolResult;
+  const error = toolResult?.error;
+
+  // Enhanced status determination
+  const currentStatus = React.useMemo(() => {
+    // If execution has started but no result yet, show executing
+    if (executionStarted.current && !toolResult) {
+      return 'executing';
+    }
+
+    // If we have a result, determine success/failure
+    if (toolResult) {
+      // Check if result indicates failure
+      if (toolResult.error || (typeof toolResult === 'object' && toolResult.success === false)) {
+        return 'failed';
+      }
+      return 'completed';
+    }
+
+    // Default to pending
+    return 'pending';
+  }, [toolResult, executionStarted.current]);
 
   const getStatusIcon = () => {
     const hasFailedResult =
-      tool.executionResult &&
-      typeof tool.executionResult === 'object' &&
-      tool.executionResult.success === false;
+      currentTool.executionResult &&
+      typeof currentTool.executionResult === 'object' &&
+      currentTool.executionResult.success === false;
 
     switch (currentStatus) {
       case 'pending':
-        return showAsProposal ? null : (
+        return shouldShowAsProposalComputed ? null : (
           <Clock className="text-warm-500 dark:text-dark-surface-500" size={12} />
         );
       case 'executing':
@@ -166,10 +275,6 @@ export function ToolExecution({
         return <CheckCircle className="text-green-600 dark:text-green-400" size={12} />;
       case 'failed':
         return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
-      case 'approved':
-        return <CheckCircle className="text-green-600 dark:text-green-400" size={12} />;
-      case 'rejected':
-        return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
       default:
         return null;
     }
@@ -177,13 +282,13 @@ export function ToolExecution({
 
   const getStatusText = () => {
     const hasFailedResult =
-      tool.executionResult &&
-      typeof tool.executionResult === 'object' &&
-      tool.executionResult.success === false;
+      currentTool.executionResult &&
+      typeof currentTool.executionResult === 'object' &&
+      currentTool.executionResult.success === false;
 
     switch (currentStatus) {
       case 'pending':
-        return showAsProposal ? 'Awaiting approval' : 'Preparing to execute...';
+        return shouldShowAsProposalComputed ? 'Awaiting approval' : 'Preparing to execute...';
       case 'executing':
         return 'Processing...';
       case 'completed':
@@ -193,24 +298,22 @@ export function ToolExecution({
         return 'Completed';
       case 'failed':
         return 'Failed';
-      case 'approved':
-        return 'Approved';
-      case 'rejected':
-        return 'Rejected';
       default:
         return '';
     }
   };
 
   const getDuration = () => {
-    if (!tool.startTime) return null;
+    // Only ToolExecutionData has startTime/endTime
+    const toolData = currentTool as ToolExecutionData;
+    if (!toolData.startTime) return null;
 
     try {
-      const start = tool.startTime instanceof Date ? tool.startTime : new Date(tool.startTime);
-      const end = tool.endTime
-        ? tool.endTime instanceof Date
-          ? tool.endTime
-          : new Date(tool.endTime)
+      const start = toolData.startTime instanceof Date ? toolData.startTime : new Date(toolData.startTime);
+      const end = toolData.endTime
+        ? toolData.endTime instanceof Date
+          ? toolData.endTime
+          : new Date(toolData.endTime)
         : new Date();
 
       const duration = end.getTime() - start.getTime();
@@ -222,15 +325,13 @@ export function ToolExecution({
   };
 
   const handleReject = () => {
-    if (onReject) {
-      onReject(tool.id, rejectionFeedback);
-      setRejectionFeedback('');
-      setShowFeedback(false);
-    }
+    handleRejectAction(currentTool.id, rejectionFeedback);
+    setRejectionFeedback('');
+    setShowFeedback(false);
   };
 
   const handleFixTool = async () => {
-    const fixTool = tool.executionResult?.fixTool;
+    const fixTool = currentTool.executionResult?.fixTool;
     if (!fixTool) return;
 
     try {
@@ -266,13 +367,8 @@ export function ToolExecution({
   });
 
   // Show approval UI only if status is pending and we haven't started executing yet
-  const shouldShowApprovalUI = currentStatus === 'pending' && !tool.status;
+  const shouldShowApprovalUI = currentStatus === 'pending' && (shouldShowAsProposalComputed || (!currentTool.status || currentTool.status === 'pending'));
   const shouldShowExecutionDetails = !shouldShowApprovalUI;
-
-  // Get result/error from context (authoritative) with fallback to tool object (legacy compatibility)
-  const result = getToolResult(tool.id, chatId || 'default') ?? tool.result;
-  const error = getToolError(tool.id, chatId || 'default') ?? tool.error;
-
 
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
   const hasAuthError = hasFailedResult && result.errorType === 'auth';
@@ -288,7 +384,7 @@ export function ToolExecution({
 
   // For all other tools, render as cards
   const hasDetails =
-    Object.keys(tool.arguments).length > 0 || result || error || shouldShowApprovalUI;
+    Object.keys(currentTool.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
     <ToolCard className={`mb-3 ${className} w-1/2`} flexGrow={isInlineLayout}>
@@ -360,25 +456,43 @@ export function ToolExecution({
             {/* Action Preview Component - Show during approval */}
             {shouldShowApprovalUI && (
               <>
-                <actionConfig.previewComponent arguments={tool.arguments} />
+                <actionConfig.previewComponent arguments={currentTool.arguments} />
                 <br />
               </>
             )}
 
             {/* Always show parameters for completed/failed tools (but not during approval to avoid duplication) */}
-            {!shouldShowApprovalUI && Object.keys(tool.arguments).length > 0 && (
+            {!shouldShowApprovalUI && Object.keys(currentTool.arguments).length > 0 && (
               <>
-                <actionConfig.previewComponent arguments={tool.arguments} />
+                <actionConfig.previewComponent arguments={currentTool.arguments} />
                 <br />
               </>
             )}
 
             {/* Approval UI */}
-            {shouldShowApprovalUI && onApprove && onReject && (
+            {shouldShowApprovalUI && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => onApprove(tool.id, 'once')}
+                    onClick={async () => {
+                      if (chatId) {
+                        const response = await handleApproveAction(currentTool.id, 'once');
+
+                        // Add the execution result to chat history
+                        if (response) {
+                          const resultMessage = {
+                            id: currentTool.id,
+                            content: JSON.stringify(response.success ? response.data : { error: response.error }),
+                            from: { id: 'system' as const, name: 'System' },
+                            to: { id: 'user' as const, name: 'User' },
+                            timestamp: Date.now().toString(),
+                            isHiddenFromUser: true,
+                          };
+
+                          await useChatStateStore.getState().addMessageToChat(chatId, resultMessage);
+                        }
+                      }
+                    }}
                     className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-[#1A1A1A] to-[#333] hover:opacity-95 text-white text-xs rounded-md font-medium transition-colors"
                   >
                     <CheckCircle size={12} />
@@ -430,7 +544,7 @@ export function ToolExecution({
                   result,
                   toolName,
                   handleGoogleReauth,
-                  tool.arguments
+                  currentTool.arguments
                 );
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
@@ -465,7 +579,7 @@ export function ToolExecution({
                     result,
                     toolName,
                     handleGoogleReauth,
-                    tool.arguments
+                    currentTool.arguments
                   );
                   if (specializedResult) {
                     return specializedResult;
@@ -499,235 +613,4 @@ export function ToolExecution({
       </div>
     </ToolCard>
   );
-}
-
-// Component for showing multiple tools
-interface ToolExecutionListProps {
-  tools: ToolExecutionData[];
-  onApprove?: (actionId: string, approvalType: 'once') => void;
-  onReject?: (actionId: string, feedback?: string) => void;
-  className?: string;
-  chatId?: string;
-  showAsProposals?: boolean;
-}
-
-export function ToolExecutionList({
-  tools,
-  onApprove,
-  onReject,
-  className = '',
-  chatId,
-  showAsProposals = false,
-}: ToolExecutionListProps) {
-  
-  const { getAgent } = useAgents();
-  const { 
-    getToolStatus, 
-    getToolResult,
-    isToolAutoApproved,
-    markToolAutoApproved,
-    hasToolSentContinuation,
-    markToolContinuationSent
-  } = useToolExecutionContext();
-  
-  // Create stable tool IDs signature to avoid unnecessary re-runs
-  const toolIds = tools.map(t => t.id).sort().join(',');
-
-  // Track tool status changes to trigger useEffect re-runs
-  const toolStatusSignature = useMemo(() => {
-    return tools.map(t => {
-      const actualStatus = t.status === 'executing' ? 'executing'
-        : t.status === 'completed' ? 'completed'  
-        : t.status === 'failed' ? 'failed'
-        : t.approvalStatus === 'approved' ? 'approved'
-        : t.approvalStatus === 'rejected' ? 'rejected'
-        : getToolStatus(t.id, chatId || 'default') || t.status || 'pending';
-      return `${t.id}:${actualStatus}`;
-    }).join(',');
-  }, [tools, chatId, getToolStatus]);
-
-  // Auto-execution effect
-  React.useEffect(() => {
-    console.log('🔧 [AUTO-EXEC-DEBUG] === useEffect TRIGGERED ===', {
-      toolsCount: tools.length,
-      chatId,
-      hasOnApprove: !!onApprove,
-      showAsProposals,
-      toolStatusSignature,
-      toolStatuses: tools.map(t => ({id: t.id, status: t.status, tool: t.tool, hasResult: !!t.result}))
-    });
-
-    if (!chatId || !onApprove) {
-      console.log('🔧 [AUTO-EXEC-DEBUG] Early return due to missing requirements:', {
-        missingChatId: !chatId,
-        missingOnApprove: !onApprove,
-        showAsProposals
-      });
-      return;
-    }
-
-    // Get fresh chat state from store to avoid stale closures
-    const currentChats = useChatStateStore.getState().chats;
-    const chat = currentChats.find(c => c.id === chatId);
-    if (!chat || !chat.agentId) return;
-    // Get agent configuration from backend
-    (async () => {
-      try {
-        const agentConfig = await getAgent(chat.agentId);
-        console.log(`🔧 Agent configuration for ${chat.agentId}:`, agentConfig);
-
-        // Continuation logic: only send messages for autoexecute tools
-        
-        // Check each tool to see if it should trigger a continuation message
-        for (const tool of tools) {
-          // Get the actual status using the same logic as individual ToolExecution component
-          const actualStatus = tool.status === 'executing' ? 'executing'
-            : tool.status === 'completed' ? 'completed'
-            : tool.status === 'failed' ? 'failed'
-            : tool.approvalStatus === 'approved' ? 'approved'
-            : tool.approvalStatus === 'rejected' ? 'rejected'
-            : getToolStatus(tool.id, chatId || 'default') || tool.status || 'pending';
-          
-          // Get the result using the same method as individual component
-          const result = getToolResult(tool.id, chatId || 'default') ?? tool.result;
-          
-          
-          // Skip if we've already sent a continuation for this tool
-          if (hasToolSentContinuation(tool.id, chatId || 'default')) {
-            continue;
-          }
-          
-          // Check if tool is completed and has results
-          if (actualStatus === 'completed' && result) {
-            
-            const toolName = tool.tool || tool.id || '';
-            const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-            
-            
-            if (shouldAutoExecute) {
-              
-              // Simple continuation message for this specific tool
-              const toolResult = formatToolResultForAI(tool.tool, tool.arguments, result);
-              const continuationMessage = `${toolResult}\n\nPlease continue with your response based on the tool execution result above.`;
-
-              // Get fresh sendMessage from store to avoid stale closures
-              const { sendMessage: freshSendMessage } = useMessageStore.getState();
-              freshSendMessage(continuationMessage, chatId, undefined, true).catch(error => {
-                console.error('Failed to send continuation message:', error);
-              });
-              
-              // Mark this tool as having sent a continuation to avoid duplicates
-              markToolContinuationSent(tool.id, chatId || 'default');
-            } else {
-            }
-          } else {
-          }
-        }
-      } catch (error) {
-        console.error('Failed to get agent configuration for auto-execute:', error);
-      }
-    })();
-  }, [toolIds, chatId, onApprove, showAsProposals, toolStatusSignature]); // Use stable toolIds instead of tools array
-
-  // Separate useEffect for auto-approval that runs immediately when tools are created
-  React.useEffect(() => {
-    console.log('🔧 [AUTO-APPROVAL] === Auto-approval useEffect TRIGGERED ===', {
-      toolsCount: tools.length,
-      chatId,
-      hasOnApprove: !!onApprove,
-      showAsProposals
-    });
-
-    if (!chatId || !onApprove || tools.length === 0) {
-      console.log('🔧 [AUTO-APPROVAL] Early return due to missing requirements:', {
-        missingChatId: !chatId,
-        missingOnApprove: !onApprove,
-        noTools: tools.length === 0
-      });
-      return;
-    }
-
-    // Get fresh chat state from store to avoid stale closures
-    const currentChats = useChatStateStore.getState().chats;
-    const chat = currentChats.find(c => c.id === chatId);
-    if (!chat || !chat.agentId) {
-      console.log('🔧 [AUTO-APPROVAL] No chat or agentId found');
-      return;
-    }
-
-    // Get agent configuration for auto-approval
-    (async () => {
-      try {
-        const agentConfig = await getAgent(chat.agentId);
-        console.log(`🔧 [AUTO-APPROVAL] Agent configuration for ${chat.agentId}:`, agentConfig);
-
-        // Auto-approve tools that are marked for auto-execution
-        tools.forEach(tool => {
-          const toolName = tool.tool || tool.id || '';
-
-
-          // Skip if we've already auto-approved this tool
-          if (isToolAutoApproved(tool.id, chatId || 'default')) {
-            return;
-          }
-
-          const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-          if (shouldAutoExecute && (!tool.approvalStatus || tool.approvalStatus === 'pending')) {
-            console.log(`🚀 [AUTO-APPROVAL] Auto-approving tool: ${toolName}`);
-            markToolAutoApproved(tool.id, chatId || 'default');
-            onApprove(tool.id, 'once');
-          } else {
-          }
-        });
-      } catch (error) {
-        console.error('Failed to get agent configuration for auto-approval:', error);
-      }
-    })();
-  }, [toolIds, chatId]); // Use stable toolIds instead of tools array, remove onApprove to avoid re-runs
-
-  if (tools.length === 0) return null;
-
-  const visibleActions = tools.filter(action => {
-    // Hide system tools from UI - they should appear as regular text
-    const toolName = action.tool || action.name || '';
-    const systemToolsToHide = ['prompt_user', 'conversation_complete'];
-    if (systemToolsToHide.includes(toolName)) return false;
-
-    // Always show all tools - the ToolExecution component handles different states
-    return true;
-  });
-
-  const isMultipleActions = visibleActions.length > 1;
-
-  return (
-    <div className={className}>
-      {/* Show multiple tools notice */}
-      {isMultipleActions && showAsProposals && (
-        <div className="mb-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-          <div className="text-sm font-medium text-blue-800 dark:text-blue-300 mb-1">
-            Multiple Actions Required
-          </div>
-          <div className="text-xs text-blue-600 dark:text-blue-400">
-            Please review and approve all {visibleActions.length} tools below. They will be executed
-            together after all approvals.
-          </div>
-        </div>
-      )}
-
-      {/* Render tools inline if multiple, otherwise stack vertically */}
-      <div className="w-1/2 space-y-2">
-        {visibleActions.map(action => (
-          <ToolExecution
-            key={action.id}
-            tool={action}
-            onApprove={onApprove}
-            onReject={onReject}
-            chatId={chatId}
-            showAsProposal={showAsProposals}
-            isInlineLayout={isMultipleActions}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
+});

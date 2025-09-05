@@ -19,6 +19,7 @@ export interface ToolExecutionSuccessResponse<T = unknown> extends ApiResponse<T
   success: true;
   data: T;
   message?: string;
+  executionId: string;
 }
 
 export interface ToolExecutionErrorResponse extends ApiResponse<never> {
@@ -26,6 +27,7 @@ export interface ToolExecutionErrorResponse extends ApiResponse<never> {
   error: string;
   errorType?: 'auth' | 'validation' | 'network' | 'unknown';
   message?: string;
+  executionId: string;
   // OAuth-specific error fields
   requiredScope?: string;
   providerId?: string;

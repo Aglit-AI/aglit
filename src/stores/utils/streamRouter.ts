@@ -36,12 +36,9 @@ export const streamRouter = {
       if (window.electronAPI?.onChatStream) {
         window.electronAPI.onChatStream(globalHandler);
         streamRouter.globalHandlerSet = true;
-        console.log('🔄 [STREAM-ROUTER] Global stream handler registered successfully');
       } else {
-        console.warn('🔄 [STREAM-ROUTER] electronAPI.onChatStream not available');
       }
     } catch (error) {
-      console.error('🔄 [STREAM-ROUTER] Failed to register global handler:', error);
     }
   },
 };

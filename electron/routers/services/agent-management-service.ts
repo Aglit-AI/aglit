@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 
 import { ToolExecutionResponse } from '../../../shared/types/api.js';
-import { Agent } from '../../../src/stores/agentStore.js';
+import { AgentConfig } from '../../../shared/types/agent-types.js';
 import { getDefaultAgents } from '../../config/default-agents.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 
@@ -19,7 +19,7 @@ export class AgentManagementService {
   }
 
   // Get agent data
-  async getAgent(agentId: string): Promise<Agent | null> {
+  async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
       return defaultAgent;
@@ -54,11 +54,9 @@ export class AgentManagementService {
         return;
       }
 
-      // Execute the tool
+      // Execute the tool - trust that tool implementations return ToolExecutionResponse
       const result = await this.toolRegistry.executeTool(toolName, args, userId);
-      console.log('result', result);
-      const response: ToolExecutionResponse = { success: true, data: result };
-      res.json(response);
+      res.json(result);
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -76,6 +74,7 @@ export class AgentManagementService {
           providerId: scopeError.providerId,
           authUrl: scopeError.authUrl,
           message: scopeError.message,
+          executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
         };
         res.status(200).json(response);
         return;
@@ -84,6 +83,7 @@ export class AgentManagementService {
       const response: ToolExecutionResponse = {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to execute tool',
+        executionId: `exec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       };
       res.status(500).json(response);
     }

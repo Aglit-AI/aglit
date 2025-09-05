@@ -5,7 +5,14 @@ export interface DriveFileResponse {
   size?: number;
   url: string;
   signedUrl: string;
+  signedPreviewUrl: string;
   parsedContent?: string;
+  createdTime?: string;
+  modifiedTime?: string;
+  owners?: Array<{
+    displayName?: string;
+    emailAddress?: string;
+  }>;
 }
 
 export interface DriveFileMetadata {
@@ -13,4 +20,11 @@ export interface DriveFileMetadata {
   name: string;
   mimeType: string;
   size?: number;
+  createdTime?: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+  owners?: Array<{
+    displayName?: string;
+    emailAddress?: string;
+  }>;
 }
