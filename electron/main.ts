@@ -365,7 +365,7 @@ async function createWindow() {
   
   const showTrafficLights = () => {
     if (mainWindow && !trafficLightVisible) {
-      mainWindow.setTrafficLightPosition({ x: 4, y: 4 });
+      (mainWindow as any).setTrafficLightPosition({ x: 4, y: 4 });
       trafficLightVisible = true;
     }
   };
@@ -373,7 +373,7 @@ async function createWindow() {
   const hideTrafficLights = () => {
     if (mainWindow && trafficLightVisible) {
       // Move off-screen to hide
-      mainWindow.setTrafficLightPosition({ x: -100, y: 4 });
+      (mainWindow as any).setTrafficLightPosition({ x: -100, y: 4 });
       trafficLightVisible = false;
     }
   };

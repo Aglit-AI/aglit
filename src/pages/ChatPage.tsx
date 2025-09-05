@@ -83,9 +83,9 @@ export function ChatPage({
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-primary-200/30 dark:border-primary-700/30 glass-light">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-primary-200/30 dark:border-primary-700/30 glass-light">
         <div className="flex items-center gap-4 flex-1 min-w-0">
-          <h1 className="text-lg font-semibold bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent truncate">
+          <h1 className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
             {chat.title || 'Chat'}
           </h1>
         </div>

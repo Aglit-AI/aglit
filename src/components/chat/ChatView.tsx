@@ -103,7 +103,9 @@ export function ChatView({
 
       {/* Input */}
       <div className="px-28 py-4">
-        <ChatInput position="bottom" onSettingsClick={onSettingsClick} />
+        <div className="gradient-border">
+          <ChatInput position="bottom" onSettingsClick={onSettingsClick} />
+        </div>
       </div>
     </div>
   );

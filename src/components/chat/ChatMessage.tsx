@@ -281,7 +281,7 @@ export function ChatMessage({
     // Right-aligned black bubble for user messages
     return (
       <div className={`flex justify-end ${className}`}>
-        <div className="max-w-[75%] bg-black text-white rounded-2xl rounded-tr-md px-4 py-2 shadow-md">
+        <div className="max-w-[75%] bg-neutral-700 text-white rounded-2xl rounded-tr-md px-4 py-2 shadow-md text-sm">
           <div className="markdown-content">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{userContent}</ReactMarkdown>
           </div>
@@ -311,7 +311,7 @@ export function ChatMessage({
         <TypingIndicator />
       ) : !message.isLoading ? (
         <div
-          className={`markdown-content ${isOAuthError ? 'bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800/30 rounded-lg p-3' : ''}`}
+          className={`markdown-content text-sm ${isOAuthError ? 'bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800/30 rounded-lg p-3' : ''}`}
         >
           {(() => {
             // Clean content by removing think tags and tool_call blocks

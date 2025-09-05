@@ -4,6 +4,7 @@ import { Sidebar } from './components';
 import { AgentsPage } from './pages/AgentsPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
+import { SettingsPage } from './pages/SettingsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { View, useChatStateStore } from './stores/chatStateStore';
 
@@ -125,6 +126,11 @@ export default function App() {
             {currentView === 'tools' && (
               <div className="absolute inset-0 animate-page-transition">
                 <ToolsPage />
+              </div>
+            )}
+            {currentView === 'settings' && (
+              <div className="absolute inset-0 animate-page-transition">
+                <SettingsPage />
               </div>
             )}
             {currentView === 'chat' && currentChat && (

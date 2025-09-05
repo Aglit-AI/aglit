@@ -47,8 +47,6 @@ export class AgentChatService {
       const { agentId } = req.params;
       const { messages, userId, chatId }: { messages: Message[], userId: string, chatId: string } = req.body;
       
-      console.log('🔍 [BACKEND DEBUG] Agent Chat Service received agentId:', agentId);
-      console.log('🔍 [BACKEND DEBUG] Request body:', { messages: messages?.length ? `${messages.length} messages` : messages, userId, chatId });
 
       if (!messages || !Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({
@@ -97,19 +95,8 @@ export class AgentChatService {
         }
       }
 
-      // Check if client wants streaming
-      const wantsStreaming =
-        req.headers.accept?.includes('text/event-stream') || req.headers['x-streaming'] === 'true';
-
-      // Debug: Log received messages to see if tool results are included
-
-      if (wantsStreaming) {
-        // Handle streaming requests directly
-        return await this.handleStreamingResponse(req, res, messages, agentId);
-      } else {
-        // Handle non-streaming requests using Vercel AI SDK
-        return await this.handleStreamTextResponse(req, res, messages, agentId);
-      }
+      // Always use streaming
+      return await this.handleStreamingResponse(req, res, messages, agentId);
     } catch (error) {
       console.error('Agent send error:', error);
       res.status(500).json({
@@ -117,81 +104,6 @@ export class AgentChatService {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
     }
-  }
-
-  // New method using Vercel AI SDK's streamText
-  private async handleStreamTextResponse(
-    req: Request,
-    res: Response,
-    messages: any[],
-    agentId: string
-  ) {
-    // Look up agent and model configuration
-    const agentConfig = await this.agentManagementService.getAgent(agentId);
-    if (!agentConfig) {
-      throw new Error(`Agent ${agentId} not found`);
-    }
-
-    const modelId = agentConfig.model || this.modelManagementService.getDefaultModelId();
-    const modelConfig = await this.modelManagementService.getModel(modelId);
-    if (!modelConfig) {
-      throw new Error(`Model ${modelId} not found`);
-    }
-
-    // Create Ollama instance
-    const ollama = createOllama({
-      baseURL: 'http://localhost:11434/api',
-    });
-
-    try {
-      // Convert participant-based messages to role-based for Vercel AI SDK
-      const convertedMessages: CoreMessage[] = messages.map(msg => ({
-        role: msg.from?.id || 'user',
-        content: msg.content || '',
-      })) as CoreMessage[];
-
-      const result = await streamText({
-        model: ollama(modelConfig.id) as any,
-        messages: convertedMessages,
-        // tools doesn't seem to work as an arg
-        temperature: modelConfig.options?.temperature || 0.1,
-        topP: modelConfig.options?.top_p,
-        headers: {
-          keep_alive: '24h',
-        }
-        // Note: top_k, max_tokens, frequency_penalty, presence_penalty are not supported by Vercel AI SDK streamText
-        // These would need to be passed through the model provider directly
-      });
-
-      // Return response with Vercel AI SDK's native tool calls
-      const toolCalls = await result.toolCalls;
-
-      return res.json({
-        success: true,
-        content: 'Response generated successfully',
-        toolCalls: toolCalls?.map(call => ({
-          name: call.toolName,
-          arguments: (call as any).args || (call as any).arguments || {},
-        })),
-      });
-    } catch (error) {
-      console.error(`🔧 StreamText error:`, error);
-      throw error;
-    }
-  }
-
-  // Helper function to format tools for Vercel AI SDK
-  private formatToolsForAI(tools: any[]): Record<string, any> {
-    const toolSet: Record<string, any> = {};
-    tools.forEach(tool => {
-      toolSet[tool.id] = {
-        type: 'function' as const,
-        name: tool.id,
-        description: tool.description,
-        parameters: tool.inputSchema || {},
-      };
-    });
-    return toolSet;
   }
 
   private async handleStreamingResponse(
@@ -286,10 +198,26 @@ I'll start by searching in drive.
 
     // Prepare messages for Ollama chat API - format for chat completion
     // Convert participant-based messages to role-based for Ollama
-    const ollama_messages = messages.map(msg => ({
-      role: msg.from?.id || 'user',
-      content: msg.content || '',
-    }));
+    
+    const ollama_messages = messages.map(msg => {
+      let originalRole = msg.from?.id || 'user';
+      let role = originalRole;
+      
+      // Normalize roles for Ollama (same logic as non-streaming)
+      if (role === 'system') {
+        role = 'user'; // Map system messages to user role so AI treats them as context
+      } else if (role.includes('assistant') || role === 'executive-assistant-default') {
+        role = 'assistant';
+      } else {
+        role = 'user';
+      }
+      
+      
+      return {
+        role,
+        content: msg.content || '',
+      };
+    });
 
     // Add system prompt as first message
     if (systemPrompt) {
@@ -298,6 +226,7 @@ I'll start by searching in drive.
         content: systemPrompt,
       });
     }
+    
 
     // Log context sizes for debugging
     const systemPromptLength = systemPrompt.length;

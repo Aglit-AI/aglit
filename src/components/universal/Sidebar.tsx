@@ -1,4 +1,5 @@
 import React from 'react';
+import ReactDOM from 'react-dom';
 
 import {
   AlertTriangle,
@@ -375,7 +376,7 @@ export function Sidebar({
       />
 
       {/* User Settings Modal */}
-      {showUserModal && (
+      {showUserModal && ReactDOM.createPortal(
         <div
           className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
           onClick={() => setShowUserModal(false)}
@@ -402,7 +403,10 @@ export function Sidebar({
 
             <div className="p-6 space-y-4">
               <button
-                onClick={() => onNavigate?.('settings')}
+                onClick={() => {
+                  onNavigate?.('settings');
+                  setShowUserModal(false);
+                }}
                 className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors text-left"
               >
                 <Settings size={20} className="text-neutral-600 dark:text-neutral-400" />
@@ -444,7 +448,8 @@ export function Sidebar({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
