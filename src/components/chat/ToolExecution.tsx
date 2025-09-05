@@ -5,13 +5,14 @@ import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useGetAgent } from '../../hooks/useAgents';
 import { useChatStateStore } from '../../stores/chatStateStore';
+import { useMessageStore } from '../../stores/messageStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
 import { ToolExecutionResponse } from '../../../shared/types/api';
-import { Message } from '../../../shared/types/message-types';
+import { AgentId, Message } from '../../../shared/types/message-types';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { ProposedTool } from './ToolProposal';
 
@@ -35,6 +36,7 @@ export interface ToolExecutionData {
   error?: string; // alias for executionError
   startTime?: Date | string;
   endTime?: Date | string;
+  provider?: string; // Provider for the tool (e.g., 'google', 'microsoft')
 }
 
 interface ToolExecutionProps {
@@ -65,7 +67,7 @@ export const ToolExecution = React.memo(function ToolExecution({
   const { chats } = useChatStateStore();
   const chat = chats.find(c => c.id === chatId);
   const agentId = chat?.agentId;
-  
+
   // ToolExecutionContext only handles auto-approval tracking now
   const { startAuth, waitForAuth } = useOAuth();
   const { executeTool } = useToolExecution();
@@ -87,30 +89,18 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   // Use the parsed or provided tool
   const currentTool: ProposedTool | ToolExecutionData | null = parsedTool || tool;
-  if (!currentTool) return null;
+
+  // Track tool result with useState to avoid infinite recursion
+  const [toolResult, setToolResult] = React.useState(null);
 
   // Determine if we should show as proposal based on agent config
   const shouldShowAsProposalComputed = React.useMemo(() => {
+    if (!currentTool) return false;
     if (showAsProposal !== undefined) return showAsProposal;
     if (!agentConfig) return true; // Default to showing proposal if no agent config
     const toolName = currentTool.tool || currentTool.id || '';
     return agentConfig.autoExecuteTools?.[toolName] !== true;
   }, [showAsProposal, agentConfig, currentTool]);
-
-  // Get tool name with legacy compatibility
-  const toolName = currentTool.tool || currentTool.id || '';
-
-  // Helper function to determine provider for a tool
-  const getProviderForTool = (toolName: string): string => {
-    const tool = toolName.toLowerCase();
-    if (tool.startsWith('google_') || tool.includes('gmail') || tool.includes('google')) {
-      return 'google';
-    }
-    if (tool.startsWith('microsoft_') || tool.includes('outlook') || tool.includes('microsoft')) {
-      return 'microsoft';
-    }
-    return 'unknown';
-  };
 
   // Handle tool approval
   const handleApproveAction = React.useCallback(
@@ -118,24 +108,33 @@ export const ToolExecution = React.memo(function ToolExecution({
       const targetChatId = chatId || 'default';
 
       try {
+        // Mark as executing
+        executionStarted.current = true;
+        setToolResult(null);
+
         // Use executeTool directly to execute the specific action
         const response = await executeTool(
-          currentTool.tool || currentTool.id,
-          currentTool.arguments,
+          currentTool?.tool || currentTool?.id || '',
+          currentTool?.arguments || {},
           'default-user',
           'executive-assistant-default',
-          getProviderForTool(currentTool.tool || currentTool.id),
+          currentTool?.provider || 'unknown',
           targetChatId
         );
+
+        // Store the result directly in state
+        setToolResult(response);
 
         return response;
       } catch (error: unknown) {
         console.error('Tool execution error:', error);
-        return {
+        const errorResponse = {
           success: false,
           error: error instanceof Error ? error.message : 'Failed to execute tool',
-          executionId: currentTool.id
+          executionId: currentTool?.id || actionId
         };
+        setToolResult(errorResponse);
+        return errorResponse;
       }
     },
     [chatId, executeTool, currentTool]
@@ -153,88 +152,10 @@ export const ToolExecution = React.memo(function ToolExecution({
     []
   );
 
-  const actionConfig = getActionConfig(toolName);
-
-  // Auto-execution for this single tool
-  React.useEffect(() => {
-    if (!chatId || !agentConfig) {
-      return;
-    }
-
-    // Check if this specific execution ID was already processed
-    const isAlreadyExecuted = chat?.messages.some(message =>
-      message.isHiddenFromUser && message.id === currentTool.id
-    );
-
-    if (isAlreadyExecuted) {
-      return;
-    }
-
-    const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-
-    if (shouldAutoExecute && !executionStarted.current) {
-      // Mark execution as started
-      executionStarted.current = true;
-      
-      handleApproveAction(currentTool.id, 'once').then(response => {
-        // Store the execution result in chat history for UI updates
-        if (response && chatId) {
-          const resultMessage: Message = {
-            id: response.executionId || `result-${currentTool.id}`,
-            content: JSON.stringify(response.success ? response.data : { error: response.error }),
-            from: { id: 'system' as const, name: 'System' },
-            to: { id: 'user' as const, name: 'User' },
-            timestamp: Date.now().toString(),
-            isHiddenFromUser: true,
-          };
-
-          useChatStateStore.getState().addMessageToChat(chatId, resultMessage);
-        }
-      }).catch(error => {
-        console.error('Failed to auto-execute tool:', error);
-      });
-    }
-  }, [chatId, agentConfig, toolName, currentTool.id, chat?.messages, handleApproveAction]);
-
-  // Track tool result with useState to avoid infinite recursion
-  const [toolResult, setToolResult] = React.useState(null);
-
-  // Check for tool results in chat messages
-  React.useEffect(() => {
-    if (!chatId) return;
-
-    const checkForResult = () => {
-      const chatState = useChatStateStore.getState();
-      const chat = chatState.chats.find(c => c.id === chatId);
-      if (!chat) return;
-
-      const resultMessage = chat.messages.find(message =>
-        message.isHiddenFromUser && message.id === currentTool.id
-      );
-
-      if (resultMessage) {
-        try {
-          const result = JSON.parse(resultMessage.content);
-          setToolResult(result);
-        } catch (error) {
-          console.error('Failed to parse tool result:', error);
-        }
-      }
-    };
-
-    // Check immediately
-    checkForResult();
-
-    // Subscribe to store changes
-    const unsubscribe = useChatStateStore.subscribe(checkForResult);
-    return unsubscribe;
-  }, [chatId, currentTool.id]);
-
-  const result = toolResult;
-  const error = toolResult?.error;
-
   // Enhanced status determination
   const currentStatus = React.useMemo(() => {
+    if (!currentTool) return 'pending';
+
     // If execution has started but no result yet, show executing
     if (executionStarted.current && !toolResult) {
       return 'executing';
@@ -249,9 +170,115 @@ export const ToolExecution = React.memo(function ToolExecution({
       return 'completed';
     }
 
-    // Default to pending
-    return 'pending';
-  }, [toolResult, executionStarted.current]);
+    // Check legacy status properties
+    const status = currentTool.status || (currentTool as any).executionStatus || 'pending';
+    return status;
+  }, [currentTool, toolResult]);
+
+
+  // Handle fix tool function
+  const handleFixTool = React.useCallback(async () => {
+    if (!currentTool) return;
+    const fixToolData = (currentTool as any).executionResult?.fixTool;
+    if (!fixToolData) return;
+
+    try {
+      switch (fixToolData.type) {
+        case 'restart_auth':
+          console.log(`🔐 Starting authentication for ${fixToolData.providerId}`);
+          setIsAuthenticating(true);
+
+          await startAuth(fixToolData.providerId, 'default-user');
+          console.log(`🔐 Waiting for authentication to complete...`);
+          await waitForAuth(fixToolData.providerId, 'default-user');
+          console.log(`✅ Authentication completed successfully`);
+
+          setIsAuthenticating(false);
+          break;
+        case 'api_key':
+          console.log('API key prompt not implemented yet');
+          break;
+        default:
+          console.warn('Unknown fix tool type:', fixToolData.type);
+      }
+    } catch (error) {
+      console.error('Failed to execute fix tool:', error);
+      setIsAuthenticating(false);
+    }
+  }, [currentTool, startAuth, waitForAuth, setIsAuthenticating]);
+
+  // Automatically trigger fix tool when detected (once)
+  React.useEffect(() => {
+    if (!currentTool) return;
+    const hasFailedResult = toolResult && typeof toolResult === 'object' && toolResult.success === false;
+    const fixToolData = hasFailedResult ? toolResult.fixTool : null;
+
+    if (fixToolData && !hasTriggeredFix && !isAuthenticating) {
+      setHasTriggeredFix(true);
+      handleFixTool();
+    }
+  }, [toolResult, hasTriggeredFix, isAuthenticating, handleFixTool, currentTool]);
+
+
+  // Auto-execution for this single tool
+  React.useEffect(() => {
+    if (!chatId || !agentConfig || !currentTool) {
+      return;
+    }
+
+    const toolName = currentTool.tool || currentTool.id || '';
+
+    // Check if this specific execution ID was already processed
+    const executedMessage = chat?.messages.find(message =>
+      message.isHiddenFromUser && message.id === currentTool.id
+    );
+
+    if (executedMessage) {
+      // Load the result from chat history
+      try {
+        const result = JSON.parse(executedMessage.content);
+        setToolResult(result);
+      } catch (error) {
+        console.error('Failed to parse execution result from chat history:', error);
+        setToolResult({ error: 'Failed to parse execution result' });
+      }
+      return;
+    }
+
+    const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+
+    if (shouldAutoExecute && !executionStarted.current) {
+      // Execute the tool directly
+      handleApproveAction(currentTool.id, 'once').then(async response => {
+        // Store the execution result in chat history for UI updates
+        if (response && chatId) {
+          const toolResultContent = response.success ?
+            JSON.stringify(response.data, null, 2) :
+            `Error: ${response.error}`;
+
+          await useMessageStore.getState().sendMessage({
+            content: toolResultContent,
+            chatId: chatId,
+            type: 'tool',
+            from: { id: 'system' as const, name: 'System' },
+            to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+            isHiddenFromUser: true,
+            id: `${currentTool.id}_result`,
+          });
+        }
+      });
+    }
+  }, [chatId, agentConfig, currentTool, chat?.messages, handleApproveAction, agentId]);
+
+  // Early return after all hooks
+  if (!currentTool) return null;
+
+  // Get tool name with legacy compatibility
+  const toolName = currentTool.tool || currentTool.id || '';
+
+  const actionConfig = getActionConfig(toolName);
+  const result = toolResult;
+  const error = toolResult?.error;
 
   const getStatusIcon = () => {
     const hasFailedResult =
@@ -330,35 +357,6 @@ export const ToolExecution = React.memo(function ToolExecution({
     setShowFeedback(false);
   };
 
-  const handleFixTool = async () => {
-    const fixTool = currentTool.executionResult?.fixTool;
-    if (!fixTool) return;
-
-    try {
-      switch (fixTool.type) {
-        case 'restart_auth':
-          console.log(`🔐 Starting authentication for ${fixTool.providerId}`);
-          setIsAuthenticating(true);
-
-          await startAuth(fixTool.providerId, 'default-user');
-          console.log(`🔐 Waiting for authentication to complete...`);
-          await waitForAuth(fixTool.providerId, 'default-user');
-          console.log(`✅ Authentication completed successfully`);
-
-          setIsAuthenticating(false);
-          break;
-        case 'api_key':
-          console.log('API key prompt not implemented yet');
-          break;
-        default:
-          console.warn('Unknown fix tool type:', fixTool.type);
-      }
-    } catch (error) {
-      console.error('Failed to execute fix tool:', error);
-      setIsAuthenticating(false);
-    }
-  };
-
   // Handle Google OAuth re-authentication
   const handleGoogleReauth = createGoogleReauthHandler({
     startAuth,
@@ -366,21 +364,12 @@ export const ToolExecution = React.memo(function ToolExecution({
     setIsAuthenticating,
   });
 
-  // Show approval UI only if status is pending and we haven't started executing yet
-  const shouldShowApprovalUI = currentStatus === 'pending' && (shouldShowAsProposalComputed || (!currentTool.status || currentTool.status === 'pending'));
+  // Show approval UI only if status is pending and we should show as proposal
+  const shouldShowApprovalUI = currentStatus === 'pending' && shouldShowAsProposalComputed;
   const shouldShowExecutionDetails = !shouldShowApprovalUI;
 
   const hasFailedResult = result && typeof result === 'object' && result.success === false;
   const hasAuthError = hasFailedResult && result.errorType === 'auth';
-  const fixTool = hasFailedResult ? result.fixTool : null;
-
-  // Automatically trigger fix tool when detected (once)
-  React.useEffect(() => {
-    if (fixTool && !hasTriggeredFix && !isAuthenticating) {
-      setHasTriggeredFix(true);
-      handleFixTool();
-    }
-  }, [fixTool, hasTriggeredFix, isAuthenticating]);
 
   // For all other tools, render as cards
   const hasDetails =
@@ -493,7 +482,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                         }
                       }
                     }}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-[#1A1A1A] to-[#333] hover:opacity-95 text-white text-xs rounded-md font-medium transition-colors"
+                    className="flex items-center gap-1 px-3 py-1.5 bg-neutral-700 hover:bg-neutral-600 text-white text-xs rounded-md font-medium transition-colors"
                   >
                     <CheckCircle size={12} />
                     Approve
@@ -599,7 +588,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                           : JSON.stringify(result, null, 2)
                         : error}
                     </div>
-                    {fixTool && isAuthenticating && (
+                    {hasFailedResult && result.fixTool && isAuthenticating && (
                       <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
                         <Loader2 size={12} className="mr-1 animate-spin" />
                         Authenticating...

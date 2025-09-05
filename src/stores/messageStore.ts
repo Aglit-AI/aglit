@@ -90,13 +90,6 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
     const chatAgentId = currentChat?.agentId || 'executive-assistant-default';
     const currentAgentId = to?.id || chatAgentId;
     
-    console.log('🔍 [DEBUG] streamMessage params:', { 
-      'from': from, 
-      'to': to,
-      'chatAgentId': chatAgentId,
-      currentAgentId,
-      chatId 
-    });
     const currentAgent = agentStore.agents.find(a => a.id === currentAgentId);
 
     // Check if there's already an assistant message in progress to avoid duplicates
@@ -137,6 +130,7 @@ const streamMessage = async (chatId: string, content: string, from?: Participant
 
     // Prepare request
     const filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
+    
 
     const params = {
       messages: filteredMessages,
@@ -258,8 +252,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       msg.isHiddenFromUser === isHiddenFromUser
     );
 
-    if (messageExists) {
-    } else {
+    if (!messageExists) {
       const message: Message = { 
         from: fromParticipant,
         to: toParticipant,
@@ -276,6 +269,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     const shouldTriggerAI = type === 'task' || 
       (type === 'system' && !['conversation_complete', 'prompt_user'].includes(content)) ||
       (type === 'tool');
+
 
     if (shouldTriggerAI) {
       try {

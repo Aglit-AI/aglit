@@ -21,6 +21,7 @@ export interface ProposedTool {
   executionError?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
   rejectionReason?: string;
+  provider?: string; // Provider for the tool (e.g., 'google', 'microsoft')
 }
 
 export interface ToolProposalProps {
@@ -45,11 +46,26 @@ export const ToolProposal = React.memo(
 
     // Auto-execution effect
     useEffect(() => {
+      console.log('🔍 ToolProposal auto-execution check:', {
+        chatId,
+        agentId,
+        hasAgentConfig: !!agentConfig,
+        agentConfig: agentConfig,
+        autoExecuteTools: agentConfig?.autoExecuteTools,
+        actions: actions.map(a => ({ id: a.id, tool: a.tool, approvalStatus: a.approvalStatus }))
+      });
+      
       if (!chatId || !agentConfig) return;
 
       // Auto-approve tools that are marked for auto-execution
       actions.forEach(action => {
         const shouldAutoExecute = agentConfig.autoExecuteTools?.[action.tool] === true;
+        console.log(`🔍 Checking auto-execute for ${action.tool}:`, {
+          shouldAutoExecute,
+          autoExecuteTools: agentConfig.autoExecuteTools,
+          approvalStatus: action.approvalStatus
+        });
+        
         if (
           shouldAutoExecute &&
           (!action.approvalStatus || action.approvalStatus === 'pending')
@@ -58,7 +74,7 @@ export const ToolProposal = React.memo(
           onApprove(action.id, 'once');
         }
       });
-    }, [actions, chatId, onApprove, agentConfig]);
+    }, [actions, chatId, onApprove, agentConfig, agentId]);
 
     const emailSendActions = actions.filter(
       a => a && a.tool && /gmail.*send|outlook.*send|send_message|send.*email/i.test(a.tool)
