@@ -82,12 +82,12 @@ export class GoogleToolsProvider implements ToolProvider {
             maxResults: {
               type: 'number',
               description:
-                'Maximum number of files to return. Since a user can have a lot, default to 50',
+                'Maximum number of files to return (max 5)',
             },
             offset: {
               type: 'number',
               description:
-                'Number of files to skip before returning results (for pagination). Use 0 for first page, 50 for second page, etc.',
+                'Number of files to skip before returning results (for pagination). Use 0 for first page, 5 for second page, etc.',
             },
           },
         },
@@ -158,12 +158,12 @@ export class GoogleToolsProvider implements ToolProvider {
             maxResults: {
               type: 'number',
               description:
-                'Maximum number of messages to return. Since a user can have a lot, default to 50',
+                'Maximum number of messages to return (max 5)',
             },
             offset: {
               type: 'number',
               description:
-                'Number of messages to skip before returning results (for pagination). Use 0 for first page, 50 for second page, etc.',
+                'Number of messages to skip before returning results (for pagination). Use 0 for first page, 5 for second page, etc.',
             },
           },
         },

@@ -22,6 +22,7 @@ export interface Message {
   oauthTriggered?: boolean; // Flag to prevent repeated OAuth triggers
   role?: 'user' | 'system' | 'assistant'; // Legacy role field for compatibility
   needsToolValidation?: boolean; // Flag for tool validation requirements
+  startChatFromHere?: boolean; // Flag to indicate conversation should start from this message
 }
 
 export interface ChatMessage {
