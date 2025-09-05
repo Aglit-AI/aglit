@@ -47,10 +47,10 @@ export default function App() {
   const currentChat = getCurrentChat();
 
   return (
-    <div className="relative h-screen bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100">
-      {/* Arc-style background that extends from sidebar */}
-      <div className="absolute inset-0 glass-light"></div>
-
+    <div
+      className="relative h-screen app-background text-white"
+      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+    >
       {/* Sidebar */}
       <div className="relative z-10 float-left h-full">
         <Sidebar onNavigate={handleSidebarClick} currentView={currentView} />

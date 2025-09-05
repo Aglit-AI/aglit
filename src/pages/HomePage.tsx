@@ -55,13 +55,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     <div className="flex flex-col items-center justify-center h-full p-8 relative overflow-hidden">
       {/* Clean gradient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <div className="absolute inset-0 bg-gradient-to-br from-emerald-50/40 via-cyan-50/20 to-blue-50/40 dark:from-emerald-950/20 dark:via-cyan-950/10 dark:to-blue-950/20"></div>
+        <div className="absolute inset-0 bg-gradient-to-br from-neutral-200 via-neutral-100 to-neutral-200 dark:from-emerald-950/20 dark:via-cyan-950/10 dark:to-blue-950/20"></div>
       </div>
-      <div className="w-full max-w-4xl space-y-8 relative z-10">
+      <div className="w-full max-w-4xl space-y-8 relative">
         {/* Hero Section */}
         <div className="text-center space-y-6 animate-fade-in-up">
-          <div className="flex items-baseline justify-center gap-6">
-            <div className="animate-float">
+          <div className="flex justify-center gap-6">
+            <div className="animate-float]">
               <BrandIcon />
             </div>
             <h1 className="text-3xl md:text-4xl font-light bg-gradient-to-r from-emerald-600 via-cyan-600 to-blue-600 dark:from-emerald-400 dark:via-cyan-400 dark:to-blue-400 bg-clip-text text-transparent leading-relaxed tracking-tight animate-pulse">
