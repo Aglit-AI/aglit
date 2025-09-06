@@ -96,7 +96,7 @@ export default function App() {
         className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
-        <div className="h-full bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 overflow-hidden relative">
+        <div className="h-full bg-neutral-50 dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 overflow-hidden relative">
           {/* macOS traffic light safe area with hover zone */}
           <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>

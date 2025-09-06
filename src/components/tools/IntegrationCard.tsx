@@ -123,7 +123,7 @@ export function IntegrationCard({
             <>
               <button
                 onClick={() => onConnect?.(integration.id)}
-                className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs bg-yellow-100 dark:bg-yellow-900/20 hover:bg-yellow-200 dark:hover:bg-yellow-900/30 text-yellow-700 dark:text-yellow-600 rounded-md transition-colors"
+                className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-900/20 hover:bg-gray-200 dark:hover:bg-gray-900/30 text-gray-700 dark:text-gray-600 rounded-md transition-colors"
               >
                 <span>Reconnect</span>
               </button>

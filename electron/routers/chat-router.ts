@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { ChatService } from '../services/chat-service.js';
+import { AgentChatService } from './services/agent-chat-service.js';
 
 export interface ChatRouterDependencies {
   chatService: ChatService;
+  agentChatService?: AgentChatService;
 }
 
 export function createChatRouter(deps: ChatRouterDependencies) {
@@ -140,6 +142,36 @@ export function createChatRouter(deps: ChatRouterDependencies) {
     } catch (error) {
       console.error('Clear chats error:', error);
       res.status(500).json({ error: 'Failed to clear chats' });
+    }
+  });
+
+  // Get the raw model request for a chat
+  router.get('/:userId/:chatId/raw-model-request', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      
+      if (!deps.agentChatService) {
+        res.status(500).json({ error: 'Agent chat service not available' });
+        return;
+      }
+
+      // Get the chat to find the agent ID
+      const chat = await deps.chatService.getChat(userId, chatId);
+      if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+
+      const agentId = chat.agentId || 'executive-assistant-default';
+      const rawModelRequest = await deps.agentChatService.getRawModelRequest(chatId, agentId);
+      
+      res.json({ rawModelRequest });
+    } catch (error) {
+      console.error('Get raw model request error:', error);
+      res.status(500).json({ 
+        error: 'Failed to get raw model request', 
+        details: error instanceof Error ? error.message : String(error) 
+      });
     }
   });
 

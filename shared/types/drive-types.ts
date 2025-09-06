@@ -13,6 +13,8 @@ export interface DriveFileResponse {
     displayName?: string;
     emailAddress?: string;
   }>;
+  success?: boolean;
+  textContent?: string;
 }
 
 export interface DriveFileMetadata {

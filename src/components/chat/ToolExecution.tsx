@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
+import { ToolExecutionResponse } from '../../../shared/types/api';
 
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useGetAgent } from '../../hooks/useAgents';
@@ -11,7 +12,6 @@ import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
 import { renderSpecializedResult } from './utils/resultRenderers';
-import { ToolExecutionResponse } from '../../../shared/types/api';
 import { AgentId, Message } from '../../../shared/types/message-types';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { ProposedTool } from './ToolProposal';
@@ -132,7 +132,7 @@ export const ToolExecution = React.memo(function ToolExecution({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to execute tool',
           executionId: currentTool?.id || actionId
-        };
+        } as ToolExecutionResponse;
         setToolResult(errorResponse);
         return errorResponse;
       }
@@ -252,9 +252,7 @@ export const ToolExecution = React.memo(function ToolExecution({
       handleApproveAction(currentTool.id, 'once').then(async response => {
         // Store the execution result in chat history for UI updates
         if (response && chatId) {
-          const toolResultContent = response.success ?
-            JSON.stringify(response.data, null, 2) :
-            `Error: ${response.error}`;
+          const toolResultContent = JSON.stringify(response, null, 2);
 
           await useMessageStore.getState().sendMessage({
             content: toolResultContent,
@@ -471,7 +469,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                         if (response) {
                           const resultMessage = {
                             id: currentTool.id,
-                            content: JSON.stringify(response.success ? response.data : { error: response.error }),
+                            content: JSON.stringify(response, null, 2),
                             from: { id: 'system' as const, name: 'System' },
                             to: { id: 'user' as const, name: 'User' },
                             timestamp: Date.now().toString(),
@@ -529,15 +527,18 @@ export const ToolExecution = React.memo(function ToolExecution({
               result &&
               !hasFailedResult &&
               (() => {
+                // Extract forUI data for display, fallback to full result for backward compatibility
+                const displayData = result?.data?.forUI || result;
+                
                 const specializedResult = renderSpecializedResult(
-                  result,
+                  displayData,
                   toolName,
                   handleGoogleReauth,
                   currentTool.arguments
                 );
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
-                  const hasError = result && typeof result === 'object' && result.error;
+                  const hasError = displayData && typeof displayData === 'object' && displayData.error;
 
                   if (hasError) {
                     // Return the specialized result without success styling for errors
@@ -550,7 +551,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
                       <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-                        {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
+                        {typeof displayData === 'string' ? displayData : JSON.stringify(displayData, null, 2)}
                       </div>
                     </div>
                   );
@@ -562,10 +563,13 @@ export const ToolExecution = React.memo(function ToolExecution({
               ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
               (result || error) &&
               (() => {
+                // Extract forUI data for display, fallback to full result for backward compatibility
+                const displayData = result?.data?.forUI || result;
+                
                 // Try to render with specialized result renderer first
                 if (hasFailedResult) {
                   const specializedResult = renderSpecializedResult(
-                    result,
+                    displayData,
                     toolName,
                     handleGoogleReauth,
                     currentTool.arguments
@@ -583,12 +587,12 @@ export const ToolExecution = React.memo(function ToolExecution({
                     </div>
                     <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
                       {hasFailedResult
-                        ? typeof result === 'string'
-                          ? result
-                          : JSON.stringify(result, null, 2)
+                        ? typeof displayData === 'string'
+                          ? displayData
+                          : JSON.stringify(displayData, null, 2)
                         : error}
                     </div>
-                    {hasFailedResult && result.fixTool && isAuthenticating && (
+                    {hasFailedResult && displayData?.fixTool && isAuthenticating && (
                       <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
                         <Loader2 size={12} className="mr-1 animate-spin" />
                         Authenticating...

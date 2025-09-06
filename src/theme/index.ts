@@ -94,7 +94,7 @@ export const cssVariables = `
   --color-text-tertiary: #d6d3d1;
   --color-input-background: rgba(246, 244, 240, 0.9);
   --color-border: #d6d3d1;
-  --color-accent-yellow: #fbbf24;
+  --color-accent-yellow: #9ca3af;
   
   --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
   --rounded-2xl: 1rem;

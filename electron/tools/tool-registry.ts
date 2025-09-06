@@ -1,4 +1,8 @@
 import { injectable } from 'tsyringe';
+import { ContextMiddleware } from './middleware/context-middleware.js';
+import { ContextManager } from '../services/context-manager.js';
+import { OAuthManager } from './auth/oauth-manager.js';
+import { ChatService } from '../services/chat-service.js';
 
 export interface Tool {
   id: string;
@@ -16,22 +20,42 @@ export interface Tool {
   execute?: (parameters: any, context?: any) => Promise<any>;
 }
 
+export interface ToolExecutionContext {
+  userId: string;
+  contextMiddleware?: any;
+  chatId?: string;
+  chat?: any; // The actual chat object with contextVariables and contextVectorSets
+}
+
 export interface ToolProvider {
   name: string;
   requiresAuth: boolean;
   getTools(): Tool[];
-  executeTool(toolName: string, args: Record<string, any>, userConnection?: any): Promise<any>;
+  executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any>;
+}
+
+export interface ToolRegistryDependencies {
+  oauthManager?: OAuthManager;
+  chatService?: ChatService;
 }
 
 @injectable()
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
-  private oauthManager?: any;
+  private oauthManager?: OAuthManager;
+  private contextMiddleware?: ContextMiddleware;
+  private chatService?: ChatService;
 
-  constructor(oauthManager?: any) {
-    this.oauthManager = oauthManager;
-    console.log('🔧 ToolRegistry initialized');
+  constructor(dependencies: ToolRegistryDependencies = {}) {
+    this.oauthManager = dependencies.oauthManager;
+    this.chatService = dependencies.chatService;
+    
+    // Initialize context optimization
+    const contextManager = new ContextManager();
+    this.contextMiddleware = new ContextMiddleware(contextManager);
+    
+    console.log('🔧 ToolRegistry initialized with context optimization');
   }
 
   private getUserConnection(userId: string, providerId: string) {
@@ -75,11 +99,11 @@ export class ToolRegistry {
           }
 
           // Get the user connection for this provider
-          const userConnection = this.getUserConnection ? this.getUserConnection(userId, tool.providerId || '') : undefined;
+          const userConnection = this.getUserConnection(userId, tool.providerId || '');
 
           // Use the tool name for execution (whether it came from id or name field)
           const toolName = (tool as any).id || (tool as any).name;
-          return await provider.executeTool(toolName, parameters, userConnection);
+          return await provider.executeTool(toolName, parameters, userConnection, context);
         }
       };
 
@@ -93,7 +117,22 @@ export class ToolRegistry {
     return this.providers;
   }
 
-  async executeTool(name: string, parameters: any, userId: string): Promise<any> {
+  /**
+   * Get context optimization stats
+   */
+  getContextStats(): any {
+    // Since variables are now stored per-chat, return empty stats for now
+    return { variables: 0, vectorSets: 0, totalCharsSaved: 0 };
+  }
+
+  /**
+   * Get the context middleware for tools to use
+   */
+  getContextMiddleware(): ContextMiddleware | undefined {
+    return this.contextMiddleware;
+  }
+
+  async executeTool(name: string, parameters: any, userId: string, chatId?: string, chat?: any): Promise<any> {
     const tool = this.getTool(name);
     if (!tool) {
       return {
@@ -111,8 +150,25 @@ export class ToolRegistry {
       };
     }
 
+    // Load chat if chatId is provided but chat object isn't
+    let chatContext = chat;
+    if (chatId && !chatContext && this.chatService) {
+      try {
+        chatContext = await this.chatService.getChat(userId, chatId);
+        console.log(`📋 Loaded chat ${chatId} for context optimization`);
+      } catch (error) {
+        console.warn(`⚠️ Failed to load chat ${chatId} for context:`, error);
+        // Continue without chat context
+      }
+    }
+
     try {
-      const result = await tool.execute(parameters, { userId });
+      const result = await tool.execute(parameters, { 
+        userId, 
+        contextMiddleware: this.contextMiddleware, 
+        chatId, 
+        chat: chatContext 
+      });
       return result;
     } catch (error: any) {
       console.error(`❌ Tool ${name} execution failed:`, error);
