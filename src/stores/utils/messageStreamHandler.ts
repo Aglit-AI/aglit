@@ -1,4 +1,5 @@
 import { useChatStateStore } from '../chatStateStore';
+import { useMessageStore } from '../messageStore';
 import { useToolStore } from '../toolStore';
 import { MessageValidation } from './messageValidation';
 import { streamRouter } from './streamRouter';
@@ -28,8 +29,8 @@ export class MessageStreamHandler {
     // Clean up this stream handler from the router
     streamRouter.removeHandler(myStreamId);
 
-    // Stop streaming for this specific chat and mark as having new messages if not current
-    useChatStateStore.getState().stopStreaming(targetChatId);
+    // Stop streaming using messageStore
+    useMessageStore.getState().stopStream(targetChatId);
 
     // Mark chat with new message (will show green bubble on inactive chats only)
     const { currentChatId } = useChatStateStore.getState();
@@ -150,7 +151,6 @@ export class MessageStreamHandler {
               content: lastMessage.content,
               rawContent: lastMessage.rawContent,
             });
-            console.log('🔄 Assistant message saved to backend successfully');
           }
         } catch (error) {
           console.error('🔄 Failed to save assistant message to backend:', error);
@@ -171,10 +171,19 @@ export class MessageStreamHandler {
           rawContent: rawContent,
         };
       }
-      useChatStateStore.getState().updateChat(targetChatId, {
-        messages: updatedMessages,
-        updatedAt: new Date(),
-      });
+      // Update messages directly in the chat state
+      const chatState = useChatStateStore.getState();
+      const chatIndex = chatState.chats.findIndex(chat => chat.id === targetChatId);
+      if (chatIndex !== -1) {
+        const updatedChat = {
+          ...chatState.chats[chatIndex],
+          messages: updatedMessages,
+          updatedAt: new Date(),
+        };
+        const newChats = [...chatState.chats];
+        newChats[chatIndex] = updatedChat;
+        useChatStateStore.setState({ chats: newChats });
+      }
     }
   }
 
@@ -192,10 +201,19 @@ export class MessageStreamHandler {
       if (updatedMessages[messageIndex]) {
         // Actions are now parsed dynamically from content, no need to store separately
       }
-      useChatStateStore.getState().updateChat(targetChatId, {
-        messages: updatedMessages,
-        updatedAt: new Date(),
-      });
+      // Update messages directly in the chat state
+      const chatState = useChatStateStore.getState();
+      const chatIndex = chatState.chats.findIndex(chat => chat.id === targetChatId);
+      if (chatIndex !== -1) {
+        const updatedChat = {
+          ...chatState.chats[chatIndex],
+          messages: updatedMessages,
+          updatedAt: new Date(),
+        };
+        const newChats = [...chatState.chats];
+        newChats[chatIndex] = updatedChat;
+        useChatStateStore.setState({ chats: newChats });
+      }
     }
   }
 
@@ -231,10 +249,19 @@ export class MessageStreamHandler {
               content: cleanContent,
             };
           }
-          useChatStateStore.getState().updateChat(targetChatId, {
-            messages: updatedMessages,
-            updatedAt: new Date(),
-          });
+          // Update messages directly in the chat state
+          const chatState = useChatStateStore.getState();
+          const chatIndex = chatState.chats.findIndex(chat => chat.id === targetChatId);
+          if (chatIndex !== -1) {
+            const updatedChat = {
+              ...chatState.chats[chatIndex],
+              messages: updatedMessages,
+              updatedAt: new Date(),
+            };
+            const newChats = [...chatState.chats];
+            newChats[chatIndex] = updatedChat;
+            useChatStateStore.setState({ chats: newChats });
+          }
         }
       }
     }

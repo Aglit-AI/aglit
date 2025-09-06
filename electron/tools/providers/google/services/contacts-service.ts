@@ -43,7 +43,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ searchContacts error:', error.message);
         if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
           hasAuthError = true;
         }
@@ -78,7 +77,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ connections error:', error.message);
         if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
           hasAuthError = true;
         }
@@ -115,7 +113,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ otherContacts error:', error.message);
         console.log(
           '   This means you need to re-authenticate with Google to get otherContacts access'
         );
@@ -154,7 +151,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ peopleConnections error:', error.message);
         if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
           hasAuthError = true;
         }
@@ -225,7 +221,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ gmailMessages error:', error.message);
         if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
           hasAuthError = true;
         }
@@ -255,7 +250,6 @@ export class ContactsService {
           });
         }
       } catch (error: any) {
-        console.log('❌ searchDirectoryPeople error:', error.message);
         if (error.message?.includes('invalid_grant') || error.code === 401 || error.code === 403) {
           hasAuthError = true;
         }

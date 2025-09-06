@@ -129,10 +129,19 @@ const triggerConversationSummarization = async (
     // Insert summary message between old and recent messages
     const newMessages = [...oldMessages, summaryMessage, ...messagesToKeep];
 
-    useChatStateStore.getState().updateChat(chatId, {
-      messages: newMessages,
-      updatedAt: new Date(),
-    });
+    // Update messages directly in the chat state
+    const chatState = useChatStateStore.getState();
+    const chatIndex = chatState.chats.findIndex(chat => chat.id === chatId);
+    if (chatIndex !== -1) {
+      const updatedChat = {
+        ...chatState.chats[chatIndex],
+        messages: newMessages,
+        updatedAt: new Date(),
+      };
+      const newChats = [...chatState.chats];
+      newChats[chatIndex] = updatedChat;
+      useChatStateStore.setState({ chats: newChats });
+    }
 
     console.log(
       `✅ [SUMMARIZATION] Added summary checkpoint for ${summarizedMessages.length} messages, total messages: ${messages.length} -> ${newMessages.length}`
@@ -267,10 +276,19 @@ const streamMessage = async (
           isLoading: false,
         };
 
-        useChatStateStore.getState().updateChat(chatId, {
-          messages: updatedMessages,
-          updatedAt: new Date(),
-        });
+        // Update messages directly in the chat state
+        const chatState = useChatStateStore.getState();
+        const chatIndex = chatState.chats.findIndex(chat => chat.id === chatId);
+        if (chatIndex !== -1) {
+          const updatedChat = {
+            ...chatState.chats[chatIndex],
+            messages: updatedMessages,
+            updatedAt: new Date(),
+          };
+          const newChats = [...chatState.chats];
+          newChats[chatIndex] = updatedChat;
+          useChatStateStore.setState({ chats: newChats });
+        }
       }
     }
   }
@@ -283,7 +301,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     set(state => ({
       activeStreams: new Set([...state.activeStreams, chatId]),
     }));
-    useChatStateStore.getState().startStreaming(chatId);
+    // Streaming state managed locally in messageStore
   },
 
   stopStream: (chatId: string) => {
@@ -292,7 +310,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       newStreams.delete(chatId);
       return { activeStreams: newStreams };
     });
-    useChatStateStore.getState().stopStreaming(chatId);
+    // Streaming state managed locally in messageStore
 
     // Cancel the actual stream on the backend
     const { currentAgentId } = useAgentStore.getState();
@@ -445,10 +463,19 @@ const setupStreamHandler = () => {
               isLoading: false,
             };
 
-            useChatStateStore.getState().updateChat(data.chatId, {
-              messages: updatedMessages,
-              updatedAt: new Date(),
-            });
+            // Update messages directly in the chat state
+            const chatState = useChatStateStore.getState();
+            const chatIndex = chatState.chats.findIndex(chat => chat.id === data.chatId);
+            if (chatIndex !== -1) {
+              const updatedChat = {
+                ...chatState.chats[chatIndex],
+                messages: updatedMessages,
+                updatedAt: new Date(),
+              };
+              const newChats = [...chatState.chats];
+              newChats[chatIndex] = updatedChat;
+              useChatStateStore.setState({ chats: newChats });
+            }
           }
         }
       }

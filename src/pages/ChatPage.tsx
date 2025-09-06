@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, memo } from 'react';
 
 import { Download, Settings } from 'lucide-react';
 
@@ -6,6 +6,7 @@ import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
 import { useChatStateStore } from '../stores/chatStateStore';
+import { useMessageStore } from '../stores/messageStore';
 import { useRawModelRequest } from '../hooks/useChat';
 
 interface ChatPageProps {
@@ -16,7 +17,7 @@ interface ChatPageProps {
   onSettingsClick?: () => void;
 }
 
-export function ChatPage({
+const ChatPage = memo(function ChatPage({
   chat,
   onBack,
   provider,
@@ -25,6 +26,7 @@ export function ChatPage({
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
   const rawModelRequest = useRawModelRequest();
+  const { sendMessage } = useMessageStore();
 
   // Early return with error state if chat is null/undefined
   if (!chat) {
@@ -48,6 +50,8 @@ export function ChatPage({
       </div>
     );
   }
+
+  // ChatPage no longer handles message sending - this is handled by ChatInput
 
   const handleSettingsClick = () => {
     setShowSettings(true);
@@ -147,4 +151,6 @@ export function ChatPage({
       />
     </div>
   );
-}
+});
+
+export { ChatPage };

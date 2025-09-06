@@ -35,10 +35,11 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         result.success === true &&
         Array.isArray(result.data)),
     propMapper: result => ({
-      messages:
-        result && typeof result === 'object' && result.success === true 
-          ? result.data?.forUI || result.data 
-          : result,
+      messages: result && typeof result === 'object' && result._meta?.toolResult
+        ? result._meta.toolResult
+        : result && typeof result === 'object' && result.success === true 
+        ? result.data?.forUI || result.data 
+        : result,
     }),
   },
   google_gmail_send: {
@@ -70,7 +71,9 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
       typeof result === 'object' &&
       (result.success === true || result.results !== undefined),
     propMapper: (result, toolName, onReauth) => ({
-      data: result.success === true ? result.data?.forUI || result.data : result,
+      data: result && typeof result === 'object' && result._meta?.toolResult
+        ? result._meta.toolResult
+        : result.success === true ? result.data?.forUI || result.data : result,
       onReauth,
     }),
   },
@@ -85,10 +88,11 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         result.success === true &&
         Array.isArray(result.data)),
     propMapper: result => ({
-      events:
-        result && typeof result === 'object' && result.success === true 
-          ? result.data?.forUI || result.data 
-          : result,
+      events: result && typeof result === 'object' && result._meta?.toolResult
+        ? result._meta.toolResult
+        : result && typeof result === 'object' && result.success === true 
+        ? result.data?.forUI || result.data 
+        : result,
     }),
   },
 
@@ -102,7 +106,9 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         result.success === true &&
         Array.isArray(result.data)),
     propMapper: result => ({
-      files: result && typeof result === 'object' && result.success === true 
+      files: result && typeof result === 'object' && result._meta?.toolResult
+        ? result._meta.toolResult
+        : result && typeof result === 'object' && result.success === true 
         ? result.data?.forUI || result.data 
         : result,
     }),
@@ -188,9 +194,12 @@ export function renderSpecializedResult(
     return null;
   }
 
-  // For wrapped successful results, validate against the inner forUI data
+  // For MCP results, look for structured data in _meta.toolResult first
+  // Then fall back to legacy forUI format
   const dataToValidate =
-    result && typeof result === 'object' && result.success === true && result.data?.forUI
+    result && typeof result === 'object' && result._meta?.toolResult
+      ? result._meta.toolResult
+      : result && typeof result === 'object' && result.success === true && result.data?.forUI
       ? result.data.forUI
       : result && typeof result === 'object' && result.success === true && result.data
       ? result.data

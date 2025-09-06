@@ -242,10 +242,11 @@ export const ToolExecution = React.memo(function ToolExecution({
             });
             
             // Update the chat state with the new context variables
-            useChatStateStore.getState().updateChat(updatedChatContext.chatId, {
-              contextVariables: updatedChatContext.chat.contextVariables,
-              contextVectorSets: updatedChatContext.chat.contextVectorSets
-            });
+            useChatStateStore.getState().updateContext(
+              updatedChatContext.chatId,
+              updatedChatContext.chat.contextVariables,
+              updatedChatContext.chat.contextVectorSets
+            );
           }
         }
 
@@ -375,19 +376,6 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
 
-    // Debug logging for analyze_context auto-execution
-    if (toolName === 'analyze_context') {
-      console.log('🔍 [DEBUG] analyze_context auto-execution check:', {
-        toolName,
-        hasAgentConfig: !!agentConfig,
-        autoExecuteTools: agentConfig?.autoExecuteTools,
-        toolNameInConfig: toolName in (agentConfig?.autoExecuteTools || {}),
-        configValue: agentConfig?.autoExecuteTools?.[toolName],
-        shouldAutoExecute,
-        executionStarted: executionStarted.current,
-        agentId: agentId
-      });
-    }
 
     if (shouldAutoExecute && !executionStarted.current) {
       // Debug logging for analyze_context auto-execution
@@ -699,10 +687,12 @@ export const ToolExecution = React.memo(function ToolExecution({
               result &&
               !hasFailedResult &&
               (() => {
-                // Extract forUI data for display, handling MCP format
-                const displayData = (result && 'result' in result && result.result) 
-                  ? (result.result.data?.forUI || result.result)
-                  : (result?.data?.forUI || result);
+                // Extract structured data for display, handling MCP format
+                const displayData = (result && 'result' in result && result.result && result.result._meta?.toolResult)
+                  ? result.result._meta.toolResult // MCP format with structured data in _meta
+                  : (result && 'result' in result && result.result) 
+                  ? (result.result.data?.forUI || result.result) // Legacy MCP format
+                  : (result?.data?.forUI || result); // Legacy format
 
                 const specializedResult = renderSpecializedResult(
                   displayData,
@@ -738,10 +728,12 @@ export const ToolExecution = React.memo(function ToolExecution({
               ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
               (result || error) &&
               (() => {
-                // Extract forUI data for display, handling MCP format
-                const displayData = (result && 'result' in result && result.result) 
-                  ? (result.result.data?.forUI || result.result)
-                  : (result?.data?.forUI || result);
+                // Extract structured data for display, handling MCP format
+                const displayData = (result && 'result' in result && result.result && result.result._meta?.toolResult)
+                  ? result.result._meta.toolResult // MCP format with structured data in _meta
+                  : (result && 'result' in result && result.result) 
+                  ? (result.result.data?.forUI || result.result) // Legacy MCP format
+                  : (result?.data?.forUI || result); // Legacy format
 
                 // Try to render with specialized result renderer first
                 if (hasFailedResult) {

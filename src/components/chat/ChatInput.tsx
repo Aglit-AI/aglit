@@ -44,6 +44,9 @@ export function ChatInput({
   // Check if there's an active stream for the current chat
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
   const isStreamActive = currentChat?.isStreaming || false;
+  
+  // Use chat's agent or fall back to global current agent
+  const effectiveAgentId = currentChat?.agentId || currentAgentId;
 
   // Get current input value for the active chat
   const currentInput = currentChatId ? inputStates[currentChatId] || value || '' : value || '';
@@ -74,9 +77,21 @@ export function ChatInput({
     // If there's no current chat ID, create a new chat and send the message
     if (!currentChatId) {
       try {
-        const { createChat, setCurrentView } = useChatStateStore.getState();
+        const { createChat } = useChatStateStore.getState();
         const chatId = await createChat(contentToSend, currentAgentId);
-        setCurrentView('chat');
+        // createChat automatically sets the view to 'chat'
+        
+        // Now send the message to trigger AI response
+        const userParticipant = { name: 'User', id: 'user' as const };
+        const agentParticipant = { name: 'Assistant', id: currentAgentId as AgentId };
+
+        await sendMessage({
+          content: contentToSend,
+          chatId: chatId,
+          from: userParticipant,
+          to: agentParticipant,
+          type: 'task',
+        });
         return;
       } catch (error) {
         console.error('Failed to create new chat:', error);

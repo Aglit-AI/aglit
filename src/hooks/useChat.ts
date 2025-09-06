@@ -151,13 +151,11 @@ export function useAvailableTools(agentId?: string) {
     queryFn: async (): Promise<Tool[]> => {
       try {
         // Fetch all available tools for the user
-        console.log('🔧 Fetching tools from /users/tools...');
         const response = await fetch('http://localhost:8080/users/tools');
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
         const data = await response.json();
-        console.log('🔧 Tools fetched successfully:', data.tools?.length || 0, 'tools');
         return data.tools || [];
       } catch (error) {
         console.error('Failed to fetch tools:', error);

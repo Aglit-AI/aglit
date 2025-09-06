@@ -43,7 +43,6 @@ export class ContextManager {
     this.varStore.set(value, varName);
     this.varTable.set(varName, value);
     
-    console.log(`📝 Created variable ${varName} for ${value.length} chars`);
     return varName;
   }
 
@@ -125,7 +124,6 @@ export class ContextManager {
       this.embedder = {
         call: async (text: string) => ({ data: new Float32Array(384) }) // Mock 384-dim embedding
       };
-      console.log('✅ Mock embeddings model initialized');
     }
     return this.embedder;
   }
@@ -222,9 +220,7 @@ export class ContextManager {
     let chunks: string[];
     try {
       chunks = this.semanticChunk(text, chunkSize);
-      console.log(`📊 Using semantic chunking: ${chunks.length} chunks`);
     } catch (error) {
-      console.log(`📊 Falling back to recursive chunking`);
       chunks = this.recursiveChunk(text, chunkSize);
     }
 
@@ -257,7 +253,6 @@ export class ContextManager {
 
     this.vectorSets.set(setId, index);
     
-    console.log(`🔍 Vectorized text into ${chunks.length} chunks in set ${setId}`);
     return { setId, chunkCount: chunks.length };
   }
 
