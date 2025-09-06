@@ -78,8 +78,7 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (tool) return tool;
     if (!message) return null;
 
-    const rawContent = message.rawContent || message.content || '';
-    const toolCalls = StreamUtils.parseToolCallsFromText(rawContent);
+    const toolCalls = StreamUtils.parseToolCallsFromText(message.rawContent || message.content || '');
     if (toolCalls.length > 0) {
       const actionProposals = StreamUtils.createActionProposals(toolCalls);
       return actionProposals[0] || null;
@@ -252,10 +251,8 @@ export const ToolExecution = React.memo(function ToolExecution({
       handleApproveAction(currentTool.id, 'once').then(async response => {
         // Store the execution result in chat history for UI updates
         if (response && chatId) {
-          const toolResultContent = JSON.stringify(response, null, 2);
-
           await useMessageStore.getState().sendMessage({
-            content: toolResultContent,
+            content: JSON.stringify(response, null, 2),
             chatId: chatId,
             type: 'tool',
             from: { id: 'system' as const, name: 'System' },
@@ -313,9 +310,9 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     switch (currentStatus) {
       case 'pending':
-        return shouldShowAsProposalComputed ? 'Awaiting approval' : 'Preparing to execute...';
+        return shouldShowAsProposalComputed ? 'Awaiting approval' : 'Executing...';
       case 'executing':
-        return 'Processing...';
+        return 'Executing...';
       case 'completed':
         if (hasFailedResult) {
           return 'Failed';
@@ -443,7 +440,7 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Action Preview Component - Show during approval */}
             {shouldShowApprovalUI && (
               <>
-                <actionConfig.previewComponent arguments={currentTool.arguments} />
+                <actionConfig.previewComponent arguments={currentTool.arguments} chat={chat} />
                 <br />
               </>
             )}
@@ -451,7 +448,7 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Always show parameters for completed/failed tools (but not during approval to avoid duplication) */}
             {!shouldShowApprovalUI && Object.keys(currentTool.arguments).length > 0 && (
               <>
-                <actionConfig.previewComponent arguments={currentTool.arguments} />
+                <actionConfig.previewComponent arguments={currentTool.arguments} chat={chat} />
                 <br />
               </>
             )}
@@ -474,6 +471,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                             to: { id: 'user' as const, name: 'User' },
                             timestamp: Date.now().toString(),
                             isHiddenFromUser: true,
+                            chatId: chatId,
                           };
 
                           await useChatStateStore.getState().addMessageToChat(chatId, resultMessage);
@@ -529,7 +527,7 @@ export const ToolExecution = React.memo(function ToolExecution({
               (() => {
                 // Extract forUI data for display, fallback to full result for backward compatibility
                 const displayData = result?.data?.forUI || result;
-                
+
                 const specializedResult = renderSpecializedResult(
                   displayData,
                   toolName,
@@ -565,7 +563,7 @@ export const ToolExecution = React.memo(function ToolExecution({
               (() => {
                 // Extract forUI data for display, fallback to full result for backward compatibility
                 const displayData = result?.data?.forUI || result;
-                
+
                 // Try to render with specialized result renderer first
                 if (hasFailedResult) {
                   const specializedResult = renderSpecializedResult(

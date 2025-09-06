@@ -90,7 +90,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // Notification support
   showNotification: (args: { title?: string, body?: string, silent?: boolean }) => 
-    ipcRenderer.invoke('showNotification', args)
+    ipcRenderer.invoke('showNotification', args),
+  
+  // General IPC send method for simple events
+  send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args)
 })
 
 // Also expose as api for backward compatibility

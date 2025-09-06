@@ -1,4 +1,5 @@
 // Type declarations for Electron API exposed via preload script
+import { Message } from '../shared/types/message-types';
 
 interface ElectronAPI {
   chat: (args: { 
@@ -7,12 +8,11 @@ interface ElectronAPI {
     model?: string 
   }) => Promise<any>;
   sendChatMessage: (args: {
-    messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
-    provider?: string;
+    messages: Message[];
     model?: string;
-    systemPrompt?: string;
     agentId?: string;
     userId?: string;
+    chatId?: string;
   }) => Promise<any>;
   cancelChatStream: (args: { agentId: string; chatId: string }) => Promise<any>;
   onChatStream: (callback: (data: { text: string; done: boolean }) => void) => void;
@@ -44,6 +44,9 @@ interface ElectronAPI {
   
   // Notification support
   showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
+  
+  // General IPC send method for simple events
+  send: (channel: string, ...args: any[]) => void;
 }
 
 declare global {

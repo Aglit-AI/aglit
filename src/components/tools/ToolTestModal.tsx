@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import { X, Play, Code } from 'lucide-react';
 import { MCPTool } from '../../hooks/useTools';
+import { useChatStateStore } from '../../stores/chatStateStore';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 
 interface ToolTestModalProps {
   tool: MCPTool | null;
   isOpen: boolean;
   onClose: () => void;
   onExecuteTool: (tool: MCPTool, parameters: Record<string, any>) => Promise<any>;
+  chatId?: string; // Optional chat context for variable substitution
 }
 
-export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool }: ToolTestModalProps) {
+export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: ToolTestModalProps) {
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Get chat context for variable substitution
+  const { chats } = useChatStateStore();
+  const chat = chatId ? chats.find(c => c.id === chatId) : undefined;
+  const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
   // Generate example parameters based on tool schema
   const getExampleParameters = (tool: MCPTool): Record<string, any> => {
@@ -144,13 +152,21 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool }: ToolTest
                             <span className="text-red-500 ml-1">*</span>
                           )}
                         </label>
-                        <input
-                          type={schema.type === 'number' ? 'number' : 'text'}
-                          value={parameters[key] || ''}
-                          onChange={(e) => updateParameter(key, schema.type === 'number' ? Number(e.target.value) : e.target.value)}
-                          placeholder={schema.description || `Enter ${key}`}
-                          className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
-                        />
+                        <div className="relative">
+                          <input
+                            type={schema.type === 'number' ? 'number' : 'text'}
+                            value={parameters[key] || ''}
+                            onChange={(e) => updateParameter(key, schema.type === 'number' ? Number(e.target.value) : e.target.value)}
+                            placeholder={schema.description || `Enter ${key}`}
+                            className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                          />
+                          {/* Show variable substitution preview if value contains variables */}
+                          {typeof parameters[key] === 'string' && hasVariables(parameters[key]) && (
+                            <div className="mt-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+                              <span className="font-medium">Preview:</span> {substituteVariables(parameters[key])}
+                            </div>
+                          )}
+                        </div>
                         {schema.description && (
                           <p className="text-xs text-warm-500">{schema.description}</p>
                         )}
