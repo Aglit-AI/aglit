@@ -1,13 +1,14 @@
 import React from 'react';
 
 import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
-import { ToolExecutionResponse } from '../../../shared/types/api';
+import { JSONRPCResponse } from '../../../shared/types/api';
 
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useGetAgent } from '../../hooks/useAgents';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { ToolCard } from '../tools/ui';
 import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
@@ -61,6 +62,8 @@ export const ToolExecution = React.memo(function ToolExecution({
   const [isExpanded, setIsExpanded] = React.useState(true);
   const [isAuthenticating, setIsAuthenticating] = React.useState(false);
   const [hasTriggeredFix, setHasTriggeredFix] = React.useState(false);
+  const [streamingStatus, setStreamingStatus] = React.useState<string>('');
+  const [streamingProgress, setStreamingProgress] = React.useState<Array<{type: string, data: any, timestamp: number}>>([]);
   const executionStarted = React.useRef(false);
 
   // Get agent ID from chat state
@@ -70,24 +73,85 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   // ToolExecutionContext only handles auto-approval tracking now
   const { startAuth, waitForAuth } = useOAuth();
-  const { executeTool } = useToolExecution();
+  const { executeToolStreaming } = useToolExecution();
   const { data: agentConfig } = useGetAgent(agentId || '');
+  const { substituteVariables, hasVariables, contextVariables } = useVariableSubstitution(chat);
+
+  // Function to substitute variables in arguments object
+  const substituteArgumentsVariables = React.useCallback((args: Record<string, unknown>): Record<string, unknown> => {
+    // Temporary debug logging
+    if (args && Object.values(args).some(v => 
+      typeof v === 'string' && v.includes('${VAR_') || 
+      Array.isArray(v) && v.some(item => typeof item === 'string' && item.includes('${VAR_'))
+    )) {
+      console.log('🔍 [ToolExecution] Variable substitution debug:', {
+        args,
+        hasChat: !!chat,
+        hasContextVariables: !!chat?.contextVariables,
+        contextVariables: chat?.contextVariables,
+        chatId
+      });
+    }
+
+    const substituted = { ...args };
+    for (const [key, value] of Object.entries(substituted)) {
+      if (typeof value === 'string' && hasVariables(value)) {
+        const result = substituteVariables(value);
+        console.log(`🔧 [ToolExecution] String substitution: ${value} -> ${result}`);
+        substituted[key] = result;
+      } else if (Array.isArray(value)) {
+        // Handle arrays that might contain variables
+        substituted[key] = value.map(item => {
+          if (typeof item === 'string' && hasVariables(item)) {
+            const result = substituteVariables(item);
+            console.log(`🔧 [ToolExecution] Array item substitution: ${item} -> ${result}`);
+            return result;
+          }
+          return item;
+        });
+      }
+    }
+    return substituted;
+  }, [substituteVariables, hasVariables, chat, chatId]);
+
+  // Function to substitute variables in any data structure
+  const substituteDataVariables = React.useCallback((data: any): any => {
+    if (typeof data === 'string' && hasVariables(data)) {
+      return substituteVariables(data);
+    }
+    if (Array.isArray(data)) {
+      return data.map(item => substituteDataVariables(item));
+    }
+    if (data && typeof data === 'object') {
+      const substituted = { ...data };
+      for (const [key, value] of Object.entries(substituted)) {
+        substituted[key] = substituteDataVariables(value);
+      }
+      return substituted;
+    }
+    return data;
+  }, [substituteVariables, hasVariables]);
 
   // Parse tool from message if not provided directly
   const parsedTool = React.useMemo(() => {
     if (tool) return tool;
     if (!message) return null;
 
-    const toolCalls = StreamUtils.parseToolCallsFromText(message.rawContent || message.content || '');
+    // Apply variable substitution to message content before parsing tool calls
+    const messageContent = message.rawContent || message.content || '';
+    const substitutedContent = hasVariables(messageContent) ? substituteVariables(messageContent) : messageContent;
+    
+    const toolCalls = StreamUtils.parseToolCallsFromText(substitutedContent);
     if (toolCalls.length > 0) {
       const actionProposals = StreamUtils.createActionProposals(toolCalls);
       return actionProposals[0] || null;
     }
     return null;
-  }, [tool, message]);
+  }, [tool, message, hasVariables, substituteVariables]);
 
   // Use the parsed or provided tool
   const currentTool: ProposedTool | ToolExecutionData | null = parsedTool || tool;
+
 
   // Track tool result with useState to avoid infinite recursion
   const [toolResult, setToolResult] = React.useState(null);
@@ -101,42 +165,107 @@ export const ToolExecution = React.memo(function ToolExecution({
     return agentConfig.autoExecuteTools?.[toolName] !== true;
   }, [showAsProposal, agentConfig, currentTool]);
 
+  // Handle stream updates
+  const handleStreamUpdate = React.useCallback((type: string, data: any) => {
+    const timestamp = Date.now();
+    
+    console.log(`🌊 [STREAM UPDATE] ${type}:`, data);
+    
+    // Update streaming progress
+    setStreamingProgress(prev => [...prev, { type, data, timestamp }]);
+    
+    // Update streaming status for certain event types
+    switch (type) {
+      case 'start':
+        setStreamingStatus(data.status || 'Starting execution...');
+        break;
+      case 'progress':
+        setStreamingStatus(data.status || data.message || 'Processing...');
+        break;
+      case 'result':
+        setStreamingStatus('Completed');
+        break;
+      case 'error':
+        setStreamingStatus(`Error: ${data.error || 'Unknown error'}`);
+        break;
+      case 'complete':
+        setStreamingStatus('Finished');
+        break;
+    }
+  }, []);
+
   // Handle tool approval
   const handleApproveAction = React.useCallback(
-    async (actionId: string, approvalType: 'once'): Promise<ToolExecutionResponse> => {
+    async (actionId: string, approvalType: 'once'): Promise<JSONRPCResponse> => {
       const targetChatId = chatId || 'default';
 
       try {
         // Mark as executing
         executionStarted.current = true;
         setToolResult(null);
+        setStreamingProgress([]);
+        setStreamingStatus('Starting...');
 
-        // Use executeTool directly to execute the specific action
-        const response = await executeTool(
-          currentTool?.tool || currentTool?.id || '',
+        // Always use streaming execution for consistent context handling
+        const toolName = currentTool?.tool || currentTool?.id || '';
+        
+        const response: JSONRPCResponse = await executeToolStreaming(
+          toolName,
           currentTool?.arguments || {},
           'default-user',
           'executive-assistant-default',
           currentTool?.provider || 'unknown',
-          targetChatId
+          targetChatId,
+          handleStreamUpdate
         );
 
         // Store the result directly in state
         setToolResult(response);
+        
+        // Check if the response includes updated context variables from streaming execution
+        console.log('🔍 [ToolExecution] Tool result structure:', {
+          hasResponse: !!response,
+          hasUpdatedChatContext: !!(response as any)?.updatedChatContext,
+          responseKeys: response ? Object.keys(response) : [],
+          chatId: targetChatId,
+          currentChatContextVariables: chat?.contextVariables
+        });
+        
+        // If the streaming tool result includes updated chat context, update the frontend chat state
+        if (response && typeof response === 'object' && (response as any).updatedChatContext) {
+          const updatedChatContext = (response as any).updatedChatContext;
+          if (updatedChatContext.chat && updatedChatContext.chat.contextVariables) {
+            console.log('🔄 [ToolExecution] Applying updated context variables from streaming response:', {
+              chatId: updatedChatContext.chatId,
+              variableCount: Object.keys(updatedChatContext.chat.contextVariables).length,
+              variables: updatedChatContext.chat.contextVariables
+            });
+            
+            // Update the chat state with the new context variables
+            useChatStateStore.getState().updateChat(updatedChatContext.chatId, {
+              contextVariables: updatedChatContext.chat.contextVariables,
+              contextVectorSets: updatedChatContext.chat.contextVectorSets
+            });
+          }
+        }
 
         return response;
       } catch (error: unknown) {
         console.error('Tool execution error:', error);
         const errorResponse = {
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to execute tool',
-          executionId: currentTool?.id || actionId
-        } as ToolExecutionResponse;
+          jsonrpc: '2.0' as const,
+          id: currentTool?.id || actionId,
+          error: {
+            code: -32000,
+            message: error instanceof Error ? error.message : 'Failed to execute tool'
+          }
+        };
         setToolResult(errorResponse);
+        setStreamingStatus(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
         return errorResponse;
       }
     },
-    [chatId, executeTool, currentTool]
+    [chatId, executeToolStreaming, currentTool, handleStreamUpdate]
   );
 
   // Handle tool rejection
@@ -162,8 +291,8 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     // If we have a result, determine success/failure
     if (toolResult) {
-      // Check if result indicates failure
-      if (toolResult.error || (typeof toolResult === 'object' && toolResult.success === false)) {
+      // Check if result indicates failure (MCP format or legacy format)
+      if (('error' in toolResult && toolResult.error) || (typeof toolResult === 'object' && toolResult.success === false)) {
         return 'failed';
       }
       return 'completed';
@@ -209,8 +338,8 @@ export const ToolExecution = React.memo(function ToolExecution({
   // Automatically trigger fix tool when detected (once)
   React.useEffect(() => {
     if (!currentTool) return;
-    const hasFailedResult = toolResult && typeof toolResult === 'object' && toolResult.success === false;
-    const fixToolData = hasFailedResult ? toolResult.fixTool : null;
+    const hasFailedResult = toolResult && ((typeof toolResult === 'object' && toolResult.success === false) || ('error' in toolResult && toolResult.error));
+    const fixToolData = hasFailedResult && 'fixTool' in toolResult ? toolResult.fixTool : null;
 
     if (fixToolData && !hasTriggeredFix && !isAuthenticating) {
       setHasTriggeredFix(true);
@@ -246,7 +375,26 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
 
+    // Debug logging for analyze_context auto-execution
+    if (toolName === 'analyze_context') {
+      console.log('🔍 [DEBUG] analyze_context auto-execution check:', {
+        toolName,
+        hasAgentConfig: !!agentConfig,
+        autoExecuteTools: agentConfig?.autoExecuteTools,
+        toolNameInConfig: toolName in (agentConfig?.autoExecuteTools || {}),
+        configValue: agentConfig?.autoExecuteTools?.[toolName],
+        shouldAutoExecute,
+        executionStarted: executionStarted.current,
+        agentId: agentId
+      });
+    }
+
     if (shouldAutoExecute && !executionStarted.current) {
+      // Debug logging for analyze_context auto-execution
+      if (toolName === 'analyze_context') {
+        console.log('🚀 [DEBUG] analyze_context auto-executing!');
+      }
+      
       // Execute the tool directly
       handleApproveAction(currentTool.id, 'once').then(async response => {
         // Store the execution result in chat history for UI updates
@@ -273,7 +421,7 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   const actionConfig = getActionConfig(toolName);
   const result = toolResult;
-  const error = toolResult?.error;
+  const error = toolResult && 'error' in toolResult ? toolResult.error.message : undefined;
 
   const getStatusIcon = () => {
     const hasFailedResult =
@@ -310,9 +458,9 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     switch (currentStatus) {
       case 'pending':
-        return shouldShowAsProposalComputed ? 'Awaiting approval' : 'Executing...';
+        return shouldShowAsProposalComputed ? 'Awaiting approval' : streamingStatus || 'Executing...';
       case 'executing':
-        return 'Executing...';
+        return streamingStatus || 'Executing...';
       case 'completed':
         if (hasFailedResult) {
           return 'Failed';
@@ -440,7 +588,7 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Action Preview Component - Show during approval */}
             {shouldShowApprovalUI && (
               <>
-                <actionConfig.previewComponent arguments={currentTool.arguments} chat={chat} />
+                <actionConfig.previewComponent arguments={substituteArgumentsVariables(currentTool.arguments)} chat={chat} />
                 <br />
               </>
             )}
@@ -448,7 +596,7 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Always show parameters for completed/failed tools (but not during approval to avoid duplication) */}
             {!shouldShowApprovalUI && Object.keys(currentTool.arguments).length > 0 && (
               <>
-                <actionConfig.previewComponent arguments={currentTool.arguments} chat={chat} />
+                <actionConfig.previewComponent arguments={substituteArgumentsVariables(currentTool.arguments)} chat={chat} />
                 <br />
               </>
             )}
@@ -519,14 +667,42 @@ export const ToolExecution = React.memo(function ToolExecution({
                 )}
               </div>
             )}
+
+            {/* Streaming Progress Display */}
+            {(currentStatus === 'executing' || (currentStatus === 'pending' && !shouldShowApprovalUI)) && streamingProgress.length > 0 && (
+              <div className="mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
+                <div className="text-xs font-medium text-blue-800 dark:text-blue-300 mb-1">
+                  Execution Progress:
+                </div>
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {streamingProgress.slice(-5).map((event, index) => (
+                    <div key={`${event.timestamp}-${index}`} className="text-xs text-blue-700 dark:text-blue-400 font-mono">
+                      <span className="text-blue-500 dark:text-blue-500">
+                        {new Date(event.timestamp).toLocaleTimeString()}
+                      </span>
+                      {' '}
+                      <span className="capitalize font-semibold">{event.type}:</span>
+                      {' '}
+                      {typeof event.data === 'string' 
+                        ? event.data 
+                        : event.data?.status || event.data?.message || JSON.stringify(event.data)
+                      }
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Successful Result */}
             {shouldShowExecutionDetails &&
               currentStatus === 'completed' &&
               result &&
               !hasFailedResult &&
               (() => {
-                // Extract forUI data for display, fallback to full result for backward compatibility
-                const displayData = result?.data?.forUI || result;
+                // Extract forUI data for display, handling MCP format
+                const displayData = (result && 'result' in result && result.result) 
+                  ? (result.result.data?.forUI || result.result)
+                  : (result?.data?.forUI || result);
 
                 const specializedResult = renderSpecializedResult(
                   displayData,
@@ -546,10 +722,11 @@ export const ToolExecution = React.memo(function ToolExecution({
                     return specializedResult;
                   }
                 } else {
+                  const substitutedData = substituteDataVariables(displayData);
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
                       <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
-                        {typeof displayData === 'string' ? displayData : JSON.stringify(displayData, null, 2)}
+                        {typeof substitutedData === 'string' ? substitutedData : JSON.stringify(substitutedData, null, 2)}
                       </div>
                     </div>
                   );
@@ -561,8 +738,10 @@ export const ToolExecution = React.memo(function ToolExecution({
               ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
               (result || error) &&
               (() => {
-                // Extract forUI data for display, fallback to full result for backward compatibility
-                const displayData = result?.data?.forUI || result;
+                // Extract forUI data for display, handling MCP format
+                const displayData = (result && 'result' in result && result.result) 
+                  ? (result.result.data?.forUI || result.result)
+                  : (result?.data?.forUI || result);
 
                 // Try to render with specialized result renderer first
                 if (hasFailedResult) {
@@ -578,6 +757,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                 }
 
                 // Fallback to basic error display
+                const substitutedErrorData = hasFailedResult ? substituteDataVariables(displayData) : error;
                 return (
                   <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
                     <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
@@ -585,9 +765,9 @@ export const ToolExecution = React.memo(function ToolExecution({
                     </div>
                     <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
                       {hasFailedResult
-                        ? typeof displayData === 'string'
-                          ? displayData
-                          : JSON.stringify(displayData, null, 2)
+                        ? typeof substitutedErrorData === 'string'
+                          ? substitutedErrorData
+                          : JSON.stringify(substitutedErrorData, null, 2)
                         : error}
                     </div>
                     {hasFailedResult && displayData?.fixTool && isAuthenticating && (

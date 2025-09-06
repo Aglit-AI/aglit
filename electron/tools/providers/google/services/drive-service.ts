@@ -1,7 +1,7 @@
 import { google } from 'googleapis';
 
 import { DoclingService } from '../../system/services/docling-service.js';
-import { DriveFileResponse, DriveFileMetadata } from '../../../../../shared/types/drive-types';
+import { DriveFileResponse, DriveFileMetadata, DriveMultipleFilesResponse } from '../../../../../shared/types/drive-types';
 
 export class DriveService {
   private doclingService: DoclingService | null = null;
@@ -630,5 +630,84 @@ if __name__ == "__main__":
 
       throw error;
     }
+  }
+
+  async readFiles(auth: any, args: Record<string, any>, streamUpdate?: (type: string, data: any) => void): Promise<DriveMultipleFilesResponse> {
+    const { fileIds } = args;
+
+    if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
+      throw new Error('fileIds array is required and must contain at least one file ID');
+    }
+
+    if (fileIds.length > 10) {
+      throw new Error('Maximum 10 files can be read at once');
+    }
+
+    const files: DriveFileResponse[] = [];
+    const failedFiles: Array<{ fileId: string; error: string }> = [];
+
+    // Emit start event
+    if (streamUpdate) {
+      streamUpdate('start', {
+        status: `Starting to read ${fileIds.length} file(s)...`,
+        totalFiles: fileIds.length,
+        completedFiles: 0
+      });
+    }
+
+    // Process files sequentially to enable streaming progress
+    for (let i = 0; i < fileIds.length; i++) {
+      const fileId = fileIds[i];
+      
+      try {
+        // Emit progress event before processing each file
+        if (streamUpdate) {
+          streamUpdate('progress', {
+            status: `Reading file ${i + 1} of ${fileIds.length}...`,
+            currentFile: fileId,
+            completedFiles: i,
+            totalFiles: fileIds.length,
+            progress: Math.round((i / fileIds.length) * 100)
+          });
+        }
+
+        const fileResponse = await this.readFile(auth, { fileId });
+        files.push(fileResponse);
+
+        // Emit file completed event
+        if (streamUpdate) {
+          streamUpdate('file_completed', {
+            fileId: fileId,
+            fileName: fileResponse.fileName,
+            completedFiles: i + 1,
+            totalFiles: fileIds.length,
+            progress: Math.round(((i + 1) / fileIds.length) * 100)
+          });
+        }
+
+      } catch (error: any) {
+        failedFiles.push({
+          fileId: fileId,
+          error: error.message || 'Unknown error'
+        });
+
+        // Emit file failed event
+        if (streamUpdate) {
+          streamUpdate('file_failed', {
+            fileId: fileId,
+            error: error.message || 'Unknown error',
+            completedFiles: i + 1,
+            totalFiles: fileIds.length,
+            progress: Math.round(((i + 1) / fileIds.length) * 100)
+          });
+        }
+      }
+    }
+
+    return {
+      files,
+      totalFiles: files.length,
+      failedFiles: failedFiles.length > 0 ? failedFiles : undefined
+    };
   }
 }

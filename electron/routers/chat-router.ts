@@ -40,6 +40,86 @@ export function createChatRouter(deps: ChatRouterDependencies) {
     }
   });
 
+  // Debug endpoint: Get chat variables
+  router.get('/:userId/:chatId/variables', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const chat = await deps.chatService.getChat(userId, chatId);
+      
+      if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+      
+      console.log(`🔍 [DEBUG] Chat ${chatId} variables:`, {
+        hasContextVariables: !!chat.contextVariables,
+        variableCount: Object.keys(chat.contextVariables || {}).length,
+        variableNames: Object.keys(chat.contextVariables || {}),
+        hasContextVectorSets: !!chat.contextVectorSets,
+        vectorSetCount: Object.keys(chat.contextVectorSets || {}).length
+      });
+      
+      res.json({ 
+        chatId,
+        hasContextVariables: !!chat.contextVariables,
+        variableCount: Object.keys(chat.contextVariables || {}).length,
+        variableNames: Object.keys(chat.contextVariables || {}),
+        contextVariables: chat.contextVariables,
+        contextVectorSets: chat.contextVectorSets
+      });
+    } catch (error) {
+      console.error('Get chat variables error:', error);
+      res.status(500).json({ error: 'Failed to get chat variables' });
+    }
+  });
+
+  // Test endpoint: Substitute variables in text
+  router.post('/:userId/:chatId/substitute-variables', async (req: Request, res: Response) => {
+    try {
+      const { userId, chatId } = req.params;
+      const { text } = req.body;
+      
+      const chat = await deps.chatService.getChat(userId, chatId);
+      
+      if (!chat) {
+        res.status(404).json({ error: 'Chat not found' });
+        return;
+      }
+      
+      if (!text) {
+        res.status(400).json({ error: 'Text parameter required' });
+        return;
+      }
+      
+      // Simple variable substitution
+      let substitutedText = text;
+      if (chat.contextVariables) {
+        for (const [varName, value] of Object.entries(chat.contextVariables)) {
+          const pattern = new RegExp(`\\$\\{${varName}\\}`, 'g');
+          substitutedText = substitutedText.replace(pattern, value);
+        }
+      }
+      
+      console.log(`🧪 [TEST] Variable substitution for chat ${chatId}:`, {
+        originalLength: text.length,
+        substitutedLength: substitutedText.length,
+        hasVariables: text.includes('${'),
+        variablesUsed: Object.keys(chat.contextVariables || {}).filter(varName => 
+          text.includes(`\${${varName}}`)).length
+      });
+      
+      res.json({ 
+        original: text,
+        substituted: substitutedText,
+        variableCount: Object.keys(chat.contextVariables || {}).length,
+        hasVariables: !!(chat.contextVariables)
+      });
+    } catch (error) {
+      console.error('Variable substitution test error:', error);
+      res.status(500).json({ error: 'Failed to substitute variables' });
+    }
+  });
+
   // Create a new chat
   router.post('/:userId', async (req: Request, res: Response) => {
     try {

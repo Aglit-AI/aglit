@@ -135,7 +135,7 @@ export class ContextManager {
    */
   private async embedText(text: string): Promise<number[]> {
     const embedder = await this.getEmbedder();
-    const result = await embedder(text, { pooling: 'mean', normalize: true });
+    const result = await embedder.call(text);
     return Array.from(result.data as Float32Array);
   }
 
@@ -242,8 +242,9 @@ export class ContextManager {
       const chunk = chunks[i];
       const embedding = await this.embedText(chunk);
       
+      const chunkId = `${setId}_chunk_${i + 1}_${Date.now()}`;
       await index.insertItem({
-        id: `${setId}_chunk_${i + 1}`,
+        id: chunkId,
         vector: embedding,
         metadata: {
           text: chunk,

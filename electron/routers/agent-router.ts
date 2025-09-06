@@ -45,8 +45,8 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     res.status(501).json({ error: 'Not implemented yet' });
   });
 
-  // Execute tool for agent
-  router.post('/:agentId/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
+  // MCP-compliant tools execution endpoint with optional streaming
+  router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
 
   // Send message to agent
   router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));

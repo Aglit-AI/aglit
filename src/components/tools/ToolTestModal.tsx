@@ -221,7 +221,28 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
                     Response
                   </div>
                   <pre className="text-sm text-warm-700 whitespace-pre-wrap overflow-auto max-h-96">
-                    {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
+                    {(() => {
+                      // Apply variable substitution recursively to the result
+                      const substituteResultVariables = (data: any): any => {
+                        if (typeof data === 'string' && hasVariables(data)) {
+                          return substituteVariables(data);
+                        }
+                        if (Array.isArray(data)) {
+                          return data.map(item => substituteResultVariables(item));
+                        }
+                        if (data && typeof data === 'object') {
+                          const substituted = { ...data };
+                          for (const [key, value] of Object.entries(substituted)) {
+                            substituted[key] = substituteResultVariables(value);
+                          }
+                          return substituted;
+                        }
+                        return data;
+                      };
+
+                      const processedResult = substituteResultVariables(result);
+                      return typeof processedResult === 'string' ? processedResult : JSON.stringify(processedResult, null, 2);
+                    })()}
                   </pre>
                 </div>
               )}
