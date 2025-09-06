@@ -2,7 +2,7 @@ import { ToolExecutionResponse } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 
-export class SystemToolsProvider implements ToolProvider {
+export class SystemToolsProvider extends ToolProvider {
   name = 'System';
   requiresAuth = false;
   authProviderId = '';

@@ -188,13 +188,14 @@ export const useChatStateStore = create<ChatState>()(
           title,
           messages: initialMessage
             ? [
-                {
-                  from: { name: 'User', id: 'user' as const },
-                  to: { name: 'Assistant', id: agentId as AgentId },
-                  content: initialMessage,
-                  role: 'user',
-                },
-              ]
+              {
+                from: { name: 'User', id: 'user' as const },
+                to: { name: 'Assistant', id: agentId as AgentId },
+                content: initialMessage,
+                role: 'user',
+                chatId: chatId,
+              },
+            ]
             : [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -396,6 +397,7 @@ export const useChatStateStore = create<ChatState>()(
             title: 'Welcome to Nanoa',
             messages: [
               {
+                chatId: 'example-1',
                 from: { name: 'Assistant', id: 'executive-assistant-default' as AgentId },
                 to: { name: 'User', id: 'user' as const },
                 role: 'assistant',

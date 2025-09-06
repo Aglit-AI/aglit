@@ -25,6 +25,7 @@ export type ActionType =
 export interface ActionPreviewProps {
   arguments: Record<string, any>;
   className?: string;
+  chat?: any; // Chat context for variable substitution
 }
 
 /**

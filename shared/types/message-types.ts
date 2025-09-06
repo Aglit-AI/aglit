@@ -2,12 +2,13 @@ export type AgentId = string & { readonly __brand: unique symbol };
 
 export interface Participant {
   name: string;
-  id: AgentId | 'user' | 'system';
+  id: string;
 }
 
 export type MessageType = 'task' | 'tool' | 'system';
 
 export interface Message {
+  chatId: string;
   from: Participant;
   to: Participant;
   type?: MessageType;

@@ -37,7 +37,7 @@ const DEFAULT_MODELS: ModelConfig[] = [
     options: {
       temperature: 0.1,
       keep_alive: '5m',
-      num_predict: 8192, // Higher token limit to prevent repetition
+      num_predict: 128, // Higher token limit to prevent repetition
     },
   },
 ];

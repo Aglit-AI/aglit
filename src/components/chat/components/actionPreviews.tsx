@@ -3,12 +3,14 @@ import { Settings, Copy, Check } from 'lucide-react';
 import { ActionPreviewProps } from '../types/actionTypes';
 import { getHumanReadableParameterName, formatParameterValue } from '../utils/parameterUtils';
 import { EmailPreview } from './EmailPreview';
+import { useVariableSubstitution } from '../../../hooks/useVariableSubstitution';
 
 /**
  * Default parameters preview component
  */
-export function ParametersPreview({ arguments: args, className = '' }: ActionPreviewProps) {
+export function ParametersPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
   const [copiedFields, setCopiedFields] = useState<Set<string>>(new Set());
+  const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
   if (Object.keys(args).length === 0) return null;
 
@@ -42,8 +44,13 @@ export function ParametersPreview({ arguments: args, className = '' }: ActionPre
             .map(([key, value]) => {
               // Get the original string value for copying
               const originalValue = String(value);
-              // Handle escaped newlines for display
-              const displayString = typeof value === 'string' ? value.replace(/\\n/g, '\n') : originalValue;
+              // Handle escaped newlines and variable substitution for display
+              let displayString = typeof value === 'string' ? value.replace(/\\n/g, '\n') : originalValue;
+              
+              // Apply variable substitution if this is a string with variables
+              if (typeof value === 'string' && hasVariables(value)) {
+                displayString = substituteVariables(displayString);
+              }
               
               // Check if the original value is long (before any truncation)
               const isLongValue = originalValue.length > 50;
@@ -92,10 +99,10 @@ export function ParametersPreview({ arguments: args, className = '' }: ActionPre
 /**
  * Email send preview component (uses EmailPreview)
  */
-export function EmailSendPreview({ arguments: args, className = '' }: ActionPreviewProps) {
+export function EmailSendPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
   return (
     <>
-      <EmailPreview arguments={args} />
+      <EmailPreview arguments={args} chat={chat} />
       <br/>
     </>
   );
@@ -104,27 +111,27 @@ export function EmailSendPreview({ arguments: args, className = '' }: ActionPrev
 /**
  * Contact search preview component  
  */
-export function ContactSearchPreview({ arguments: args, className = '' }: ActionPreviewProps) {
-  return <ParametersPreview arguments={args} className={className} />;
+export function ContactSearchPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
+  return <ParametersPreview arguments={args} className={className} chat={chat} />;
 }
 
 /**
  * Calendar list preview component
  */
-export function CalendarListPreview({ arguments: args, className = '' }: ActionPreviewProps) {
-  return <ParametersPreview arguments={args} className={className} />;
+export function CalendarListPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
+  return <ParametersPreview arguments={args} className={className} chat={chat} />;
 }
 
 /**
  * Drive list preview component
  */
-export function DriveListPreview({ arguments: args, className = '' }: ActionPreviewProps) {
-  return <ParametersPreview arguments={args} className={className} />;
+export function DriveListPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
+  return <ParametersPreview arguments={args} className={className} chat={chat} />;
 }
 
 /**
  * Gmail list preview component
  */
-export function GmailListPreview({ arguments: args, className = '' }: ActionPreviewProps) {
-  return <ParametersPreview arguments={args} className={className} />;
+export function GmailListPreview({ arguments: args, className = '', chat }: ActionPreviewProps) {
+  return <ParametersPreview arguments={args} className={className} chat={chat} />;
 }

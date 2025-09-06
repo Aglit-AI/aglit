@@ -107,6 +107,7 @@ export class ChatService {
       messages: initialMessage
         ? [
             {
+              chatId,
               from: { name: 'User', id: 'user' },
               to: { name: `Assistant`, id: (agentId || 'executive-assistant-default') as any },
               content: initialMessage,

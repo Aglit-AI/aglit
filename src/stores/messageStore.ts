@@ -14,15 +14,7 @@ interface MessageState {
   startStream: (chatId: string) => void;
   stopStream: (chatId: string) => void;
   isStreaming: (chatId: string) => boolean;
-  sendMessage: (options: {
-    content: string;
-    chatId?: string;
-    from?: Participant;
-    to?: Participant;
-    type?: MessageType;
-    isHiddenFromUser?: boolean;
-    id?: string;
-  }) => Promise<void>;
+  sendMessage: (options: Message) => Promise<void>;
 }
 
 // Simple think tag filter
@@ -118,6 +110,7 @@ const triggerConversationSummarization = async (
 
     // Create summary message with startChatFromHere flag immediately (don't wait for response)
     const summaryMessage: Message = {
+      chatId: chatId,
       from: { id: 'assistant' as const, name: 'Assistant' },
       to: { id: 'user' as const, name: 'User' },
       type: 'task',
@@ -132,7 +125,7 @@ const triggerConversationSummarization = async (
     const messagesToKeep = messages.slice(-5); // Keep last 5 messages for context
     const summarizedMessages = messages.slice(-15, -5); // Messages that were summarized
     const oldMessages = messages.slice(0, -15); // Very old messages to keep
-    
+
     // Insert summary message between old and recent messages
     const newMessages = [...oldMessages, summaryMessage, ...messagesToKeep];
 
@@ -188,6 +181,7 @@ const streamMessage = async (
       const agentParticipant = { name: 'Assistant', id: currentAgentId as AgentId };
       const userParticipant = { name: 'User', id: 'user' as const };
       const assistantMessage: Message = {
+        chatId: chatId,
         from: agentParticipant,
         to: userParticipant,
         type: 'task',
@@ -362,6 +356,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     if (!messageExists) {
       const message: Message = {
+        chatId: targetChatId,
         from: fromParticipant,
         to: toParticipant,
         type,

@@ -81,6 +81,7 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       const { from, to, content, rawContent, toolExecutions } = req.body;
       
       const message = await deps.chatService.addMessage(userId, chatId, {
+        chatId,
         from,
         to,
         content,

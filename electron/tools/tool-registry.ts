@@ -32,6 +32,7 @@ export interface ToolProvider {
   requiresAuth: boolean;
   getTools(): Tool[];
   executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any>;
+  executeToolsWithContext?(toolName: string, args: Record<string, any>, userConnection?: any, chat?: any, contextMiddleware?: any): Promise<any>;
 }
 
 export interface ToolRegistryDependencies {
@@ -103,6 +104,20 @@ export class ToolRegistry {
 
           // Use the tool name for execution (whether it came from id or name field)
           const toolName = (tool as any).id || (tool as any).name;
+          
+          // Use executeToolsWithContext if available (for variable substitution support)
+          if (typeof (provider as any).executeToolsWithContext === 'function') {
+            return await (provider as any).executeToolsWithContext(
+              toolName, 
+              parameters, 
+              userConnection, 
+              context?.chat,
+              context?.contextMiddleware,
+              userId
+            );
+          }
+          
+          // Fallback to original method for providers that haven't been updated
           return await provider.executeTool(toolName, parameters, userConnection, context);
         }
       };

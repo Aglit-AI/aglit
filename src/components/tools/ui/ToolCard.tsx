@@ -17,10 +17,10 @@ export function ToolCard({
   onClick,
   flexGrow = false
 }: ToolCardProps) {
-  // Use white background for clickable cards, warm background for non-clickable
+  // Use white background for clickable cards, neutral background for non-clickable
   const backgroundColor = clickable
     ? "bg-white dark:bg-dark-surface-50"
-    : "bg-warm-50 dark:bg-dark-surface-100";
+    : "bg-neutral-50 dark:bg-dark-surface-100";
 
   const baseClasses = flexGrow
     ? `w-full min-w-[300px] border border-warm-200 dark:border-dark-surface-300 rounded-lg ${backgroundColor} shadow-sm`

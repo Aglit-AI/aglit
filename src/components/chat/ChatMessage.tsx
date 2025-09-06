@@ -11,6 +11,7 @@ import { SystemNote } from './SystemNote';
 import { ToolExecution } from './ToolExecution';
 import { useAgentStore } from '../../stores/agentStore';
 import { useGetAgent } from '../../hooks/useAgents';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 
 // Loading animation component
 function TypingIndicator() {
@@ -180,6 +181,11 @@ export function ChatMessage({
 }: ChatMessageProps) {
   // *** IMPORTANT: ALL HOOKS MUST BE CALLED BEFORE ANY EARLY RETURNS ***
   const { startAuth } = useOAuth();
+  
+  // Get chat context for variable substitution
+  const { chats } = useChatStateStore();
+  const chat = chatId ? chats.find(c => c.id === chatId) : undefined;
+  const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
   // Extract think content and summary from message (use rawContent if available)
   const extractThinkContent = React.useCallback((message: Message) => {
@@ -235,10 +241,6 @@ export function ChatMessage({
   // Extract provider ID for OAuth flow
   const providerId = oauthErrorMatch ? oauthErrorMatch[1] : 'google';
   const { agents } = useAgentStore();
-  const { chats } = useChatStateStore();
-  
-  // Get agent config to check auto-execute settings
-  const chat = chats.find(c => c.id === chatId);
   const agentId = chat?.agentId;
   const { data: agentConfig } = useGetAgent(agentId || '');
 
@@ -278,12 +280,15 @@ export function ChatMessage({
       return null;
     }
 
+    // Apply variable substitution to user content
+    const processedUserContent = hasVariables(userContent) ? substituteVariables(userContent) : userContent;
+
     // Right-aligned black bubble for user messages
     return (
       <div className={`flex justify-end ${className}`}>
         <div className="max-w-[75%] bg-neutral-700 text-white rounded-2xl rounded-tr-md px-4 py-2 shadow-md text-sm">
           <div className="markdown-content">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{userContent}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{processedUserContent}</ReactMarkdown>
           </div>
         </div>
       </div>
@@ -322,7 +327,8 @@ export function ChatMessage({
               .replace(/```tool_call\s*\n[\s\S]*?\n```/g, '') // Remove tool call blocks
               .trim();
 
-            const contentToRender = cleanContent;
+            // Apply variable substitution to assistant content
+            const contentToRender = hasVariables(cleanContent) ? substituteVariables(cleanContent) : cleanContent;
 
             // Always render as regular markdown - no tool parsing
             // Tool calls are handled by action proposals only
