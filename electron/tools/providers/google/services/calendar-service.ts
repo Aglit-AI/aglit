@@ -11,13 +11,6 @@ export class CalendarService {
       // Fetch more events than needed to handle offset
       const fetchSize = Math.min(maxResults + offset, 250); // Calendar API limit is 2500
 
-      console.log('📅 Calendar API request params:', {
-        calendarId: args.calendarId || 'primary',
-        timeMin: args.timeMin || new Date().toISOString(),
-        timeMax: args.timeMax || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        maxResults: fetchSize,
-        offset: offset,
-      });
 
       const response = await calendar.events.list({
         calendarId: args.calendarId || 'primary',
@@ -28,7 +21,6 @@ export class CalendarService {
         orderBy: 'startTime',
       });
 
-      console.log('📅 Calendar API response:', response.data);
 
       const allEvents =
         response.data.items?.map(event => ({
@@ -42,9 +34,6 @@ export class CalendarService {
 
       // Apply offset and limit to results
       const events = allEvents.slice(offset, offset + maxResults);
-      console.log(
-        `📅 Applied offset ${offset} and limit ${maxResults}: ${allEvents.length} -> ${events.length} events`
-      );
 
       return events;
     } catch (error: any) {

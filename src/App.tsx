@@ -14,14 +14,15 @@ import { View, useChatStateStore } from './stores/chatStateStore';
 export default function App() {
   const {
     currentView,
-    setCurrentView,
     chats,
-    selectChat,
     createChat,
     currentChatId,
-    getCurrentChat,
-    loadChatsFromBackend,
+    getChat,
+    listChats,
+    setActiveChat,
   } = useChatStateStore();
+
+  const currentChat = currentChatId ? getChat(currentChatId) : undefined;
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
@@ -58,23 +59,20 @@ export default function App() {
     if (chats.length === 0) {
       // Add a simple test to see if IPC is working at all
 
-      loadChatsFromBackend();
+      listChats();
     } else {
     }
-  }, [loadChatsFromBackend, chats.length]);
+  }, [listChats, chats.length]);
 
   // Browser view cleanup removed - functionality not currently needed
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
-      setCurrentView(view);
+      setActiveChat(null, view);
     },
-    [setCurrentView]
+    [setActiveChat]
   );
-
-  // Get the current chat object
-  const currentChat = getCurrentChat();
 
   return (
     <div
@@ -137,7 +135,7 @@ export default function App() {
               <div className="absolute inset-0 animate-page-transition">
                 <ChatPage
                   chat={currentChat}
-                  onBack={() => setCurrentView('home')}
+                  onBack={() => setActiveChat(null, 'home')}
                   provider="ollama"
                   onProviderChange={provider => {
                     // TODO: Implement provider change

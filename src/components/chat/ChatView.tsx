@@ -25,7 +25,7 @@ export function ChatView({
   onSettingsClick,
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const { setCurrentChat } = useChatStateStore();
+  const { setActiveChat } = useChatStateStore();
   const { stopStream } = useMessageStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
 
@@ -39,12 +39,12 @@ export function ChatView({
   useEffect(() => {
     try {
       if (chatId) {
-        setCurrentChat(chatId);
+        setActiveChat(chatId);
       } else {
       }
     } catch (error) {
     }
-  }, [chatId, setCurrentChat]);
+  }, [chatId, setActiveChat]);
 
   // Cleanup effect only when component unmounts (not when chatId changes)
   useEffect(() => {

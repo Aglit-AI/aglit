@@ -44,8 +44,7 @@ export function Sidebar({
     chats,
     currentChatId,
     createChat,
-    selectChat,
-    setCurrentView,
+    setActiveChat,
     deleteChat,
     updateChat,
     clearChats,
@@ -85,10 +84,8 @@ export function Sidebar({
     if (chatToDelete) {
       try {
         await deleteChat(chatToDelete);
-        // If we're deleting the currently selected chat, navigate to home
-        if (chatToDelete === currentChatId) {
-          setCurrentView('home');
-        }
+        // deleteChat already handles navigation to home for current chat
+        // No need for additional navigation logic here
       } catch (error) {
         console.error('Failed to delete chat:', error);
         // TODO: Show error message to user
@@ -109,7 +106,7 @@ export function Sidebar({
 
   const handleConfirmDeleteAll = async () => {
     await clearChats();
-    setCurrentView('home');
+    // clearChats already sets currentView to 'home' and currentChatId to null
     setShowDeleteAllModal(false);
   };
 
@@ -206,8 +203,8 @@ export function Sidebar({
               <button
                 onClick={async () => {
                   const chatId = await createChat();
-                  selectChat(chatId);
-                  setCurrentView('chat');
+                  setActiveChat(chatId);
+                  setActiveChat('chat');
                 }}
                 className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
                 title="New conversation"
@@ -237,8 +234,8 @@ export function Sidebar({
                         onClick={() => {
                           console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
                           try {
-                            selectChat(c.id);
-                            setCurrentView('chat');
+                            setActiveChat(c.id);
+                            setActiveChat('chat');
                           } catch (error) {
                             console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
                           }

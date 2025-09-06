@@ -10,7 +10,8 @@ import { Request, Response, Router } from 'express';
 
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
-import { GoogleToolsProvider } from '../tools/providers/google/google-tools.js';
+import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
+import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
 import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 
@@ -259,11 +260,31 @@ export function createMCPRouter(config: MCPRouterConfig) {
         console.log('✅ Google OAuth provider initialized');
       }
 
-      // Initialize tool providers
-      const googleTools = new GoogleToolsProvider();
-      const systemTools = new SystemToolsProvider();
+      // Register individual Google tools with custom execute functions that handle userConnection
+      const driveListTool = googleDriveListTool.getToolDefinition();
+      driveListTool.execute = async (parameters: any, context?: any) => {
+        const userId = context?.userId;
+        if (!userId) {
+          throw new Error('User ID is required for tool execution');
+        }
+        const userConnection = oauthManager?.getConnection(userId, 'google');
+        return await googleDriveListTool.execute(parameters, userConnection);
+      };
+      toolRegistry.registerTool(driveListTool);
 
-      await toolRegistry.registerProvider(googleTools);
+      const driveReadTool = googleDriveReadTool.getToolDefinition();
+      driveReadTool.execute = async (parameters: any, context?: any) => {
+        const userId = context?.userId;
+        if (!userId) {
+          throw new Error('User ID is required for tool execution');
+        }
+        const userConnection = oauthManager?.getConnection(userId, 'google');
+        return await googleDriveReadTool.execute(parameters, userConnection);
+      };
+      toolRegistry.registerTool(driveReadTool);
+
+      // Register system tool provider
+      const systemTools = new SystemToolsProvider();
       await toolRegistry.registerProvider(systemTools);
 
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);

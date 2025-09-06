@@ -52,7 +52,6 @@ export class AgentChatService {
   cancelStream(chatId: string): boolean {
     const controller = this.activeStreams.get(chatId);
     if (controller) {
-      console.log(`🛑 Cancelling stream for chat ${chatId}`);
       controller.abort();
       this.activeStreams.delete(chatId);
       return true;
@@ -64,7 +63,6 @@ export class AgentChatService {
   cancelAllStreams(): number {
     let cancelled = 0;
     for (const [chatId, controller] of this.activeStreams.entries()) {
-      console.log(`🛑 Cancelling stream for chat ${chatId}`);
       controller.abort();
       cancelled++;
     }
@@ -97,7 +95,6 @@ export class AgentChatService {
         try {
           const existingChat = await this.chatService.getChat(userId, chatId);
           if (!existingChat) {
-            console.log(`🔄 Chat ${chatId} not found, creating it manually for user ${userId}`);
             // Manually create chat entry with specific chatId to avoid ID mismatch
             const firstUserMessage = messages.find(m => m.from?.id === 'user');
             const chatTitle = firstUserMessage && typeof firstUserMessage.content === 'string'
@@ -117,7 +114,6 @@ export class AgentChatService {
             // Add directly to ChatService internal map (temporary fix)
             const key = `${userId}:${chatId}`;
             (this.chatService as any).chats.set(key, newChat);
-            console.log(`✅ Manually created chat ${chatId} for user ${userId}`);
           }
         } catch (error) {
           console.error(`❌ Failed to ensure chat exists:`, error);
@@ -245,7 +241,6 @@ I'll start by searching in drive.
     }
     if (latestSummaryIndex !== -1) {
       messagesToProcess = messages.slice(latestSummaryIndex);
-      console.log(`🔄 [CONTEXT FILTER] Found startChatFromHere at index ${latestSummaryIndex}, using ${messagesToProcess.length} messages instead of ${messages.length}`);
     }
 
     // Get current chat for variable substitution
@@ -254,7 +249,6 @@ I'll start by searching in drive.
       try {
         currentChat = await this.chatService.getChat(userId, chatId);
       } catch (error) {
-        console.warn('Could not get chat for variable substitution:', error);
       }
     }
 
@@ -277,7 +271,6 @@ I'll start by searching in drive.
       let content = '';
 
       if (msg.type === 'tool') {
-        console.log(`🔧 [TOOL MESSAGE] Processing tool message, ignoring original content`);
         // For tool messages, start with empty content and ONLY add forModel data
         content = '';
       } else {
@@ -309,7 +302,6 @@ I'll start by searching in drive.
       const totalContentLength = modelRequest.messages.reduce((total, msg) => total + msg.content.length, 0);
       const estimatedInputTokens = Math.ceil(totalContentLength / 4); // Rough estimation
 
-      console.log(`📊 [TOKEN INFO] System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Estimated input tokens: ${estimatedInputTokens}, Ollama messages: ${modelRequest.messages.length} (filtered from ${messages.length} input messages)`);
 
       // Use direct Ollama API call with concurrent support and abort controller
       const response = await fetch('http://localhost:11434/api/chat', {
@@ -360,7 +352,6 @@ I'll start by searching in drive.
                 isComplete = true;
               }
             } catch (parseError) {
-              console.warn(`🔧 [${streamId}] Failed to parse chunk:`, line);
             }
           }
         }
@@ -388,7 +379,6 @@ I'll start by searching in drive.
 
       // Handle AbortError (stream was cancelled)
       if (streamError.name === 'AbortError') {
-        console.log(`🛑 [${streamId}] Stream was cancelled for chat ${chatId}`);
         if (!res.writableEnded) {
           const cancelledData = JSON.stringify({
             text: '',
@@ -403,7 +393,7 @@ I'll start by searching in drive.
       }
 
       const errorMessage = streamError instanceof Error ? streamError.message : 'Unknown error';
-      console.error(`🔧 [${streamId}] Streaming failed:`, errorMessage);
+      console.error('Streaming failed:', errorMessage);
       if (!res.writableEnded) {
         const errorData = JSON.stringify({
           text: `Error: ${errorMessage}`,
@@ -449,7 +439,6 @@ I'll start by searching in drive.
       let content = '';
 
       if (msg.type === 'tool') {
-        console.log(`🔧 [TOOL MESSAGE] Processing tool message, ignoring original content`);
         // For tool messages, start with empty content and ONLY add forModel data
         content = '';
       } else {
@@ -460,7 +449,6 @@ I'll start by searching in drive.
 
       // Check if the message content itself is a tool execution response
       if (msg.type === 'tool' && msg.content) {
-        console.log(`🔧 [TOOL CONTENT] Processing tool message content: ${msg.content.length} chars`);
         try {
           const toolResponse = JSON.parse(msg.content);
 
@@ -471,15 +459,8 @@ I'll start by searching in drive.
 
             // Keep variables as-is for token savings - they'll be expanded only when tools need them
             content += `\n\nTool Execution Result:\n${forModelData}`;
-            console.log(`✅ [TOOL PROCESSING] Added forModel data from message content:`, {
-              executionId: toolResponse.executionId,
-              dataLength: forModelData.length,
-              success: toolResponse.success,
-              hasVariables: forModelData.includes('${')
-            });
           }
         } catch (parseError) {
-          console.warn(`🔧 [TOOL CONTENT] Failed to parse tool message content:`, parseError);
         }
       }
 

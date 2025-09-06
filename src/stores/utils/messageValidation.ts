@@ -47,9 +47,19 @@ export class MessageValidation {
               needsToolValidation: true,
             };
 
-            useChatStateStore.getState().updateChat(targetChatId, {
-              messages: updatedMessages,
-            });
+            // Update messages directly in the chat state
+            const chatState = useChatStateStore.getState();
+            const chatIndex = chatState.chats.findIndex(chat => chat.id === targetChatId);
+            if (chatIndex !== -1) {
+              const updatedChat = {
+                ...chatState.chats[chatIndex],
+                messages: updatedMessages,
+                updatedAt: new Date(),
+              };
+              const newChats = [...chatState.chats];
+              newChats[chatIndex] = updatedChat;
+              useChatStateStore.setState({ chats: newChats });
+            }
           }
         }
       } else {

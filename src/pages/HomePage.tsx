@@ -4,13 +4,14 @@ import { ChatArea } from '../components/chat/ChatArea';
 import { BrandIcon } from '../components/universal/BrandIcon';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
+import { useAgentStore } from '../stores/agentStore';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
 }
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
-  const { createChat, setCurrentView } = useChatStateStore();
+  const { createChat, setActiveChat } = useChatStateStore();
   const { sendMessage } = useMessageStore();
   const [currentTime, setCurrentTime] = useState(new Date());
 
@@ -40,7 +41,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
       // Navigate to chat view immediately after creating the chat
       console.log('🚀 HomePage: Navigating to chat view...');
-      setCurrentView('chat');
+      setActiveChat(chatId, 'chat');
       console.log('🚀 HomePage: Navigation to chat view completed');
 
       // The createChat function now handles triggering the AI response

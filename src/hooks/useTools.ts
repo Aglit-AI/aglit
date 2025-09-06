@@ -591,11 +591,11 @@ export function useToolExecution() {
                 })().catch(err => {
                   console.warn('Failed to reload specific chat:', err);
                   // Fallback to reloading all chats
-                  chatStateStore.getState().loadChatsFromBackend();
+                  chatStateStore.getState().listChats();
                 });
               } catch (err) {
                 console.warn('Failed to reload chat, falling back to full reload:', err);
-                chatStateStore.getState().loadChatsFromBackend();
+                chatStateStore.getState().listChats();
               }
             }
           }
@@ -751,7 +751,8 @@ export function useToolExecution() {
         setExecuting(true);
         setError(null);
 
-        // Create MCP-compliant request body with streaming flag
+        // Create MCP-compliant request body with streaming flag and progress token
+        const progressToken = `progress_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const mcpRequestBody = {
           jsonrpc: '2.0',
           method: 'tools/call',
@@ -762,6 +763,7 @@ export function useToolExecution() {
           },
           _meta: {
             stream: true,
+            progressToken,
             chatId,
             userId,
             agentId,
@@ -802,22 +804,32 @@ export function useToolExecution() {
               if (line.trim() === '' || !line.startsWith('data: ')) continue;
 
               try {
-                const eventData = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
-                const { type, data } = eventData;
-
-                // Call the stream update callback if provided
-                if (onStreamUpdate) {
-                  onStreamUpdate(type, data);
-                }
-
-                // Store the final result
-                if (type === 'result') {
-                  result = data;
-                } else if (type === 'error') {
-                  throw new Error(data.error || 'Stream execution failed');
+                const jsonRpcMessage = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
+                
+                // Handle MCP JSON-RPC notifications and responses
+                if (jsonRpcMessage.method === 'notifications/progress' && jsonRpcMessage.params?.progressToken === progressToken) {
+                  // Progress notification
+                  if (onStreamUpdate) {
+                    onStreamUpdate('progress', {
+                      progress: jsonRpcMessage.params.progress,
+                      total: jsonRpcMessage.params.total,
+                      message: jsonRpcMessage.params.message
+                    });
+                  }
+                } else if (jsonRpcMessage.jsonrpc === '2.0' && jsonRpcMessage.id !== undefined) {
+                  // Final JSON-RPC response (success or error)
+                  result = jsonRpcMessage;
+                  
+                  if (onStreamUpdate) {
+                    if (jsonRpcMessage.error) {
+                      onStreamUpdate('error', jsonRpcMessage.error);
+                    } else {
+                      onStreamUpdate('result', jsonRpcMessage.result);
+                    }
+                  }
                 }
               } catch (parseError) {
-                console.warn('Failed to parse SSE event:', line, parseError);
+                console.warn('Failed to parse MCP JSON-RPC message:', line, parseError);
               }
             }
           }
@@ -861,11 +873,11 @@ export function useToolExecution() {
                   }
                 })().catch(err => {
                   console.warn('Failed to reload specific chat:', err);
-                  chatStateStore.getState().loadChatsFromBackend();
+                  chatStateStore.getState().listChats();
                 });
               } catch (err) {
                 console.warn('Failed to reload chat, falling back to full reload:', err);
-                chatStateStore.getState().loadChatsFromBackend();
+                chatStateStore.getState().listChats();
               }
             }
           }

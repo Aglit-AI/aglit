@@ -58,6 +58,9 @@ export class ChatService {
           ...chat,
           createdAt: this.ensureDate(chat.createdAt).toISOString(),
           updatedAt: this.ensureDate(chat.updatedAt).toISOString(),
+          // Ensure context optimization fields are preserved
+          contextVariables: chat.contextVariables || {},
+          contextVectorSets: chat.contextVectorSets || {},
         }));
 
       const filePath = this.getChatFilePath(userId);

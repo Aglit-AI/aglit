@@ -12,15 +12,6 @@ export function ParametersPreview({ arguments: args, className = '', chat }: Act
   const [copiedFields, setCopiedFields] = useState<Set<string>>(new Set());
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
-  // Debug logging for chat context
-  console.log('🔍 [ParametersPreview] Debug info:', {
-    hasChat: !!chat,
-    chatId: chat?.id,
-    hasContextVariables: !!chat?.contextVariables,
-    contextVariables: chat?.contextVariables,
-    variableCount: chat?.contextVariables ? Object.keys(chat.contextVariables).length : 0,
-    args
-  });
 
   if (Object.keys(args).length === 0) return null;
 
