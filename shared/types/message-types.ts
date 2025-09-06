@@ -43,4 +43,7 @@ export interface Chat {
   isBrowserActive?: boolean;
   isStreaming?: boolean;
   needsUserInput?: boolean;
+  // Context optimization fields
+  contextVariables?: Record<string, string>; // varName -> value
+  contextVectorSets?: Record<string, any>; // setId -> vector set metadata
 }

@@ -2,6 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Modern Manrope Font - Perfect for tech/startup UIs */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap');
+
 /* Markdown content styles */
 .markdown-content {
   line-height: 1.6;
@@ -125,9 +128,6 @@ body {
   color: #fafafa;
 }
 
-/* Modern Manrope Font - Perfect for tech/startup UIs */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap');
-
 /* Modern font stack with Manrope as primary */
 body {
   font-family:
@@ -200,6 +200,15 @@ body {
   }
 }
 
+@keyframes wave-flow {
+  0% {
+    transform: translateX(-5%);
+  }
+  100% {
+    transform: translateX(5%);
+  }
+}
+
 .animate-float {
   animation: float 6s ease-in-out infinite;
 }
@@ -219,6 +228,10 @@ body {
 
 .animate-page-transition {
   animation: page-transition 0.4s ease-out forwards;
+}
+
+.animate-wave-flow {
+  animation: wave-flow 25s ease-in-out infinite alternate;
 }
 
 /* Glass morphism effect with blue-green theme */

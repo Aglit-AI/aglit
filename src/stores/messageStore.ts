@@ -4,6 +4,7 @@ import { AgentId, Message, MessageType, Participant } from '../components/types'
 import { userContextService } from '../services/user-context';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
+import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
 
 interface MessageState {
   // Track active streams by chat ID
@@ -126,9 +127,14 @@ const triggerConversationSummarization = async (
       isHiddenFromUser: false,
     };
 
-    // Add summary message to chat and keep only recent messages
-    const lastTwoMessages = messages.slice(-2);
-    const newMessages = [summaryMessage, ...lastTwoMessages];
+    // Insert summary message as a checkpoint, keeping conversation flow
+    // This allows the conversation to continue from the summary point
+    const messagesToKeep = messages.slice(-5); // Keep last 5 messages for context
+    const summarizedMessages = messages.slice(-15, -5); // Messages that were summarized
+    const oldMessages = messages.slice(0, -15); // Very old messages to keep
+    
+    // Insert summary message between old and recent messages
+    const newMessages = [...oldMessages, summaryMessage, ...messagesToKeep];
 
     useChatStateStore.getState().updateChat(chatId, {
       messages: newMessages,
@@ -136,7 +142,7 @@ const triggerConversationSummarization = async (
     });
 
     console.log(
-      `✅ [SUMMARIZATION] Added summary placeholder, reduced from ${messages.length} to ${newMessages.length} messages`
+      `✅ [SUMMARIZATION] Added summary checkpoint for ${summarizedMessages.length} messages, total messages: ${messages.length} -> ${newMessages.length}`
     );
 
     // Skip the actual AI summarization call for now to avoid errors
@@ -212,13 +218,10 @@ const streamMessage = async (
     // Prepare request
     let filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
 
-    // Check if we need to trigger summarization
-    const totalContentLength = filteredMessages.reduce(
-      (total, msg) => total + (msg.content?.length || 0),
-      0
-    );
-    const estimatedTokens = Math.ceil(totalContentLength / 4);
-    const SUMMARIZATION_THRESHOLD = 1500; // Lower threshold to prevent hallucination
+    // Check if we need to trigger summarization using accurate token calculation
+    // Use shared utility to calculate tokens based on what actually gets sent to model
+    const { totalContentLength, estimatedTokens } = calculateEffectiveTokens(filteredMessages);
+    const SUMMARIZATION_THRESHOLD = 6000; // Higher threshold since we now calculate accurately
 
     if (estimatedTokens > SUMMARIZATION_THRESHOLD && filteredMessages.length > 6) {
       console.log(
@@ -230,9 +233,9 @@ const streamMessage = async (
       const hasRecentSummary = recentMessages.some(m => m.startChatFromHere);
 
       if (!hasRecentSummary) {
-        await triggerConversationSummarization(targetChatId, filteredMessages, currentAgent);
+        await triggerConversationSummarization(chatId, filteredMessages, currentAgent);
         // Refresh filtered messages after summarization
-        const updatedChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+        const updatedChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
         if (updatedChat) {
           filteredMessages = updatedChat.messages.filter(m => !m.isLoading);
         }

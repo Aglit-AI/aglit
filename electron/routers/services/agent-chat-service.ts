@@ -46,7 +46,7 @@ export class AgentChatService {
     try {
       const { agentId } = req.params;
       const { messages, userId, chatId }: { messages: Message[], userId: string, chatId: string } = req.body;
-      
+
 
       if (!messages || !Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({
@@ -159,6 +159,12 @@ CRITICAL: Use as few tools as possible. If you already have the information you 
 
 CRITICAL: Each response must include at least one tool call.
 
+CRITICAL: Tool responses use preview format for long content: "Preview text...\${VAR_1}"
+- The preview shows you what the content is, the variable contains the full data
+- When you see "Resume for John...\${VAR_1}", you have the complete resume content
+- Variables are automatically expanded - you can work with the full content immediately
+- Don't re-request data that's already in variables
+
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
 
@@ -168,7 +174,7 @@ I'll start by searching in drive.
 {"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
 \`\`\`
 `;
-    const { chatId } = req.body;
+    const { chatId, userId } = req.body;
     const streamId = `stream_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
     // Create abort controller for this stream
@@ -198,20 +204,36 @@ I'll start by searching in drive.
 
     // Filter messages to only include from latest startChatFromHere flag
     let messagesToProcess = messages;
-    
+
     // Find the latest message with startChatFromHere flag
-    const latestSummaryIndex = messages.findLastIndex((msg: any) => msg.startChatFromHere);
+    let latestSummaryIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].startChatFromHere) {
+        latestSummaryIndex = i;
+        break;
+      }
+    }
     if (latestSummaryIndex !== -1) {
       messagesToProcess = messages.slice(latestSummaryIndex);
       console.log(`🔄 [CONTEXT FILTER] Found startChatFromHere at index ${latestSummaryIndex}, using ${messagesToProcess.length} messages instead of ${messages.length}`);
     }
-    
+
+    // Get current chat for variable substitution
+    let currentChat: any = undefined;
+    if (chatId) {
+      try {
+        currentChat = await this.chatService.getChat(userId, chatId);
+      } catch (error) {
+        console.warn('Could not get chat for variable substitution:', error);
+      }
+    }
+
     // Prepare messages for Ollama chat API - format for chat completion
     // Convert participant-based messages to role-based for Ollama
-    const ollama_messages = messagesToProcess.map(msg => {
+    const ollama_messages = messagesToProcess.map((msg: any) => {
       let originalRole = msg.from?.id || 'user';
       let role = originalRole;
-      
+
       // Normalize roles for Ollama (same logic as non-streaming)
       if (role === 'system') {
         role = 'user'; // Map system messages to user role so AI treats them as context
@@ -220,11 +242,104 @@ I'll start by searching in drive.
       } else {
         role = 'user';
       }
+
+      // Handle tool messages differently - ONLY use forModel data for tools
+      let content = '';
       
-      
+      if (msg.type === 'tool') {
+        console.log(`🔧 [TOOL MESSAGE] Processing tool message, ignoring original content`);
+        // For tool messages, start with empty content and ONLY add forModel data
+        content = '';
+      } else {
+        // For non-tool messages, use original content with variable substitution
+        content = msg.content || '';
+        if (currentChat && this.toolRegistry.getContextMiddleware()) {
+          content = this.toolRegistry.getContextMiddleware()!.substituteVariables(content, currentChat);
+        }
+      }
+
+      // Process toolExecutions for data.forModel
+      if (msg.toolExecutions && Array.isArray(msg.toolExecutions)) {
+        console.log(`🔧 [TOOL PROCESSING] Processing ${msg.toolExecutions.length} tool executions for message`);
+
+        for (const toolExecution of msg.toolExecutions) {
+          if (toolExecution.success && toolExecution.data?.forModel) {
+            let forModelData = typeof toolExecution.data.forModel === 'string'
+              ? toolExecution.data.forModel
+              : JSON.stringify(toolExecution.data.forModel, null, 2);
+
+            // CRITICAL: Substitute variables in forModel data so model gets actual content
+            if (currentChat && this.toolRegistry.getContextMiddleware()) {
+              const substitutedData = this.toolRegistry.getContextMiddleware()!.substituteVariables(forModelData, currentChat);
+              console.log(`🔧 [VARIABLE SUBSTITUTION] Original: ${forModelData.length} chars, Substituted: ${substitutedData.length} chars`);
+              forModelData = substitutedData;
+            }
+
+            content += `\n\nTool Execution Result:\n${forModelData}`;
+            console.log(`✅ [TOOL PROCESSING] Added forModel data from tool execution:`, {
+              executionId: toolExecution.executionId,
+              dataLength: forModelData.length,
+              hasVariables: forModelData.includes('${'),
+            });
+          } else if (msg.toolExecutions.length > 0) {
+            console.log(`⚠️ [TOOL PROCESSING] Skipping tool execution:`, {
+              success: toolExecution.success,
+              hasForModel: !!toolExecution.data?.forModel,
+              executionId: toolExecution.executionId
+            });
+          }
+        }
+      }
+
+      // Check if the message content itself is a tool execution response
+      if (msg.type === 'tool' && msg.content) {
+        console.log(`🔧 [TOOL CONTENT] Processing tool message content: ${msg.content.length} chars`);
+        try {
+          const toolResponse = JSON.parse(msg.content);
+          console.log(`🔧 [TOOL CONTENT] Parsed tool response:`, {
+            success: toolResponse.success,
+            hasForModel: !!toolResponse.data?.forModel,
+            hasForUI: !!toolResponse.data?.forUI,
+            forModelType: Array.isArray(toolResponse.data?.forModel) ? `array[${toolResponse.data.forModel.length}]` : typeof toolResponse.data?.forModel,
+            forUIType: Array.isArray(toolResponse.data?.forUI) ? `array[${toolResponse.data.forUI.length}]` : typeof toolResponse.data?.forUI
+          });
+          
+          if (toolResponse.success && toolResponse.data?.forModel) {
+            let forModelData = typeof toolResponse.data.forModel === 'string'
+              ? toolResponse.data.forModel
+              : JSON.stringify(toolResponse.data.forModel, null, 2);
+
+            console.log(`🔧 [TOOL CONTENT] ForModel data before substitution: ${forModelData.substring(0, 200)}...`);
+
+            // CRITICAL: Substitute variables in forModel data so model gets actual content
+            if (currentChat && this.toolRegistry.getContextMiddleware()) {
+              const substitutedData = this.toolRegistry.getContextMiddleware()!.substituteVariables(forModelData, currentChat);
+              console.log(`🔧 [VARIABLE SUBSTITUTION] Original: ${forModelData.length} chars, Substituted: ${substitutedData.length} chars`);
+              forModelData = substitutedData;
+            }
+
+            content += `\n\nTool Execution Result:\n${forModelData}`;
+            console.log(`✅ [TOOL PROCESSING] Added forModel data from message content:`, {
+              executionId: toolResponse.executionId,
+              dataLength: forModelData.length,
+              success: toolResponse.success
+            });
+          } else {
+            console.log(`⚠️ [TOOL PROCESSING] Tool message has no forModel data or failed - content will be empty`);
+          }
+        } catch (error) {
+          console.log(`⚠️ [TOOL PROCESSING] Could not parse tool response from message content:`, error);
+        }
+      }
+
+      // Log final content for debugging
+      if (msg.type === 'tool') {
+        console.log(`🔧 [FINAL TOOL CONTENT] Final content for model (${content.length} chars):`, content.substring(0, 300) + (content.length > 300 ? '...' : ''));
+      }
+
       return {
         role,
-        content: msg.content || '',
+        content, // Now includes both original content AND tool execution data
       };
     });
 
@@ -235,14 +350,28 @@ I'll start by searching in drive.
         content: systemPrompt,
       });
     }
-    
+
 
     // Log context sizes for debugging
     const systemPromptLength = systemPrompt.length;
     const totalContentLength = ollama_messages.reduce((total, msg) => total + msg.content.length, 0);
     const estimatedInputTokens = Math.ceil(totalContentLength / 4); // Rough estimation
-    
+
     console.log(`📊 [TOKEN INFO] System prompt: ${systemPromptLength} chars, Total content: ${totalContentLength} chars, Estimated input tokens: ${estimatedInputTokens}, Messages: ${ollama_messages.length} (filtered from ${messages.length})`);
+    
+    // Log individual message sizes for debugging
+    ollama_messages.forEach((msg, index) => {
+      if (msg.content.length > 1000) {
+        console.log(`📊 [LARGE MESSAGE] Message ${index} (${msg.role}): ${msg.content.length} chars, ~${Math.ceil(msg.content.length / 4)} tokens`);
+      }
+    });
+    
+    // Log the actual request being sent to model
+    console.log(`📤 [MODEL REQUEST] Sending ${JSON.stringify({
+      model: modelConfig.id,
+      messages: ollama_messages.map(m => ({ role: m.role, content: m.content.substring(0, 100) + '...' })),
+      stream: true
+    }).length} chars to model`);
 
     try {
       // Use direct Ollama API call with concurrent support and abort controller
@@ -373,5 +502,145 @@ I'll start by searching in drive.
         res.end();
       }
     }
+  }
+
+  // Build the model request that gets sent to Ollama
+  private async buildModelRequest(agent: any, messages: any[], systemPrompt: string): Promise<any> {
+    const modelId = agent.model || this.modelManagementService.getDefaultModelId();
+    const modelConfig = await this.modelManagementService.getModel(modelId);
+    
+    if (!modelConfig) {
+      throw new Error(`Model ${modelId} not found`);
+    }
+
+    // Process messages exactly like streamChat does
+    const messagesToProcess = messages.filter((m: any) => !m.isLoading);
+    
+    const ollama_messages = messagesToProcess.map((msg: any) => {
+      let originalRole = msg.from?.id || 'user';
+      let content = msg.content;
+      
+      // Check if this is a tool message BEFORE we change the role
+      // Look for tool message indicators in original message structure
+      const isToolMessage = originalRole === 'tool' || msg.type === 'tool' || msg.messageType === 'tool';
+      
+      // If this is a tool message, parse the content and use ONLY forModel data
+      if (isToolMessage) {
+        try {
+          const parsedContent = JSON.parse(msg.content);
+          if (parsedContent?.data?.forModel !== undefined) {
+            content = JSON.stringify(parsedContent.data.forModel);
+          }
+        } catch (e) {
+          // If parsing fails, use original content
+          console.warn('Failed to parse tool message content:', e);
+        }
+      }
+      
+      // Now set the role for Ollama
+      let role = originalRole;
+      if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
+        role = 'assistant';
+      } else if (originalRole === 'user') {
+        role = 'user';
+      } else if (isToolMessage) {
+        role = 'system'; // Tool messages become system messages for Ollama
+      }
+      
+      return { role, content };
+    });
+
+    // Add system prompt if available
+    if (systemPrompt) {
+      ollama_messages.unshift({
+        role: 'system',
+        content: systemPrompt
+      });
+    }
+
+    return {
+      model: modelConfig.id,
+      messages: ollama_messages,
+      stream: true,
+      options: {
+        temperature: modelConfig.options?.temperature || 0.1,
+        top_p: modelConfig.options?.top_p,
+        // Type-safe access to Ollama-specific options
+        ...(modelConfig.apiType === 'ollama' && {
+          top_k: (modelConfig.options as any).top_k,
+          keep_alive: (modelConfig.options as any).keep_alive,
+          num_predict: (modelConfig.options as any).num_predict || 4096, // Set max tokens for response
+        }),
+        // Type-safe access to OpenAI-specific options
+        ...(modelConfig.apiType === 'openai' && {
+          max_tokens: (modelConfig.options as any).max_tokens,
+          frequency_penalty: (modelConfig.options as any).frequency_penalty,
+          presence_penalty: (modelConfig.options as any).presence_penalty,
+        }),
+        // Type-safe access to Anthropic-specific options
+        ...(modelConfig.apiType === 'anthropic' && {
+          max_tokens: (modelConfig.options as any).max_tokens,
+        }),
+      },
+    };
+  }
+
+  // Build system prompt for an agent
+  private async buildSystemPrompt(agent: any): Promise<string> {
+    const agentDescription = agent.description || 'You are a helpful AI assistant.';
+
+    // Build system prompt with agent description and tool instructions
+    const agenttoolIds = agent.toolIds || [];
+    const allTools = this.toolRegistry.getAllTools();
+    const systemTools = ['conversation_complete', 'prompt_user'];
+    const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
+    const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
+
+    // Build tool descriptions for system prompt
+    const toolDescriptions = agentToolsList
+      .map((tool: any) => {
+        const params = tool.inputSchema?.properties
+          ? Object.keys(tool.inputSchema.properties)
+              .map((key) => key)
+              .join(', ')
+          : '';
+        return `${tool.id}(${params}) - ${tool.description}`;
+      })
+      .join('\n');
+
+    const systemPrompt = `${agentDescription}
+/nothink
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need.
+
+CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
+
+CRITICAL: You are a helpful AI assistant.
+
+The user may share content that includes preview format like "Preview text...\\$\{VAR_X\}". When you see this format, the \\$\{VAR_X\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+Available tools:
+${toolDescriptions}`;
+
+    return systemPrompt;
+  }
+
+  // Get the exact model request for a chat (for exports)
+  public async getRawModelRequest(chatId: string, agentId: string): Promise<any> {
+    const agent = await this.agentManagementService.getAgent(agentId);
+    if (!agent) {
+      throw new Error(`Agent ${agentId} not found`);
+    }
+
+    const chat = await this.chatService.getChat('default-user', chatId);
+    if (!chat) {
+      throw new Error(`Chat ${chatId} not found`);
+    }
+
+    const messages = chat.messages;
+    const systemPrompt = await this.buildSystemPrompt(agent);
+    
+    // Use the exact same method that streamChat uses to build the model request
+    return await this.buildModelRequest(agent, messages, systemPrompt);
   }
 }

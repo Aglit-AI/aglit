@@ -39,7 +39,7 @@ export function GenericResult({ result, onReauth, className = '' }: GenericResul
             </div>
             <button
               onClick={onReauth}
-              className="inline-flex items-center px-3 py-1.5 ml-3 bg-yellow-200 hover:bg-yellow-100 text-warm-900 text-xs rounded border border-yellow-300 transition-colors shadow-sm"
+              className="inline-flex items-center px-3 py-1.5 ml-3 bg-gray-200 hover:bg-gray-100 text-gray-900 text-xs rounded border border-gray-300 transition-colors shadow-sm"
             >
               <RefreshCcw size={12} className="mr-1.5" />
               Re-authenticate with {providerName}

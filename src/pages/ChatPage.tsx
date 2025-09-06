@@ -6,6 +6,7 @@ import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
 import { useChatStateStore } from '../stores/chatStateStore';
+import { useRawModelRequest } from '../hooks/useChat';
 
 interface ChatPageProps {
   chat: Chat;
@@ -23,6 +24,7 @@ export function ChatPage({
   onSettingsClick,
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
+  const rawModelRequest = useRawModelRequest();
 
   // Early return with error state if chat is null/undefined
   if (!chat) {
@@ -55,29 +57,42 @@ export function ChatPage({
     setShowSettings(false);
   };
 
-  const handleExport = () => {
-    const exportData = {
-      chatId: chat.id,
-      title: chat.title,
-      createdAt: chat.createdAt,
-      updatedAt: chat.updatedAt,
-      messages: chat.messages.map((message, index) => ({
-        index,
-        ...message,
-      })),
-    };
+  const handleExport = async () => {
+    try {
+      // Get the verbatim model request from the backend
+      let modelRequestData = null;
+      try {
+        modelRequestData = await rawModelRequest.mutateAsync(chat.id);
+      } catch (error) {
+        console.warn('Could not fetch raw model request:', error);
+      }
 
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+      const exportData = {
+        chatId: chat.id,
+        title: chat.title,
+        createdAt: chat.createdAt,
+        updatedAt: chat.updatedAt,
+        messages: chat.messages.map((message, index) => ({
+          index,
+          ...message,
+        })),
+        rawModelRequest: modelRequestData, // The exact request sent to Ollama including processed messages
+      };
 
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `chat-${chat.id}-${new Date().toISOString().split('T')[0]}.json`;
+      const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
 
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `chat-${chat.id}-${new Date().toISOString().split('T')[0]}.json`;
+
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Export failed:', error);
+    }
   };
 
   return (

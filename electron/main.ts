@@ -153,6 +153,9 @@ async function createWindow() {
     try {
       console.log('🚀 Starting MCP Service immediately...');
 
+      // Create chat service (needed by MCP router for context optimization)
+      const chatService = new ChatService();
+
       // Create and mount the MCP router with configuration
       mcpRouter = createMCPRouter({
         google: {
@@ -161,14 +164,14 @@ async function createWindow() {
           redirectUri:
             process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback',
         },
+        chatService,
       });
 
       // Start the MCP server immediately
       await mcpRouter.startMCPServer();
       console.log('✅ MCP Server started successfully');
 
-      // Create chat service (needed by agent router)
-      const chatService = new ChatService();
+      // chatService already created above
 
       // Create routers
       const agentRouter = createAgentRouter({
@@ -223,6 +226,7 @@ async function createWindow() {
       // Create and mount the chat router
       const chatRouter = createChatRouter({
         chatService,
+        agentChatService: (agentRouter as any).agentChatService,
       });
 
       // Create and mount the model router

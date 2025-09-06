@@ -181,6 +181,7 @@ export interface MCPRouterConfig {
     clientSecret: string;
     redirectUri: string;
   };
+  chatService?: any; // TODO: Import proper ChatService type
 }
 
 export interface MCPRouterDependencies {
@@ -194,7 +195,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
   // Initialize OAuth manager and tool registry
   const oauthManager = new OAuthManager();
-  const toolRegistry = new ToolRegistry(oauthManager);
+  const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
 
   // Initialize MCP server
   const mcpServer = new Server(

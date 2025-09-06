@@ -15,9 +15,12 @@ export interface ApiResponse<T = unknown> {
 }
 
 // Tool execution specific responses
-export interface ToolExecutionSuccessResponse<T = unknown> extends ApiResponse<T> {
+export interface ToolExecutionSuccessResponse<T = unknown> {
   success: true;
-  data: T;
+  data: {
+    forUI: unknown; // Rich UI representation with previews and context hints
+    forModel: T; // Context-optimized data specifically for the model conversation
+  };
   message?: string;
   executionId: string;
 }

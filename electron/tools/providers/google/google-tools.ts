@@ -3,6 +3,7 @@ import { google } from 'googleapis';
 import { ToolExecutionResponse } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
+import { ToolExecutionContext } from '../../tool-registry.js';
 import { CalendarService } from './services/calendar-service.js';
 import { ContactsService } from './services/contacts-service.js';
 import { DriveService } from './services/drive-service.js';
@@ -235,6 +236,7 @@ export class GoogleToolsProvider implements ToolProvider {
     ];
   }
 
+
   /**
    * Wrapper to handle Google tool results consistently
    * Checks for error/needsAuth fields and converts them to proper ToolExecutionResponse format
@@ -281,7 +283,8 @@ export class GoogleToolsProvider implements ToolProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: UserConnection
+    userConnection?: UserConnection,
+    context?: ToolExecutionContext
   ): Promise<ToolExecutionResponse> {
     if (!userConnection) {
       const scopeError = new Error('SCOPE_REQUIRED');
@@ -307,20 +310,154 @@ export class GoogleToolsProvider implements ToolProvider {
     });
 
     switch (toolName) {
-      case 'google_calendar_list':
-        return this.wrapToolResult(await this.calendarService.listEvents(auth, args));
-      case 'google_drive_list':
-        return this.wrapToolResult(await this.driveService.listFiles(auth, args));
-      case 'google_drive_read_file':
-        return this.wrapToolResult(await this.driveService.readFile(auth, args));
-      case 'google_drive_write_file':
-        return this.wrapToolResult(await this.driveService.writeFile(auth, args));
-      case 'google_gmail_list':
-        return this.wrapToolResult(await this.gmailService.listMessages(auth, args));
-      case 'google_gmail_send':
-        return this.wrapToolResult(await this.gmailService.sendMessage(auth, args));
-      case 'google_find_contact':
-        return this.wrapToolResult(await this.contactsService.findContact(auth, args));
+      case 'google_calendar_list': {
+        const result = await this.calendarService.listEvents(auth, args);
+        return this.wrapToolResult({ forUI: result, forModel: result });
+      }
+      case 'google_drive_list': {
+        const result = await this.driveService.listFiles(auth, args);
+        
+        // The drive service returns files directly, not wrapped in a "files" property
+        const files = Array.isArray(result) ? result : [];
+        
+        console.log(`🔧 [GOOGLE DRIVE LIST] Processing ${files.length} file results`);
+        console.log(`🔧 [GOOGLE DRIVE LIST] Result structure:`, {
+          isArray: Array.isArray(result),
+          resultType: typeof result,
+          fileCount: files.length
+        });
+        
+        // Create forModel with optimization or fallback to result
+        let forModel: any;
+        
+        if (context?.chat && context?.contextMiddleware && files.length > 0) {
+          console.log(`🔧 [GOOGLE DRIVE LIST] Adding previews to ${files.length} files`);
+          
+          forModel = files.map((file: any) => {
+            const optimizedFile: any = {};
+            
+            // Copy only essential fields
+            if (file.name) optimizedFile.name = file.name;
+            if (file.id) optimizedFile.id = file.id;
+            if (file.driveUrl) optimizedFile.driveUrl = file.driveUrl;
+            if (file.owners) optimizedFile.owners = file.owners;
+            
+            // Add preview to file name if long
+            if (file.name && file.name.length > 20) {
+              const nameVar = context.contextMiddleware.createChatVariable(file.name, context.chat);
+              optimizedFile.name = `${file.name.substring(0, 20)}...\${${nameVar}}`;
+            }
+            
+            // Add preview to file ID 
+            if (file.id) {
+              const idVar = context.contextMiddleware.createChatVariable(file.id, context.chat);
+              optimizedFile.id = `${file.id.substring(0, 8)}...\${${idVar}}`;
+            }
+            
+            // Add preview to drive URL
+            if (file.driveUrl) {
+              const urlVar = context.contextMiddleware.createChatVariable(file.driveUrl, context.chat);
+              optimizedFile.driveUrl = `https://drive.google.com/...\${${urlVar}}`;
+            }
+            
+            // Add preview to owner name if long  
+            if (file.owners?.[0]?.displayName && file.owners[0].displayName.length > 15) {
+              const ownerVar = context.contextMiddleware.createChatVariable(file.owners[0].displayName, context.chat);
+              optimizedFile.owners = [{
+                ...file.owners[0],
+                displayName: `${file.owners[0].displayName.substring(0, 15)}...\${${ownerVar}}`
+              }];
+            }
+            
+            // Add preview to email if long
+            if (file.owners?.[0]?.emailAddress && file.owners[0].emailAddress.length > 20) {
+              const emailVar = context.contextMiddleware.createChatVariable(file.owners[0].emailAddress, context.chat);
+              if (!optimizedFile.owners) {
+                optimizedFile.owners = [{ ...file.owners[0] }];
+              }
+              optimizedFile.owners[0].emailAddress = `${file.owners[0].emailAddress.substring(0, 15)}...\${${emailVar}}`;
+            }
+            
+            return optimizedFile;
+          });
+          
+          console.log(`🔧 [GOOGLE DRIVE LIST] Original: ${JSON.stringify(result).length} chars, With previews: ${JSON.stringify(forModel).length} chars`);
+        } else {
+          // No optimization available, just return the files
+          forModel = files;
+        }
+        
+        console.log(`🔧 [GOOGLE DRIVE LIST] Final forModel:`, Array.isArray(forModel) ? `Array with ${forModel.length} files` : forModel);
+        
+        return this.wrapToolResult({ forUI: result, forModel });
+      }
+      case 'google_drive_read_file': {
+        const result = await this.driveService.readFile(auth, args);
+        
+        console.log(`🔧 [GOOGLE DRIVE] Processing file read result for ${result.fileName || 'unknown file'}`);
+        
+        // Create ultra-minimal forModel - store everything as variables
+        let forModel: any = {};
+
+        // Store everything as variables if context is available
+        if (context?.chat && context?.contextMiddleware) {
+          // Store file name as variable
+          if (result.fileName) {
+            const nameVar = context.contextMiddleware.createChatVariable(result.fileName, context.chat);
+            forModel.name = `\${${nameVar}}`;
+          }
+
+          // Store file ID as variable
+          if (result.fileId) {
+            const idVar = context.contextMiddleware.createChatVariable(result.fileId, context.chat);
+            forModel.id = `\${${idVar}}`;
+          }
+
+          // Store content as variables
+          if (result.textContent && result.textContent.length > 20) {
+            const contentVar = context.contextMiddleware.createChatVariable(result.textContent, context.chat);
+            forModel.content = `\${${contentVar}}`;
+          } else if (result.textContent) {
+            forModel.content = result.textContent;
+          }
+
+          if (result.parsedContent && result.parsedContent.length > 20) {
+            const parsedVar = context.contextMiddleware.createChatVariable(result.parsedContent, context.chat);
+            forModel.parsed = `\${${parsedVar}}`;
+          } else if (result.parsedContent) {
+            forModel.parsed = result.parsedContent;
+          }
+
+          console.log(`🔧 [GOOGLE DRIVE READ] Original: ${JSON.stringify(result).length} chars, Optimized: ${JSON.stringify(forModel).length} chars`);
+        } else {
+          // No context optimization available
+          forModel = {
+            name: result.fileName,
+            id: result.fileId,
+            content: result.textContent,
+            parsed: result.parsedContent,
+          };
+          console.log(`🔧 [GOOGLE DRIVE READ] No chat context available, using unoptimized content`);
+        }
+        
+        return this.wrapToolResult({ forUI: result, forModel });
+      }
+      case 'google_drive_write_file': {
+        const result = await this.driveService.writeFile(auth, args);
+        return this.wrapToolResult({ forUI: result, forModel: result });
+      }
+      case 'google_gmail_list': {
+        const result = await this.gmailService.listMessages(auth, args);
+        return this.wrapToolResult({ forUI: result, forModel: result });
+      }
+      case 'google_gmail_send': {
+        const result = await this.gmailService.sendMessage(auth, args);
+        return this.wrapToolResult({ forUI: result, forModel: result });
+      }
+      case 'google_find_contact': {
+        const result = await this.contactsService.findContact(auth, args);
+        return this.wrapToolResult({ forUI: result, forModel: result });
+      }
       default:
         return {
           success: false,

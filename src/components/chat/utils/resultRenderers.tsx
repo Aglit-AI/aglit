@@ -35,7 +35,9 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         Array.isArray(result.data)),
     propMapper: result => ({
       messages:
-        result && typeof result === 'object' && result.success === true ? result.data : result,
+        result && typeof result === 'object' && result.success === true 
+          ? result.data?.forUI || result.data 
+          : result,
     }),
   },
   google_gmail_send: {
@@ -67,7 +69,7 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
       typeof result === 'object' &&
       (result.success === true || result.results !== undefined),
     propMapper: (result, toolName, onReauth) => ({
-      data: result.success === true ? result.data : result,
+      data: result.success === true ? result.data?.forUI || result.data : result,
       onReauth,
     }),
   },
@@ -83,7 +85,9 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         Array.isArray(result.data)),
     propMapper: result => ({
       events:
-        result && typeof result === 'object' && result.success === true ? result.data : result,
+        result && typeof result === 'object' && result.success === true 
+          ? result.data?.forUI || result.data 
+          : result,
     }),
   },
 
@@ -97,14 +101,18 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         result.success === true &&
         Array.isArray(result.data)),
     propMapper: result => ({
-      files: result && typeof result === 'object' && result.success === true ? result.data : result,
+      files: result && typeof result === 'object' && result.success === true 
+        ? result.data?.forUI || result.data 
+        : result,
     }),
   },
   google_drive_read_file: {
     component: DriveFilePreview,
     validator: result => {
       // Handle both wrapped and unwrapped result formats
-      const data = result && typeof result === 'object' && result.success === true && result.data
+      const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
+        ? result.data.forUI
+        : result && typeof result === 'object' && result.success === true && result.data
         ? result.data
         : result;
       
@@ -112,7 +120,9 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
       return data && typeof data === 'object' && data.fileId && data.fileName && data.url && data.signedUrl && data.signedPreviewUrl;
     },
     propMapper: result => {
-      const data = result && typeof result === 'object' && result.success === true && result.data
+      const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
+        ? result.data.forUI
+        : result && typeof result === 'object' && result.success === true && result.data
         ? result.data
         : result;
       
@@ -205,9 +215,11 @@ export function renderSpecializedResult(
     return null;
   }
 
-  // For wrapped successful results, validate against the inner data
+  // For wrapped successful results, validate against the inner forUI data
   const dataToValidate =
-    result && typeof result === 'object' && result.success === true && result.data
+    result && typeof result === 'object' && result.success === true && result.data?.forUI
+      ? result.data.forUI
+      : result && typeof result === 'object' && result.success === true && result.data
       ? result.data
       : result;
 

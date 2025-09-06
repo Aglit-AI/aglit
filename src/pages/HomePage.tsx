@@ -59,15 +59,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         <div className="absolute inset-0 bg-gradient-to-br from-neutral-200 via-neutral-100 to-neutral-200 dark:from-emerald-950/20 dark:via-cyan-950/10 dark:to-blue-950/20"></div>
 
         {/* Top left flowing waves */}
-        <div className="absolute top-0 left-0 w-full h-60 opacity-25 dark:opacity-30">
+        <div className="absolute top-0 left-[-100%] w-[300%] h-60 opacity-25 dark:opacity-30">
           <svg
             width="100%"
             height="240"
-            viewBox="0 0 1200 240"
+            viewBox="0 0 3600 240"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
-            className="animate-pulse"
-            style={{ animationDuration: '6s' }}
+            className="animate-wave-flow"
             preserveAspectRatio="none"
           >
             <defs>
@@ -78,16 +77,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </linearGradient>
             </defs>
             <path
-              d="M0,120 Q300,60 600,90 Q900,120 1200,75 L1200,0 L0,0 Z"
+              d="M0,140 Q300,80 600,100 Q900,50 1200,80 Q1500,110 1800,70 Q2100,100 2400,90 Q2700,60 3000,85 Q3300,110 3600,65 L3600,0 L0,0 Z"
               fill="url(#topWaveGradient)"
             />
             <path
-              d="M0,150 Q300,90 600,120 Q900,150 1200,105 L1200,0 L0,0 Z"
+              d="M0,170 Q450,100 750,130 Q1050,80 1350,110 Q1650,140 1950,100 Q2250,130 2550,120 Q2850,90 3150,115 Q3450,140 3600,95 L3600,0 L0,0 Z"
               fill="url(#topWaveGradient)"
               opacity="0.7"
             />
             <path
-              d="M0,180 Q300,120 600,150 Q900,180 1200,135 L1200,0 L0,0 Z"
+              d="M0,200 Q600,130 900,160 Q1200,110 1500,140 Q1800,170 2100,130 Q2400,160 2700,150 Q3000,120 3300,145 Q3600,170 3600,125 L3600,0 L0,0 Z"
               fill="url(#topWaveGradient)"
               opacity="0.5"
             />
@@ -95,15 +94,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </div>
 
         {/* Bottom right flowing waves */}
-        <div className="absolute bottom-0 right-0 w-full h-60 opacity-25 dark:opacity-30">
+        <div className="absolute bottom-0 left-[-100%] w-[300%] h-60 opacity-25 dark:opacity-30">
           <svg
             width="100%"
             height="240"
-            viewBox="0 0 1200 240"
+            viewBox="0 0 3600 240"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
-            className="animate-pulse"
-            style={{ animationDuration: '8s', animationDelay: '2s' }}
+            className="animate-wave-flow"
+            style={{ animationDelay: '2s' }}
             preserveAspectRatio="none"
           >
             <defs>
@@ -114,16 +113,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </linearGradient>
             </defs>
             <path
-              d="M1200,120 Q900,180 600,150 Q300,120 0,165 L0,240 L1200,240 Z"
+              d="M3600,100 Q3000,160 2400,140 Q1800,120 1200,150 Q600,180 0,155 L0,240 L3600,240 Z"
               fill="url(#bottomWaveGradient)"
             />
             <path
-              d="M1200,90 Q900,150 600,120 Q300,90 0,135 L0,240 L1200,240 Z"
+              d="M3600,70 Q2700,130 2100,110 Q1500,90 900,120 Q300,150 0,125 L0,240 L3600,240 Z"
               fill="url(#bottomWaveGradient)"
               opacity="0.7"
             />
             <path
-              d="M1200,60 Q900,120 600,90 Q300,60 0,105 L0,240 L1200,240 Z"
+              d="M3600,40 Q2400,100 1800,80 Q1200,60 600,90 Q150,120 0,95 L0,240 L3600,240 Z"
               fill="url(#bottomWaveGradient)"
               opacity="0.5"
             />

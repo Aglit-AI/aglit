@@ -31,7 +31,7 @@ export class AgentManagementService {
   async executeAgentTool(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const { toolName, arguments: args, userId } = req.body;
+      const { toolName, arguments: args, userId, chatId } = req.body;
 
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
@@ -55,7 +55,7 @@ export class AgentManagementService {
       }
 
       // Execute the tool - trust that tool implementations return ToolExecutionResponse
-      const result = await this.toolRegistry.executeTool(toolName, args, userId);
+      const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId);
       res.json(result);
     } catch (error: any) {
       console.error('Execute tool error:', error);
