@@ -6,6 +6,15 @@ import {
   GoogleGmailMessage,
 } from './tool-types';
 
+// Re-export MCP types from the official SDK first
+export type {
+  CallToolRequest,
+  CallToolResult,
+  Tool,
+  TextContent,
+  JSONRPCError
+} from '@modelcontextprotocol/sdk/types.js';
+
 // Base response interface
 export interface ApiResponse<T = unknown> {
   success: boolean;
@@ -14,42 +23,59 @@ export interface ApiResponse<T = unknown> {
   message?: string;
 }
 
-// Tool execution specific responses
-export interface ToolExecutionSuccessResponse<T = unknown> {
-  success: true;
-  data: {
-    forUI: unknown; // Rich UI representation with previews and context hints
-    forModel: T; // Context-optimized data specifically for the model conversation
+// Chat context update information
+export interface UpdatedChatContext {
+  chatId: string;
+  chat: {
+    contextVariables?: Record<string, string>;
+    contextVectorSets?: Record<string, any>;
+    [key: string]: any; // Allow other chat properties
   };
-  message?: string;
-  executionId: string;
+  hasContextVariables: boolean;
+  variableNames: string[];
+  vectorSetIds: string[];
 }
 
-export interface ToolExecutionErrorResponse extends ApiResponse<never> {
-  success: false;
-  error: string;
-  errorType?: 'auth' | 'validation' | 'network' | 'unknown';
-  message?: string;
-  executionId: string;
-  // OAuth-specific error fields
-  requiredScope?: string;
-  providerId?: string;
-  authUrl?: string;
+// Use official MCP response types with _meta for audience annotations
+// Following MCP specification examples for audience-specific content
+export interface MCPAudienceMetadata {
+  audience?: ('user' | 'assistant')[];
+  priority?: number;
+  lastModified?: string;
+  [key: string]: unknown;
 }
 
-export type ToolExecutionResponse<T = unknown> =
-  | ToolExecutionSuccessResponse<T>
-  | ToolExecutionErrorResponse;
+// Import TextContent at module level
+import type { TextContent as MCPTextContent } from '@modelcontextprotocol/sdk/types.js';
 
-// Tool-specific response types
-export type GoogleDriveListResponse = ToolExecutionResponse<GoogleDriveFile[]>;
-export type GoogleCalendarListResponse = ToolExecutionResponse<GoogleCalendarEvent[]>;
-export type GoogleGmailListResponse = ToolExecutionResponse<GoogleGmailMessage[]>;
-export type GoogleGmailSendResponse = ToolExecutionResponse<{
-  messageId: string;
-  success: boolean;
-}>;
-export type GoogleContactSearchResponse = ToolExecutionResponse<ContactSearchResult>;
+// Extend MCP TextContent to include audience metadata
+export interface AudienceTextContent extends MCPTextContent {
+  _meta?: MCPAudienceMetadata;
+}
+
+// Create union type for JSON-RPC responses that can handle both success and error
+export type JSONRPCResponse = 
+  | {
+      jsonrpc: "2.0";
+      id: string | number | null;
+      result: { [x: string]: unknown; _meta?: { [x: string]: unknown; }; };
+    }
+  | {
+      jsonrpc: "2.0";
+      id: string | number | null;
+      error: {
+        code: number;
+        message: string;
+        data?: any;
+      };
+    };
+
+// Create our own streaming chunk type since MCP SDK doesn't export one
+export interface CallToolResultChunk {
+  type: 'progress' | 'result' | 'error';
+  progress?: number;
+  content?: Array<{ type: 'text'; text: string }>;
+}
 
 // Re-export commonly used types
 export * from './tool-types';

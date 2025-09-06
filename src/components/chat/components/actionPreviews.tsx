@@ -12,6 +12,16 @@ export function ParametersPreview({ arguments: args, className = '', chat }: Act
   const [copiedFields, setCopiedFields] = useState<Set<string>>(new Set());
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
 
+  // Debug logging for chat context
+  console.log('🔍 [ParametersPreview] Debug info:', {
+    hasChat: !!chat,
+    chatId: chat?.id,
+    hasContextVariables: !!chat?.contextVariables,
+    contextVariables: chat?.contextVariables,
+    variableCount: chat?.contextVariables ? Object.keys(chat.contextVariables).length : 0,
+    args
+  });
+
   if (Object.keys(args).length === 0) return null;
 
   const copyToClipboard = async (key: string, value: string) => {
@@ -44,17 +54,49 @@ export function ParametersPreview({ arguments: args, className = '', chat }: Act
             .map(([key, value]) => {
               // Get the original string value for copying
               const originalValue = String(value);
-              // Handle escaped newlines and variable substitution for display
-              let displayString = typeof value === 'string' ? value.replace(/\\n/g, '\n') : originalValue;
               
-              // Apply variable substitution if this is a string with variables
-              if (typeof value === 'string' && hasVariables(value)) {
-                displayString = substituteVariables(displayString);
+              // Handle variable substitution for different data types
+              let displayString: string;
+              
+              if (typeof value === 'string') {
+                // Handle escaped newlines and apply variable substitution for strings
+                displayString = value.replace(/\\n/g, '\n');
+                if (hasVariables(value)) {
+                  displayString = substituteVariables(displayString);
+                }
+              } else if (Array.isArray(value)) {
+                // Handle arrays - substitute variables in array items
+                console.log('🔍 [Array substitution] Original array:', value);
+                const substitutedArray = value.map(item => {
+                  if (typeof item === 'string' && hasVariables(item)) {
+                    const substituted = substituteVariables(item);
+                    console.log(`🔍 [Array substitution] ${item} → ${substituted}`);
+                    return substituted;
+                  }
+                  return item;
+                });
+                console.log('🔍 [Array substitution] Final array:', substitutedArray);
+                displayString = JSON.stringify(substitutedArray);
+              } else {
+                // For other types (objects, numbers, etc), use string representation
+                displayString = originalValue;
               }
               
-              // Check if the original value is long (before any truncation)
+              // Handle display based on data type
+              const isArray = Array.isArray(value);
               const isLongValue = originalValue.length > 50;
-              const displayValue = isLongValue ? displayString.substring(0, 47) + '...' : displayString;
+              
+              let displayValue: string;
+              let shouldScroll = false;
+              
+              if (isArray) {
+                // For arrays, show full content with horizontal scroll if needed
+                displayValue = displayString;
+                shouldScroll = displayString.length > 50;
+              } else {
+                // For other types, use truncation as before
+                displayValue = isLongValue ? displayString.substring(0, 47) + '...' : displayString;
+              }
               
               return (
                 <div key={key} className="flex items-start group">
@@ -63,12 +105,14 @@ export function ParametersPreview({ arguments: args, className = '', chat }: Act
                   </span>
                   <div className="flex-1 ml-2 relative">
                     <span 
-                      className="text-xs text-warm-700 dark:text-dark-surface-700 whitespace-pre-wrap block pr-6"
+                      className={`text-xs text-warm-700 dark:text-dark-surface-700 block pr-6 ${
+                        shouldScroll ? 'overflow-x-auto whitespace-nowrap' : 'whitespace-pre-wrap'
+                      }`}
                       title={isLongValue ? originalValue : undefined}
                     >
                       {displayValue}
                     </span>
-                    {isLongValue && (
+                    {(isLongValue || shouldScroll) && (
                       <button
                         onClick={() => copyToClipboard(key, originalValue)}
                         className="absolute right-0 top-0 p-1 opacity-0 group-hover:opacity-100 hover:bg-warm-100 dark:hover:bg-dark-surface-100 rounded transition-all duration-200"

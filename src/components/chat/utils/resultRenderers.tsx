@@ -5,6 +5,7 @@ import { ContactSearchResults } from '../../tools/ContactSearchResults';
 import { ConversationComplete } from '../../tools/ConversationComplete';
 import { DriveFileList } from '../../tools/DriveFileList';
 import { DriveFilePreview } from '../../tools/DriveFilePreview';
+import { DriveMultipleFilesPreview } from '../../tools/DriveMultipleFilesPreview';
 import { GenericResult } from '../../tools/GenericResult';
 import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
@@ -106,8 +107,8 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         : result,
     }),
   },
-  google_drive_read_file: {
-    component: DriveFilePreview,
+  google_drive_read_files: {
+    component: DriveMultipleFilesPreview,
     validator: result => {
       // Handle both wrapped and unwrapped result formats
       const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
@@ -116,8 +117,8 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         ? result.data
         : result;
       
-      // New clean format: just check for required fields
-      return data && typeof data === 'object' && data.fileId && data.fileName && data.url && data.signedUrl && data.signedPreviewUrl;
+      // Check for multiple files format
+      return data && typeof data === 'object' && Array.isArray(data.files) && typeof data.totalFiles === 'number';
     },
     propMapper: result => {
       const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
@@ -126,35 +127,7 @@ const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
         ? result.data
         : result;
       
-      // Map new clean format to the format the original component expects
-      return { 
-        result: {
-          fileId: data.fileId,
-          fileName: data.fileName,
-          mimeType: data.mimeType,
-          size: data.size,
-          content: data.parsedContent || '', // Map parsedContent to content
-          driveUrl: data.url,
-          documentPreview: {
-            hasParsedContent: !!data.parsedContent,
-            hasDocumentMetadata: true, // Always show iframe option
-            parsedContent: data.parsedContent || null,
-            documentMetadata: data.signedPreviewUrl || `https://drive.google.com/file/d/${data.fileId}/preview`, // Use signed preview URL for iframe, fallback to public
-            originalDocument: {
-              fileId: data.fileId,
-              fileName: data.fileName,
-              mimeType: data.mimeType,
-              size: data.size,
-              webViewLink: data.url,
-              downloadLink: data.signedUrl,
-              createdTime: data.createdTime,
-              modifiedTime: data.modifiedTime,
-              owners: data.owners,
-            },
-            supportsToggle: !!data.parsedContent
-          }
-        }
-      };
+      return { result: data };
     },
   },
 

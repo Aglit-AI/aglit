@@ -87,13 +87,13 @@ export const theme = {
 export const cssVariables = `
   --font-primary: Inter Tight, Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif;
   
-  --color-background: #fdf9f3;
-  --color-background-secondary: #f6f4f0;
-  --color-text-primary: #78716c;
-  --color-text-secondary: #a8a29e; 
-  --color-text-tertiary: #d6d3d1;
-  --color-input-background: rgba(246, 244, 240, 0.9);
-  --color-border: #d6d3d1;
+  --color-background: #ffffff;
+  --color-background-secondary: #f8f9fa;
+  --color-text-primary: #495057;
+  --color-text-secondary: #6c757d; 
+  --color-text-tertiary: #adb5bd;
+  --color-input-background: rgba(248, 249, 250, 0.9);
+  --color-border: #dee2e6;
   --color-accent-yellow: #9ca3af;
   
   --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);

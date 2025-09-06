@@ -8,6 +8,7 @@ import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 
 export interface ProposedTool {
   id: string;
@@ -43,6 +44,25 @@ export const ToolProposal = React.memo(
     const chat = chats.find(c => c.id === chatId);
     const agentId = chat?.agentId;
     const { data: agentConfig } = useGetAgent(agentId || '');
+    const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
+
+    // Debug logging for ToolProposal
+    React.useEffect(() => {
+      const hasVariableInActions = actions.some(action => hasVariables(action.description));
+      if (hasVariableInActions) {
+        console.log('🔍 [ToolProposal] Variable substitution debug:', {
+          actions: actions.map(action => ({ 
+            tool: action.tool, 
+            description: action.description,
+            hasVariables: hasVariables(action.description)
+          })),
+          hasChat: !!chat,
+          hasContextVariables: !!chat?.contextVariables,
+          contextVariables: chat?.contextVariables,
+          chatId
+        });
+      }
+    }, [actions, chat, chatId, hasVariables]);
 
     // Auto-execution effect
     useEffect(() => {
@@ -167,7 +187,7 @@ export const ToolProposal = React.memo(
                         ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
                         : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
                     }`}
-                    title={action.description}
+                    title={hasVariables(action.description) ? substituteVariables(action.description) : action.description}
                   >
                     {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
                     {label}
@@ -228,7 +248,7 @@ export const ToolProposal = React.memo(
 
                 <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
                   <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed mb-3">
-                    {action.description}
+                    {hasVariables(action.description) ? substituteVariables(action.description) : action.description}
                   </div>
 
                   {/* Action Buttons */}

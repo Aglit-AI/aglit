@@ -16,9 +16,11 @@ import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
 import {
   RequestOptions,
-  ToolExecutionErrorResponse,
-  ToolExecutionResponse,
-  ToolExecutionSuccessResponse,
+  UpdatedChatContext,
+  JSONRPCResponse,
+  CallToolResult,
+  CallToolResultChunk,
+  TextContent,
 } from '../../shared/types/api';
 
 // Types moved from the tools service
@@ -450,10 +452,10 @@ export function useAgentTools() {
   };
 }
 
-// Re-export for backward compatibility
-export type ToolExecutionResult = ToolExecutionResponse;
-export type ToolExecutionSuccess<T = unknown> = ToolExecutionSuccessResponse<T>;
-export type ToolExecutionError = ToolExecutionErrorResponse;
+// Re-export for backward compatibility with MCP types
+export type ToolExecutionResult = JSONRPCResponse;
+export type ToolExecutionSuccess = JSONRPCResponse;
+export type ToolExecutionError = JSONRPCResponse;
 
 // Helper function to check if a tool with the same name and arguments has been executed in the chat
 function findCachedToolResult(
@@ -530,36 +532,85 @@ export function useToolExecution() {
         }
 
         const requestBody = {
-          toolName,
-          arguments: args,
-          userId,
-          agentId,
-          provider,
-          chatId,
+          jsonrpc: '2.0',
+          method: 'tools/call',
+          id: Date.now(),
+          params: {
+            name: toolName,
+            arguments: args
+          },
+          _meta: {
+            chatId,
+            userId,
+            agentId,
+            provider
+          }
         };
 
 
         const response = (await makeRequest(
-          `/agents/${agentId || 'executive-assistant-default'}/execute`,
+          `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
           {
             method: 'POST',
             body: JSON.stringify(requestBody),
           }
-        )) as ToolExecutionResponse;
+        )) as JSONRPCResponse;
 
+        console.log(`📨 [TOOL RESPONSE] Received response for ${toolName}:`, {
+          hasResult: 'result' in response,
+          hasError: 'error' in response,
+          hasUpdatedContext: 'result' in response ? !!(response.result as any)._meta?.updatedChatContext : false,
+          responseKeys: Object.keys(response)
+        });
 
-        if (response.success) {
-          return response as ToolExecutionSuccess;
-        } else {
-          const errorResponse = response as ToolExecutionErrorResponse;
-          console.error(`❌ Tool execution failed for ${toolName}:`, errorResponse.error);
+        if ('result' in response && response.result) {
+          // Handle updated chat context if present  
+          if ((response.result as any)._meta?.updatedChatContext) {
+            const updatedContext = (response.result as any)._meta.updatedChatContext;
+            console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
+              hasContextVariables: updatedContext.hasContextVariables,
+              variableCount: updatedContext.variableNames?.length || 0,
+              vectorSetCount: updatedContext.vectorSetIds?.length || 0
+            });
+            
+            // Since we only received variable names (not values), we need to reload the chat
+            // The chat was already saved on the backend with the actual variable values
+            if (chatStateStore && updatedContext.chatId && updatedContext.hasContextVariables) {
+              console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
+              
+              // First try to get the specific chat from backend to get updated contextVariables
+              try {
+                (async () => {
+                  if (window.electronAPI && 'getChat' in window.electronAPI) {
+                    const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
+                    if (updatedChat && updatedChat.contextVariables) {
+                      console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
+                      chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
+                    }
+                  }
+                })().catch(err => {
+                  console.warn('Failed to reload specific chat:', err);
+                  // Fallback to reloading all chats
+                  chatStateStore.getState().loadChatsFromBackend();
+                });
+              } catch (err) {
+                console.warn('Failed to reload chat, falling back to full reload:', err);
+                chatStateStore.getState().loadChatsFromBackend();
+              }
+            }
+          }
+          
+          return response;
+        } else if ('error' in response && response.error) {
+          const errorResponse = response.error;
+          console.error(`❌ Tool execution failed for ${toolName}:`, errorResponse.message);
 
           // Check if this is a "File not found" error for Google Drive tools
-          if (errorResponse.error && errorResponse.error.includes('File not found') && 
-              (toolName === 'google_drive_read_file' || toolName === 'google_drive_write_file') && chatId) {
+          if (errorResponse.message && errorResponse.message.includes('File not found') && 
+              (toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file') && chatId) {
             
             // Extract file ID from error message or args
-            const fileId = args.fileId || 'unknown';
+            const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
             
             // Send a hidden message to inform about the invalid file ID
             const { sendMessage } = useMessageStore.getState();
@@ -576,22 +627,30 @@ export function useToolExecution() {
           }
 
           // Check if this is a SCOPE_REQUIRED error from the response
-          if (errorResponse.error === 'SCOPE_REQUIRED' && errorResponse.requiredScope) {
+          if (errorResponse.code === -32004 && errorResponse.data) {
+            const authData = errorResponse.data;
             return {
-              success: false,
-              error: 'SCOPE_REQUIRED',
-              requiredScope: errorResponse.requiredScope,
-              providerId: errorResponse.providerId,
-              authUrl: errorResponse.authUrl,
-              message: errorResponse.message,
-            } as ToolExecutionError;
+              jsonrpc: '2.0',
+              id: response.id,
+              error: {
+                code: -32004,
+                message: 'Authentication required',
+                data: authData
+              }
+            };
           }
 
+          return response;
+        } else {
+          // Unexpected response format
           return {
-            success: false,
-            error: errorResponse.error || 'Tool execution failed',
-            message: errorResponse.message,
-          } as ToolExecutionError;
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32000,
+              message: 'Unexpected response format'
+            }
+          };
         }
       } catch (error: unknown) {
         // Check if this is a scope-related error from the server
@@ -605,13 +664,18 @@ export function useToolExecution() {
           error.details.error === 'SCOPE_REQUIRED'
         ) {
           return {
-            success: false,
-            error: 'SCOPE_REQUIRED',
-            requiredScope: (error.details as any).requiredScope,
-            providerId: (error.details as any).providerId,
-            authUrl: (error.details as any).authUrl,
-            message: (error.details as any).message,
-          } as ToolExecutionError;
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32004,
+              message: 'Authentication required',
+              data: {
+                requiredScope: (error.details as any).requiredScope,
+                providerId: (error.details as any).providerId,
+                authUrl: (error.details as any).authUrl,
+              }
+            }
+          };
         }
 
         // Also check if the error message itself contains SCOPE_REQUIRED
@@ -622,21 +686,26 @@ export function useToolExecution() {
         ) {
           const requiredScope = error.message.split(':')[1];
           return {
-            success: false,
-            error: 'SCOPE_REQUIRED',
-            requiredScope,
-            providerId: 'google', // Default to google for now
-            authUrl: '', // Will be generated by the frontend
-            message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
-          } as ToolExecutionError;
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32004,
+              message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
+              data: {
+                requiredScope,
+                providerId: 'google',
+                authUrl: ''
+              }
+            }
+          };
         }
 
         // Check if this is a "File not found" error from the catch block
         if (error instanceof Error && error.message.includes('File not found') && 
-            (toolName === 'google_drive_read_file' || toolName === 'google_drive_write_file') && chatId) {
+            (toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file') && chatId) {
           
           // Extract file ID from error message or args
-          const fileId = args.fileId || 'unknown';
+          const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
           
           // Send a hidden message to inform about the invalid file ID
           const { sendMessage } = useMessageStore.getState();
@@ -654,10 +723,179 @@ export function useToolExecution() {
 
         setError(error instanceof Error ? error.message : 'Unknown error');
         return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error occurred',
-          message: 'An unexpected error occurred during tool execution',
-        } as ToolExecutionError;
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32000,
+            message: error instanceof Error ? error.message : 'Unknown error occurred'
+          }
+        } as JSONRPCResponse;
+      } finally {
+        setExecuting(false);
+      }
+    },
+    [chatStateStore]
+  );
+
+  const executeToolStreaming = useCallback(
+    async (
+      toolName: string,
+      args: Record<string, unknown>,
+      userId: string,
+      agentId?: string,
+      provider?: string,
+      chatId?: string,
+      onStreamUpdate?: (type: string, data: any) => void
+    ): Promise<ToolExecutionResult> => {
+      try {
+        setExecuting(true);
+        setError(null);
+
+        // Create MCP-compliant request body with streaming flag
+        const mcpRequestBody = {
+          jsonrpc: '2.0',
+          method: 'tools/call',
+          id: Date.now(),
+          params: {
+            name: toolName,
+            arguments: args
+          },
+          _meta: {
+            stream: true,
+            chatId,
+            userId,
+            agentId,
+            provider
+          }
+        };
+
+        const response = await fetch(`${BASE_URL}/agents/${agentId || 'executive-assistant-default'}/tools/execute`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(mcpRequestBody),
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        if (!response.body) {
+          throw new Error('No response body for streaming request');
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let result: ToolExecutionResult | null = null;
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            
+            if (done) break;
+
+            const chunk = decoder.decode(value, { stream: true });
+            const lines = chunk.split('\n');
+
+            for (const line of lines) {
+              if (line.trim() === '' || !line.startsWith('data: ')) continue;
+
+              try {
+                const eventData = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
+                const { type, data } = eventData;
+
+                // Call the stream update callback if provided
+                if (onStreamUpdate) {
+                  onStreamUpdate(type, data);
+                }
+
+                // Store the final result
+                if (type === 'result') {
+                  result = data;
+                } else if (type === 'error') {
+                  throw new Error(data.error || 'Stream execution failed');
+                }
+              } catch (parseError) {
+                console.warn('Failed to parse SSE event:', line, parseError);
+              }
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+
+        if (!result) {
+          throw new Error('No result received from streaming execution');
+        }
+
+        console.log(`📨 [STREAMING TOOL RESPONSE] Received response for ${toolName}:`, {
+          hasResult: !!(result as any).result,
+          hasError: !!(result as any).error,
+          hasUpdatedContext: !!(result as any).result?._meta?.updatedChatContext,
+          responseKeys: Object.keys(result)
+        });
+
+        // Handle the result the same way as the regular executeTool
+        if ('result' in result && result.result) {
+          // Handle updated chat context if present
+          if ((result.result as any)._meta?.updatedChatContext) {
+            const updatedContext = (result.result as any)._meta.updatedChatContext;
+            console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
+              hasContextVariables: updatedContext.hasContextVariables,
+              variableCount: updatedContext.variableNames?.length || 0,
+              vectorSetCount: updatedContext.vectorSetIds?.length || 0
+            });
+            
+            if (chatStateStore && updatedContext.chatId && updatedContext.hasContextVariables) {
+              console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
+              
+              try {
+                (async () => {
+                  if (window.electronAPI && 'getChat' in window.electronAPI) {
+                    const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
+                    if (updatedChat && updatedChat.contextVariables) {
+                      console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
+                      chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
+                    }
+                  }
+                })().catch(err => {
+                  console.warn('Failed to reload specific chat:', err);
+                  chatStateStore.getState().loadChatsFromBackend();
+                });
+              } catch (err) {
+                console.warn('Failed to reload chat, falling back to full reload:', err);
+                chatStateStore.getState().loadChatsFromBackend();
+              }
+            }
+          }
+          
+          return result;
+        } else if ('error' in result && result.error) {
+          const errorResponse = result.error;
+          console.error(`❌ Streaming tool execution failed for ${toolName}:`, errorResponse.message);
+          return result;
+        } else {
+          // Unexpected response format
+          return {
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32000,
+              message: 'Unexpected streaming response format'
+            }
+          };
+        }
+      } catch (error: unknown) {
+        setError(error instanceof Error ? error.message : 'Unknown error');
+        return {
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32000,
+            message: error instanceof Error ? error.message : 'Unknown error occurred'
+          }
+        } as JSONRPCResponse;
       } finally {
         setExecuting(false);
       }
@@ -669,6 +907,7 @@ export function useToolExecution() {
     executing,
     error,
     executeTool,
+    executeToolStreaming,
   };
 }
 

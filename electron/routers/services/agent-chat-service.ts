@@ -160,7 +160,7 @@ export class AgentChatService {
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agentConfig.toolIds || [];
     const allTools = this.toolRegistry.getAllTools();
-    const systemTools = ['conversation_complete', 'prompt_user'];
+    const systemTools = ['conversation_complete', 'prompt_user', 'analyze_context'];
     const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
     const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
 
@@ -530,7 +530,7 @@ I'll start by searching in drive.
     // Build system prompt with agent description and tool instructions
     const agenttoolIds = agent.toolIds || [];
     const allTools = this.toolRegistry.getAllTools();
-    const systemTools = ['conversation_complete', 'prompt_user'];
+    const systemTools = ['conversation_complete', 'prompt_user', 'analyze_context'];
     const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
     const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
 
@@ -554,6 +554,8 @@ CRITICAL: Do not make up tool inputs. Use other tools to get the information you
 CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
 
 CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\{VAR_X\}". When you see this format, the \\$\{VAR_X\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+CRITICAL: When the user asks you to analyze context, summarize data, or provide insights about information in the conversation, you MUST use the analyze_context tool. Never generate fake analysis or make up information - always use the analyze_context tool to access and analyze actual context variables and data.
 
 Available tools:
 ${toolDescriptions}`;

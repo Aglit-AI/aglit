@@ -17,6 +17,15 @@ export interface DriveFileResponse {
   textContent?: string;
 }
 
+export interface DriveMultipleFilesResponse {
+  files: DriveFileResponse[];
+  totalFiles: number;
+  failedFiles?: Array<{
+    fileId: string;
+    error: string;
+  }>;
+}
+
 export interface DriveFileMetadata {
   id: string;
   name: string;

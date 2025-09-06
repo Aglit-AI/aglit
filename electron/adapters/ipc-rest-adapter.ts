@@ -184,11 +184,10 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
     { ipc: 'sendChatMessage', method: 'POST', path: '/agents/:agentId/send', streaming: true },
     { ipc: 'getChatModels', method: 'GET', path: '/chat/models' },
     { ipc: 'getChatHealth', method: 'GET', path: '/chat/health' },
-    { ipc: 'executeTool', method: 'POST', path: '/agents/tools/execute' },
     // Fixed routes - removed duplicate /agents/agents/
     { ipc: 'getUserTools', method: 'GET', path: '/agents/users/tools' },
     { ipc: 'getAgentToolsById', method: 'GET', path: '/agents/:agentId/tools' },
-    { ipc: 'executeAgentTool', method: 'POST', path: '/agents/:agentId/execute' },
+    { ipc: 'executeAgentTool', method: 'POST', path: '/agents/:agentId/tools/execute' },
     { ipc: 'cancelChatStream', method: 'POST', path: '/agents/:agentId/cancel-stream' },
     // Chat persistence endpoints
     { ipc: 'getChats', method: 'GET', path: '/chats/:userId' },

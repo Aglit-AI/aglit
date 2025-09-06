@@ -3,7 +3,7 @@ export type ToolName =
   // Google Workspace tools
   | 'google_calendar_list'
   | 'google_drive_list'
-  | 'google_drive_read_file'
+  | 'google_drive_read_files'
   | 'google_drive_write_file'
   | 'google_gmail_list'
   | 'google_gmail_send'
@@ -11,6 +11,7 @@ export type ToolName =
   // System tools
   | 'conversation_complete'
   | 'prompt_user'
+  | 'analyze_context'
   | 'cite_document'
   | 'search_conversation';
 

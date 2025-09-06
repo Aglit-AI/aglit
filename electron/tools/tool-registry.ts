@@ -1,6 +1,4 @@
 import { injectable } from 'tsyringe';
-import { ContextMiddleware } from './middleware/context-middleware.js';
-import { ContextManager } from '../services/context-manager.js';
 import { OAuthManager } from './auth/oauth-manager.js';
 import { ChatService } from '../services/chat-service.js';
 
@@ -22,7 +20,6 @@ export interface Tool {
 
 export interface ToolExecutionContext {
   userId: string;
-  contextMiddleware?: any;
   chatId?: string;
   chat?: any; // The actual chat object with contextVariables and contextVectorSets
 }
@@ -32,7 +29,7 @@ export interface ToolProvider {
   requiresAuth: boolean;
   getTools(): Tool[];
   executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any>;
-  executeToolsWithContext?(toolName: string, args: Record<string, any>, userConnection?: any, chat?: any, contextMiddleware?: any): Promise<any>;
+  executeToolsWithContext?(toolName: string, args: Record<string, any>, userConnection?: any, chat?: any): Promise<any>;
 }
 
 export interface ToolRegistryDependencies {
@@ -45,18 +42,13 @@ export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
   private oauthManager?: OAuthManager;
-  private contextMiddleware?: ContextMiddleware;
   private chatService?: ChatService;
 
   constructor(dependencies: ToolRegistryDependencies = {}) {
     this.oauthManager = dependencies.oauthManager;
     this.chatService = dependencies.chatService;
     
-    // Initialize context optimization
-    const contextManager = new ContextManager();
-    this.contextMiddleware = new ContextMiddleware(contextManager);
-    
-    console.log('🔧 ToolRegistry initialized with context optimization');
+    console.log('🔧 ToolRegistry initialized');
   }
 
   private getUserConnection(userId: string, providerId: string) {
@@ -105,14 +97,13 @@ export class ToolRegistry {
           // Use the tool name for execution (whether it came from id or name field)
           const toolName = (tool as any).id || (tool as any).name;
           
-          // Use executeToolsWithContext if available (for variable substitution support)
+          // Use executeToolsWithContext if available
           if (typeof (provider as any).executeToolsWithContext === 'function') {
             return await (provider as any).executeToolsWithContext(
               toolName, 
               parameters, 
               userConnection, 
               context?.chat,
-              context?.contextMiddleware,
               userId
             );
           }
@@ -140,28 +131,21 @@ export class ToolRegistry {
     return { variables: 0, vectorSets: 0, totalCharsSaved: 0 };
   }
 
-  /**
-   * Get the context middleware for tools to use
-   */
-  getContextMiddleware(): ContextMiddleware | undefined {
-    return this.contextMiddleware;
-  }
 
-  async executeTool(name: string, parameters: any, userId: string, chatId?: string, chat?: any): Promise<any> {
+
+  async executeTool(name: string, parameters: any, userId: string, chatId?: string, chat?: any, streamUpdate?: (type: string, data: any) => void): Promise<any> {
     const tool = this.getTool(name);
     if (!tool) {
       return {
-        success: false,
-        content: `Tool '${name}' not found`,
-        error: 'Tool not registered'
+        content: [{ type: 'text', text: `Tool '${name}' not found` }],
+        isError: true
       };
     }
 
     if (!tool.execute) {
       return {
-        success: false,
-        content: `Tool '${name}' does not have an execute method`,
-        error: 'Tool execution not implemented'
+        content: [{ type: 'text', text: `Tool '${name}' does not have an execute method` }],
+        isError: true
       };
     }
 
@@ -170,20 +154,46 @@ export class ToolRegistry {
     if (chatId && !chatContext && this.chatService) {
       try {
         chatContext = await this.chatService.getChat(userId, chatId);
-        console.log(`📋 Loaded chat ${chatId} for context optimization`);
+        console.log(`📋 Loaded chat ${chatId} for context:`, {
+          found: !!chatContext,
+          hasContextVariables: !!(chatContext?.contextVariables),
+          variableCount: Object.keys(chatContext?.contextVariables || {}).length,
+          chatExists: !!chatContext
+        });
       } catch (error) {
         console.warn(`⚠️ Failed to load chat ${chatId} for context:`, error);
         // Continue without chat context
       }
+    } else if (chatId && chatContext) {
+      console.log(`📋 Using provided chat ${chatId} for context:`, {
+        hasContextVariables: !!(chatContext?.contextVariables),
+        variableCount: Object.keys(chatContext?.contextVariables || {}).length
+      });
     }
 
     try {
+      // Execute tool with simple context
       const result = await tool.execute(parameters, { 
         userId, 
-        contextMiddleware: this.contextMiddleware, 
         chatId, 
-        chat: chatContext 
+        chat: chatContext,
+        streamUpdate 
       });
+      
+      // Include updated chat context in the result if it was modified
+      if (result && typeof result === 'object' && chatContext) {
+        console.log(`🔄 [TOOL REGISTRY] Tool execution result for chat ${chatId}:`, {
+          hasChatContext: !!chatContext,
+          hasContextVariables: !!(chatContext.contextVariables),
+          variableCount: Object.keys(chatContext.contextVariables || {}).length
+        });
+        
+        result.updatedContext = {
+          chatId,
+          chat: chatContext
+        };
+      }
+      
       return result;
     } catch (error: any) {
       console.error(`❌ Tool ${name} execution failed:`, error);
@@ -191,25 +201,25 @@ export class ToolRegistry {
       // Handle OAuth/scope errors specially
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
         return {
-          success: false,
-          error: 'SCOPE_REQUIRED',
-          requiredScope: error.scopeError.requiredScope,
-          providerId: error.scopeError.providerId,
-          authUrl: error.scopeError.authUrl,
-          message: error.scopeError.message,
-          content: `Authentication required: ${error.scopeError.message}`,
-          fixTool: {
-            type: 'restart_auth',
+          content: [{ type: 'text', text: `Authentication required: ${error.scopeError.message}` }],
+          isError: true,
+          _meta: {
+            error: 'SCOPE_REQUIRED',
+            requiredScope: error.scopeError.requiredScope,
             providerId: error.scopeError.providerId,
-            message: 'Click to authenticate with your account'
+            authUrl: error.scopeError.authUrl,
+            fixTool: {
+              type: 'restart_auth',
+              providerId: error.scopeError.providerId,
+              message: 'Click to authenticate with your account'
+            }
           }
         };
       }
 
       return {
-        success: false,
-        content: `Tool execution failed: ${String(error)}`,
-        error: String(error)
+        content: [{ type: 'text', text: `Tool execution failed: ${String(error)}` }],
+        isError: true
       };
     }
   }
