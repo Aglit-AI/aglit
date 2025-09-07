@@ -47,6 +47,7 @@
     "express": "^5.1.0",
     "googleapis": "^159.0.0",
     "helmet": "^8.1.0",
+    "jsonic": "^2.16.0",
     "lucide-react": "^0.454.0",
     "node-fetch": "^2.7.0",
     "ollama-ai-provider": "^1.2.0",
