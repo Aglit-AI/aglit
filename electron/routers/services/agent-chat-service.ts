@@ -1,6 +1,4 @@
 import { Request, Response } from 'express';
-import { streamText, type CoreMessage } from 'ai';
-import { createOllama } from 'ollama-ai-provider';
 
 import { AgentManagementService } from './agent-management-service.js';
 import { ModelManagementService } from './model-management-service.js';
@@ -268,7 +266,7 @@ export class AgentChatService {
     // Helper function to describe schema properties recursively
     const describeProperty = (prop: any, indent = '    '): string => {
       let propDesc = `${prop.type}`;
-      
+
       if (prop.type === 'array' && prop.items) {
         if (prop.items.type === 'object' && prop.items.properties) {
           const itemProps = Object.entries(prop.items.properties).map(([itemName, itemProp]: [string, any]) => {
@@ -286,7 +284,7 @@ export class AgentChatService {
         }).join('\n');
         propDesc = `object:\n${objProps}`;
       }
-      
+
       return propDesc;
     };
 
@@ -294,7 +292,7 @@ export class AgentChatService {
     const toolDescriptions = agentToolsList
       .map((tool: any) => {
         let description = `${tool.id} - ${tool.description}`;
-        
+
         // Add input parameters with descriptions
         if (tool.inputSchema?.properties) {
           const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
@@ -307,7 +305,7 @@ export class AgentChatService {
             description += `\n  Parameters:\n${params.map((p: string) => `    • ${p}`).join('\n')}`;
           }
         }
-        
+
         // Add output schema information
         if (tool.outputSchema?.properties) {
           const outputs = Object.entries(tool.outputSchema.properties).map(([name, prop]: [string, any]) => {
@@ -319,7 +317,7 @@ export class AgentChatService {
             description += `\n  Returns:\n${outputs.map((o: string) => `    • ${o}`).join('\n')}`;
           }
         }
-        
+
         return description;
       })
       .join('\n\n');
@@ -347,7 +345,7 @@ ${toolDescriptions}`;
     if (!agent) {
       throw new Error(`Agent ${agentId} not found`);
     }
-    
+
     return await this.buildSystemPrompt(agent);
   }
 

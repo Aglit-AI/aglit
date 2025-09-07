@@ -1,11 +1,13 @@
+import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { create } from 'zustand';
 
+import { JSONRPCResponse } from '../../shared/types/api.js';
+import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
+import { agentKeys } from '../hooks/useAgents';
 import { userContextService } from '../services/user-context';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
-import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
-import { agentKeys } from '../hooks/useAgents';
 
 interface MessageState {
   // Track active streams by chat ID
@@ -165,9 +167,8 @@ function describeSchema(schema: any, isArray: boolean = false): string {
     const props = Object.entries(schema.properties).map(([name, prop]: [string, any]) => {
       const isRequired = schema.required?.includes(name);
       const propDesc = prop.description ? ` - ${prop.description}` : '';
-      const typeInfo = prop.type === 'array' && prop.items
-        ? `array of ${prop.items.type || 'items'}`
-        : prop.type;
+      const typeInfo =
+        prop.type === 'array' && prop.items ? `array of ${prop.items.type || 'items'}` : prop.type;
       return `${name} (${typeInfo})${isRequired ? '' : '?'}${propDesc}`;
     });
 
@@ -191,9 +192,9 @@ const processFieldsRecursively = (data: any, chatId: string): any => {
     for (const [key, value] of Object.entries(data)) {
       if (typeof value === 'string' || typeof value === 'number') {
         // Convert all primitive values to variables using chat store
-        const { useChatStateStore } = require('./chatStateStore');
         const { createVariable } = useChatStateStore.getState();
         const varName = createVariable(chatId, String(value));
+        // Use the variable reference without quotes since jsonic can handle unquoted values
         processed[key] = `\${${varName}}`;
       } else {
         // Recursively process nested objects/arrays
@@ -227,9 +228,8 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     const allToolsResponse = await window.electronAPI.getUserTools({});
 
     // Filter tools for this agent
-    const agentTools = allToolsResponse.tools?.filter(tool =>
-      agent.toolIds?.includes(tool.id)
-    ) || [];
+    const agentTools =
+      allToolsResponse.tools?.filter(tool => agent.toolIds?.includes(tool.id)) || [];
 
     // Build tool descriptions with schema information
     const toolDescriptions = agentTools.map(tool => {
@@ -239,11 +239,13 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
 
       // Add input parameters with descriptions if available
       if (tool.inputSchema?.properties) {
-        const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
-          const isRequired = tool.inputSchema.required?.includes(name);
-          const paramDesc = prop.description ? ` - ${prop.description}` : '';
-          return `${name} (${prop.type})${isRequired ? '' : '?'}${paramDesc}`;
-        });
+        const params = Object.entries(tool.inputSchema.properties).map(
+          ([name, prop]: [string, any]) => {
+            const isRequired = tool.inputSchema.required?.includes(name);
+            const paramDesc = prop.description ? ` - ${prop.description}` : '';
+            return `${name} (${prop.type})${isRequired ? '' : '?'}${paramDesc}`;
+          }
+        );
         if (params.length > 0) {
           description += `\\n  Parameters:\\n${params.map((p: string) => `    • ${p}`).join('\\n')}`;
         }
@@ -254,7 +256,6 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
 
     const result = toolDescriptions.join('\\n\\n') || 'No tools available';
     return result;
-
   } catch (error) {
     console.error('Failed to get agent tool descriptions:', error);
     // Fallback to basic tool list if API fails
@@ -276,18 +277,40 @@ const buildModelRequest = async (
 ) => {
   // The backend already builds the complete system prompt with /nothink, tool descriptions,
   // and all critical instructions via buildSystemPrompt method.
-  // We just use the systemPrompt as-is since it's already complete.
+  // We need to enhance it with the user's last request.
 
-  console.log('🔧 [SYSTEM PROMPT DEBUG] Using backend-provided system prompt:', {
-    promptLength: systemPrompt.length,
-    hasNothink: systemPrompt.includes('/nothink'),
-    hasTools: systemPrompt.includes('Available tools:')
+  // Find all user messages to provide complete context for instruction following
+  const userMessages = messages.filter(msg => msg.from?.id === 'user');
+  const aggregatedUserRequests = userMessages
+    .map((msg, index) => `${index + 1}. ${msg.content}`)
+    .join('\n');
+
+  // Enhance the system prompt with all user requests
+  let enhancedSystemPrompt = systemPrompt;
+  if (userMessages.length > 0) {
+    enhancedSystemPrompt = `${systemPrompt}
+
+USER INSTRUCTION HISTORY (prioritize the most recent):
+${aggregatedUserRequests}
+
+Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
+  }
+
+  console.log('🔧 [SYSTEM PROMPT DEBUG] Using enhanced system prompt:', {
+    promptLength: enhancedSystemPrompt.length,
+    hasNothink: enhancedSystemPrompt.includes('/nothink'),
+    hasTools: enhancedSystemPrompt.includes('Available tools:'),
+    hasUserHistory: enhancedSystemPrompt.includes('USER INSTRUCTION HISTORY'),
+    userMessageCount: userMessages.length,
+    mostRecentRequest:
+      userMessages.length > 0
+        ? userMessages[userMessages.length - 1].content?.substring(0, 100) + '...'
+        : 'None',
   });
 
   // Get current chat context for variable substitution
   const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
   const contextVariables = chat?.contextVariables || {};
-
 
   // Convert messages to Ollama format with variable substitution
   const ollamaMessages = messages.map((msg: Message) => {
@@ -307,16 +330,50 @@ const buildModelRequest = async (
     // Handle tool execution results - convert structuredContent fields to variables
     if (msg.type === 'tool' && msg.content) {
       try {
-        const toolResponse = JSON.parse(msg.content);
+        const toolResponse: JSONRPCResponse = JSON.parse(msg.content);
         console.log('🔧 [buildModelRequest] Tool response:', toolResponse);
 
-        // Handle MCP format: extract structuredContent from result and replace with variables
-        if (toolResponse.result && !toolResponse.result.isError && toolResponse.result.structuredContent) {
-          // Process each field in structuredContent recursively
-          const optimizedStructuredContent = processFieldsRecursively(toolResponse.result.structuredContent, chatId);
-          content = JSON.stringify(optimizedStructuredContent, null, 2);
+        // Handle MCP format: extract content from result and replace with variables
+        // Use type-safe approach to handle success vs error responses
+        if ('result' in toolResponse && toolResponse.result) {
+          // Success response - cast to CallToolResult
+          const result = toolResponse.result as CallToolResult;
 
-          console.log(`🔧 Context optimization: Processed tool result for chat ${chatId}`);
+          if (!result.isError) {
+            if (result.structuredContent) {
+              // Process structured content and convert to variables
+              const optimizedStructuredContent = processFieldsRecursively(
+                result.structuredContent,
+                chatId
+              );
+              content = JSON.stringify(optimizedStructuredContent, null, 2);
+              console.log(
+                `🔧 Context optimization: Processed structured content for chat ${chatId}`
+              );
+            } else if (result.content && result.content.length > 0) {
+              // Fall back to text content if no structured content
+              const textContents = result.content
+                .filter(c => c.type === 'text')
+                .map(c => (c as TextContent).text)
+                .join('\n');
+              content = textContents || content;
+              console.log(`🔧 Context optimization: Using text content for chat ${chatId}`);
+            }
+          } else {
+            // Error case - extract error message from content
+            if (result.content && result.content.length > 0) {
+              const errorText = result.content
+                .filter(c => c.type === 'text')
+                .map(c => (c as TextContent).text)
+                .join('\n');
+              content = errorText || content;
+            }
+            console.log('🔧 [buildModelRequest] Tool execution error, using error content');
+          }
+        } else if ('error' in toolResponse) {
+          // JSON-RPC error response
+          content = `Error: ${toolResponse.error.message}`;
+          console.log('🔧 [buildModelRequest] JSON-RPC error, using error message');
         }
       } catch (parseError) {
         console.warn('Failed to parse tool response:', parseError);
@@ -326,25 +383,24 @@ const buildModelRequest = async (
 
     return {
       role,
-      content
+      content,
     };
   });
 
-
-  // Add system prompt as the first message
+  // Add enhanced system prompt as the first message
   const messagesWithSystem = [
     {
       role: 'system' as const,
-      content: systemPrompt
+      content: enhancedSystemPrompt,
     },
-    ...ollamaMessages
+    ...ollamaMessages,
   ];
-  console.log(messagesWithSystem)
+  console.log(messagesWithSystem);
   return {
     model,
     messages: messagesWithSystem,
     stream: true,
-    options: {}
+    options: {},
   };
 };
 
@@ -435,11 +491,27 @@ I'll start by searching in drive.
 \`\`\`
 `;
 
-    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
+    let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request
     let filteredMessages = chat.messages.filter(m => !m.isLoading); // Exclude loading message
+
+    // Find all user messages to provide complete context for instruction following
+    const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
+    const aggregatedUserRequests = userMessages
+      .map((msg, index) => `${index + 1}. ${msg.content}`)
+      .join('\n');
+
+    // Enhance the system prompt with all user requests for streaming
+    if (userMessages.length > 0) {
+      systemPrompt = `${systemPrompt}
+
+USER INSTRUCTION HISTORY (prioritize the most recent):
+${aggregatedUserRequests}
+
+Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
+    }
 
     // Check if we need to trigger summarization using accurate token calculation
     // Use shared utility to calculate tokens based on what actually gets sent to model
@@ -465,9 +537,14 @@ I'll start by searching in drive.
       }
     }
 
-
     // Build optimized model request with context optimization
-    const modelRequest = await buildModelRequest(filteredMessages, systemPrompt, model, chatId, currentAgentId);
+    const modelRequest = await buildModelRequest(
+      filteredMessages,
+      systemPrompt,
+      model,
+      chatId,
+      currentAgentId
+    );
 
     const params = {
       modelRequest,
@@ -598,11 +675,27 @@ I'll start by searching in drive.
 \`\`\`
 `;
 
-    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
+    let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request - use the chat's messages
-    let filteredMessages = currentChat.messages.filter(m => !m.isLoading);
+    const filteredMessages = currentChat.messages.filter(m => !m.isLoading);
+
+    // Find all user messages to provide complete context for instruction following
+    const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
+    const aggregatedUserRequests = userMessages
+      .map((msg, index) => `${index + 1}. ${msg.content}`)
+      .join('\n');
+
+    // Enhance the system prompt with all user requests for exports
+    if (userMessages.length > 0) {
+      systemPrompt = `${systemPrompt}
+
+USER INSTRUCTION HISTORY (prioritize the most recent):
+${aggregatedUserRequests}
+
+Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
+    }
 
     // Build and return the model request
     return await buildModelRequest(filteredMessages, systemPrompt, model, chatId, agentId);
