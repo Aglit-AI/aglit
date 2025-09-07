@@ -73,13 +73,13 @@ export class AgentChatService {
   async sendMessage(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const { messages, userId, chatId }: { messages: Message[], userId: string, chatId: string } = req.body;
+      const { modelRequest, userId, chatId }: { modelRequest: OllamaModelRequest, userId: string, chatId: string } = req.body;
 
 
-      if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      if (!modelRequest || !modelRequest.messages || !Array.isArray(modelRequest.messages) || modelRequest.messages.length === 0) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid messages array',
+          error: 'Invalid modelRequest or messages array',
         });
       }
 
@@ -90,39 +90,8 @@ export class AgentChatService {
         });
       }
 
-      // Ensure chat exists - create if it doesn't
-      if (chatId) {
-        try {
-          const existingChat = await this.chatService.getChat(userId, chatId);
-          if (!existingChat) {
-            // Manually create chat entry with specific chatId to avoid ID mismatch
-            const firstUserMessage = messages.find(m => m.from?.id === 'user');
-            const chatTitle = firstUserMessage && typeof firstUserMessage.content === 'string'
-              ? firstUserMessage.content.substring(0, 50).replace(/\s+/g, ' ').trim() +
-              (firstUserMessage.content.length > 50 ? '...' : '')
-              : 'New Chat';
-
-            const newChat = {
-              id: chatId,
-              title: chatTitle,
-              messages: [],
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              userId,
-            };
-
-            // Add directly to ChatService internal map (temporary fix)
-            const key = `${userId}:${chatId}`;
-            (this.chatService as any).chats.set(key, newChat);
-          }
-        } catch (error) {
-          console.error(`❌ Failed to ensure chat exists:`, error);
-          // Continue anyway - let the downstream error handling deal with it
-        }
-      }
-
-      // Always use streaming
-      return await this.handleStreamingResponse(req, res, messages, agentId);
+      // Simplified: Just pass the pre-built model request to streaming
+      return await this.handleStreamingResponse(req, res, modelRequest, chatId);
     } catch (error) {
       console.error('Agent send error:', error);
       res.status(500).json({
@@ -135,73 +104,18 @@ export class AgentChatService {
   private async handleStreamingResponse(
     req: Request,
     res: Response,
-    messages: any[],
-    agentId: string
+    modelRequest: OllamaModelRequest,
+    chatId: string
   ) {
-    // Look up agent and model configuration
-    const agentConfig = await this.agentManagementService.getAgent(agentId);
-    if (!agentConfig) {
-      throw new Error(`Agent ${agentId} not found`);
-    }
-
-    const modelId = agentConfig.model || this.modelManagementService.getDefaultModelId();
+    // Get model configuration from the request
+    const modelId = modelRequest.model;
     const modelConfig = await this.modelManagementService.getModel(modelId);
     if (!modelConfig) {
       throw new Error(`Model ${modelId} not found`);
     }
 
-    const agentDescription = agentConfig.description || 'You are a helpful AI assistant.';
-
-
-    // Build system prompt with agent description and tool instructions
-    const agenttoolIds = agentConfig.toolIds || [];
-    const allTools = this.toolRegistry.getAllTools();
-    const systemTools = ['conversation_complete', 'prompt_user', 'analyze_context'];
-    const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
-    const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
-
-    const toolDescriptions = agentToolsList
-      .map((tool: any) => {
-        const params = tool.inputSchema?.properties
-          ? Object.entries(tool.inputSchema.properties)
-            .map(
-              ([key, value]: [string, any]) =>
-                `${key}: ${value.description || value.type || 'string'}`
-            )
-            .join(', ')
-          : '';
-        return `${tool.id}(${params}) - ${tool.description}`;
-      })
-      .join('\n');
-
-    const systemPrompt = `${agentDescription}
-/nothink
-
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need.
-
-CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
-
-CRITICAL: Use as few tools as possible. If you already have the information you need, don't request another tool to give that information. You MUST NOT HALLUCINATE TOOL INPUTS!!! i.e. don't assume a folder exists or that a file exists.
-
-CRITICAL: Each response must include at least one tool call.
-
-CRITICAL: Tool responses use preview format for long content: "Preview text...\${VAR_1}"
-- The preview shows you what the content is, the variable contains the full data
-- When you see "Resume for John...\${VAR_1}", you have the complete resume content
-- Variables are automatically expanded - you can work with the full content immediately
-- Don't re-request data that's already in variables
-
-Available tools (ONLY use these exact tool names):
-${toolDescriptions}
-
-Example format:
-I'll start by searching in drive.
-\`\`\`tool_call
-{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
-\`\`\`
-`;
-    const { chatId, userId } = req.body;
-    const streamId = `stream_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    // Simplified: Use the pre-built model request from frontend
+    const { userId } = req.body;
 
     // Create abort controller for this stream
     const abortController = new AbortController();
@@ -228,79 +142,11 @@ I'll start by searching in drive.
       }
     });
 
-    // Filter messages to only include from latest startChatFromHere flag
-    let messagesToProcess = messages;
-
-    // Find the latest message with startChatFromHere flag
-    let latestSummaryIndex = -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].startChatFromHere) {
-        latestSummaryIndex = i;
-        break;
-      }
-    }
-    if (latestSummaryIndex !== -1) {
-      messagesToProcess = messages.slice(latestSummaryIndex);
-    }
-
-    // Get current chat for variable substitution
-    let currentChat: any = undefined;
-    if (chatId) {
-      try {
-        currentChat = await this.chatService.getChat(userId, chatId);
-      } catch (error) {
-      }
-    }
-
-    // Prepare messages for Ollama chat API - format for chat completion
-    // Convert participant-based messages to role-based for Ollama
-    const ollama_messages = messagesToProcess.map((msg: any) => {
-      let originalRole = msg.from?.id || 'user';
-      let role = originalRole;
-
-      // Normalize roles for Ollama (same logic as non-streaming)
-      if (role === 'system') {
-        role = 'user'; // Map system messages to user role so AI treats them as context
-      } else if (role.includes('assistant') || role === 'executive-assistant-default') {
-        role = 'assistant';
-      } else {
-        role = 'user';
-      }
-
-      // Handle tool messages differently - ONLY use forModel data for tools
-      let content = '';
-
-      if (msg.type === 'tool') {
-        // For tool messages, start with empty content and ONLY add forModel data
-        content = '';
-      } else {
-        // For non-tool messages, use original content as-is (keep variables for token savings)
-        content = msg.content || '';
-      }
-
-      return {
-        role,
-        content, // Now includes both original content AND tool execution data
-      };
-    });
-
-    // Add system prompt as first message
-    if (systemPrompt) {
-      ollama_messages.unshift({
-        role: 'system',
-        content: systemPrompt,
-      });
-    }
-
-
     try {
-      // Build the consolidated model request using shared method
-      const modelRequest = await this.buildModelRequest(agentConfig, messages, systemPrompt, currentChat);
-
-      // Log context sizes for debugging
-      const systemPromptLength = systemPrompt.length;
+      // Log for debugging
       const totalContentLength = modelRequest.messages.reduce((total, msg) => total + msg.content.length, 0);
-      const estimatedInputTokens = Math.ceil(totalContentLength / 4); // Rough estimation
+      const estimatedInputTokens = Math.ceil(totalContentLength / 4);
+      console.log(`📤 [BACKEND] Streaming ${modelRequest.messages.length} messages, ~${estimatedInputTokens} tokens`);
 
 
       // Use direct Ollama API call with concurrent support and abort controller
@@ -407,102 +253,6 @@ I'll start by searching in drive.
     }
   }
 
-  // Build the model request that gets sent to Ollama
-  private async buildModelRequest(
-    agent: AgentConfig,
-    messages: Message[],
-    systemPrompt: string,
-    currentChat?: Chat
-  ): Promise<OllamaModelRequest> {
-    const modelId = agent.model || this.modelManagementService.getDefaultModelId();
-    const modelConfig = await this.modelManagementService.getModel(modelId);
-
-    if (!modelConfig) {
-      throw new Error(`Model ${modelId} not found`);
-    }
-
-    // Process messages exactly like streamChat does
-    const messagesToProcess = messages.filter((m: Message) => !m.isLoading);
-
-    const ollama_messages: OllamaMessage[] = messagesToProcess.map((msg: Message) => {
-      const originalRole = msg.from?.id || 'user';
-
-      // Now set the role for Ollama
-      let role: 'user' | 'system' | 'assistant' = 'user';
-      if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
-        role = 'assistant';
-      } else if (originalRole === 'user') {
-        role = 'user';
-      }
-
-      // Handle tool messages differently - ONLY use forModel data for tools
-      let content = '';
-
-      if (msg.type === 'tool') {
-        // For tool messages, start with empty content and ONLY add forModel data
-        content = '';
-      } else {
-        // For non-tool messages, use original content as-is (keep variables for token savings)
-        content = msg.content || '';
-      }
-
-
-      // Check if the message content itself is a tool execution response
-      if (msg.type === 'tool' && msg.content) {
-        try {
-          const toolResponse = JSON.parse(msg.content);
-
-          if (toolResponse.success && toolResponse.data?.forModel) {
-            let forModelData = typeof toolResponse.data.forModel === 'string'
-              ? toolResponse.data.forModel
-              : JSON.stringify(toolResponse.data.forModel, null, 2);
-
-            // Keep variables as-is for token savings - they'll be expanded only when tools need them
-            content += `\n\nTool Execution Result:\n${forModelData}`;
-          }
-        } catch (parseError) {
-        }
-      }
-
-      return { role, content };
-    });
-
-    // Add system prompt if available
-    if (systemPrompt) {
-      ollama_messages.unshift({
-        role: 'system',
-        content: systemPrompt
-      });
-    }
-
-    const modelRequest: OllamaModelRequest = {
-      model: modelConfig.id,
-      messages: ollama_messages,
-      stream: true,
-      options: {
-        temperature: modelConfig.options?.temperature || 0.1,
-        top_p: modelConfig.options?.top_p,
-        // Type-safe access to Ollama-specific options
-        ...(modelConfig.apiType === 'ollama' && {
-          top_k: (modelConfig.options as any).top_k,
-          keep_alive: (modelConfig.options as any).keep_alive,
-          num_predict: (modelConfig.options as any).num_predict || 4096, // Set max tokens for response
-        }),
-        // Type-safe access to OpenAI-specific options
-        ...(modelConfig.apiType === 'openai' && {
-          max_tokens: (modelConfig.options as any).max_tokens,
-          frequency_penalty: (modelConfig.options as any).frequency_penalty,
-          presence_penalty: (modelConfig.options as any).presence_penalty,
-        }),
-        // Type-safe access to Anthropic-specific options
-        ...(modelConfig.apiType === 'anthropic' && {
-          max_tokens: (modelConfig.options as any).max_tokens,
-        }),
-      },
-    };
-
-    return modelRequest;
-  }
 
   // Build system prompt for an agent
   private async buildSystemPrompt(agent: AgentConfig): Promise<string> {
@@ -515,17 +265,64 @@ I'll start by searching in drive.
     const allRequiredTools = [...new Set([...agenttoolIds, ...systemTools])];
     const agentToolsList = allTools.filter((tool: any) => allRequiredTools.includes(tool.id));
 
-    // Build tool descriptions for system prompt
+    // Helper function to describe schema properties recursively
+    const describeProperty = (prop: any, indent = '    '): string => {
+      let propDesc = `${prop.type}`;
+      
+      if (prop.type === 'array' && prop.items) {
+        if (prop.items.type === 'object' && prop.items.properties) {
+          const itemProps = Object.entries(prop.items.properties).map(([itemName, itemProp]: [string, any]) => {
+            const itemDesc = itemProp.description ? ` - ${itemProp.description}` : '';
+            return `${indent}  • ${itemName} (${describeProperty(itemProp, indent + '  ')})${itemDesc}`;
+          }).join('\n');
+          propDesc = `array of objects:\n${itemProps}`;
+        } else {
+          propDesc = `array of ${prop.items.type}`;
+        }
+      } else if (prop.type === 'object' && prop.properties) {
+        const objProps = Object.entries(prop.properties).map(([objName, objProp]: [string, any]) => {
+          const objDesc = objProp.description ? ` - ${objProp.description}` : '';
+          return `${indent}  • ${objName} (${describeProperty(objProp, indent + '  ')})${objDesc}`;
+        }).join('\n');
+        propDesc = `object:\n${objProps}`;
+      }
+      
+      return propDesc;
+    };
+
+    // Build tool descriptions for system prompt with detailed parameter and output descriptions
     const toolDescriptions = agentToolsList
       .map((tool: any) => {
-        const params = tool.inputSchema?.properties
-          ? Object.keys(tool.inputSchema.properties)
-            .map((key) => key)
-            .join(', ')
-          : '';
-        return `${tool.id}(${params}) - ${tool.description}`;
+        let description = `${tool.id} - ${tool.description}`;
+        
+        // Add input parameters with descriptions
+        if (tool.inputSchema?.properties) {
+          const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
+            const isRequired = tool.inputSchema.required?.includes(name);
+            const paramDesc = prop.description ? ` - ${prop.description}` : '';
+            const propType = describeProperty(prop);
+            return `${name} (${propType})${isRequired ? '' : '?'}${paramDesc}`;
+          });
+          if (params.length > 0) {
+            description += `\n  Parameters:\n${params.map((p: string) => `    • ${p}`).join('\n')}`;
+          }
+        }
+        
+        // Add output schema information
+        if (tool.outputSchema?.properties) {
+          const outputs = Object.entries(tool.outputSchema.properties).map(([name, prop]: [string, any]) => {
+            const outputDesc = prop.description ? ` - ${prop.description}` : '';
+            const propType = describeProperty(prop);
+            return `${name} (${propType})${outputDesc}`;
+          });
+          if (outputs.length > 0) {
+            description += `\n  Returns:\n${outputs.map((o: string) => `    • ${o}`).join('\n')}`;
+          }
+        }
+        
+        return description;
       })
-      .join('\n');
+      .join('\n\n');
 
     const systemPrompt = `${agentDescription}
 /nothink
@@ -544,22 +341,14 @@ ${toolDescriptions}`;
     return systemPrompt;
   }
 
-  // Get the exact model request for a chat (for exports)
-  public async getRawModelRequest(chatId: string, agentId: string): Promise<OllamaModelRequest> {
+  // Get system prompt for an agent
+  public async getSystemPrompt(agentId: string): Promise<string> {
     const agent = await this.agentManagementService.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent ${agentId} not found`);
     }
-
-    const chat = await this.chatService.getChat('default-user', chatId);
-    if (!chat) {
-      throw new Error(`Chat ${chatId} not found`);
-    }
-
-    const messages = chat.messages;
-    const systemPrompt = await this.buildSystemPrompt(agent);
-
-    // Use the exact same method that streamChat uses to build the model request
-    return await this.buildModelRequest(agent, messages, systemPrompt, chat);
+    
+    return await this.buildSystemPrompt(agent);
   }
+
 }

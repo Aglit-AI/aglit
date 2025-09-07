@@ -1,6 +1,7 @@
 import { google } from 'googleapis';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GoogleToolBase } from './shared/google-tool-base.js';
+import { DoclingDocParsingService } from '../system/services/docling-doc-parsing-service.js';
 
 /**
  * Google Drive Read Tool - Read content from Google Drive files
@@ -10,8 +11,19 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   protected readonly toolName = 'Google Drive Files (Read Content)';
   protected readonly toolDescription = 'Read content from Google Drive files';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';
+  
+  private doclingService: DoclingDocParsingService | null = null;
 
-  protected getInputSchema() {
+  // Lazy initialization of DoclingService only when needed
+  private getDoclingService(): DoclingDocParsingService {
+    if (!this.doclingService) {
+      console.log('📖 Initializing DoclingDocParsingService on-demand');
+      this.doclingService = new DoclingDocParsingService();
+    }
+    return this.doclingService;
+  }
+
+  public getInputSchema() {
     return {
       type: 'object',
       properties: {
@@ -22,6 +34,30 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         }
       },
       required: ['fileIds']
+    };
+  }
+
+  public getOutputSchema() {
+    return {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              fileId: { type: 'string' },
+              fileName: { type: 'string' },
+              mimeType: { type: 'string' },
+              size: { type: 'number' },
+              url: { type: 'string' },
+              parsedContent: { type: 'string' }
+            }
+          }
+        },
+        totalFiles: { type: 'number' }
+      },
+      required: ['files', 'totalFiles']
     };
   }
 
@@ -112,6 +148,16 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       'text/markdown', 'application/xml', 'text/xml'
     ];
 
+    const microsoftOfficeFormats = [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
+      'application/msword', // .doc  
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
+      'application/vnd.ms-excel', // .xls
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
+      'application/vnd.ms-powerpoint', // .ppt
+      'application/pdf'
+    ];
+
     if (supportedTextFormats.includes(file.mimeType || '')) {
       // Direct text file download
       const response = await drive.files.get({
@@ -127,6 +173,78 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         mimeType: exportMimeType,
       });
       parsedContent = String(response.data || '');
+    } else if (microsoftOfficeFormats.includes(file.mimeType || '')) {
+      // Try Docling parsing for Office documents
+      try {
+        const doclingService = this.getDoclingService();
+        const serviceReady = await doclingService.ensureServiceRunning();
+        
+        if (serviceReady) {
+          // For Word documents, try the enhanced parsing first
+          if (file.mimeType?.includes('wordprocessingml') || file.mimeType?.includes('msword')) {
+            try {
+              const enhancedResult = await doclingService.parseEnhanced(signedUrl);
+              if (enhancedResult.success && enhancedResult.content) {
+                parsedContent = enhancedResult.content;
+                console.log('📖 Used enhanced parsing for Word document');
+              } else {
+                console.log('📖 Enhanced parsing failed, falling back to file-based parsing');
+                throw new Error('Enhanced parsing failed');
+              }
+            } catch (enhancedError) {
+              console.log('📖 Enhanced parsing error:', enhancedError);
+              // Fall back to original file-based parsing
+            }
+          }
+          
+          // If enhanced parsing didn't work or wasn't applicable, use file-based parsing
+          if (!parsedContent) {
+            const fileResponse = await drive.files.get({
+              fileId: fileId,
+              alt: 'media',
+            });
+
+            if (fileResponse.data) {
+              const fs = require('fs');
+              const path = require('path');
+              const os = require('os');
+              
+              const tempDir = os.tmpdir();
+              const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
+              const tempFilePath = path.join(tempDir, tempFileName);
+              
+              let fileBuffer: Buffer;
+              if (fileResponse.data instanceof Buffer) {
+                fileBuffer = fileResponse.data;
+              } else if (typeof fileResponse.data === 'string') {
+                fileBuffer = Buffer.from(fileResponse.data);
+              } else if (fileResponse.data && typeof (fileResponse.data as any).arrayBuffer === 'function') {
+                const arrayBuffer = await (fileResponse.data as any).arrayBuffer();
+                fileBuffer = Buffer.from(arrayBuffer);
+              } else {
+                throw new Error(`Unsupported file data type: ${typeof fileResponse.data}`);
+              }
+              
+              fs.writeFileSync(tempFilePath, fileBuffer);
+              
+              const parseResult = await doclingService.parseFromFile(tempFilePath, file.name || 'document');
+              if (parseResult.success && parseResult.content) {
+                parsedContent = parseResult.content;
+              }
+              
+              // Clean up
+              try {
+                fs.unlinkSync(tempFilePath);
+              } catch (cleanupError) {
+                // Ignore cleanup errors
+              }
+            }
+          }
+        }
+      } catch (error) {
+        console.log('📖 Document parsing failed:', error);
+        // Don't throw, just leave parsedContent undefined
+      }
     }
 
     return {

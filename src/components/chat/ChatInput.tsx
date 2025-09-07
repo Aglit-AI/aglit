@@ -43,7 +43,8 @@ export function ChatInput({
 
   // Check if there's an active stream for the current chat
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
-  const isStreamActive = currentChat?.isStreaming || false;
+  const { isStreaming } = useMessageStore();
+  const isStreamActive = currentChatId ? isStreaming(currentChatId) : false;
   
   // Use chat's agent or fall back to global current agent
   const effectiveAgentId = currentChat?.agentId || currentAgentId;

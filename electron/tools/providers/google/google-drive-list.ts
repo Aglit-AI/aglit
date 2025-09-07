@@ -3,21 +3,21 @@ import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GoogleToolBase } from './shared/google-tool-base.js';
 
 /**
- * Google Drive List Tool - Search and list Google Drive files
+ * Google Drive Search Tool - Search for files in Google Drive by name, content, or properties
  */
 export class GoogleDriveListTool extends GoogleToolBase {
   protected readonly toolId = 'google_drive_list';
-  protected readonly toolName = 'Google Drive Files (List)';
-  protected readonly toolDescription = 'Search and list Google Drive files';
+  protected readonly toolName = 'Google Drive Search';
+  protected readonly toolDescription = 'Search for files in Google Drive by name, content, or properties';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';
 
-  protected getInputSchema() {
+  public getInputSchema() {
     return {
       type: 'object',
       properties: {
         search: { 
           type: 'string', 
-          description: 'Google Drive API search query. Example: name contains \'resume\' or fullText contains \'resume\'' 
+          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'invoice\' and modifiedTime > \'2024-01-01\'", "(name contains \'report\' or fullText contains \'quarterly\') and mimeType contains \'pdf\'"' 
         },
         limit: { 
           type: 'number', 
@@ -29,6 +29,40 @@ export class GoogleDriveListTool extends GoogleToolBase {
         }
       },
       required: ['search']
+    };
+  }
+
+  public getOutputSchema() {
+    return {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'File ID' },
+              name: { type: 'string', description: 'File name' },
+              mimeType: { type: 'string', description: 'MIME type' },
+              size: { type: 'string', description: 'File size in bytes' },
+              createdTime: { type: 'string', description: 'Creation timestamp' },
+              modifiedTime: { type: 'string', description: 'Last modified timestamp' },
+              driveUrl: { type: 'string', description: 'Google Drive URL' },
+              owners: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    displayName: { type: 'string' },
+                    emailAddress: { type: 'string' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      required: ['files']
     };
   }
 
@@ -82,7 +116,7 @@ export class GoogleDriveListTool extends GoogleToolBase {
         );
       }
 
-      return this.createSuccessResult(files);
+      return this.createSuccessResult({ files });
 
     } catch (error: any) {
       if (error.message === 'SCOPE_REQUIRED') {

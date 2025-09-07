@@ -1,10 +1,13 @@
 import { google } from 'googleapis';
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
+import { Tool, ToolProvider, ToolExecutionContext } from '../../../tool-registry.js';
 
 /**
  * Abstract base class for Google tools providing common functionality
  */
-export abstract class GoogleToolBase {
+export abstract class GoogleToolBase implements ToolProvider {
+  name = 'Google Tools';
+  requiresAuth = true;
   protected abstract readonly toolId: string;
   protected abstract readonly toolName: string;
   protected abstract readonly toolDescription: string;
@@ -47,8 +50,10 @@ export abstract class GoogleToolBase {
     return {
       content: [content],
       isError: false,
+      structuredContent: data, // MCP structured output matching outputSchema
       _meta: {
-        toolResult: data // Structured data for UI rendering
+        toolResult: data, // Structured data for UI rendering (backward compatibility)
+        toolName: this.toolId // Tool name for frontend rendering
       }
     };
   }
@@ -209,6 +214,7 @@ export abstract class GoogleToolBase {
       providerId: 'google',
       requiresAuth: true,
       inputSchema: this.getInputSchema(),
+      outputSchema: this.getOutputSchema(),
       execute: this.execute.bind(this)
     };
   }
@@ -216,5 +222,27 @@ export abstract class GoogleToolBase {
   /**
    * Abstract method for input schema - each tool defines its own
    */
-  protected abstract getInputSchema(): any;
+  public abstract getInputSchema(): any;
+
+  /**
+   * Abstract method for output schema - each tool defines its own
+   */
+  public abstract getOutputSchema(): any;
+
+  /**
+   * Get single tool as array for ToolProvider interface
+   */
+  public getTools(): Tool[] {
+    return [this.getToolDefinition()];
+  }
+
+  /**
+   * Execute tool by name for ToolProvider interface
+   */
+  public async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any> {
+    if (toolName !== this.toolId) {
+      throw new Error(`Unknown tool: ${toolName}`);
+    }
+    return await this.execute(args, userConnection);
+  }
 }

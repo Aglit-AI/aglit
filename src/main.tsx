@@ -18,6 +18,9 @@ const queryClient = new QueryClient({
   },
 });
 
+// Make queryClient available globally for stores that can't use hooks
+(window as any).__reactQueryClient = queryClient;
+
 // Light mode by default - remove dark class if it exists
 document.documentElement.classList.remove('dark');
 

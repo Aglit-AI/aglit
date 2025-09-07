@@ -254,7 +254,7 @@ async function createWindow() {
       // Mount routers
       expressApp.use('/mcp', mcpRouter);
       expressApp.use('/agents', agentRouter);
-      expressApp.use('/users', userRouter);
+      expressApp.use('/user', userRouter);
       expressApp.use('/chats', chatRouter);
       expressApp.use('/models', modelRouter);
       expressApp.use('/proxy', proxyRouter);

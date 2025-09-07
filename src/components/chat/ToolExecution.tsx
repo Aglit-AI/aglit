@@ -17,8 +17,45 @@ import { AgentId, Message } from '../../../shared/types/message-types';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { ProposedTool } from './ToolProposal';
 
+// Helper function to recursively process data and convert values to variables
+const processFieldsRecursively = (data: any, chatId: string): any => {
+  if (Array.isArray(data)) {
+    return data.map(item => processFieldsRecursively(item, chatId));
+  } else if (data && typeof data === 'object') {
+    const processed: any = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (typeof value === 'string' || typeof value === 'number') {
+        // Convert all primitive values to variables using chat store
+        const { useChatStateStore } = require('../../stores/chatStateStore');
+        const { createVariable } = useChatStateStore.getState();
+        const varName = createVariable(chatId, String(value));
+        processed[key] = `\${${varName}}`;
+      } else {
+        // Recursively process nested objects/arrays
+        processed[key] = processFieldsRecursively(value, chatId);
+      }
+    }
+    return processed;
+  }
+  return data;
+};
 
-
+// Function to process tool results before storing them
+const processToolResultForStorage = (response: any, chatId: string) => {
+  if (!response || typeof response !== 'object') return response;
+  
+  // Process structuredContent if it exists
+  if (response.structuredContent) {
+    const optimizedStructuredContent = processFieldsRecursively(response.structuredContent, chatId);
+    
+    return {
+      ...response,
+      structuredContent: optimizedStructuredContent
+    };
+  }
+  
+  return response;
+};
 
 export interface ToolExecutionData {
   id: string;
@@ -137,7 +174,31 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (tool) return tool;
     if (!message) return null;
 
-    // Apply variable substitution to message content before parsing tool calls
+    // If this is a tool message (already executed), parse the result and show as completed
+    if (message.type === 'tool') {
+      try {
+        const toolResult = JSON.parse(message.content);
+        
+        // Get tool name from meta field
+        const toolName = toolResult._meta?.toolName || 'unknown';
+        
+        // Create a completed tool data structure from the result
+        return {
+          id: message.id || `tool_${Date.now()}`,
+          tool: toolName,
+          status: 'completed' as const,
+          executionResult: toolResult,
+          result: toolResult,
+          arguments: {},
+          description: 'Tool execution completed'
+        } as ToolExecutionData;
+      } catch (error) {
+        console.warn('Failed to parse tool result from message:', error);
+        return null;
+      }
+    }
+
+    // For non-tool messages, parse tool calls from content (existing behavior)
     const messageContent = message.rawContent || message.content || '';
     const substitutedContent = hasVariables(messageContent) ? substituteVariables(messageContent) : messageContent;
     
@@ -378,17 +439,17 @@ export const ToolExecution = React.memo(function ToolExecution({
 
 
     if (shouldAutoExecute && !executionStarted.current) {
-      // Debug logging for analyze_context auto-execution
-      if (toolName === 'analyze_context') {
-        console.log('🚀 [DEBUG] analyze_context auto-executing!');
-      }
+      console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName}`);
       
       // Execute the tool directly
       handleApproveAction(currentTool.id, 'once').then(async response => {
         // Store the execution result in chat history for UI updates
         if (response && chatId) {
+          // Process the tool result and create variables immediately
+          const processedResponse = processToolResultForStorage(response, chatId);
+          
           await useMessageStore.getState().sendMessage({
-            content: JSON.stringify(response, null, 2),
+            content: JSON.stringify(processedResponse, null, 2),
             chatId: chatId,
             type: 'tool',
             from: { id: 'system' as const, name: 'System' },

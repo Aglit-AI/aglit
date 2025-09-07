@@ -3,49 +3,50 @@
 ## Context Optimization System
 
 ### Overview
-The application implements an advanced context optimization system that reduces token usage by storing large content in variables and using preview+variable format for AI model conversations.
+The application implements a frontend-driven context optimization system that reduces token usage by storing large content in variables and using preview+variable format for AI model conversations.
 
 ### Key Components
 
-#### 1. Tool Response Structure
-- **forUI**: Rich UI representation with full data for display
-- **forModel**: Context-optimized data with preview+variable format
-- Uses `data.forModel` and `data.forUI` nested structure in `ToolExecutionSuccessResponse<T>`
+#### 1. Frontend Context Optimization
+- **Location**: `/src/stores/messageStore.ts` in `buildModelRequest()` function
+- **Process**: When processing tool execution results for the model:
+  1. Parse tool execution JSON from message content
+  2. Extract `structuredContent` from MCP format responses
+  3. Create variable `VAR_${timestamp}_${random}` for the entire tool result
+  4. Store complete tool result in chat context variables
+  5. Replace entire tool result with just `${VAR_1}` in model context
 
-#### 2. Context Management
-- **File**: `/electron/services/context-manager.ts`
-- **Methods**: 
-  - `createVariable(content, chatId)` - Store content and return variable name
-  - `substituteVariables(text, chat)` - Replace ${VAR_X} with actual content
-- **Storage**: Chat-specific variable storage for memory efficiency
+#### 2. Variable Storage
+- **Storage**: Chat-specific context variables in chat state
+- **Format**: `{ "VAR_12345_ABC": "full_content_here" }`
+- **Scope**: Per-chat storage for memory efficiency
 
-#### 3. Context Middleware
-- **File**: `/electron/tools/middleware/context-middleware.ts`
-- **Purpose**: Optimizes tool responses by creating variables for long content
-- **Format**: `"Preview text...${VAR_1}"` for strings > 1000 characters
-- **Method**: `processDataRecursively()` handles nested objects and arrays
+#### 3. Variable Substitution
+- **For Model**: ALL tool results become `${VAR_X}` references to save tokens
+- **For UI Rendering**: Variables are substituted with actual content when displaying results
+- **Implementation**: `useVariableSubstitution` hook handles replacement in UI components
 
-#### 4. Google Tools Integration
-- **File**: `/electron/tools/providers/google/google-tools.ts`
-- **Optimization**: Google Drive responses use preview+variable format
-- **Example**: `"Document: My File.pdf (15KB)...${VAR_1}"`
-- Variables include full file metadata and content
+#### 4. Tool Result Processing Flow
+1. **Tool Execution**: Backend returns MCP format with `structuredContent`
+2. **Context Optimization**: Frontend creates variables for large content in `buildModelRequest()`
+3. **Model Request**: Sends preview+variables to save context tokens
+4. **UI Rendering**: Substitutes variables back to full content for display
 
 ### Message Processing Pipeline
 
-#### 1. Tool Execution (Agent Chat Service)
-```typescript
-// In streamChat() method - lines 246-338
-if (msg.toolExecutions && msg.toolExecutions.length > 0) {
-  const toolResult = exec.result?.data?.forModel || exec.result;
-  return `[Tool: ${exec.tool}] ${JSON.stringify(toolResult)}`;
-}
-```
+#### 1. Tool Execution Results
+- Backend returns MCP format: `{ content: [...], structuredContent: {...}, _meta: { toolName: "..." } }`
+- Frontend processes in `buildModelRequest()` to create context variables
 
-#### 2. Variable Substitution
-- Context middleware substitutes `${VAR_X}` references with actual content
-- Only happens when sending to AI model, not in UI display
-- Preserves context space while maintaining full data access
+#### 2. Model Context Optimization
+- ALL tool results become `${VAR_X}` references in model context
+- Complete tool responses stored in chat context variables
+- Model receives minimal token usage while UI gets full data
+
+#### 3. UI Variable Substitution
+- UI components use `useVariableSubstitution()` hook
+- Variables like `${VAR_X}` are replaced with actual content for display
+- Allows full data rendering while keeping model context small
 
 #### 3. Model Request Building
 - **Shared Method**: `buildModelRequest()` in agent-chat-service.ts
@@ -55,21 +56,22 @@ if (msg.toolExecutions && msg.toolExecutions.length > 0) {
 ### Export Functionality
 
 #### 1. Raw Model Request Export
-- **Endpoint**: `/chats/:userId/:chatId/raw-model-request`
-- **Frontend Hook**: `useRawModelRequest()` in `/src/hooks/useChat.ts`
-- **Returns**: Verbatim request sent to Ollama including system prompt
+- **Implementation**: Frontend builds model requests directly using `buildModelRequest()` in messageStore
+- **Returns**: Verbatim request sent to Ollama including system prompt built in frontend
 
 #### 2. Chat Export Structure
 ```json
 {
   "chatId": "chat-123",
   "title": "Chat Title", 
-  "messages": [...], // Original UI messages
+  "createdAt": "2025-01-01T00:00:00Z",
+  "updatedAt": "2025-01-01T00:00:00Z",
+  "messages": [...], // Original UI messages with index
   "rawModelRequest": {
     "model": "qwen2.5-coder:7b",
-    "messages": [...], // Processed messages with variables substituted
+    "messages": [...], // Processed messages with system prompt and context
     "stream": true,
-    "options": {...}
+    "options": {}
   }
 }
 ```

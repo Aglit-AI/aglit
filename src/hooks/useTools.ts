@@ -88,6 +88,124 @@ async function makeRequest(endpoint: string, options: RequestOptions = {}): Prom
   }
 }
 
+// Utility function to handle scope-related errors
+function handleScopeError(error: any): JSONRPCResponse | null {
+  // Check if this is a scope-related error from the server
+  if (
+    error &&
+    typeof error === 'object' &&
+    'details' in error &&
+    error.details &&
+    typeof error.details === 'object' &&
+    'error' in error.details &&
+    error.details.error === 'SCOPE_REQUIRED'
+  ) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32004,
+        message: 'Authentication required',
+        data: {
+          requiredScope: (error.details as any).requiredScope,
+          providerId: (error.details as any).providerId,
+          authUrl: (error.details as any).authUrl,
+        }
+      }
+    };
+  }
+
+  // Also check if the error message itself contains SCOPE_REQUIRED
+  if (
+    error instanceof Error &&
+    error.message &&
+    error.message.startsWith('SCOPE_REQUIRED:')
+  ) {
+    const requiredScope = error.message.split(':')[1];
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32004,
+        message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
+        data: {
+          requiredScope,
+          providerId: 'google',
+          authUrl: ''
+        }
+      }
+    };
+  }
+
+  return null;
+}
+
+// Utility function to handle file not found errors for Google Drive tools
+function handleFileNotFoundError(error: any, toolName: string, args: Record<string, unknown>, chatId?: string): void {
+  if (!chatId) return;
+  
+  const isGoogleDriveTool = toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file';
+  const hasFileNotFoundError = (error instanceof Error && error.message.includes('File not found')) ||
+                              (error.message && error.message.includes('File not found'));
+  
+  if (isGoogleDriveTool && hasFileNotFoundError) {
+    // Extract file ID from error message or args
+    const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
+    
+    // Send a hidden message to inform about the invalid file ID
+    const { sendMessage } = useMessageStore.getState();
+    sendMessage({
+      chatId: chatId,
+      from: { name: 'System', id: 'system' },
+      to: { name: 'Assistant', id: 'assistant' },
+      content: `The file ID "${fileId}" is invalid or the file cannot be found. Please check the file ID and try again with the correct ID from a google_drive_list search.`,
+      type: 'system',
+      isHiddenFromUser: true
+    }).catch((err) => {
+      console.warn('Failed to send hidden file not found message:', err);
+    });
+  }
+}
+
+// Utility function to handle chat context updates
+async function handleChatContextUpdate(updatedContext: any, chatStateStore: any): Promise<void> {
+  if (!updatedContext.chatId || !updatedContext.hasContextVariables) return;
+  
+  console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
+    hasContextVariables: updatedContext.hasContextVariables,
+    variableCount: updatedContext.variableNames?.length || 0,
+    vectorSetCount: updatedContext.vectorSetIds?.length || 0
+  });
+  
+  console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
+  
+  // First try to get the specific chat from backend to get updated contextVariables
+  try {
+    if (window.electronAPI && 'getChat' in window.electronAPI) {
+      const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
+      if (updatedChat && updatedChat.contextVariables) {
+        console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
+        chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to reload specific chat:', err);
+  }
+  
+  // Fallback to reloading all chats
+  chatStateStore.getState().listChats();
+}
+
+// Utility function to normalize tool objects (handle both id and name fields)
+function normalizeToolObject(tool: any): any {
+  return {
+    ...tool,
+    id: tool.id || tool.name,
+    name: tool.name || tool.id,
+  };
+}
+
 // Hook for OAuth management
 export function useOAuth() {
   const [connections, setConnections] = useState<MCPConnection[]>([]);
@@ -238,11 +356,7 @@ export function useTools() {
       // Handle both old and new response formats
       const rawTools = response.tools || response.availableTools || [];
       // API should provide id already, but fallback to name if needed for backwards compatibility
-      const tools = rawTools.map(tool => ({
-        ...tool,
-        id: tool.id || tool.name,
-        name: tool.name || tool.id,
-      }));
+      const tools = rawTools.map(normalizeToolObject);
       setTools(tools);
       return tools;
     } catch (err: unknown) {
@@ -272,16 +386,8 @@ export function useTools() {
       try {
         setError(null);
         const response = (await makeRequest(`/tools/available`)) as AvailableToolsResponse;
-        const available = (response.tools || response.availableTools || []).map(tool => ({
-          ...tool,
-          id: tool.id || tool.name,
-          name: tool.name || tool.id,
-        }));
-        const unavailable = (response.unavailableTools || []).map(tool => ({
-          ...tool,
-          id: tool.id || tool.name,
-          name: tool.name || tool.id,
-        }));
+        const available = (response.tools || response.availableTools || []).map(normalizeToolObject);
+        const unavailable = (response.unavailableTools || []).map(normalizeToolObject);
         return {
           available,
           unavailable,
@@ -567,36 +673,8 @@ export function useToolExecution() {
           // Handle updated chat context if present  
           if ((response.result as any)._meta?.updatedChatContext) {
             const updatedContext = (response.result as any)._meta.updatedChatContext;
-            console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
-              hasContextVariables: updatedContext.hasContextVariables,
-              variableCount: updatedContext.variableNames?.length || 0,
-              vectorSetCount: updatedContext.vectorSetIds?.length || 0
-            });
-            
-            // Since we only received variable names (not values), we need to reload the chat
-            // The chat was already saved on the backend with the actual variable values
-            if (chatStateStore && updatedContext.chatId && updatedContext.hasContextVariables) {
-              console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
-              
-              // First try to get the specific chat from backend to get updated contextVariables
-              try {
-                (async () => {
-                  if (window.electronAPI && 'getChat' in window.electronAPI) {
-                    const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
-                    if (updatedChat && updatedChat.contextVariables) {
-                      console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
-                      chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
-                    }
-                  }
-                })().catch(err => {
-                  console.warn('Failed to reload specific chat:', err);
-                  // Fallback to reloading all chats
-                  chatStateStore.getState().listChats();
-                });
-              } catch (err) {
-                console.warn('Failed to reload chat, falling back to full reload:', err);
-                chatStateStore.getState().listChats();
-              }
+            if (chatStateStore) {
+              await handleChatContextUpdate(updatedContext, chatStateStore);
             }
           }
           
@@ -605,26 +683,8 @@ export function useToolExecution() {
           const errorResponse = response.error;
           console.error(`❌ Tool execution failed for ${toolName}:`, errorResponse.message);
 
-          // Check if this is a "File not found" error for Google Drive tools
-          if (errorResponse.message && errorResponse.message.includes('File not found') && 
-              (toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file') && chatId) {
-            
-            // Extract file ID from error message or args
-            const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
-            
-            // Send a hidden message to inform about the invalid file ID
-            const { sendMessage } = useMessageStore.getState();
-            sendMessage({
-              chatId: chatId,
-              from: { name: 'System', id: 'system' },
-              to: { name: 'Assistant', id: 'assistant' },
-              content: `The file ID "${fileId}" is invalid or the file cannot be found. Please check the file ID and try again with the correct ID from a google_drive_list search.`,
-              type: 'system',
-              isHiddenFromUser: true
-            }).catch((err) => {
-              console.warn('Failed to send hidden file not found message:', err);
-            });
-          }
+          // Handle file not found errors for Google Drive tools
+          handleFileNotFoundError(errorResponse, toolName, args, chatId);
 
           // Check if this is a SCOPE_REQUIRED error from the response
           if (errorResponse.code === -32004 && errorResponse.data) {
@@ -653,73 +713,14 @@ export function useToolExecution() {
           };
         }
       } catch (error: unknown) {
-        // Check if this is a scope-related error from the server
-        if (
-          error &&
-          typeof error === 'object' &&
-          'details' in error &&
-          error.details &&
-          typeof error.details === 'object' &&
-          'error' in error.details &&
-          error.details.error === 'SCOPE_REQUIRED'
-        ) {
-          return {
-            jsonrpc: '2.0',
-            id: null,
-            error: {
-              code: -32004,
-              message: 'Authentication required',
-              data: {
-                requiredScope: (error.details as any).requiredScope,
-                providerId: (error.details as any).providerId,
-                authUrl: (error.details as any).authUrl,
-              }
-            }
-          };
+        // Check for scope-related errors
+        const scopeError = handleScopeError(error);
+        if (scopeError) {
+          return scopeError;
         }
 
-        // Also check if the error message itself contains SCOPE_REQUIRED
-        if (
-          error instanceof Error &&
-          error.message &&
-          error.message.startsWith('SCOPE_REQUIRED:')
-        ) {
-          const requiredScope = error.message.split(':')[1];
-          return {
-            jsonrpc: '2.0',
-            id: null,
-            error: {
-              code: -32004,
-              message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
-              data: {
-                requiredScope,
-                providerId: 'google',
-                authUrl: ''
-              }
-            }
-          };
-        }
-
-        // Check if this is a "File not found" error from the catch block
-        if (error instanceof Error && error.message.includes('File not found') && 
-            (toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file') && chatId) {
-          
-          // Extract file ID from error message or args
-          const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
-          
-          // Send a hidden message to inform about the invalid file ID
-          const { sendMessage } = useMessageStore.getState();
-          sendMessage({
-            chatId: chatId,
-            from: { name: 'System', id: 'system' },
-            to: { name: 'Assistant', id: 'assistant' },
-            content: `The file ID "${fileId}" is invalid or the file cannot be found. Please check the file ID and try again with the correct ID from a google_drive_list search.`,
-            type: 'system',
-            isHiddenFromUser: true
-          }).catch((err) => {
-            console.warn('Failed to send hidden file not found message:', err);
-          });
-        }
+        // Handle file not found errors for Google Drive tools
+        handleFileNotFoundError(error, toolName, args, chatId);
 
         setError(error instanceof Error ? error.message : 'Unknown error');
         return {
@@ -771,6 +772,11 @@ export function useToolExecution() {
           }
         };
 
+        console.log(`🔧 [TOOL-EXECUTION] Calling tool: ${toolName}`, {
+          url: `${BASE_URL}/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
+          body: mcpRequestBody
+        });
+
         const response = await fetch(`${BASE_URL}/agents/${agentId || 'executive-assistant-default'}/tools/execute`, {
           method: 'POST',
           headers: {
@@ -779,8 +785,15 @@ export function useToolExecution() {
           body: JSON.stringify(mcpRequestBody),
         });
 
+        console.log(`🔧 [TOOL-EXECUTION] Response status: ${response.status}`, {
+          ok: response.ok,
+          statusText: response.statusText
+        });
+
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          const errorText = await response.text();
+          console.error(`🔧 [TOOL-EXECUTION] Error response:`, errorText);
+          throw new Error(`HTTP ${response.status}: ${response.statusText} - ${errorText}`);
         }
 
         if (!response.body) {
@@ -853,32 +866,8 @@ export function useToolExecution() {
           // Handle updated chat context if present
           if ((result.result as any)._meta?.updatedChatContext) {
             const updatedContext = (result.result as any)._meta.updatedChatContext;
-            console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
-              hasContextVariables: updatedContext.hasContextVariables,
-              variableCount: updatedContext.variableNames?.length || 0,
-              vectorSetCount: updatedContext.vectorSetIds?.length || 0
-            });
-            
-            if (chatStateStore && updatedContext.chatId && updatedContext.hasContextVariables) {
-              console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
-              
-              try {
-                (async () => {
-                  if (window.electronAPI && 'getChat' in window.electronAPI) {
-                    const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
-                    if (updatedChat && updatedChat.contextVariables) {
-                      console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
-                      chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
-                    }
-                  }
-                })().catch(err => {
-                  console.warn('Failed to reload specific chat:', err);
-                  chatStateStore.getState().listChats();
-                });
-              } catch (err) {
-                console.warn('Failed to reload chat, falling back to full reload:', err);
-                chatStateStore.getState().listChats();
-              }
+            if (chatStateStore) {
+              await handleChatContextUpdate(updatedContext, chatStateStore);
             }
           }
           

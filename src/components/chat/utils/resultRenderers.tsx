@@ -10,163 +10,9 @@ import { GenericResult } from '../../tools/GenericResult';
 import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
 
-interface ToolResultRenderer {
-  component: React.ComponentType<any>;
-  validator: (result: any) => boolean;
-  propMapper: (
-    result: any,
-    toolName: string,
-    onReauth?: () => void,
-    originalArgs?: Record<string, any>
-  ) => any;
-}
 
 /**
- * Registry mapping tool names to their specialized result components
- */
-const TOOL_RESULT_REGISTRY: Record<string, ToolResultRenderer> = {
-  // Gmail tools
-  google_gmail_list: {
-    component: GmailMessageList,
-    validator: result =>
-      Array.isArray(result) ||
-      (result &&
-        typeof result === 'object' &&
-        result.success === true &&
-        Array.isArray(result.data)),
-    propMapper: result => ({
-      messages: result && typeof result === 'object' && result._meta?.toolResult
-        ? result._meta.toolResult
-        : result && typeof result === 'object' && result.success === true 
-        ? result.data?.forUI || result.data 
-        : result,
-    }),
-  },
-  google_gmail_send: {
-    component: GenericResult,
-    validator: result => !!result,
-    propMapper: result => ({
-      result: {
-        success: true,
-        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`,
-      },
-    }),
-  },
-  outlook_send: {
-    component: GenericResult,
-    validator: result => !!result,
-    propMapper: result => ({
-      result: {
-        success: true,
-        message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`,
-      },
-    }),
-  },
-
-  // Contact tools
-  google_find_contact: {
-    component: ContactSearchResults,
-    validator: result =>
-      result &&
-      typeof result === 'object' &&
-      (result.success === true || result.results !== undefined),
-    propMapper: (result, toolName, onReauth) => ({
-      data: result && typeof result === 'object' && result._meta?.toolResult
-        ? result._meta.toolResult
-        : result.success === true ? result.data?.forUI || result.data : result,
-      onReauth,
-    }),
-  },
-
-  // Calendar tools
-  google_calendar_list: {
-    component: CalendarEventsList,
-    validator: result =>
-      Array.isArray(result) ||
-      (result &&
-        typeof result === 'object' &&
-        result.success === true &&
-        Array.isArray(result.data)),
-    propMapper: result => ({
-      events: result && typeof result === 'object' && result._meta?.toolResult
-        ? result._meta.toolResult
-        : result && typeof result === 'object' && result.success === true 
-        ? result.data?.forUI || result.data 
-        : result,
-    }),
-  },
-
-  // Drive tools
-  google_drive_list: {
-    component: DriveFileList,
-    validator: result =>
-      Array.isArray(result) ||
-      (result &&
-        typeof result === 'object' &&
-        result.success === true &&
-        Array.isArray(result.data)),
-    propMapper: result => ({
-      files: result && typeof result === 'object' && result._meta?.toolResult
-        ? result._meta.toolResult
-        : result && typeof result === 'object' && result.success === true 
-        ? result.data?.forUI || result.data 
-        : result,
-    }),
-  },
-  google_drive_read_files: {
-    component: DriveMultipleFilesPreview,
-    validator: result => {
-      // Handle both wrapped and unwrapped result formats
-      const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
-        ? result.data.forUI
-        : result && typeof result === 'object' && result.success === true && result.data
-        ? result.data
-        : result;
-      
-      // Check for multiple files format
-      return data && typeof data === 'object' && Array.isArray(data.files) && typeof data.totalFiles === 'number';
-    },
-    propMapper: result => {
-      const data = result && typeof result === 'object' && result.success === true && result.data?.forUI
-        ? result.data.forUI
-        : result && typeof result === 'object' && result.success === true && result.data
-        ? result.data
-        : result;
-      
-      return { result: data };
-    },
-  },
-
-  // System tools
-  conversation_complete: {
-    component: ConversationComplete,
-    validator: result => result && typeof result === 'object',
-    propMapper: result => ({ result }),
-  },
-};
-
-/**
- * Find a matching tool renderer by checking exact match first, then partial matches
- */
-function findToolRenderer(toolName: string): ToolResultRenderer | null {
-  // First try exact match
-  if (TOOL_RESULT_REGISTRY[toolName]) {
-    return TOOL_RESULT_REGISTRY[toolName];
-  }
-
-  // Then try partial matches for flexibility (e.g., tool variants)
-  for (const [registeredName, renderer] of Object.entries(TOOL_RESULT_REGISTRY)) {
-    const lastPart = registeredName.split('_').pop() || '';
-    if (toolName.includes(lastPart)) {
-      return renderer;
-    }
-  }
-
-  return null;
-}
-
-/**
- * Render specialized result components for different tool types
+ * Render specialized result components for different tool types using a simple switch statement
  */
 export function renderSpecializedResult(
   result: any,
@@ -189,30 +35,73 @@ export function renderSpecializedResult(
     );
   }
 
-  const renderer = findToolRenderer(toolName);
-  if (!renderer) {
-    return null;
+  // Extract the actual data from various result formats
+  const extractData = (result: any) => {
+    if (!result) return result;
+    
+    // MCP format with _meta.toolResult
+    if (result._meta?.toolResult) return result._meta.toolResult;
+    
+    // Legacy wrapped format
+    if (result.success === true && result.data) {
+      return result.data.forUI || result.data;
+    }
+    
+    // Direct result
+    return result;
+  };
+
+  const data = extractData(result);
+
+  // Simple switch statement for tool rendering
+  switch (toolName) {
+    case 'google_drive_list':
+      if (data?.files && Array.isArray(data.files)) {
+        return <DriveFileList files={data.files} />;
+      }
+      if (Array.isArray(data)) {
+        return <DriveFileList files={data} />;
+      }
+      break;
+
+    case 'google_gmail_list':
+      if (Array.isArray(data)) {
+        return <GmailMessageList messages={data} />;
+      }
+      break;
+
+    case 'google_gmail_send':
+    case 'outlook_send':
+      return (
+        <GenericResult
+          result={{
+            success: true,
+            message: `Email sent successfully${result?.messageId ? ` (ID: ${result.messageId})` : ''}`,
+          }}
+        />
+      );
+
+    case 'google_find_contact':
+      return <ContactSearchResults data={data} onReauth={onReauth} />;
+
+    case 'google_calendar_list':
+      if (Array.isArray(data)) {
+        return <CalendarEventsList events={data} />;
+      }
+      break;
+
+    case 'google_drive_read_files':
+      if (data?.files && Array.isArray(data.files) && typeof data.totalFiles === 'number') {
+        return <DriveMultipleFilesPreview result={data} />;
+      }
+      break;
+
+    case 'conversation_complete':
+      return <ConversationComplete result={data} />;
+
+    default:
+      return null;
   }
 
-  // For MCP results, look for structured data in _meta.toolResult first
-  // Then fall back to legacy forUI format
-  const dataToValidate =
-    result && typeof result === 'object' && result._meta?.toolResult
-      ? result._meta.toolResult
-      : result && typeof result === 'object' && result.success === true && result.data?.forUI
-      ? result.data.forUI
-      : result && typeof result === 'object' && result.success === true && result.data
-      ? result.data
-      : result;
-
-  const isValidResult = renderer.validator(dataToValidate);
-
-  if (!isValidResult) {
-    return null;
-  }
-
-  const Component = renderer.component;
-  const props = renderer.propMapper(result, toolName, onReauth, originalArgs);
-
-  return <Component {...props} />;
+  return null;
 }

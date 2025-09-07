@@ -171,17 +171,4 @@ export function useTools(agentId?: string) {
   return useAvailableTools(agentId);
 }
 
-// Hook for getting raw model request
-export function useRawModelRequest() {
-  return useMutation({
-    mutationFn: async (chatId: string) => {
-      const response = await fetch(`http://localhost:8080/chats/default-user/${chatId}/raw-model-request`);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch raw model request: ${response.statusText}`);
-      }
-      const data = await response.json();
-      return data.rawModelRequest;
-    },
-  });
-}
 

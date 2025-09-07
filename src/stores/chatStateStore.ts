@@ -83,6 +83,7 @@ interface ChatState {
   setActiveChat: (chatId: string | null, view?: View) => void; // Combines setCurrentChat + setCurrentView
   updateChat: (chatId: string, updates: ChatUpdateData) => void;
   updateContext: (chatId: string, contextVariables?: Record<string, string>, contextVectorSets?: Record<string, any>) => void;
+  createVariable: (chatId: string, value: string) => string; // Create or reuse variable
   deleteChat: (chatId: string) => Promise<void>;
   getChat: (chatId: string) => Chat | undefined;
   listChats: () => Promise<void>;
@@ -228,7 +229,58 @@ export const useChatStateStore = create<ChatState>()(
         });
       },
 
+      createVariable: (chatId: string, value: string) => {
+        const state = get();
+        const chat = state.chats.find(chat => chat.id === chatId);
+        if (!chat) return `VAR_1`;
+
+        const contextVariables = chat.contextVariables || {};
+        
+        // Check if this value already exists
+        for (const [varName, existingValue] of Object.entries(contextVariables)) {
+          if (existingValue === value) {
+            return varName;
+          }
+        }
+
+        // Create new variable with next counter
+        const nextCounter = Object.keys(contextVariables).length + 1;
+        const varName = `VAR_${nextCounter}`;
+        
+        // Update the chat with the new variable
+        set(state => {
+          const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+          if (chatIndex === -1) return state;
+
+          const updatedChat = { 
+            ...state.chats[chatIndex],
+            contextVariables: {
+              ...contextVariables,
+              [varName]: value
+            },
+            updatedAt: new Date()
+          };
+          const newChats = [...state.chats];
+          newChats[chatIndex] = updatedChat;
+
+          // Save to backend asynchronously
+          saveChatToBackend(updatedChat);
+
+          return { chats: newChats };
+        });
+
+        return varName;
+      },
+
       deleteChat: async (chatId: string) => {
+        // Stop any active stream for this chat before deleting
+        const { useMessageStore } = await import('./messageStore');
+        const messageStore = useMessageStore.getState();
+        if (messageStore.isStreaming(chatId)) {
+          console.log(`🛑 [DELETE CHAT] Stopping active stream for chat ${chatId}`);
+          messageStore.stopStream(chatId);
+        }
+
         try {
           // Call backend API to delete the chat
           if (window.electronAPI && 'deleteChat' in window.electronAPI) {
