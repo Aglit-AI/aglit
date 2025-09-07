@@ -19,6 +19,9 @@ interface MessageState {
   isStreaming: (chatId: string) => boolean;
   sendMessage: (options: Message) => Promise<void>;
   buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
+  
+  // Variable management for context optimization
+  replaceWithVariableValue: (data: any, chatId: string) => any;
 }
 
 // Simple think tag filter
@@ -182,29 +185,7 @@ function describeSchema(schema: any, isArray: boolean = false): string {
   return description;
 }
 
-// Build optimized model request with context optimization using React Query cache
-// Helper function to recursively process data and convert values to variables
-const processFieldsRecursively = (data: any, chatId: string): any => {
-  if (Array.isArray(data)) {
-    return data.map(item => processFieldsRecursively(item, chatId));
-  } else if (data && typeof data === 'object') {
-    const processed: any = {};
-    for (const [key, value] of Object.entries(data)) {
-      if (typeof value === 'string' || typeof value === 'number') {
-        // Convert all primitive values to variables using chat store
-        const { createVariable } = useChatStateStore.getState();
-        const varName = createVariable(chatId, String(value));
-        // Use the variable reference without quotes since jsonic can handle unquoted values
-        processed[key] = `\${${varName}}`;
-      } else {
-        // Recursively process nested objects/arrays
-        processed[key] = processFieldsRecursively(value, chatId);
-      }
-    }
-    return processed;
-  }
-  return data;
-};
+// Build optimized model request with context optimization
 
 // Helper function to get tool descriptions for an agent
 const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
@@ -342,7 +323,8 @@ Remember to follow ALL user instructions above, with priority on the most recent
           if (!result.isError) {
             if (result.structuredContent) {
               // Process structured content and convert to variables
-              const optimizedStructuredContent = processFieldsRecursively(
+              const { replaceWithVariableValue } = useMessageStore.getState();
+              const optimizedStructuredContent = replaceWithVariableValue(
                 result.structuredContent,
                 chatId
               );
@@ -793,6 +775,29 @@ Remember to follow ALL user instructions above, with priority on the most recent
         return chat;
       }),
     }));
+  },
+
+  // Variable management for context optimization
+  replaceWithVariableValue: (data: any, chatId: string) => {
+    if (Array.isArray(data)) {
+      return data.map(item => get().replaceWithVariableValue(item, chatId));
+    } else if (data && typeof data === 'object') {
+      const processed: any = {};
+      for (const [key, value] of Object.entries(data)) {
+        if (typeof value === 'string' || typeof value === 'number') {
+          // Convert all primitive values to variables using chat store internally
+          const { createVariable } = useChatStateStore.getState();
+          const varName = createVariable(chatId, String(value));
+          // Use the variable reference without quotes since jsonic can handle unquoted values
+          processed[key] = `\${${varName}}`;
+        } else {
+          // Recursively process nested objects/arrays
+          processed[key] = get().replaceWithVariableValue(value, chatId);
+        }
+      }
+      return processed;
+    }
+    return data;
   },
 }));
 

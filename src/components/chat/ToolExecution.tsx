@@ -17,36 +17,14 @@ import { AgentId, Message } from '../../../shared/types/message-types';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { ProposedTool } from './ToolProposal';
 
-// Helper function to recursively process data and convert values to variables
-const processFieldsRecursively = (data: any, chatId: string): any => {
-  if (Array.isArray(data)) {
-    return data.map(item => processFieldsRecursively(item, chatId));
-  } else if (data && typeof data === 'object') {
-    const processed: any = {};
-    for (const [key, value] of Object.entries(data)) {
-      if (typeof value === 'string' || typeof value === 'number') {
-        // Convert all primitive values to variables using chat store
-        const { useChatStateStore } = require('../../stores/chatStateStore');
-        const { createVariable } = useChatStateStore.getState();
-        const varName = createVariable(chatId, String(value));
-        processed[key] = `\${${varName}}`;
-      } else {
-        // Recursively process nested objects/arrays
-        processed[key] = processFieldsRecursively(value, chatId);
-      }
-    }
-    return processed;
-  }
-  return data;
-};
-
 // Function to process tool results before storing them
 const processToolResultForStorage = (response: any, chatId: string) => {
   if (!response || typeof response !== 'object') return response;
   
   // Process structuredContent if it exists
   if (response.structuredContent) {
-    const optimizedStructuredContent = processFieldsRecursively(response.structuredContent, chatId);
+    const { replaceWithVariableValue } = useMessageStore.getState();
+    const optimizedStructuredContent = replaceWithVariableValue(response.structuredContent, chatId);
     
     return {
       ...response,

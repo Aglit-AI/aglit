@@ -43,8 +43,8 @@ export function ParametersPreview({ arguments: args, className = '', chat }: Act
           {Object.entries(args)
             .slice(0, 5)
             .map(([key, value]) => {
-              // Get the original string value for copying
-              const originalValue = String(value);
+              // Get the original string value for copying - handle objects/arrays safely
+              const originalValue = typeof value === 'object' ? JSON.stringify(value) : String(value);
               
               // Handle variable substitution for different data types
               let displayString: string;
