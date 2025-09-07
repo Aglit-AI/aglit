@@ -45,7 +45,7 @@ interface Citation {
   extraction_timestamp?: string;
 }
 
-export class DoclingService {
+export class DoclingDocParsingService {
   private baseUrl = 'http://127.0.0.1:8000';
   private process: ChildProcess | null = null;
   private isStarting = false;

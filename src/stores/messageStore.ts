@@ -5,6 +5,7 @@ import { userContextService } from '../services/user-context';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
 import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
+import { agentKeys } from '../hooks/useAgents';
 
 interface MessageState {
   // Track active streams by chat ID
@@ -15,6 +16,7 @@ interface MessageState {
   stopStream: (chatId: string) => void;
   isStreaming: (chatId: string) => boolean;
   sendMessage: (options: Message) => Promise<void>;
+  buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
 }
 
 // Simple think tag filter
@@ -154,6 +156,198 @@ const triggerConversationSummarization = async (
   }
 };
 
+function describeSchema(schema: any, isArray: boolean = false): string {
+  if (!schema || typeof schema !== 'object') return '';
+
+  let description = '';
+
+  if (schema.type === 'object' && schema.properties) {
+    const props = Object.entries(schema.properties).map(([name, prop]: [string, any]) => {
+      const isRequired = schema.required?.includes(name);
+      const propDesc = prop.description ? ` - ${prop.description}` : '';
+      const typeInfo = prop.type === 'array' && prop.items
+        ? `array of ${prop.items.type || 'items'}`
+        : prop.type;
+      return `${name} (${typeInfo})${isRequired ? '' : '?'}${propDesc}`;
+    });
+
+    if (props.length > 0) {
+      description = props.map(p => `    • ${p}`).join('\n');
+    }
+  } else if (schema.type === 'array' && schema.items) {
+    description = `Array of: ${describeSchema(schema.items, true)}`;
+  }
+
+  return description;
+}
+
+// Build optimized model request with context optimization using React Query cache
+// Helper function to recursively process data and convert values to variables
+const processFieldsRecursively = (data: any, chatId: string): any => {
+  if (Array.isArray(data)) {
+    return data.map(item => processFieldsRecursively(item, chatId));
+  } else if (data && typeof data === 'object') {
+    const processed: any = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (typeof value === 'string' || typeof value === 'number') {
+        // Convert all primitive values to variables using chat store
+        const { useChatStateStore } = require('./chatStateStore');
+        const { createVariable } = useChatStateStore.getState();
+        const varName = createVariable(chatId, String(value));
+        processed[key] = `\${${varName}}`;
+      } else {
+        // Recursively process nested objects/arrays
+        processed[key] = processFieldsRecursively(value, chatId);
+      }
+    }
+    return processed;
+  }
+  return data;
+};
+
+// Helper function to get tool descriptions for an agent
+const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
+  try {
+    // Get the agent from the agentStore first (it's already loaded)
+    const agentStore = useAgentStore.getState();
+    const agent = agentStore.agents.find(a => a.id === agentId);
+
+    if (!agent || !agent.toolIds || agent.toolIds.length === 0) {
+      console.log('No tools configured for agent:', agentId);
+      return 'No tools available';
+    }
+
+    console.log('Agent toolIds:', agent.toolIds);
+
+    // Get all tools directly via API call
+    if (!window.electronAPI?.getUserTools) {
+      throw new Error('getUserTools API not available');
+    }
+
+    const allToolsResponse = await window.electronAPI.getUserTools({});
+
+    // Filter tools for this agent
+    const agentTools = allToolsResponse.tools?.filter(tool =>
+      agent.toolIds?.includes(tool.id)
+    ) || [];
+
+    // Build tool descriptions with schema information
+    const toolDescriptions = agentTools.map(tool => {
+      // IMPORTANT: Use tool.id (the executable name) not tool.name (display name)
+      // The model must call tools using the exact ID that matches our auto-execute settings
+      let description = `${tool.id} - ${tool.description || 'No description'}`;
+
+      // Add input parameters with descriptions if available
+      if (tool.inputSchema?.properties) {
+        const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
+          const isRequired = tool.inputSchema.required?.includes(name);
+          const paramDesc = prop.description ? ` - ${prop.description}` : '';
+          return `${name} (${prop.type})${isRequired ? '' : '?'}${paramDesc}`;
+        });
+        if (params.length > 0) {
+          description += `\\n  Parameters:\\n${params.map((p: string) => `    • ${p}`).join('\\n')}`;
+        }
+      }
+
+      return description;
+    });
+
+    const result = toolDescriptions.join('\\n\\n') || 'No tools available';
+    return result;
+
+  } catch (error) {
+    console.error('Failed to get agent tool descriptions:', error);
+    // Fallback to basic tool list if API fails
+    const agentStore = useAgentStore.getState();
+    const agent = agentStore.agents.find(a => a.id === agentId);
+    if (agent?.toolIds) {
+      return agent.toolIds.map(id => `${id} - Tool available`).join('\\n\\n');
+    }
+    return 'No tools available';
+  }
+};
+
+const buildModelRequest = async (
+  messages: Message[],
+  systemPrompt: string,
+  model: string,
+  chatId: string,
+  agentId: string
+) => {
+  // The backend already builds the complete system prompt with /nothink, tool descriptions,
+  // and all critical instructions via buildSystemPrompt method.
+  // We just use the systemPrompt as-is since it's already complete.
+
+  console.log('🔧 [SYSTEM PROMPT DEBUG] Using backend-provided system prompt:', {
+    promptLength: systemPrompt.length,
+    hasNothink: systemPrompt.includes('/nothink'),
+    hasTools: systemPrompt.includes('Available tools:')
+  });
+
+  // Get current chat context for variable substitution
+  const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+  const contextVariables = chat?.contextVariables || {};
+
+
+  // Convert messages to Ollama format with variable substitution
+  const ollamaMessages = messages.map((msg: Message) => {
+    const originalRole = msg.from?.id || 'user';
+
+    // Set role for Ollama
+    let role: 'user' | 'system' | 'assistant' = 'user';
+    if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
+      role = 'assistant';
+    } else if (originalRole === 'user') {
+      role = 'user';
+    }
+
+    // Get message content (including tool results)
+    let content = msg.content || '';
+
+    // Handle tool execution results - convert structuredContent fields to variables
+    if (msg.type === 'tool' && msg.content) {
+      try {
+        const toolResponse = JSON.parse(msg.content);
+        console.log('🔧 [buildModelRequest] Tool response:', toolResponse);
+
+        // Handle MCP format: extract structuredContent from result and replace with variables
+        if (toolResponse.result && !toolResponse.result.isError && toolResponse.result.structuredContent) {
+          // Process each field in structuredContent recursively
+          const optimizedStructuredContent = processFieldsRecursively(toolResponse.result.structuredContent, chatId);
+          content = JSON.stringify(optimizedStructuredContent, null, 2);
+
+          console.log(`🔧 Context optimization: Processed tool result for chat ${chatId}`);
+        }
+      } catch (parseError) {
+        console.warn('Failed to parse tool response:', parseError);
+        // Keep original content if parsing fails
+      }
+    }
+
+    return {
+      role,
+      content
+    };
+  });
+
+
+  // Add system prompt as the first message
+  const messagesWithSystem = [
+    {
+      role: 'system' as const,
+      content: systemPrompt
+    },
+    ...ollamaMessages
+  ];
+  console.log(messagesWithSystem)
+  return {
+    model,
+    messages: messagesWithSystem,
+    stream: true,
+    options: {}
+  };
+};
+
 // Private function for handling message streaming
 const streamMessage = async (
   chatId: string,
@@ -213,9 +407,35 @@ const streamMessage = async (
     const userContext = await userContextService.getUserContext();
     const contextString = userContextService.formatForSystemPrompt(userContext);
 
-    // Use agent's system prompt or default and append user context
-    const baseSystemPrompt = currentAgent?.systemPrompt || 'You are a helpful AI assistant.';
-    const systemPrompt = `${baseSystemPrompt}\n\n${contextString}`;
+    // Get tool descriptions first
+    const toolDescriptions = await getAgentToolDescriptions(currentAgentId);
+
+    // Use agent's description and build complete system prompt
+    const agentDescription = currentAgent?.description || 'You are a helpful AI assistant.';
+
+    // Global system prompt with critical instructions
+    const globalSystemPrompt = `${agentDescription}
+/nothink
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
+
+CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
+
+CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+CRITICAL: When the user asks you to analyze context, summarize data, or provide insights about information in the conversation, you MUST use the analyze_context tool. Never generate fake analysis or make up information - always use the analyze_context tool to access and analyze actual context variables and data.
+
+Available tools (ONLY use these exact tool names):
+${toolDescriptions}
+
+Example format:
+I'll start by searching in drive.
+\`\`\`tool_call
+{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+\`\`\`
+`;
+
+    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request
@@ -245,10 +465,12 @@ const streamMessage = async (
       }
     }
 
+
+    // Build optimized model request with context optimization
+    const modelRequest = await buildModelRequest(filteredMessages, systemPrompt, model, chatId, currentAgentId);
+
     const params = {
-      messages: filteredMessages,
-      model,
-      systemPrompt,
+      modelRequest,
       agentId: currentAgentId,
       userId: 'default-user',
       chatId,
@@ -328,6 +550,62 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
   isStreaming: (chatId: string) => {
     return get().activeStreams.has(chatId);
+  },
+
+  // Export helper - build model request for export without sending
+  buildModelRequestForExport: async (chatId: string, agentId: string) => {
+    const get = useMessageStore.getState;
+    const chatState = useChatStateStore.getState();
+    const agentStore = useAgentStore.getState();
+
+    // Find the chat and agent
+    const currentChat = chatState.chats.find(c => c.id === chatId);
+    const currentAgent = agentStore.agents.find(a => a.id === agentId);
+
+    if (!currentChat || !currentAgent) {
+      throw new Error('Chat or agent not found');
+    }
+
+    // Get user context (timezone, location, current time)
+    const userContext = await userContextService.getUserContext();
+    const contextString = userContextService.formatForSystemPrompt(userContext);
+
+    // Get tool descriptions first
+    const toolDescriptions = await getAgentToolDescriptions(agentId);
+
+    // Use agent's description and build complete system prompt
+    const agentDescription = currentAgent?.description || 'You are a helpful AI assistant.';
+
+    // Global system prompt with critical instructions
+    const globalSystemPrompt = `${agentDescription}
+/nothink
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
+
+CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
+
+CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+CRITICAL: When the user asks you to analyze context, summarize data, or provide insights about information in the conversation, you MUST use the analyze_context tool. Never generate fake analysis or make up information - always use the analyze_context tool to access and analyze actual context variables and data.
+
+Available tools (ONLY use these exact tool names):
+${toolDescriptions}
+
+Example format:
+I'll start by searching in drive.
+\`\`\`tool_call
+{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+\`\`\`
+`;
+
+    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
+    const model = currentAgent?.model || 'qwen3:latest';
+
+    // Prepare request - use the chat's messages
+    let filteredMessages = currentChat.messages.filter(m => !m.isLoading);
+
+    // Build and return the model request
+    return await buildModelRequest(filteredMessages, systemPrompt, model, chatId, agentId);
   },
 
   // Actions

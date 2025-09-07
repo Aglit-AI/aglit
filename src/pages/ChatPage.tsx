@@ -7,7 +7,6 @@ import { ChatView } from '../components/chat/ChatView';
 import { Chat, Provider } from '../components/types';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
-import { useRawModelRequest } from '../hooks/useChat';
 
 interface ChatPageProps {
   chat: Chat;
@@ -25,7 +24,6 @@ const ChatPage = memo(function ChatPage({
   onSettingsClick,
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
-  const rawModelRequest = useRawModelRequest();
   const { sendMessage } = useMessageStore();
 
   // Early return with error state if chat is null/undefined
@@ -63,12 +61,14 @@ const ChatPage = memo(function ChatPage({
 
   const handleExport = async () => {
     try {
-      // Get the verbatim model request from the backend
-      let modelRequestData = null;
+      // Build the raw model request using the same logic as sendMessage
+      const { buildModelRequestForExport } = useMessageStore.getState();
+      let rawModelRequest = null;
+      
       try {
-        modelRequestData = await rawModelRequest.mutateAsync(chat.id);
+        rawModelRequest = await buildModelRequestForExport(chat.id, chat.agentId);
       } catch (error) {
-        console.warn('Could not fetch raw model request:', error);
+        console.warn('Could not build raw model request for export:', error);
       }
 
       const exportData = {
@@ -80,7 +80,7 @@ const ChatPage = memo(function ChatPage({
           index,
           ...message,
         })),
-        rawModelRequest: modelRequestData, // The exact request sent to Ollama including processed messages
+        rawModelRequest, // The exact request that would be sent to Ollama
       };
 
       const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });

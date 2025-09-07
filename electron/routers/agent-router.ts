@@ -45,6 +45,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     res.status(501).json({ error: 'Not implemented yet' });
   });
 
+
   // MCP-compliant tools execution endpoint with optional streaming
   router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
 

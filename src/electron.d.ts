@@ -8,8 +8,13 @@ interface ElectronAPI {
     model?: string 
   }) => Promise<any>;
   sendChatMessage: (args: {
-    messages: Message[];
-    model?: string;
+    modelRequest: {
+      model: string;
+      messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+      stream: boolean;
+      options: any;
+      system?: string;
+    };
     agentId?: string;
     userId?: string;
     chatId?: string;
@@ -44,6 +49,13 @@ interface ElectronAPI {
   
   // Notification support
   showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
+  
+  // Tools API
+  getUserTools: (args?: any) => Promise<{ tools: any[] }>;
+  
+  // Chat API
+  getChats: (userId: string) => Promise<any>;
+  getChat: (userId: string, chatId: string) => Promise<any>;
   
   // General IPC send method for simple events
   send: (channel: string, ...args: any[]) => void;

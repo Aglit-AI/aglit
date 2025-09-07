@@ -8,13 +8,9 @@ export interface Tool {
   description: string;
   category: string;
   inputSchema?: any;
+  outputSchema?: any;
   providerId?: string;
   requiresAuth?: boolean;
-  parameters?: Array<{
-    name: string;
-    type: string;
-    required: boolean;
-  }>;
   execute?: (parameters: any, context?: any) => Promise<any>;
 }
 
@@ -250,8 +246,24 @@ export class ToolRegistry {
       prompt += `${category.toUpperCase()} TOOLS:\n`;
       tools.forEach(tool => {
         prompt += `- ${tool.id}: ${tool.description}\n`;
-        if (tool.parameters && tool.parameters.length > 0) {
-          prompt += `  Parameters: ${tool.parameters.map(p => `${p.name} (${p.type})${p.required ? '' : '?'}`).join(', ')}\n`;
+        if (tool.inputSchema && tool.inputSchema.properties) {
+          const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
+            const isRequired = tool.inputSchema.required?.includes(name);
+            const description = prop.description ? ` - ${prop.description}` : '';
+            return `${name} (${prop.type})${isRequired ? '' : '?'}${description}`;
+          });
+          if (params.length > 0) {
+            prompt += `  Parameters:\n${params.map(p => `    • ${p}`).join('\n')}\n`;
+          }
+        }
+        if (tool.outputSchema && tool.outputSchema.properties) {
+          const outputFields = Object.entries(tool.outputSchema.properties).map(([name, prop]: [string, any]) => {
+            const description = prop.description ? ` - ${prop.description}` : '';
+            return `${name} (${prop.type})${description}`;
+          });
+          if (outputFields.length > 0) {
+            prompt += `  Returns:\n${outputFields.map(f => `    • ${f}`).join('\n')}\n`;
+          }
         }
       });
       prompt += '\n';

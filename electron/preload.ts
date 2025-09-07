@@ -3,7 +3,18 @@ import { Message } from '../shared/types/message-types'
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  sendChatMessage: (args: { messages: Message[], model?: string, agentId?: string, userId?: string }) =>
+  sendChatMessage: (args: { 
+    modelRequest: {
+      model: string;
+      messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+      stream: boolean;
+      options: any;
+      system: string;
+    };
+    agentId?: string;
+    userId?: string;
+    chatId?: string;
+  }) =>
     ipcRenderer.invoke('sendChatMessage', args),
   cancelChatStream: (args: { agentId: string, chatId: string }) =>
     ipcRenderer.invoke('cancelChatStream', args),
@@ -39,6 +50,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Model API
   fetchModels: () => ipcRenderer.invoke('models:fetch-all'),
+  
+  // Tools API
+  getUserTools: (args?: any) => ipcRenderer.invoke('getUserTools', args || {}),
   
   // Browser Agent API
   // Browser Agent API

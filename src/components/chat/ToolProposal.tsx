@@ -83,7 +83,9 @@ export const ToolProposal = React.memo(
         console.log(`🔍 Checking auto-execute for ${action.tool}:`, {
           shouldAutoExecute,
           autoExecuteTools: agentConfig.autoExecuteTools,
-          approvalStatus: action.approvalStatus
+          approvalStatus: action.approvalStatus,
+          hasAgentConfig: !!agentConfig,
+          agentId: agentConfig?.id
         });
         
         if (

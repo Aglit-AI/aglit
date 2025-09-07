@@ -203,8 +203,7 @@ export function Sidebar({
               <button
                 onClick={async () => {
                   const chatId = await createChat();
-                  setActiveChat(chatId);
-                  setActiveChat('chat');
+                  setActiveChat(chatId, 'chat');
                 }}
                 className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
                 title="New conversation"
@@ -234,8 +233,7 @@ export function Sidebar({
                         onClick={() => {
                           console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
                           try {
-                            setActiveChat(c.id);
-                            setActiveChat('chat');
+                            setActiveChat(c.id, 'chat');
                           } catch (error) {
                             console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
                           }
