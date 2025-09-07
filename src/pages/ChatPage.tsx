@@ -80,6 +80,7 @@ const ChatPage = memo(function ChatPage({
           index,
           ...message,
         })),
+        contextVariables: chat.contextVariables || {}, // Include context variables
         rawModelRequest, // The exact request that would be sent to Ollama
       };
 

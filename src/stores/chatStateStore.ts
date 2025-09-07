@@ -297,7 +297,17 @@ export const useChatStateStore = create<ChatState>()(
             };
           });
         } catch (error) {
-          console.error('Failed to delete chat from backend:', error);
+          // Check if it's a 404 error (chat already deleted)
+          const is404Error = error instanceof Error && error.message.includes('404');
+          
+          if (is404Error) {
+            // Chat was already deleted, this is expected - no need to log as error
+            console.log(`Chat ${chatId} was already deleted from backend`);
+          } else {
+            // Log actual errors (network issues, server errors, etc.)
+            console.error('Failed to delete chat from backend:', error);
+          }
+          
           // Still remove from local state even if backend deletion fails
           set(state => {
             const wasCurrentChat = state.currentChatId === chatId;

@@ -3,6 +3,47 @@ import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GoogleToolBase } from './shared/google-tool-base.js';
 import { DoclingDocParsingService } from '../system/services/docling-doc-parsing-service.js';
 
+// Helper function to simplify MIME types to user-friendly names
+function simplifyMimeType(mimeType: string): string {
+  const mimeTypeMap: Record<string, string> = {
+    // Documents
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'presentation',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'spreadsheet',
+    'application/pdf': 'pdf',
+    'text/plain': 'text',
+    'application/rtf': 'document',
+
+    // Images
+    'image/jpeg': 'image',
+    'image/png': 'image',
+    'image/gif': 'image',
+    'image/webp': 'image',
+    'image/svg+xml': 'image',
+
+    // Videos
+    'video/mp4': 'video',
+    'video/avi': 'video',
+    'video/mov': 'video',
+    'video/webm': 'video',
+
+    // Audio
+    'audio/mp3': 'audio',
+    'audio/wav': 'audio',
+    'audio/ogg': 'audio',
+
+    // Archives
+    'application/zip': 'archive',
+    'application/x-rar-compressed': 'archive',
+    'application/x-7z-compressed': 'archive',
+
+    // Folders
+    'application/vnd.google-apps.folder': 'folder',
+  };
+
+  return mimeTypeMap[mimeType] || mimeType.split('/')[1] || 'file';
+}
+
 /**
  * Google Drive Read Tool - Read content from Google Drive files
  */
@@ -11,7 +52,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   protected readonly toolName = 'Google Drive Files (Read Content)';
   protected readonly toolDescription = 'Read content from Google Drive files';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';
-  
+
   private doclingService: DoclingDocParsingService | null = null;
 
   // Lazy initialization of DoclingService only when needed
@@ -46,12 +87,26 @@ export class GoogleDriveReadTool extends GoogleToolBase {
           items: {
             type: 'object',
             properties: {
-              fileId: { type: 'string' },
-              fileName: { type: 'string' },
+              fileId: { type: 'string', 'x-type': 'id' },
+              fileName: { type: 'string', 'x-type': 'plaintext' },
               mimeType: { type: 'string' },
               size: { type: 'number' },
-              url: { type: 'string' },
-              parsedContent: { type: 'string' }
+              url: { type: 'string', 'x-type': 'url' },
+              signedUrl: { type: 'string', 'x-type': 'url' },
+              signedPreviewUrl: { type: 'string', 'x-type': 'url' },
+              parsedContent: { type: 'string', 'x-type': 'plaintext' },
+              createdTime: { type: 'string' },
+              modifiedTime: { type: 'string' },
+              owners: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    displayName: { type: 'string', 'x-type': 'plaintext' },
+                    emailAddress: { type: 'string', 'x-type': 'plaintext' }
+                  }
+                }
+              }
             }
           }
         },
@@ -120,10 +175,11 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       fields: 'id,name,mimeType,size,createdTime,modifiedTime,owners,webViewLink',
     });
 
+    const originalMimeType = fileMetadata.data.mimeType || '';
     const file = {
       id: fileMetadata.data.id || '',
       name: fileMetadata.data.name || '',
-      mimeType: fileMetadata.data.mimeType || '',
+      mimeType: originalMimeType,
       size: fileMetadata.data.size ? parseInt(fileMetadata.data.size) : undefined,
       createdTime: fileMetadata.data.createdTime || undefined,
       modifiedTime: fileMetadata.data.modifiedTime || undefined,
@@ -138,13 +194,13 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     const url = `https://drive.google.com/file/d/${file.id}/view`;
     const signedUrl = this.generateSignedDownloadUrl(auth, file.id, file.name);
     const signedPreviewUrl = this.generateSignedPreviewUrl(auth, file.id, file.name);
-    
+
     // Try to get parsed content for supported formats
     let parsedContent: string | undefined;
-    
+
     const supportedTextFormats = [
-      'text/plain', 'application/json', 'text/csv', 'text/html', 
-      'text/css', 'text/javascript', 'application/javascript', 
+      'text/plain', 'application/json', 'text/csv', 'text/html',
+      'text/css', 'text/javascript', 'application/javascript',
       'text/markdown', 'application/xml', 'text/xml'
     ];
 
@@ -178,7 +234,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       try {
         const doclingService = this.getDoclingService();
         const serviceReady = await doclingService.ensureServiceRunning();
-        
+
         if (serviceReady) {
           // For Word documents, try the enhanced parsing first
           if (file.mimeType?.includes('wordprocessingml') || file.mimeType?.includes('msword')) {
@@ -196,7 +252,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
               // Fall back to original file-based parsing
             }
           }
-          
+
           // If enhanced parsing didn't work or wasn't applicable, use file-based parsing
           if (!parsedContent) {
             const fileResponse = await drive.files.get({
@@ -208,11 +264,11 @@ export class GoogleDriveReadTool extends GoogleToolBase {
               const fs = require('fs');
               const path = require('path');
               const os = require('os');
-              
+
               const tempDir = os.tmpdir();
               const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
               const tempFilePath = path.join(tempDir, tempFileName);
-              
+
               let fileBuffer: Buffer;
               if (fileResponse.data instanceof Buffer) {
                 fileBuffer = fileResponse.data;
@@ -224,14 +280,14 @@ export class GoogleDriveReadTool extends GoogleToolBase {
               } else {
                 throw new Error(`Unsupported file data type: ${typeof fileResponse.data}`);
               }
-              
+
               fs.writeFileSync(tempFilePath, fileBuffer);
-              
+
               const parseResult = await doclingService.parseFromFile(tempFilePath, file.name || 'document');
               if (parseResult.success && parseResult.content) {
                 parsedContent = parseResult.content;
               }
-              
+
               // Clean up
               try {
                 fs.unlinkSync(tempFilePath);
@@ -250,7 +306,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     return {
       fileId: file.id,
       fileName: file.name || 'Unknown',
-      mimeType: file.mimeType || 'application/octet-stream',
+      mimeType: simplifyMimeType(file.mimeType || 'application/octet-stream'),
       size: file.size,
       url,
       signedUrl,
@@ -267,7 +323,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     if (fileId.length < 10 || fileId.length > 50 || !/^[a-zA-Z0-9_-]+$/.test(fileId)) {
       return false;
     }
-    
+
     // Check for repetitive patterns that indicate hallucination
     if (/(.{3,})\1{2,}/.test(fileId)) {
       return false;

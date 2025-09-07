@@ -41,20 +41,20 @@ export class GoogleDriveListTool extends GoogleToolBase {
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string', description: 'File ID' },
-              name: { type: 'string', description: 'File name' },
+              id: { type: 'string', description: 'File ID', 'x-type': 'id' },
+              name: { type: 'string', description: 'File name', 'x-type': 'plaintext' },
               mimeType: { type: 'string', description: 'MIME type' },
               size: { type: 'string', description: 'File size in bytes' },
               createdTime: { type: 'string', description: 'Creation timestamp' },
               modifiedTime: { type: 'string', description: 'Last modified timestamp' },
-              driveUrl: { type: 'string', description: 'Google Drive URL' },
+              driveUrl: { type: 'string', description: 'Google Drive URL', 'x-type': 'url' },
               owners: {
                 type: 'array',
                 items: {
                   type: 'object',
                   properties: {
-                    displayName: { type: 'string' },
-                    emailAddress: { type: 'string' }
+                    displayName: { type: 'string', 'x-type': 'plaintext' },
+                    emailAddress: { type: 'string', 'x-type': 'plaintext' }
                   }
                 }
               }

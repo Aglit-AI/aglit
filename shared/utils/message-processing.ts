@@ -1,4 +1,5 @@
 import { Message } from '../types/message-types.js';
+import jsonic from 'jsonic';
 
 /**
  * Shared utility for processing messages consistently between frontend and backend
@@ -50,7 +51,7 @@ export function calculateEffectiveTokens(messages: Message[]): {
       // Check message content for tool response
       if (message.content && toolContentLength === 0) {
         try {
-          const toolResponse = JSON.parse(message.content);
+          const toolResponse = jsonic(message.content);
           if (toolResponse.success && toolResponse.data?.forModel) {
             const forModelData = typeof toolResponse.data.forModel === 'string'
               ? toolResponse.data.forModel

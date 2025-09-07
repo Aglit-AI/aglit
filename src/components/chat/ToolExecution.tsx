@@ -1,7 +1,8 @@
 import React from 'react';
+import jsonic from 'jsonic';
 
 import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
-import { JSONRPCResponse } from '../../../shared/types/api';
+import { JSONRPCResponse, ExtendedJSONSchema } from '../../../shared/types/api';
 
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useGetAgent } from '../../hooks/useAgents';
@@ -18,13 +19,13 @@ import { StreamUtils } from '../../stores/utils/streamUtils';
 import { ProposedTool } from './ToolProposal';
 
 // Function to process tool results before storing them
-const processToolResultForStorage = (response: any, chatId: string) => {
+const processToolResultForStorage = (response: any, chatId: string, outputSchema?: ExtendedJSONSchema) => {
   if (!response || typeof response !== 'object') return response;
   
   // Process structuredContent if it exists
   if (response.structuredContent) {
     const { replaceWithVariableValue } = useMessageStore.getState();
-    const optimizedStructuredContent = replaceWithVariableValue(response.structuredContent, chatId);
+    const optimizedStructuredContent = replaceWithVariableValue(response.structuredContent, chatId, outputSchema);
     
     return {
       ...response,
@@ -155,7 +156,7 @@ export const ToolExecution = React.memo(function ToolExecution({
     // If this is a tool message (already executed), parse the result and show as completed
     if (message.type === 'tool') {
       try {
-        const toolResult = JSON.parse(message.content);
+        const toolResult = jsonic(message.content);
         
         // Get tool name from meta field
         const toolName = toolResult._meta?.toolName || 'unknown';
@@ -404,7 +405,7 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (executedMessage) {
       // Load the result from chat history
       try {
-        const result = JSON.parse(executedMessage.content);
+        const result = jsonic(executedMessage.content);
         setToolResult(result);
       } catch (error) {
         console.error('Failed to parse execution result from chat history:', error);
@@ -546,7 +547,7 @@ export const ToolExecution = React.memo(function ToolExecution({
     Object.keys(currentTool.arguments).length > 0 || result || error || shouldShowApprovalUI;
 
   return (
-    <ToolCard className={`mb-3 ${className} w-1/2`} flexGrow={isInlineLayout}>
+    <ToolCard className={`mb-3 ${className} w-full`} flexGrow={isInlineLayout}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-1.5">
@@ -754,7 +755,7 @@ export const ToolExecution = React.memo(function ToolExecution({
                   const substitutedData = substituteDataVariables(displayData);
                   return (
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-                      <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-32 overflow-y-auto">
+                      <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-96 overflow-y-auto whitespace-pre-wrap">
                         {typeof substitutedData === 'string' ? substitutedData : JSON.stringify(substitutedData, null, 2)}
                       </div>
                     </div>
