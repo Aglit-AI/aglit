@@ -1,7 +1,8 @@
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { create } from 'zustand';
+import jsonic from 'jsonic';
 
-import { JSONRPCResponse } from '../../shared/types/api.js';
+import { JSONRPCResponse, ExtendedJSONSchema } from '../../shared/types/api.js';
 import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
 import { agentKeys } from '../hooks/useAgents';
@@ -21,7 +22,7 @@ interface MessageState {
   buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
   
   // Variable management for context optimization
-  replaceWithVariableValue: (data: any, chatId: string) => any;
+  replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => any;
 }
 
 // Simple think tag filter
@@ -294,7 +295,9 @@ Remember to follow ALL user instructions above, with priority on the most recent
   const contextVariables = chat?.contextVariables || {};
 
   // Convert messages to Ollama format with variable substitution
-  const ollamaMessages = messages.map((msg: Message) => {
+  // Need to process messages sequentially due to async schema lookup
+  const ollamaMessages = [];
+  for (const msg of messages) {
     const originalRole = msg.from?.id || 'user';
 
     // Set role for Ollama
@@ -311,7 +314,7 @@ Remember to follow ALL user instructions above, with priority on the most recent
     // Handle tool execution results - convert structuredContent fields to variables
     if (msg.type === 'tool' && msg.content) {
       try {
-        const toolResponse: JSONRPCResponse = JSON.parse(msg.content);
+        const toolResponse: JSONRPCResponse = jsonic(msg.content);
         console.log('🔧 [buildModelRequest] Tool response:', toolResponse);
 
         // Handle MCP format: extract content from result and replace with variables
@@ -322,15 +325,29 @@ Remember to follow ALL user instructions above, with priority on the most recent
 
           if (!result.isError) {
             if (result.structuredContent) {
-              // Process structured content and convert to variables
+              // Get tool schema if available from metadata
+              let outputSchema: ExtendedJSONSchema | undefined;
+              const toolName = (result as any)._meta?.toolName;
+              if (toolName && window.electronAPI?.getUserTools) {
+                try {
+                  const toolsResponse = await window.electronAPI.getUserTools({});
+                  const tool = toolsResponse.tools?.find((t: any) => t.id === toolName);
+                  outputSchema = tool?.outputSchema;
+                } catch (error) {
+                  console.warn('Failed to get tool schema:', error);
+                }
+              }
+              
+              // Process structured content and convert to variables based on schema
               const { replaceWithVariableValue } = useMessageStore.getState();
               const optimizedStructuredContent = replaceWithVariableValue(
                 result.structuredContent,
-                chatId
+                chatId,
+                outputSchema
               );
               content = JSON.stringify(optimizedStructuredContent, null, 2);
               console.log(
-                `🔧 Context optimization: Processed structured content for chat ${chatId}`
+                `🔧 Context optimization: Processed structured content for chat ${chatId} with schema:`, !!outputSchema
               );
             } else if (result.content && result.content.length > 0) {
               // Fall back to text content if no structured content
@@ -363,11 +380,11 @@ Remember to follow ALL user instructions above, with priority on the most recent
       }
     }
 
-    return {
+    ollamaMessages.push({
       role,
       content,
-    };
-  });
+    });
+  }
 
   // Add enhanced system prompt as the first message
   const messagesWithSystem = [
@@ -777,22 +794,48 @@ Remember to follow ALL user instructions above, with priority on the most recent
     }));
   },
 
-  // Variable management for context optimization
-  replaceWithVariableValue: (data: any, chatId: string) => {
+  // Variable management for context optimization with x-type support
+  // Supports x-type field in JSON schemas:
+  // - "id": Convert to variable (for IDs, references, etc.)
+  // - "url": Convert to variable (for URLs, links, etc.) 
+  // - "plaintext": Keep as plaintext (for readable text, names, etc.)
+  // - undefined/missing: Convert to variable (default behavior for backward compatibility)
+  // 
+  // Example tool output schema:
+  // {
+  //   "type": "object", 
+  //   "properties": {
+  //     "id": { "type": "string", "x-type": "id" },        // -> ${VAR_123}
+  //     "name": { "type": "string", "x-type": "plaintext" }, // -> "My Document"
+  //     "driveUrl": { "type": "string", "x-type": "url" }    // -> ${VAR_456}
+  //   }
+  // }
+  replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => {
     if (Array.isArray(data)) {
-      return data.map(item => get().replaceWithVariableValue(item, chatId));
+      // For arrays, apply the same schema to all items
+      const itemSchema = schema?.items;
+      return data.map(item => get().replaceWithVariableValue(item, chatId, itemSchema));
     } else if (data && typeof data === 'object') {
       const processed: any = {};
       for (const [key, value] of Object.entries(data)) {
         if (typeof value === 'string' || typeof value === 'number') {
-          // Convert all primitive values to variables using chat store internally
-          const { createVariable } = useChatStateStore.getState();
-          const varName = createVariable(chatId, String(value));
-          // Use the variable reference without quotes since jsonic can handle unquoted values
-          processed[key] = `\${${varName}}`;
+          // Check if this field should use variables based on x-type
+          const fieldSchema = schema?.properties?.[key];
+          const xType = fieldSchema?.['x-type'];
+          
+          // Only create variables for fields marked as 'id' or 'url', or if no schema is provided (default behavior)
+          if (!schema || xType === 'id' || xType === 'url') {
+            const { createVariable } = useChatStateStore.getState();
+            const varName = createVariable(chatId, String(value));
+            processed[key] = `\${${varName}}`;
+          } else {
+            // Keep as plaintext for fields marked as 'plaintext' or no x-type specified
+            processed[key] = value;
+          }
         } else {
           // Recursively process nested objects/arrays
-          processed[key] = get().replaceWithVariableValue(value, chatId);
+          const fieldSchema = schema?.properties?.[key];
+          processed[key] = get().replaceWithVariableValue(value, chatId, fieldSchema);
         }
       }
       return processed;

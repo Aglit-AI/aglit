@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import jsonic from 'jsonic';
 
 import {
   AgentContextsResponse,
@@ -585,7 +586,7 @@ function findCachedToolResult(
       if (message.type === 'tool') {
         try {
           // Try to parse the message content as JSON
-          const toolResult = JSON.parse(message.content);
+          const toolResult = jsonic(message.content);
           
           // Check if this is a tool result with matching name and arguments
           if (toolResult.toolName === toolName && toolResult.arguments) {

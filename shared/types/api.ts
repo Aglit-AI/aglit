@@ -77,6 +77,26 @@ export interface CallToolResultChunk {
   content?: Array<{ type: 'text'; text: string }>;
 }
 
+// Extended JSON Schema interfaces to support x-type field for variable optimization
+export interface ExtendedJSONSchemaProperty {
+  type?: string;
+  description?: string;
+  'x-type'?: 'id' | 'url' | 'plaintext';
+  items?: ExtendedJSONSchemaProperty;
+  properties?: Record<string, ExtendedJSONSchemaProperty>;
+  required?: string[];
+  [key: string]: any;
+}
+
+export interface ExtendedJSONSchema {
+  type?: string;
+  properties?: Record<string, ExtendedJSONSchemaProperty>;
+  required?: string[];
+  items?: ExtendedJSONSchemaProperty;
+  'x-type'?: 'id' | 'url' | 'plaintext';
+  [key: string]: any;
+}
+
 // Re-export commonly used types
 export * from './tool-types';
 export * from './chat-types';

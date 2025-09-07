@@ -1,14 +1,15 @@
 import { injectable } from 'tsyringe';
 import { OAuthManager } from './auth/oauth-manager.js';
 import { ChatService } from '../services/chat-service.js';
+import { ExtendedJSONSchema } from '../../shared/types/api.js';
 
 export interface Tool {
   id: string;
   name: string;
   description: string;
   category: string;
-  inputSchema?: any;
-  outputSchema?: any;
+  inputSchema?: ExtendedJSONSchema;
+  outputSchema?: ExtendedJSONSchema;
   providerId?: string;
   requiresAuth?: boolean;
   execute?: (parameters: any, context?: any) => Promise<any>;
@@ -248,7 +249,7 @@ export class ToolRegistry {
         prompt += `- ${tool.id}: ${tool.description}\n`;
         if (tool.inputSchema && tool.inputSchema.properties) {
           const params = Object.entries(tool.inputSchema.properties).map(([name, prop]: [string, any]) => {
-            const isRequired = tool.inputSchema.required?.includes(name);
+            const isRequired = tool.inputSchema?.required?.includes(name);
             const description = prop.description ? ` - ${prop.description}` : '';
             return `${name} (${prop.type})${isRequired ? '' : '?'}${description}`;
           });

@@ -456,7 +456,7 @@ export function ChatMessage({
 
       {/* Render tool execution component - it will parse and handle tools from message content */}
       <div className="mt-4">
-        <div className="w-1/2 space-y-2">
+        <div className="w-2/3 space-y-2">
           <ToolExecution
             chatId={chatId}
             message={message}
