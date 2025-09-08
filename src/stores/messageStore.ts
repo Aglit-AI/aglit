@@ -1,12 +1,13 @@
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
-import { create } from 'zustand';
 import jsonic from 'jsonic';
+import { create } from 'zustand';
 
-import { JSONRPCResponse, ExtendedJSONSchema } from '../../shared/types/api.js';
+import { ExtendedJSONSchema, JSONRPCResponse } from '../../shared/types/api.js';
 import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
 import { agentKeys } from '../hooks/useAgents';
 import { userContextService } from '../services/user-context';
+import { simplifyMimeType } from '../utils/mimeTypes';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
 
@@ -20,7 +21,7 @@ interface MessageState {
   isStreaming: (chatId: string) => boolean;
   sendMessage: (options: Message) => Promise<void>;
   buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
-  
+
   // Variable management for context optimization
   replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => any;
 }
@@ -300,9 +301,11 @@ Remember to follow ALL user instructions above, with priority on the most recent
   for (const msg of messages) {
     const originalRole = msg.from?.id || 'user';
 
-    // Set role for Ollama
+    // Set role for Ollama - tool results should be from assistant with prefix
     let role: 'user' | 'system' | 'assistant' = 'user';
-    if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
+    if (msg.type === 'tool') {
+      role = 'assistant'; // Tool results come from assistant
+    } else if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
       role = 'assistant';
     } else if (originalRole === 'user') {
       role = 'user';
@@ -337,17 +340,46 @@ Remember to follow ALL user instructions above, with priority on the most recent
                   console.warn('Failed to get tool schema:', error);
                 }
               }
-              
+
               // Process structured content and convert to variables based on schema
               const { replaceWithVariableValue } = useMessageStore.getState();
+              let processedContent = result.structuredContent;
+
+              // Helper function to recursively apply mimeType simplification
+              const simplifyMimeTypesInData = (data: any): any => {
+                if (Array.isArray(data)) {
+                  return data.map(item => simplifyMimeTypesInData(item));
+                } else if (data && typeof data === 'object') {
+                  const result = { ...data };
+                  // Apply mimeType simplification if this object has mimeType
+                  if (result.mimeType && typeof result.mimeType === 'string') {
+                    result.mimeType = simplifyMimeType(result.mimeType);
+                  }
+                  // Recursively process nested objects
+                  for (const [key, value] of Object.entries(result)) {
+                    if (key !== 'mimeType') {
+                      // Skip mimeType since we already processed it
+                      result[key] = simplifyMimeTypesInData(value);
+                    }
+                  }
+                  return result;
+                }
+                return data;
+              };
+
+              // Apply mimeType simplification recursively
+              processedContent = simplifyMimeTypesInData(processedContent);
+
               const optimizedStructuredContent = replaceWithVariableValue(
-                result.structuredContent,
+                processedContent,
                 chatId,
                 outputSchema
               );
-              content = JSON.stringify(optimizedStructuredContent, null, 2);
+              const toolResultContent = JSON.stringify(optimizedStructuredContent, null, 2);
+              content = toolResultContent;
               console.log(
-                `🔧 Context optimization: Processed structured content for chat ${chatId} with schema:`, !!outputSchema
+                `🔧 Context optimization: Processed structured content for chat ${chatId} with schema:`,
+                !!outputSchema
               );
             } else if (result.content && result.content.length > 0) {
               // Fall back to text content if no structured content
@@ -379,6 +411,9 @@ Remember to follow ALL user instructions above, with priority on the most recent
         // Keep original content if parsing fails
       }
     }
+
+    // Tool messages use assistant role but no prefix needed
+    // (prefix was removed per user request)
 
     ollamaMessages.push({
       role,
@@ -797,13 +832,13 @@ Remember to follow ALL user instructions above, with priority on the most recent
   // Variable management for context optimization with x-type support
   // Supports x-type field in JSON schemas:
   // - "id": Convert to variable (for IDs, references, etc.)
-  // - "url": Convert to variable (for URLs, links, etc.) 
+  // - "url": Convert to variable (for URLs, links, etc.)
   // - "plaintext": Keep as plaintext (for readable text, names, etc.)
   // - undefined/missing: Convert to variable (default behavior for backward compatibility)
-  // 
+  //
   // Example tool output schema:
   // {
-  //   "type": "object", 
+  //   "type": "object",
   //   "properties": {
   //     "id": { "type": "string", "x-type": "id" },        // -> ${VAR_123}
   //     "name": { "type": "string", "x-type": "plaintext" }, // -> "My Document"
@@ -822,7 +857,7 @@ Remember to follow ALL user instructions above, with priority on the most recent
           // Check if this field should use variables based on x-type
           const fieldSchema = schema?.properties?.[key];
           const xType = fieldSchema?.['x-type'];
-          
+
           // Only create variables for fields marked as 'id' or 'url', or if no schema is provided (default behavior)
           if (!schema || xType === 'id' || xType === 'url') {
             const { createVariable } = useChatStateStore.getState();
