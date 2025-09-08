@@ -28,7 +28,18 @@ interface MessageState {
 
 // Simple think tag filter
 const filterThinkTags = (content: string): string => {
-  return content.replace(/<think>[\s\S]*?<\/think>/g, '');
+  if (!content) return content;
+  
+  // Remove all complete think blocks
+  let filtered = content.replace(/<think>[\s\S]*?<\/think>/g, '');
+  
+  // Remove incomplete think blocks (everything from <think> to end if no closing tag)
+  const thinkStart = filtered.indexOf('<think>');
+  if (thinkStart !== -1) {
+    filtered = filtered.substring(0, thinkStart);
+  }
+  
+  return filtered;
 };
 
 // Show desktop notification for completed chat responses (inactive chats only)
@@ -192,16 +203,24 @@ function describeSchema(schema: any, isArray: boolean = false): string {
 // Helper function to get tool descriptions for an agent
 const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
   try {
+    // Define system tools at the top
+    const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
+    
     // Get the agent from the agentStore first (it's already loaded)
     const agentStore = useAgentStore.getState();
     const agent = agentStore.agents.find(a => a.id === agentId);
 
-    if (!agent || !agent.toolIds || agent.toolIds.length === 0) {
-      console.log('No tools configured for agent:', agentId);
+    if (!agent) {
+      console.log('Agent not found:', agentId);
       return 'No tools available';
     }
 
+    const agentToolIds = agent.toolIds || [];
+    const allRequiredTools = [...new Set([...agentToolIds, ...systemTools])];
+
     console.log('Agent toolIds:', agent.toolIds);
+    console.log('System tools being added:', systemTools);
+    console.log('All required tools:', allRequiredTools);
 
     // Get all tools directly via API call
     if (!window.electronAPI?.getUserTools) {
@@ -210,9 +229,12 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
 
     const allToolsResponse = await window.electronAPI.getUserTools({});
 
-    // Filter tools for this agent
+    // Filter tools for this agent including system tools
     const agentTools =
-      allToolsResponse.tools?.filter(tool => agent.toolIds?.includes(tool.id)) || [];
+      allToolsResponse.tools?.filter(tool => allRequiredTools.includes(tool.id)) || [];
+      
+    console.log('Available tools from API:', allToolsResponse.tools?.map(t => t.id) || []);
+    console.log('Filtered agent tools:', agentTools.map(t => t.id));
 
     // Build tool descriptions with schema information
     const toolDescriptions = agentTools.map(tool => {
@@ -244,8 +266,12 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     // Fallback to basic tool list if API fails
     const agentStore = useAgentStore.getState();
     const agent = agentStore.agents.find(a => a.id === agentId);
-    if (agent?.toolIds) {
-      return agent.toolIds.map(id => `${id} - Tool available`).join('\\n\\n');
+    const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
+    const agentToolIds = agent?.toolIds || [];
+    const allRequiredTools = [...new Set([...agentToolIds, ...systemTools])];
+    
+    if (allRequiredTools.length > 0) {
+      return allRequiredTools.map(id => `${id} - Tool available`).join('\\n\\n');
     }
     return 'No tools available';
   }
@@ -513,7 +539,6 @@ CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn'
 
 CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
 
-CRITICAL: When the user asks you to analyze context, summarize data, or provide insights about information in the conversation, you MUST use the analyze_context tool. Never generate fake analysis or make up information - always use the analyze_context tool to access and analyze actual context variables and data.
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
@@ -697,7 +722,6 @@ CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn'
 
 CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
 
-CRITICAL: When the user asks you to analyze context, summarize data, or provide insights about information in the conversation, you MUST use the analyze_context tool. Never generate fake analysis or make up information - always use the analyze_context tool to access and analyze actual context variables and data.
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
@@ -909,6 +933,16 @@ const setupStreamHandler = () => {
               '';
             const newContent = currentContent + data.text;
             const displayContent = filterThinkTags(newContent);
+
+            // Debug logging to help identify the issue
+            console.log('🔍 [STREAM DEBUG]', {
+              chatId: data.chatId,
+              newTextLength: data.text.length,
+              newText: data.text.substring(0, 50) + '...',
+              totalContentLength: newContent.length,
+              displayContentLength: displayContent.length,
+              displayContent: displayContent.substring(0, 100) + '...',
+            });
 
             updatedMessages[lastMessageIndex] = {
               ...updatedMessages[lastMessageIndex],

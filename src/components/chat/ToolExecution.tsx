@@ -361,8 +361,8 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (toolResult) {
       // Check if result indicates failure (MCP format or legacy format)
       if (
-        ('error' in toolResult && toolResult.error) ||
-        (typeof toolResult === 'object' && toolResult.success === false)
+        (typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult && toolResult.error) ||
+        (typeof toolResult === 'object' && toolResult !== null && toolResult.success === false)
       ) {
         return 'failed';
       }
@@ -410,9 +410,9 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (!currentTool) return;
     const hasFailedResult =
       toolResult &&
-      ((typeof toolResult === 'object' && toolResult.success === false) ||
-        ('error' in toolResult && toolResult.error));
-    const fixToolData = hasFailedResult && 'fixTool' in toolResult ? toolResult.fixTool : null;
+      ((typeof toolResult === 'object' && toolResult !== null && toolResult.success === false) ||
+        (typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult && toolResult.error));
+    const fixToolData = hasFailedResult && typeof toolResult === 'object' && toolResult !== null && 'fixTool' in toolResult ? toolResult.fixTool : null;
 
     if (fixToolData && !hasTriggeredFix && !isAuthenticating) {
       setHasTriggeredFix(true);
@@ -439,7 +439,7 @@ export const ToolExecution = React.memo(function ToolExecution({
       console.log(`🔍 [ToolExecution] Found cached result for tool ${currentTool.id}`);
       // Load the result from chat history
       try {
-        const result = jsonic(executedMessage.content);
+        const result = JSON.parse(executedMessage.content);
         setToolResult(result);
         console.log(`✅ [ToolExecution] Loaded cached result for tool ${currentTool.id}`);
       } catch (error) {
@@ -483,7 +483,7 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   const actionConfig = getActionConfig(toolName);
   const result = toolResult;
-  const error = toolResult && 'error' in toolResult ? toolResult.error.message : undefined;
+  const error = toolResult && typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult ? toolResult.error.message : undefined;
 
   const getStatusIcon = () => {
     const hasFailedResult =
@@ -810,9 +810,9 @@ export const ToolExecution = React.memo(function ToolExecution({
               (() => {
                 // Extract structured data for display, handling MCP format
                 const displayData =
-                  result && 'result' in result && result.result && result.result._meta?.toolResult
+                  result && typeof result === 'object' && result !== null && 'result' in result && result.result && result.result._meta?.toolResult
                     ? result.result._meta.toolResult // MCP format with structured data in _meta
-                    : result && 'result' in result && result.result
+                    : result && typeof result === 'object' && result !== null && 'result' in result && result.result
                       ? result.result.data?.forUI || result.result // Legacy MCP format
                       : result?.data?.forUI || result; // Legacy format
 
@@ -855,9 +855,9 @@ export const ToolExecution = React.memo(function ToolExecution({
               (() => {
                 // Extract structured data for display, handling MCP format
                 const displayData =
-                  result && 'result' in result && result.result && result.result._meta?.toolResult
+                  result && typeof result === 'object' && result !== null && 'result' in result && result.result && result.result._meta?.toolResult
                     ? result.result._meta.toolResult // MCP format with structured data in _meta
-                    : result && 'result' in result && result.result
+                    : result && typeof result === 'object' && result !== null && 'result' in result && result.result
                       ? result.result.data?.forUI || result.result // Legacy MCP format
                       : result?.data?.forUI || result; // Legacy format
 

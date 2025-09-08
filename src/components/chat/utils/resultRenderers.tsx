@@ -91,8 +91,31 @@ export function renderSpecializedResult(
       break;
 
     case 'google_drive_read_files':
-      if (data?.files && Array.isArray(data.files) && typeof data.totalFiles === 'number') {
-        return <DriveMultipleFilesPreview result={data} />;
+      if (data?.fileId && data?.fileName) {
+        return <DriveFilePreview result={{
+          fileId: data.fileId,
+          fileName: data.fileName,
+          mimeType: data.mimeType,
+          size: data.size,
+          content: data.parsedContent || '',
+          driveUrl: data.url,
+          documentPreview: data.parsedContent ? {
+            hasParsedContent: true,
+            hasDocumentMetadata: false,
+            parsedContent: data.parsedContent,
+            documentMetadata: null,
+            originalDocument: {
+              fileId: data.fileId,
+              fileName: data.fileName,
+              mimeType: data.mimeType,
+              size: data.size,
+              webViewLink: data.url,
+              downloadLink: data.signedUrl,
+              createdTime: data.createdTime,
+              modifiedTime: data.modifiedTime
+            }
+          } : undefined
+        }} />;
       }
       break;
 

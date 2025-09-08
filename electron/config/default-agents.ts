@@ -15,8 +15,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'google_gmail_list',
       'google_gmail_send',
       'google_find_contact',
-      'analyze_context',
       'cite_document',
+      'delegate',
     ],
     contextsByTool: {},
     autoExecuteTools: {
@@ -27,8 +27,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       google_gmail_list: true,
       google_find_contact: true,
       google_gmail_send: false, // Email sending requires approval
-      analyze_context: true, // Context analysis is safe to auto-execute
       cite_document: true, // Citation creation is safe to auto-execute
+      delegate: false, // Delegation requires approval
     },
   },
 ];
