@@ -71,30 +71,28 @@ export class AgentManagementService {
         'Access-Control-Allow-Headers': 'Cache-Control',
       });
 
-      // Stream progress updates
-      const streamUpdate = (type: string, data: any) => {
-        const event = JSON.stringify({ type, data, timestamp: Date.now() });
-        res.write(`data: ${event}\n\n`);
-      };
-
-      try {
-        streamUpdate('start', { toolName, status: 'Starting tool execution...' });
-        
-        // Execute the tool with streaming support
-        const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId, undefined, streamUpdate);
+      try {        
+        // Execute the tool without streaming support
+        const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId, undefined, undefined);
         
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-        console.log(`🔧 [TOOL RESULT STREAMING] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}, hasUpdatedContext: ${!!result?.updatedContext}`);
+        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}, hasUpdatedContext: ${!!result?.updatedContext}`);
 
-        streamUpdate('result', result);
-        streamUpdate('complete', { success: true, message: 'Tool execution completed' });
+        // Send only the final result
+        const event = JSON.stringify({ type: 'result', data: result, timestamp: Date.now() });
+        res.write(`data: ${event}\n\n`);
 
       } catch (toolError: any) {
         console.error(`Tool execution error for ${toolName}:`, toolError);
-        streamUpdate('error', { 
-          error: toolError.message || 'Tool execution failed',
-          stack: toolError.stack
+        const event = JSON.stringify({ 
+          type: 'error', 
+          data: { 
+            error: toolError.message || 'Tool execution failed',
+            stack: toolError.stack
+          }, 
+          timestamp: Date.now() 
         });
+        res.write(`data: ${event}\n\n`);
       } finally {
         res.end();
       }

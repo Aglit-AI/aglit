@@ -44,36 +44,26 @@ export class SystemToolsProvider extends ToolProvider {
         },
       },
       {
-        id: 'analyze_context',
-        name: 'analyze_context',
+        id: 'delegate',
+        name: 'delegate',
         description:
-          'REQUIRED when you need to access the content of context variables (like VAR_1, VAR_2, etc). Use this tool to retrieve and analyze the actual content stored in context variables. Never make up or guess variable content - always use this tool to access real data from variables.',
+          'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Always delegate individual files, never multiple files at once.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- When you have multiple files to process\n- Delegate each file individually to separate agents\n- Each agent processes exactly 1 file and returns results\n\nEXAMPLE WORKFLOW:\n1. Find 5 documents to analyze\n2. Delegate file abc123: "Analyze document file abc123 and extract key information"\n3. Delegate file def456: "Analyze document file def456 and extract key information" \n4. Delegate file ghi789: "Analyze document file ghi789 and extract key information"\n5. Continue for each file individually\n\nALWAYS include the specific file ID in the request.',
         category: 'system',
         providerId: 'system', 
         requiresAuth: false,
         inputSchema: {
           type: 'object',
           properties: {
-            variableNames: {
-              type: 'array',
-              items: {
-                type: 'string'
-              },
-              description: 'Array of variable names to analyze (e.g., ["VAR_1", "VAR_2"]). Optional if vectorSetIds is provided.',
-            },
-            vectorSetIds: {
-              type: 'array',
-              items: {
-                type: 'string'
-              },
-              description: 'Array of vector set IDs to analyze. Optional if variableNames is provided.',
-            },
-            query: {
+            name: {
               type: 'string',
-              description: 'The analysis query to send to the model along with the variable values and vector set data',
+              description: 'A descriptive name for the delegated agent (e.g., "Document Processor for file abc123")',
+            },
+            request: {
+              type: 'string',
+              description: 'The specific, focused task with file IDs included. Example: "Read file ID abc123 and extract the key information needed"',
             }
           },
-          required: ['query'],
+          required: ['name', 'request'],
         },
       },
       // {
@@ -172,6 +162,12 @@ export class SystemToolsProvider extends ToolProvider {
   ): Promise<CallToolResult> {
     switch (toolName) {
       case 'conversation_complete': {
+        // Handle delegation completion - merge results back to parent
+        if (context?.chat?.delegationLevel && context.chat.delegationLevel > 0 && context.chat.parentChatId) {
+          return await this.handleDelegatedCompletion(args, context);
+        }
+
+        // Normal conversation completion for root-level chats
         const result = {
           summary: args.summary || 'Task completed',
           reason: args.reason || 'User request fulfilled',
@@ -180,6 +176,12 @@ export class SystemToolsProvider extends ToolProvider {
         return this.createSuccessResult(result, context);
       }
       case 'prompt_user': {
+        // Handle delegation routing - if this is a delegated chat, route to parent agent
+        if (context?.chat?.delegationLevel && context.chat.delegationLevel > 0 && context.chat.parentChatId) {
+          return await this.handleDelegatedPromptUser(args, context);
+        }
+
+        // Normal prompt_user behavior for root-level chats
         const result = {
           question: args.question,
           context: args.context,
@@ -189,8 +191,8 @@ export class SystemToolsProvider extends ToolProvider {
         };
         return this.createSuccessResult(result, context);
       }
-      case 'analyze_context': {
-        return await this.handleAnalyzeContext(args, context);
+      case 'delegate': {
+        return await this.handleDelegate(args, context);
       }
       case 'cite_document': {
         const result = {
@@ -295,279 +297,196 @@ export class SystemToolsProvider extends ToolProvider {
     return response;
   }
 
-  private async handleAnalyzeContext(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  private async handleDelegatedCompletion(args: any, context: ToolExecutionContext): Promise<CallToolResult> {
+    const { summary, reason } = args;
     
-    console.log('🟡 [ANALYZE CONTEXT] Starting analysis with args:', args);
-    console.log('🟡 [ANALYZE CONTEXT] Context:', { hasContext: !!context, chatId: context?.chatId, hasChat: !!context?.chat });
-    
-    const { variableNames = [], vectorSetIds = [], query } = args;
-    console.log('🟡 [ANALYZE CONTEXT] Extracted params:', { variableNames, vectorSetIds, query });
+    console.log('🔄 [DELEGATED COMPLETION] Merging results back to parent:', { 
+      summary, 
+      delegationLevel: context.chat?.delegationLevel,
+      parentChatId: context.chat?.parentChatId 
+    });
 
-    // If no specific variables or vector sets are provided, auto-discover them from chat context
-    let finalVariableNames = [...variableNames];
-    let finalVectorSetIds = [...vectorSetIds];
-    
-    // Validate that at least one of variableNames or vectorSetIds is provided, OR auto-discover them
-    if (finalVariableNames.length === 0 && finalVectorSetIds.length === 0) {
-      console.log('🟡 [ANALYZE CONTEXT] No variables specified, attempting auto-discovery...');
-      
-      
-      // Try to get chat context and auto-discover variables
-      const chat = context?.chat;
-      if (chat?.contextVariables) {
-        const availableVars = Object.keys(chat.contextVariables);
-        console.log(`🟡 [ANALYZE CONTEXT] Found ${availableVars.length} context variables:`, availableVars.slice(0, 5));
-        
-        if (availableVars.length > 0) {
-          // Take first 10 variables to avoid overwhelming the analysis
-          finalVariableNames = availableVars.slice(0, 10);
-          console.log(`🟡 [ANALYZE CONTEXT] Auto-selected variables:`, finalVariableNames);
-        }
+    try {
+      // Import ChatService to merge results
+      const { ChatService } = await import('../../../services/chat-service.js');
+      const chatService = new ChatService();
+
+      if (!context.chat?.parentChatId || !context.chatId) {
+        return this.createErrorResult('No parent chat found for delegation completion');
       }
+
+      // Get all messages from the delegated chat to create a summary
+      const delegatedChat = context.chat;
+      const delegatedAgentName = delegatedChat?.title?.replace('[DELEGATED] ', '') || 'Delegated Agent';
       
-      if (chat?.contextVectorSets) {
-        const availableVectorSets = Object.keys(chat.contextVectorSets);
-        console.log(`🟡 [ANALYZE CONTEXT] Found ${availableVectorSets.length} vector sets:`, availableVectorSets);
-        if (availableVectorSets.length > 0) {
-          finalVectorSetIds = availableVectorSets.slice(0, 5);
-        }
-      }
-      
-      // Still no data found
-      if (finalVariableNames.length === 0 && finalVectorSetIds.length === 0) {
-        return this.createErrorResult('No context data available for analysis. Chat has no context variables or vector sets.');
-      }
+      // Collect key information from the delegated chat
+      const delegatedMessages = delegatedChat.messages || [];
+      const lastAssistantMessage = delegatedMessages
+        .filter((m: any) => m.from?.id !== 'user')
+        .pop();
+
+      // Create comprehensive result summary
+      const fullResult = `${summary || 'Task completed successfully'}
+
+${reason ? `**Completion Reason:** ${reason}` : ''}
+
+${lastAssistantMessage?.content ? `**Final Response:** ${lastAssistantMessage.content}` : ''}
+
+**Delegated Agent:** ${delegatedAgentName}
+**Task Completed At:** ${new Date().toISOString()}`;
+
+      // Use ChatService to merge the result back to parent
+      await chatService.mergeDelegatedResult(
+        context.userId || 'default-user',
+        context.chat.parentChatId,
+        context.chatId,
+        fullResult
+      );
+
+      const result = {
+        summary,
+        reason,
+        delegatedCompletion: true,
+        parentChatId: context.chat.parentChatId,
+        message: `Task completed successfully. Results have been merged back to the parent conversation.`,
+        conversationComplete: true,
+      };
+
+      return this.createSuccessResult(result, context);
+
+    } catch (error) {
+      console.error('🔄 [DELEGATED COMPLETION] Failed to merge results:', error);
+      return this.createErrorResult(`Failed to merge delegation results: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
+  }
 
-    // Extract data from chat context
+  private async handleDelegatedPromptUser(args: any, context: ToolExecutionContext): Promise<CallToolResult> {
+    const { question, context: argContext, reason } = args;
+    
+    console.log('🔄 [DELEGATED PROMPT] Routing prompt to parent agent:', { 
+      question, 
+      delegationLevel: context.chat?.delegationLevel,
+      parentChatId: context.chat?.parentChatId 
+    });
+
+    try {
+      // Import ChatService to send message to parent
+      const { ChatService } = await import('../../../services/chat-service.js');
+      const chatService = new ChatService();
+
+      if (!context.chat?.parentChatId) {
+        return this.createErrorResult('No parent chat found for delegation routing');
+      }
+
+      // Get the current delegated chat title for context
+      const delegatedChat = context.chat;
+      const delegatedAgentName = delegatedChat?.title?.replace('[DELEGATED] ', '') || 'Delegated Agent';
+
+      // Create a clarification message for the parent chat
+      const clarificationMessage = `**Clarification Request from ${delegatedAgentName}:**
+
+${question}
+
+${argContext ? `**Context:** ${argContext}` : ''}
+${reason ? `**Reason:** ${reason}` : ''}
+
+*This is a request for clarification from a delegated agent. Please provide guidance.*`;
+
+      // Add message to parent chat
+      const parentMessage = {
+        chatId: context.chat.parentChatId,
+        from: { id: 'assistant', name: 'Delegated Agent' },
+        to: { id: 'user', name: 'User' },
+        type: 'system' as const,
+        content: clarificationMessage,
+        isHiddenFromUser: false,
+      };
+
+      await chatService.addMessage(context.userId || 'default-user', context.chat.parentChatId, parentMessage);
+
+      // Pause the delegated chat until clarification is received
+      const result = {
+        question,
+        context: argContext,
+        reason,
+        delegatedClarification: true,
+        parentChatId: context.chat.parentChatId,
+        message: 'Clarification request sent to parent agent. Waiting for response...',
+        conversationComplete: true, // Pause this conversation
+      };
+
+      return this.createSuccessResult(result, context);
+
+    } catch (error) {
+      console.error('🔄 [DELEGATED PROMPT] Failed to route to parent:', error);
+      return this.createErrorResult(`Failed to route clarification to parent agent: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  private async handleDelegate(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const { name, request } = args;
+    
+    console.log('🔄 [DELEGATE] Starting delegation:', { name, request });
+
     if (!context?.chat) {
-      return this.createErrorResult('No chat context available for variable analysis');
+      return this.createErrorResult('No chat context available for delegation');
     }
 
-    const contextVariables = context.chat.contextVariables || {};
-    const contextVectorSets = context.chat.contextVectorSets || {};
-
-    // Collect all content and intelligently decide how to process it
-    const collectedContent: Array<{ source: string; content: string; type: 'variable' | 'vectorSet' }> = [];
-    const notFound: string[] = [];
-
-    // Collect variable data (using finalVariableNames which may be auto-discovered)
-    
-    console.log('🟡 [ANALYZE CONTEXT] Debug variable access:');
-    console.log('🟡 [ANALYZE CONTEXT] finalVariableNames:', finalVariableNames);
-    console.log('🟡 [ANALYZE CONTEXT] available contextVariables keys:', Object.keys(contextVariables));
-    console.log('🟡 [ANALYZE CONTEXT] sample contextVariable values:', Object.keys(contextVariables).slice(0, 3).map(k => `${k}: ${contextVariables[k]?.length || 0} chars`));
-    
-    for (const varName of finalVariableNames) {
-      if (contextVariables[varName]) {
-        const content = contextVariables[varName];
-        console.log(`🟡 [ANALYZE CONTEXT] Found variable ${varName}: ${content.length} chars`);
-        collectedContent.push({
-          source: `Variable_${varName}`,
-          content: content,
-          type: 'variable'
-        });
-      } else {
-        console.log(`🟡 [ANALYZE CONTEXT] Variable ${varName} not found in contextVariables`);
-        notFound.push(`Variable_${varName}`);
-      }
+    // Check delegation level limits
+    const currentLevel = context.chat.delegationLevel || 0;
+    if (currentLevel >= 3) {
+      return this.createErrorResult('Maximum delegation level (3) reached. Cannot delegate further.');
     }
 
-    // Collect vector set data (metadata) (using finalVectorSetIds which may be auto-discovered)
-    for (const setId of finalVectorSetIds) {
-      if (contextVectorSets[setId]) {
-        // Convert vector set metadata to string representation
-        const vectorSetContent = typeof contextVectorSets[setId] === 'string' 
-          ? contextVectorSets[setId]
-          : JSON.stringify(contextVectorSets[setId], null, 2);
-        
-        collectedContent.push({
-          source: `VectorSet_${setId}`,
-          content: vectorSetContent,
-          type: 'vectorSet'
-        });
-      } else {
-        notFound.push(`VectorSet_${setId}`);
-      }
-    }
-
-    if (collectedContent.length === 0) {
-      return this.createErrorResult(`No data found for any of the requested items: ${[...variableNames, ...vectorSetIds].join(', ')}`);
-    }
-
-    // Get the default model for analysis
-    const modelId = this.modelManagementService.getDefaultModelId();
-    const modelConfig = await this.modelManagementService.getModel(modelId);
-
-    if (!modelConfig) {
-      return this.createErrorResult(`Model ${modelId} not found`);
+    // Validate request contains specific details
+    if (!request || request.trim().length === 0) {
+      return this.createErrorResult('Request must contain specific task details and file IDs');
     }
 
     try {
-      // Process content intelligently - decide between direct context vs RAG
-      let finalAnalysisContent: string;
-      let processingApproach: string;
-      const processedItems: Array<{ source: string; approach: string; contentLength: number }> = [];
+      // Import ChatService to create delegated chat
+      const { ChatService } = await import('../../../services/chat-service.js');
+      const chatService = new ChatService();
 
-      // Calculate total content size
-      const totalContentSize = collectedContent.reduce((sum, item) => sum + item.content.length, 0);
-
-
-      // Decision logic: if total content is small enough, send directly to model
-      // For analyze_context, we want to analyze ALL content directly, not use RAG search
-      const DIRECT_CONTEXT_THRESHOLD = 50000; // Increased to ensure direct context for variable analysis
+      // Create delegated chat with inherited context
+      const delegatedChatId = `${context.chatId}_delegate_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
       
-      if (totalContentSize <= DIRECT_CONTEXT_THRESHOLD) {
-        // Small content - send directly to model
-        processingApproach = 'direct_context';
-        const dataSection = collectedContent
-          .map(({ source, content }) => `**${source}:**\n${content}`)
-          .join('\n\n');
-        
-        finalAnalysisContent = `${query}
+      const delegatedChat = await chatService.createChat(
+        context.userId || 'default-user',
+        `[DELEGATED] ${name}`,
+        request,
+        'executive-assistant-default' // Use default agent for delegation
+      );
 
-DATA TO ANALYZE (sent directly in context):
-${dataSection}`;
-
-        processedItems.push(...collectedContent.map(item => ({
-          source: item.source,
-          approach: 'direct_context',
-          contentLength: item.content.length
-        })));
-
-      } else {
-        // Large content - use intelligent processing and RAG
-        processingApproach = 'rag_approach';
-        const ragResults: Array<{ source: string; chunks: string[] }> = [];
-
-        for (const item of collectedContent) {
-          const processResult = await this.contextManager.autoProcess(item.content);
-          
-          if (processResult.type === 'vector' || processResult.type === 'both') {
-            // Use vector search for large content
-            const setId = processResult.type === 'both' 
-              ? (processResult.result as any).setId 
-              : (processResult.result as any).setId;
-            
-            try {
-              const chunks = await this.contextManager.retrieveChunks(setId, query, 5);
-              ragResults.push({
-                source: item.source,
-                chunks: chunks.map(chunk => `${chunk.text} (score: ${chunk.score.toFixed(3)})`)
-              });
-              
-              processedItems.push({
-                source: item.source,
-                approach: 'rag_vector_search',
-                contentLength: item.content.length
-              });
-            } catch (error) {
-              console.warn(`Vector search failed for ${item.source}, falling back to truncation`);
-              ragResults.push({
-                source: item.source,
-                chunks: [item.content.substring(0, 2000) + '... (truncated)']
-              });
-              
-              processedItems.push({
-                source: item.source,
-                approach: 'truncated_fallback',
-                contentLength: item.content.length
-              });
-            }
-          } else if (processResult.type === 'variable') {
-            // Content was variablized but doesn't need vector search - use directly but truncated
-            const truncated = item.content.length > 2000 
-              ? item.content.substring(0, 2000) + '... (truncated)'
-              : item.content;
-              
-            ragResults.push({
-              source: item.source,
-              chunks: [truncated]
-            });
-            
-            processedItems.push({
-              source: item.source,
-              approach: 'direct_truncated',
-              contentLength: item.content.length
-            });
-          } else {
-            // Original content, use as-is
-            ragResults.push({
-              source: item.source,
-              chunks: [item.content]
-            });
-            
-            processedItems.push({
-              source: item.source,
-              approach: 'direct_original',
-              contentLength: item.content.length
-            });
-          }
-        }
-
-        // Prepare RAG-based analysis content
-        const ragDataSection = ragResults
-          .map(({ source, chunks }) => `**${source}:**\n${chunks.join('\n')}`)
-          .join('\n\n');
-
-        finalAnalysisContent = `${query}
-
-RELEVANT DATA CHUNKS (processed via RAG approach):
-${ragDataSection}`;
-      }
-
-
-      // Make request to Ollama API
-      const response = await fetch('http://localhost:11434/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: modelConfig.id,
-          messages: [
-            {
-              role: 'user',
-              content: finalAnalysisContent
-            }
-          ],
-          stream: false
-        }),
+      // Set delegation properties
+      await chatService.updateChat(context.userId || 'default-user', delegatedChat.id, {
+        delegationLevel: currentLevel + 1,
+        parentChatId: context.chatId,
+        // Inherit context variables from parent
+        contextVariables: { ...context.chat.contextVariables },
+        contextVectorSets: { ...context.chat.contextVectorSets }
       });
 
-      if (!response.ok) {
-        throw new Error(`Ollama API error: ${response.status} ${response.statusText}`);
-      }
+      console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} at level ${currentLevel + 1}`);
 
-      const result = await response.json();
-      const analysis = result.message?.content || 'No analysis returned from model';
+      // The delegated chat is now created and will be processed by the system
+      // The actual message processing will happen through the normal chat pipeline
 
-
-      const toolResult = {
-        query,
-        analyzedVariables: finalVariableNames,
-        analyzedVectorSets: finalVectorSetIds,
-        foundVariables: finalVariableNames.filter((name: string): boolean => contextVariables[name] !== undefined),
-        foundVectorSets: finalVectorSetIds.filter((id: string): boolean => contextVectorSets[id] !== undefined),
-        notFound,
-        processingApproach,
-        totalContentSize,
-        processedItems,
-        analysis,
-        model: modelConfig.id
+      const result = {
+        delegatedChatId: delegatedChat.id,
+        delegatedAgentName: name,
+        delegationLevel: currentLevel + 1,
+        parentChatId: context.chatId,
+        request: request,
+        status: 'delegated',
+        message: `Task has been delegated to ${name}. The specialized agent will work on: "${request}"`
       };
 
-      return this.createSuccessResult(toolResult, context);
+      return this.createSuccessResult(result, context);
 
     } catch (error) {
-      console.error('🔴 [ANALYZE CONTEXT] Context analysis error:', error);
-      console.error('🔴 [ANALYZE CONTEXT] Error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : 'No stack trace',
-        type: typeof error,
-        error: error
-      });
-      return this.createErrorResult(`Failed to analyze context: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      console.error('🔄 [DELEGATE] Delegation failed:', error);
+      return this.createErrorResult(`Failed to delegate task: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 

@@ -1,7 +1,6 @@
 import { google } from 'googleapis';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GoogleToolBase } from './shared/google-tool-base.js';
-import { DoclingDocParsingService } from '../system/services/docling-doc-parsing-service.js';
 
 
 /**
@@ -9,32 +8,20 @@ import { DoclingDocParsingService } from '../system/services/docling-doc-parsing
  */
 export class GoogleDriveReadTool extends GoogleToolBase {
   protected readonly toolId = 'google_drive_read_files';
-  protected readonly toolName = 'Google Drive Files (Read Content)';
-  protected readonly toolDescription = 'Read content from Google Drive files';
-  protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';
-
-  private doclingService: DoclingDocParsingService | null = null;
-
-  // Lazy initialization of DoclingService only when needed
-  private getDoclingService(): DoclingDocParsingService {
-    if (!this.doclingService) {
-      console.log('📖 Initializing DoclingDocParsingService on-demand');
-      this.doclingService = new DoclingDocParsingService();
-    }
-    return this.doclingService;
-  }
+  protected readonly toolName = 'Google Drive Read File';
+  protected readonly toolDescription = 'Read content from a Google Drive file using Google\'s built-in text extraction';
+  protected readonly requiredScope = 'https://www.googleapis.com/auth/drive';
 
   public getInputSchema() {
     return {
       type: 'object',
       properties: {
-        fileIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Array of Google Drive file IDs to read (max 10 files)'
+        fileId: {
+          type: 'string',
+          description: 'Google Drive file ID to read'
         }
       },
-      required: ['fileIds']
+      required: ['fileId']
     };
   }
 
@@ -42,37 +29,28 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        files: {
+        fileId: { type: 'string', 'x-type': 'id' },
+        fileName: { type: 'string', 'x-type': 'plaintext' },
+        mimeType: { type: 'string' },
+        size: { type: 'number' },
+        url: { type: 'string', 'x-type': 'url' },
+        signedUrl: { type: 'string', 'x-type': 'url' },
+        signedPreviewUrl: { type: 'string', 'x-type': 'url' },
+        parsedContent: { type: 'string', 'x-type': 'plaintext' },
+        createdTime: { type: 'string' },
+        modifiedTime: { type: 'string' },
+        owners: {
           type: 'array',
           items: {
             type: 'object',
             properties: {
-              fileId: { type: 'string', 'x-type': 'id' },
-              fileName: { type: 'string', 'x-type': 'plaintext' },
-              mimeType: { type: 'string' },
-              size: { type: 'number' },
-              url: { type: 'string', 'x-type': 'url' },
-              signedUrl: { type: 'string', 'x-type': 'url' },
-              signedPreviewUrl: { type: 'string', 'x-type': 'url' },
-              parsedContent: { type: 'string', 'x-type': 'plaintext' },
-              createdTime: { type: 'string' },
-              modifiedTime: { type: 'string' },
-              owners: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    displayName: { type: 'string', 'x-type': 'plaintext' },
-                    emailAddress: { type: 'string', 'x-type': 'plaintext' }
-                  }
-                }
-              }
+              displayName: { type: 'string', 'x-type': 'plaintext' },
+              emailAddress: { type: 'string', 'x-type': 'plaintext' }
             }
           }
-        },
-        totalFiles: { type: 'number' }
+        }
       },
-      required: ['files', 'totalFiles']
+      required: ['fileId', 'fileName', 'mimeType']
     };
   }
 
@@ -81,67 +59,20 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       const auth = this.createAuthClient(userConnection);
       const drive = google.drive({ version: 'v3', auth });
 
-      const { fileIds } = parameters;
-      const streamUpdate = userConnection?.streamUpdate;
+      const { fileId } = parameters;
 
-      if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
-        throw new Error('fileIds array is required and must contain at least one file ID');
+      if (!fileId || typeof fileId !== 'string') {
+        throw new Error('fileId is required and must be a string');
       }
 
-      if (fileIds.length > 10) {
-        throw new Error('Maximum 10 files can be read at once');
+      // Validate file ID format
+      if (!this.isValidFileId(fileId)) {
+        throw new Error(`Invalid file ID format: "${fileId}"`);
       }
 
-      const files = [];
-      const failedFiles = [];
-      const totalFiles = fileIds.length;
+      const fileResult = await this.readSingleFile(drive, auth, fileId);
 
-      // Process files sequentially with simple progress updates
-      for (let i = 0; i < fileIds.length; i++) {
-        const fileId = fileIds[i];
-        
-        // Send progress update
-        if (streamUpdate && totalFiles > 1) {
-          streamUpdate('progress', {
-            message: `Processing file ${i + 1} of ${totalFiles}...`,
-            current: i + 1,
-            total: totalFiles
-          });
-        }
-
-        try {
-          // Validate file ID format
-          if (!this.isValidFileId(fileId)) {
-            throw new Error(`Invalid file ID format: "${fileId}"`);
-          }
-
-          const fileResult = await this.readSingleFile(drive, auth, fileId);
-          files.push(fileResult);
-          
-          // Send file completion update for multiple files
-          if (streamUpdate && totalFiles > 1) {
-            streamUpdate('file_done', {
-              message: `Completed ${fileResult.fileName}`,
-              current: i + 1,
-              total: totalFiles,
-              fileName: fileResult.fileName
-            });
-          }
-        } catch (error: any) {
-          failedFiles.push({
-            fileId: fileId,
-            error: error.message || 'Unknown error'
-          });
-        }
-      }
-
-      const result = {
-        files,
-        totalFiles: files.length,
-        failedFiles: failedFiles.length > 0 ? failedFiles : undefined
-      };
-
-      return this.createSuccessResult(result);
+      return this.createSuccessResult(fileResult);
 
     } catch (error: any) {
       if (error.message === 'SCOPE_REQUIRED') {
@@ -178,112 +109,14 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     const signedUrl = this.generateSignedDownloadUrl(auth, file.id, file.name);
     const signedPreviewUrl = this.generateSignedPreviewUrl(auth, file.id, file.name);
 
-    // Try to get parsed content for supported formats
+    // Extract text content using Google's built-in capabilities
     let parsedContent: string | undefined;
 
-    const supportedTextFormats = [
-      'text/plain', 'application/json', 'text/csv', 'text/html',
-      'text/css', 'text/javascript', 'application/javascript',
-      'text/markdown', 'application/xml', 'text/xml'
-    ];
-
-    const microsoftOfficeFormats = [
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
-      'application/msword', // .doc  
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
-      'application/vnd.ms-excel', // .xls
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
-      'application/vnd.ms-powerpoint', // .ppt
-      'application/pdf'
-    ];
-
-    if (supportedTextFormats.includes(file.mimeType || '')) {
-      // Direct text file download
-      const response = await drive.files.get({
-        fileId: fileId,
-        alt: 'media',
-      });
-      parsedContent = String(response.data || '');
-    } else if (file.mimeType?.startsWith('application/vnd.google-apps.')) {
-      // Google Docs export
-      const exportMimeType = file.mimeType === 'application/vnd.google-apps.spreadsheet' ? 'text/csv' : 'text/plain';
-      const response = await drive.files.export({
-        fileId: fileId,
-        mimeType: exportMimeType,
-      });
-      parsedContent = String(response.data || '');
-    } else if (microsoftOfficeFormats.includes(file.mimeType || '')) {
-      // Try Docling parsing for Office documents
-      try {
-        const doclingService = this.getDoclingService();
-        const serviceReady = await doclingService.ensureServiceRunning();
-
-        if (serviceReady) {
-          // For Word documents, try the enhanced parsing first
-          if (file.mimeType?.includes('wordprocessingml') || file.mimeType?.includes('msword')) {
-            try {
-              const enhancedResult = await doclingService.parseEnhanced(signedUrl);
-              if (enhancedResult.success && enhancedResult.content) {
-                parsedContent = enhancedResult.content;
-                console.log('📖 Used enhanced parsing for Word document');
-              } else {
-                console.log('📖 Enhanced parsing failed, falling back to file-based parsing');
-                throw new Error('Enhanced parsing failed');
-              }
-            } catch (enhancedError) {
-              console.log('📖 Enhanced parsing error:', enhancedError);
-              // Fall back to original file-based parsing
-            }
-          }
-
-          // If enhanced parsing didn't work or wasn't applicable, use file-based parsing
-          if (!parsedContent) {
-            const fileResponse = await drive.files.get({
-              fileId: fileId,
-              alt: 'media',
-            });
-
-            if (fileResponse.data) {
-              const fs = require('fs');
-              const path = require('path');
-              const os = require('os');
-
-              const tempDir = os.tmpdir();
-              const tempFileName = `docling_temp_${Date.now()}_${file.name || 'document'}`;
-              const tempFilePath = path.join(tempDir, tempFileName);
-
-              let fileBuffer: Buffer;
-              if (fileResponse.data instanceof Buffer) {
-                fileBuffer = fileResponse.data;
-              } else if (typeof fileResponse.data === 'string') {
-                fileBuffer = Buffer.from(fileResponse.data);
-              } else if (fileResponse.data && typeof (fileResponse.data as any).arrayBuffer === 'function') {
-                const arrayBuffer = await (fileResponse.data as any).arrayBuffer();
-                fileBuffer = Buffer.from(arrayBuffer);
-              } else {
-                throw new Error(`Unsupported file data type: ${typeof fileResponse.data}`);
-              }
-
-              fs.writeFileSync(tempFilePath, fileBuffer);
-
-              const parseResult = await doclingService.parseFromFile(tempFilePath, file.name || 'document');
-              if (parseResult.success && parseResult.content) {
-                parsedContent = parseResult.content;
-              }
-
-              // Clean up
-              try {
-                fs.unlinkSync(tempFilePath);
-              } catch (cleanupError) {
-                // Ignore cleanup errors
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.log('📖 Document parsing failed:', error);
-        // Don't throw, just leave parsedContent undefined
-      }
+    try {
+      parsedContent = await this.extractTextContent(drive, fileId, file.mimeType || '', file.name || '');
+    } catch (error) {
+      console.log('📖 Text extraction failed:', error);
+      // Don't throw, just leave parsedContent undefined
     }
 
     return {
@@ -301,6 +134,144 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     };
   }
 
+  /**
+   * Extract text content using Google's built-in capabilities
+   */
+  private async extractTextContent(drive: any, fileId: string, mimeType: string, fileName: string): Promise<string | undefined> {
+    const supportedTextFormats = [
+      'text/plain', 'application/json', 'text/csv', 'text/html',
+      'text/css', 'text/javascript', 'application/javascript',
+      'text/markdown', 'application/xml', 'text/xml'
+    ];
+
+    const supportedOfficeFormats = [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
+      'application/msword', // .doc  
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
+      'application/vnd.ms-excel', // .xls
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
+      'application/vnd.ms-powerpoint', // .ppt
+      'application/pdf'
+    ];
+
+    // 1. Direct text files - download as-is
+    if (supportedTextFormats.includes(mimeType)) {
+      const response = await drive.files.get({
+        fileId: fileId,
+        alt: 'media',
+      });
+      return String(response.data || '');
+    }
+
+    // 2. Google Workspace documents - use export API
+    if (mimeType.startsWith('application/vnd.google-apps.')) {
+      return await this.extractGoogleWorkspaceContent(drive, fileId, mimeType);
+    }
+
+    // 3. Any other uploaded documents - try blob conversion approach
+    return await this.extractOfficeDocumentContent(drive, fileId, mimeType, fileName);
+  }
+
+  /**
+   * Extract content from Google Workspace documents using export API
+   */
+  private async extractGoogleWorkspaceContent(drive: any, fileId: string, mimeType: string): Promise<string | undefined> {
+    let exportMimeType = 'text/plain';
+    
+    // Use CSV for spreadsheets to preserve structure
+    if (mimeType === 'application/vnd.google-apps.spreadsheet') {
+      exportMimeType = 'text/csv';
+    }
+
+    try {
+      const response = await drive.files.export({
+        fileId: fileId,
+        mimeType: exportMimeType,
+      });
+      return String(response.data || '');
+    } catch (error: any) {
+      console.log(`📖 Failed to export Google Workspace document: ${error.message}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Extract content from any uploaded document using Google Drive's conversion capabilities
+   */
+  private async extractOfficeDocumentContent(drive: any, fileId: string, mimeType: string, fileName: string): Promise<string | undefined> {
+    try {
+      console.log(`📖 Attempting text extraction for ${fileName} (${mimeType})`);
+      
+      // Try using files.copy to convert the document to Google Docs format
+      try {
+        const tempFileName = `temp_conversion_${Date.now()}_${fileName}`;
+        
+        // Use files.copy to convert to Google Docs format
+        const copyResponse = await drive.files.copy({
+          fileId: fileId,
+          resource: {
+            name: tempFileName,
+            mimeType: 'application/vnd.google-apps.document' // Convert to Google Docs
+          }
+        });
+
+        const tempFileId = copyResponse.data.id;
+        if (tempFileId) {
+          try {
+            // Now export the converted Google Doc as text
+            const textResponse = await drive.files.export({
+              fileId: tempFileId,
+              mimeType: 'text/plain',
+            });
+
+            if (textResponse.data) {
+              const textContent = String(textResponse.data).trim();
+              if (textContent) {
+                console.log(`📖 Successfully extracted text from ${fileName} via copy conversion`);
+                // Clean up temp file
+                await drive.files.delete({ fileId: tempFileId }).catch(() => {});
+                return textContent;
+              }
+            }
+          } catch (exportError) {
+            console.log(`📖 Export after copy conversion failed: ${exportError}`);
+          }
+          
+          // Clean up temp file
+          await drive.files.delete({ fileId: tempFileId }).catch(() => {});
+        }
+      } catch (copyError: any) {
+        console.log(`📖 Copy conversion failed: ${copyError.message}`);
+      }
+
+      // Fallback: try direct export (works for some formats)
+      try {
+        const response = await drive.files.export({
+          fileId: fileId,
+          mimeType: 'text/plain',
+        });
+        
+        if (response.data) {
+          const textContent = String(response.data).trim();
+          if (textContent) {
+            console.log(`📖 Successfully extracted text from ${fileName} via direct export`);
+            return textContent;
+          }
+        }
+      } catch (directExportError: any) {
+        console.log(`📖 Direct export failed: ${directExportError.message}`);
+      }
+
+      // If all methods fail
+      console.log(`📖 No text extraction method worked for ${mimeType}`);
+      return `[Text extraction not supported for this ${mimeType} file by Google Drive]`;
+
+    } catch (error: any) {
+      console.log(`📖 Document text extraction failed: ${error.message}`);
+      return `[Error extracting text from ${fileName}: ${error.message}]`;
+    }
+  }
+
   private isValidFileId(fileId: string): boolean {
     // Google Drive file IDs should be 10-50 characters containing only letters, numbers, hyphens, and underscores
     if (fileId.length < 10 || fileId.length > 50 || !/^[a-zA-Z0-9_-]+$/.test(fileId)) {
@@ -313,6 +284,14 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     }
 
     return true;
+  }
+
+  protected createDataSummary(data: any): string {
+    if (data.fileName) {
+      const hasContent = data.parsedContent ? ' (with extracted content)' : '';
+      return `Read file: ${data.fileName}${hasContent}`;
+    }
+    return 'File read successfully';
   }
 }
 

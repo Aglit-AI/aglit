@@ -47,4 +47,7 @@ export interface Chat {
   // Context optimization fields
   contextVariables?: Record<string, string>; // varName -> value
   contextVectorSets?: Record<string, any>; // setId -> vector set metadata
+  // Delegation fields
+  delegationLevel?: number; // Track delegation depth (0 = root, 1-3 = delegated)
+  parentChatId?: string; // Reference to parent chat if this is a delegated chat
 }
