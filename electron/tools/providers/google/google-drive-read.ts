@@ -3,46 +3,6 @@ import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { GoogleToolBase } from './shared/google-tool-base.js';
 import { DoclingDocParsingService } from '../system/services/docling-doc-parsing-service.js';
 
-// Helper function to simplify MIME types to user-friendly names
-function simplifyMimeType(mimeType: string): string {
-  const mimeTypeMap: Record<string, string> = {
-    // Documents
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'presentation',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'spreadsheet',
-    'application/pdf': 'pdf',
-    'text/plain': 'text',
-    'application/rtf': 'document',
-
-    // Images
-    'image/jpeg': 'image',
-    'image/png': 'image',
-    'image/gif': 'image',
-    'image/webp': 'image',
-    'image/svg+xml': 'image',
-
-    // Videos
-    'video/mp4': 'video',
-    'video/avi': 'video',
-    'video/mov': 'video',
-    'video/webm': 'video',
-
-    // Audio
-    'audio/mp3': 'audio',
-    'audio/wav': 'audio',
-    'audio/ogg': 'audio',
-
-    // Archives
-    'application/zip': 'archive',
-    'application/x-rar-compressed': 'archive',
-    'application/x-7z-compressed': 'archive',
-
-    // Folders
-    'application/vnd.google-apps.folder': 'folder',
-  };
-
-  return mimeTypeMap[mimeType] || mimeType.split('/')[1] || 'file';
-}
 
 /**
  * Google Drive Read Tool - Read content from Google Drive files
@@ -122,6 +82,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       const drive = google.drive({ version: 'v3', auth });
 
       const { fileIds } = parameters;
+      const streamUpdate = userConnection?.streamUpdate;
 
       if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
         throw new Error('fileIds array is required and must contain at least one file ID');
@@ -133,9 +94,21 @@ export class GoogleDriveReadTool extends GoogleToolBase {
 
       const files = [];
       const failedFiles = [];
+      const totalFiles = fileIds.length;
 
-      // Process files sequentially
-      for (const fileId of fileIds) {
+      // Process files sequentially with simple progress updates
+      for (let i = 0; i < fileIds.length; i++) {
+        const fileId = fileIds[i];
+        
+        // Send progress update
+        if (streamUpdate && totalFiles > 1) {
+          streamUpdate('progress', {
+            message: `Processing file ${i + 1} of ${totalFiles}...`,
+            current: i + 1,
+            total: totalFiles
+          });
+        }
+
         try {
           // Validate file ID format
           if (!this.isValidFileId(fileId)) {
@@ -144,6 +117,16 @@ export class GoogleDriveReadTool extends GoogleToolBase {
 
           const fileResult = await this.readSingleFile(drive, auth, fileId);
           files.push(fileResult);
+          
+          // Send file completion update for multiple files
+          if (streamUpdate && totalFiles > 1) {
+            streamUpdate('file_done', {
+              message: `Completed ${fileResult.fileName}`,
+              current: i + 1,
+              total: totalFiles,
+              fileName: fileResult.fileName
+            });
+          }
         } catch (error: any) {
           failedFiles.push({
             fileId: fileId,
@@ -306,7 +289,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     return {
       fileId: file.id,
       fileName: file.name || 'Unknown',
-      mimeType: simplifyMimeType(file.mimeType || 'application/octet-stream'),
+      mimeType: file.mimeType || 'application/octet-stream',
       size: file.size,
       url,
       signedUrl,

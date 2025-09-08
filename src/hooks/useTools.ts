@@ -818,32 +818,43 @@ export function useToolExecution() {
               if (line.trim() === '' || !line.startsWith('data: ')) continue;
 
               try {
-                const jsonRpcMessage = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
+                const message = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
                 
-                // Handle MCP JSON-RPC notifications and responses
-                if (jsonRpcMessage.method === 'notifications/progress' && jsonRpcMessage.params?.progressToken === progressToken) {
+                // Handle our custom streaming events (from agent service)
+                if (message.type && message.data !== undefined) {
+                  if (onStreamUpdate) {
+                    onStreamUpdate(message.type, message.data);
+                  }
+                  
+                  // Store result when we get the 'result' event
+                  if (message.type === 'result') {
+                    result = message.data;
+                  }
+                }
+                // Handle MCP JSON-RPC notifications and responses  
+                else if (message.method === 'notifications/progress' && message.params?.progressToken === progressToken) {
                   // Progress notification
                   if (onStreamUpdate) {
                     onStreamUpdate('progress', {
-                      progress: jsonRpcMessage.params.progress,
-                      total: jsonRpcMessage.params.total,
-                      message: jsonRpcMessage.params.message
+                      progress: message.params.progress,
+                      total: message.params.total,
+                      message: message.params.message
                     });
                   }
-                } else if (jsonRpcMessage.jsonrpc === '2.0' && jsonRpcMessage.id !== undefined) {
+                } else if (message.jsonrpc === '2.0' && message.id !== undefined) {
                   // Final JSON-RPC response (success or error)
-                  result = jsonRpcMessage;
+                  result = message;
                   
                   if (onStreamUpdate) {
-                    if (jsonRpcMessage.error) {
-                      onStreamUpdate('error', jsonRpcMessage.error);
+                    if (message.error) {
+                      onStreamUpdate('error', message.error);
                     } else {
-                      onStreamUpdate('result', jsonRpcMessage.result);
+                      onStreamUpdate('result', message.result);
                     }
                   }
                 }
               } catch (parseError) {
-                console.warn('Failed to parse MCP JSON-RPC message:', line, parseError);
+                console.warn('Failed to parse streaming message:', line, parseError);
               }
             }
           }

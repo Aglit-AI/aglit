@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 
 import { AlertCircle, File, Files, ChevronDown, ChevronUp, FileText, Image, Eye, Code } from 'lucide-react';
+import { simplifyMimeType } from '../../utils/mimeTypes';
 
 import { ToolCard } from './ui';
 import { DriveFileCard } from './DriveFileCard';
@@ -45,13 +46,13 @@ export function DriveMultipleFilesPreview({ result, className = '' }: DriveMulti
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
+    const simplified = simplifyMimeType(mimeType);
 
-    if (mimeType.includes('image')) return <Image {...iconProps} className="text-green-500" />;
-    if (mimeType.includes('pdf')) return <FileText {...iconProps} className="text-red-600" />;
-    if (mimeType.includes('document')) return <FileText {...iconProps} className="text-blue-600" />;
-    if (mimeType.includes('wordprocessingml')) return <FileText {...iconProps} className="text-blue-600" />;
-    if (mimeType.includes('spreadsheet')) return <FileText {...iconProps} className="text-green-600" />;
-    if (mimeType.includes('presentation')) return <FileText {...iconProps} className="text-orange-600" />;
+    if (simplified === 'image') return <Image {...iconProps} className="text-green-500" />;
+    if (simplified === 'pdf') return <FileText {...iconProps} className="text-red-600" />;
+    if (simplified === 'document') return <FileText {...iconProps} className="text-blue-600" />;
+    if (simplified === 'spreadsheet') return <FileText {...iconProps} className="text-green-600" />;
+    if (simplified === 'presentation') return <FileText {...iconProps} className="text-orange-600" />;
 
     return <File {...iconProps} />;
   };

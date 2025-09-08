@@ -220,7 +220,10 @@ export const ToolExecution = React.memo(function ToolExecution({
         setStreamingStatus(data.status || 'Starting execution...');
         break;
       case 'progress':
-        setStreamingStatus(data.status || data.message || 'Processing...');
+        setStreamingStatus(data.message || 'Processing...');
+        break;
+      case 'file_done':
+        setStreamingStatus(data.message || 'File completed');
         break;
       case 'result':
         setStreamingStatus('Completed');
@@ -699,25 +702,53 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Streaming Progress Display */}
             {(currentStatus === 'executing' || (currentStatus === 'pending' && !shouldShowApprovalUI)) && streamingProgress.length > 0 && (
               <div className="mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
-                <div className="text-xs font-medium text-blue-800 dark:text-blue-300 mb-1">
-                  Execution Progress:
+                <div className="text-xs font-medium text-blue-800 dark:text-blue-300 mb-2">
+                  {streamingStatus}
                 </div>
-                <div className="max-h-32 overflow-y-auto space-y-1">
-                  {streamingProgress.slice(-5).map((event, index) => (
-                    <div key={`${event.timestamp}-${index}`} className="text-xs text-blue-700 dark:text-blue-400 font-mono">
-                      <span className="text-blue-500 dark:text-blue-500">
-                        {new Date(event.timestamp).toLocaleTimeString()}
-                      </span>
-                      {' '}
-                      <span className="capitalize font-semibold">{event.type}:</span>
-                      {' '}
-                      {typeof event.data === 'string' 
-                        ? event.data 
-                        : event.data?.status || event.data?.message || JSON.stringify(event.data)
-                      }
+                
+                {(() => {
+                  // Check if we have progress info
+                  const latestProgress = streamingProgress.find(e => e.data?.total && e.data?.current);
+                  const completedFiles = streamingProgress.filter(e => e.type === 'file_done');
+                  
+                  return (
+                    <div className="space-y-2">
+                      {/* Simple Progress Bar */}
+                      {latestProgress && (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs text-blue-600 dark:text-blue-400">
+                            <span>Processing files...</span>
+                            <span>{latestProgress.data.current}/{latestProgress.data.total}</span>
+                          </div>
+                          <div className="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-1.5">
+                            <div 
+                              className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
+                              style={{ 
+                                width: `${(latestProgress.data.current / latestProgress.data.total) * 100}%` 
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Completed Files */}
+                      {completedFiles.length > 0 && (
+                        <div className="text-xs text-green-600 dark:text-green-400">
+                          ✓ {completedFiles.length} file{completedFiles.length === 1 ? '' : 's'} completed
+                          {completedFiles.length <= 3 && (
+                            <div className="ml-2 space-y-0.5">
+                              {completedFiles.slice(-3).map((event, index) => (
+                                <div key={`completed-${event.timestamp}`} className="truncate">
+                                  • {event.data?.fileName || `File ${index + 1}`}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  ))}
-                </div>
+                  );
+                })()}
               </div>
             )}
 
