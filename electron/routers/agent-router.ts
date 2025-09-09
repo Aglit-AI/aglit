@@ -22,6 +22,17 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     agentManagementService
   );
 
+  // Get all agents
+  router.get('/', async (req, res) => {
+    try {
+      const agents = await agentManagementService.getAllAgents();
+      res.json({ agents });
+    } catch (error) {
+      console.error('Get all agents error:', error);
+      res.status(500).json({ error: 'Failed to get agents' });
+    }
+  });
+
   // Get agent data
   router.get('/:agentId', async (req, res) => {
     try {

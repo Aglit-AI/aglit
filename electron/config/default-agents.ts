@@ -28,7 +28,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       google_find_contact: true,
       google_gmail_send: false, // Email sending requires approval
       cite_document: true, // Citation creation is safe to auto-execute
-      delegate: false, // Delegation requires approval
+      delegate: true, // Delegation auto-executes for seamless workflow
     },
   },
 ];
