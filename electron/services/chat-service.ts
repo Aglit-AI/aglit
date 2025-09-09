@@ -252,6 +252,9 @@ export class ChatService {
     }
 
     this.saveChats(userId);
+    
+    // Emit event to notify all listeners that chats were cleared
+    this.emitChatUpdate(userId, 'chats_cleared', { userId });
   }
 
   // Get chat statistics

@@ -4,6 +4,7 @@ import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'luc
 
 import { ToolCard } from './ui';
 import { DriveFileCard, DriveFileData } from './DriveFileCard';
+import api from '../../services/api';
 
 interface DriveFilePreviewProps {
   result: {
@@ -114,11 +115,11 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   };
 
   // Custom click handler for the shared component
-  const handleFileCardClick = (file: DriveFileData) => {
-    
+  const handleFileCardClick = async (file: DriveFileData) => {
+    const envInfo = await api.getEnvironmentInfo();
     // Use the same approach as DriveFileList
-    if (window.electronAPI) {
-      window.electronAPI.openExternal(file.driveUrl!);
+    if (envInfo.isElectron) {
+      api.openExternal(file.driveUrl!);
     } else {
       window.open(file.driveUrl, '_blank');
     }
@@ -204,10 +205,11 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
               </p>
             </div>
             <button
-              onClick={() => {
+              onClick={async () => {
                 const url = `https://drive.google.com/file/d/${result.fileId}/view`;
-                if (window.electronAPI) {
-                  window.electronAPI.openExternal(url);
+                const envInfo = await api.getEnvironmentInfo();
+                if (envInfo.isElectron) {
+                  api.openExternal(url);
                 } else {
                   window.open(url, '_blank');
                 }

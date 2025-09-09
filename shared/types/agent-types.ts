@@ -13,7 +13,10 @@ export type ToolName =
   | 'prompt_user'
   | 'cite_document'
   | 'search_conversation'
-  | 'delegate';
+  | 'delegate'
+  // Browser control tools
+  | 'run_browser_agent'
+  | 'run_deep_research';
 
 export interface AgentConfig {
   id: string;

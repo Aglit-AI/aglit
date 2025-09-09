@@ -1,6 +1,7 @@
 import React from 'react';
 import { File, FileText, Image, Music, Video, Archive, Code, FileSpreadsheet, Monitor, ExternalLink } from 'lucide-react';
 import { ToolCard } from './ui';
+import api from '../../services/api';
 
 export interface DriveFileData {
   id: string;
@@ -95,14 +96,15 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
     }
   };
 
-  const handleClick = () => {
+  const handleClick = async () => {
     if (onClick) {
       onClick(file);
     } else {
       // Default behavior: open file in Drive
       const driveUrl = file.driveUrl || `https://drive.google.com/file/d/${file.id}/view`;
-      if (window.electronAPI) {
-        window.electronAPI.openExternal(driveUrl);
+      const envInfo = await api.getEnvironmentInfo();
+      if (envInfo.isElectron) {
+        api.openExternal(driveUrl);
       } else {
         window.open(driveUrl, '_blank');
       }

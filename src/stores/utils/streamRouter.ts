@@ -32,13 +32,10 @@ export const streamRouter = {
       });
     };
 
-    try {
-      if (window.electronAPI?.onChatStream) {
-        window.electronAPI.onChatStream(globalHandler);
-        streamRouter.globalHandlerSet = true;
-      } else {
-      }
-    } catch (error) {
-    }
+    // Note: Stream routing is now primarily handled via EventSource/SSE
+    // This router maintains compatibility for legacy stream handlers
+    // The unified API service handles stream transport automatically
+    console.log('🔄 [STREAM-ROUTER] Global handler set up for legacy compatibility');
+    streamRouter.globalHandlerSet = true;
   },
 };

@@ -9,6 +9,7 @@ import { getApiUrl } from '../config/api';
 import { agentKeys } from '../hooks/useAgents';
 import { userContextService } from '../services/user-context';
 import { simplifyMimeType } from '../utils/mimeTypes';
+import api from '../services/api';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
 
@@ -47,7 +48,7 @@ const filterThinkTags = (content: string): string => {
 const showNotificationIfNeeded = async (targetChatId: string): Promise<void> => {
   console.log('🔔 [NOTIFICATION] Checking notification for chat:', targetChatId);
   try {
-    if (window.electronAPI?.showNotification) {
+    if (api.getEnvironmentInfo().isElectron) {
       const { chats, currentChatId } = useChatStateStore.getState();
       const isCurrentChat = currentChatId === targetChatId;
 
@@ -71,11 +72,8 @@ const showNotificationIfNeeded = async (targetChatId: string): Promise<void> => 
 
           console.log('🔔 [NOTIFICATION] Showing notification for:', chatTitle);
 
-          await window.electronAPI.showNotification({
-            title: `💬 ${chatTitle}`,
-            body: `🔔 New Message: ${messagePreview}`,
-            silent: false,
-          });
+          await api.showNotification(
+`💬 ${chatTitle}`, `🔔 New Message: ${messagePreview}`, false);
         }
       }
     }
@@ -373,9 +371,9 @@ Remember to follow ALL user instructions above, with priority on the most recent
               // Get tool schema if available from metadata
               let outputSchema: ExtendedJSONSchema | undefined;
               const toolName = (result as any)._meta?.toolName;
-              if (toolName && window.electronAPI?.getUserTools) {
+              if (toolName && api.getEnvironmentInfo().isElectron) {
                 try {
-                  const toolsResponse = await window.electronAPI.getUserTools({});
+                  const toolsResponse = await api.getUserTools();
                   const tool = toolsResponse.tools?.find((t: any) => t.id === toolName);
                   outputSchema = tool?.outputSchema;
                 } catch (error) {
@@ -762,12 +760,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     // Cancel the actual stream on the backend
     const { currentAgentId } = useAgentStore.getState();
-    if (window.electronAPI?.cancelChatStream && currentAgentId) {
-      window.electronAPI
-        .cancelChatStream({
-          agentId: currentAgentId,
-          chatId: chatId,
-        })
+    if (api.getEnvironmentInfo().isElectron && currentAgentId) {
+      api.cancelChatStream(currentAgentId, { chatId })
         .catch(error => {
           console.error('Failed to cancel stream on backend:', error);
         });
@@ -1113,10 +1107,8 @@ const setupStreamHandler = () => {
     // Export the handleStreamData function so it can be used by both REST API and electronAPI
     (window as any).handleStreamData = handleStreamData;
     
-    // Fallback: Use electronAPI if available (for Electron app)
-    if (window.electronAPI?.onChatStream) {
-      window.electronAPI.onChatStream(handleStreamData);
-    }
+    // Note: Chat streaming is now handled via EventSource in setupStreamListener
+    // The unified API service handles the appropriate transport automatically
     
     // Export function to start streaming for a specific chat (for EventSource approach)
     (window as any).startStreamForChat = createEventSourceForChat;

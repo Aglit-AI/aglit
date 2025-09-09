@@ -24,6 +24,7 @@ import {
   TextContent,
 } from '../../shared/types/api';
 import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 // Types moved from the tools service
 export interface MCPConnection {
@@ -180,13 +181,11 @@ async function handleChatContextUpdate(updatedContext: any, chatStateStore: any)
   
   // First try to get the specific chat from backend to get updated contextVariables
   try {
-    if (window.electronAPI && 'getChat' in window.electronAPI) {
-      const updatedChat = await (window.electronAPI as any).getChat('default-user', updatedContext.chatId);
-      if (updatedChat && updatedChat.contextVariables) {
-        console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(updatedChat.contextVariables).length} variables`);
-        chatStateStore.getState().updateChat(updatedContext.chatId, updatedChat);
-        return;
-      }
+    const result = await api.getChat(updatedContext.chatId);
+    if (result?.chat && result.chat.contextVariables) {
+      console.log(`✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(result.chat.contextVariables).length} variables`);
+      chatStateStore.getState().updateChat(updatedContext.chatId, result.chat);
+      return;
     }
   } catch (err) {
     console.warn('Failed to reload specific chat:', err);
@@ -248,13 +247,8 @@ export function useOAuth() {
 
       // Open in user's default browser (works in both Electron and web)
       if (typeof window !== 'undefined') {
-        // Check if we're in Electron
-        if ((window as any).electronAPI?.openExternal) {
-          (window as any).electronAPI.openExternal(authUrl);
-        } else {
-          // Fallback for web or if electronAPI is not available
-          window.open(authUrl, '_blank');
-        }
+        // Use unified API service to open external URLs
+        await api.openExternal(authUrl);
       }
 
       return authUrl;

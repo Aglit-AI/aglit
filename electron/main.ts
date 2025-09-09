@@ -6,7 +6,7 @@ import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 
-import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js';
+// import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js'; // Now using BaseRouter system
 import { OllamaInstaller } from './llm/ollama-installer.js';
 import { createAgentRouter } from './routers/agent-router.js';
 import { createChatRouter } from './routers/chat-router.js';
@@ -274,9 +274,9 @@ async function createWindow() {
         console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
 
         // Create IPC handlers AFTER the server is listening
-        console.log('🔧 Setting up IPC-to-REST adapter...');
-        const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`);
-        console.log('✅ IPC-to-REST adapter created successfully');
+        console.log('🔧 IPC handlers now provided by BaseRouter system');
+        // const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`); // Now using BaseRouter system
+        console.log('✅ IPC handlers available via BaseRouter');
 
         // Add a simple test IPC handler to verify basic functionality
         ipcMain.handle('testIPC', async (event, args) => {

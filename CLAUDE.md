@@ -1,5 +1,71 @@
 # Claude Code Environment Documentation
 
+## Unified API System
+
+### Overview
+The application implements a unified API service that abstracts IPC (Inter-Process Communication) and REST communications, allowing frontend code to be environment-agnostic. The system automatically detects the environment and chooses the appropriate transport method without requiring changes to calling code.
+
+### Key Components
+
+#### 1. Unified API Service
+- **Location**: `/src/services/api.ts`
+- **Purpose**: Single interface for all frontend-backend communication
+- **Auto-detection**: Automatically chooses between IPC (Electron) and REST (web) based on environment
+- **Fallback**: IPC-first with REST fallback ensures reliability across environments
+
+#### 2. Environment Detection
+```typescript
+private isElectron(): boolean {
+  return !!(window.electronAPI && typeof window.electronAPI === 'object');
+}
+```
+
+#### 3. Unified Method Pattern
+```typescript
+private async callAPI<T>(
+  ipcMethod: string,
+  restConfig: { method: string; path: string; body?: any },
+  ipcArgs?: any[]
+): Promise<T>
+```
+
+### Implementation Benefits
+
+1. **Environment Agnostic**: Frontend code works identically in Electron and web environments
+2. **Automatic Fallback**: IPC failure automatically falls back to REST
+3. **Consistent API**: Single interface eliminates dual code paths
+4. **Future Proof**: Easy to add new transport methods or modify existing ones
+5. **Better Testing**: Simplified mocking and testing with unified interface
+
+### Migration Status
+
+All major frontend modules have been migrated to use the unified API:
+- ✅ Chat state management (`chatStateStore.ts`)
+- ✅ Message handling (`messageStore.ts`)  
+- ✅ Tool execution (`useTools.ts`)
+- ✅ Utility functions (notification, streaming)
+- ✅ UI components (Drive files, external links)
+- 🚧 Browser functionality (documented for future implementation)
+
+### Usage Examples
+
+```typescript
+// Chat operations
+await api.createChat(title, initialMessage, agentId);
+await api.getChat(chatId);
+
+// Tool execution  
+await api.executeAgentTool(agentId, toolData);
+await api.getUserTools();
+
+// System operations
+await api.showNotification(title, body, silent);
+await api.openExternal(url);
+
+// Environment info
+const { isElectron, hasIPC } = api.getEnvironmentInfo();
+```
+
 ## Context Optimization System
 
 ### Overview

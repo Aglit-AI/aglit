@@ -12,7 +12,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "electron dist-electron/main.js",
+  "exec": "electron dist-electron/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to changes'"
   }
