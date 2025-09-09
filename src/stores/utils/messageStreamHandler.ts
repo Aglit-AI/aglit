@@ -4,6 +4,7 @@ import { useToolStore } from '../toolStore';
 import { MessageValidation } from './messageValidation';
 import { streamRouter } from './streamRouter';
 import { StreamUtils } from './streamUtils';
+import api from '../../services/api';
 
 export class MessageStreamHandler {
   static async handleStreamCompletion(
@@ -84,12 +85,10 @@ export class MessageStreamHandler {
 
     // Final cleanup
     if (get().activeStreamId !== myStreamId) return;
+    // Stream listener cleanup is now handled by the EventSource mechanism
+    // No direct cleanup needed as connections are managed automatically
     try {
-      if (window.electronAPI?.removeChatStreamListener) {
-        window.electronAPI.removeChatStreamListener();
-      } else if (window.api?.removeChatStreamListener) {
-        window.api.removeChatStreamListener();
-      }
+      console.log('🧹 Stream cleanup completed for:', myStreamId);
     } catch (e) {
       /* noop */
     }
@@ -101,7 +100,7 @@ export class MessageStreamHandler {
   static async showNotificationIfNeeded(targetChatId: string): Promise<void> {
     console.log('🔔 [NOTIFICATION-DEBUG] Checking notification for chat:', targetChatId);
     try {
-      if (window.electronAPI && 'showNotification' in window.electronAPI) {
+      if (api.getEnvironmentInfo().isElectron) {
         const { currentChatId } = useChatStateStore.getState();
         const isCurrentChat = currentChatId === targetChatId;
         console.log(
@@ -122,12 +121,11 @@ export class MessageStreamHandler {
             ? lastMessage.content.substring(0, 80) + (lastMessage.content.length > 80 ? '...' : '')
             : 'Response complete';
 
-          await (window.electronAPI as any).showNotification({
-            title: `💬 ${chatTitle}`,
-            body: `🔔 New Message: ${messagePreview}`,
-            silent: false,
-            icon: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNDgiIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTIiIGZpbGw9IiM0Rjc5QTQiLz4KPHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeD0iMTIiIHk9IjEyIj4KPHBhdGggZD0iTTIxIDExLjVBOC4zODcgOC4zODcgMCAwIDEgOS4yNiAyMEgyNFYxMS41WiIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPHBhdGggZD0iTTggMTJIMTZNOCAxNkgxMk04IDIwSDE2IiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjEuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo8L3N2Zz4K',
-          });
+          await api.showNotification(
+            `💬 ${chatTitle}`,
+            `🔔 New Message: ${messagePreview}`,
+            false
+          );
           console.log('🔔 Desktop notification shown for inactive chat:', targetChatId);
         } else {
           console.log('🔔 Skipping notification for active chat:', targetChatId);
@@ -145,9 +143,11 @@ export class MessageStreamHandler {
       const lastMessage = chatForSave.messages[chatForSave.messages.length - 1];
       if (lastMessage && lastMessage.role === 'assistant') {
         try {
-          if (window.electronAPI && 'addMessage' in window.electronAPI) {
-            await (window.electronAPI as any).addMessage('default-user', targetChatId, {
-              role: 'assistant',
+          if (api.getEnvironmentInfo().isElectron) {
+            await api.addMessage(targetChatId, {
+              chatId: targetChatId,
+              from: { name: 'Assistant', id: 'assistant' },
+              to: { name: 'User', id: 'user' },
               content: lastMessage.content,
               rawContent: lastMessage.rawContent,
             });

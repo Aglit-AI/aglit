@@ -9,6 +9,7 @@ import { useGetAgent } from '../../hooks/useAgents';
 import { useOAuth, useToolExecution } from '../../hooks/useTools';
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useChatStateStore } from '../../stores/chatStateStore';
+import { useExecutionStore } from '../../stores/executionStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
@@ -93,7 +94,7 @@ export const ToolExecution = React.memo(function ToolExecution({
   const executionStarted = React.useRef(false);
   
   // Global execution tracking to prevent duplicate executions of the same tool ID
-  const globalExecutionTracker = React.useRef<Set<string>>(new Set());
+  const { isToolExecuting, addExecutingTool, removeExecutingTool } = useExecutionStore();
 
   // Get agent ID from chat state
   const { chats } = useChatStateStore();
@@ -342,6 +343,8 @@ export const ToolExecution = React.memo(function ToolExecution({
           }
         }
 
+        // Clean up execution tracking
+        removeExecutingTool(actionId);
         return response;
       } catch (error: unknown) {
         console.error('Tool execution error:', error);
@@ -355,10 +358,12 @@ export const ToolExecution = React.memo(function ToolExecution({
         };
         setToolResult(errorResponse);
         setStreamingStatus(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        // Clean up execution tracking on error too
+        removeExecutingTool(actionId);
         return errorResponse;
       }
     },
-    [chatId, executeToolStreaming, currentTool, handleStreamUpdate]
+    [chatId, executeToolStreaming, currentTool, handleStreamUpdate, removeExecutingTool]
   );
 
   // Handle tool rejection
@@ -462,10 +467,10 @@ export const ToolExecution = React.memo(function ToolExecution({
       console.log(`🔄 [ToolExecution] Tool ${toolName} already completed - triggering continuation`);
       const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
       
-      if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+      if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
         console.log(`🔄 [COMPLETED-AUTO-EXEC] Triggering continuation for completed auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
         executionStarted.current = true;
-        globalExecutionTracker.current.add(currentTool.id);
+        addExecutingTool(currentTool.id);
         
         // Send continuation message immediately for completed tools
         setTimeout(async () => {
@@ -511,10 +516,10 @@ export const ToolExecution = React.memo(function ToolExecution({
         
         // IMPORTANT: For auto-execute tools, we still need to trigger continuation after loading cached result
         const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-        if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+        if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
           console.log(`🔄 [CACHED-AUTO-EXEC] Triggering continuation for cached auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
           executionStarted.current = true;
-          globalExecutionTracker.current.add(currentTool.id);
+          addExecutingTool(currentTool.id);
           
           // Trigger continuation by sending the cached result as a tool message
           setTimeout(async () => {
@@ -592,10 +597,10 @@ export const ToolExecution = React.memo(function ToolExecution({
             
             // Also trigger continuation for the cleaned result
             const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-            if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+            if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
               console.log(`🔄 [CLEANED-AUTO-EXEC] Triggering continuation for cleaned auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
               executionStarted.current = true;
-              globalExecutionTracker.current.add(currentTool.id);
+              addExecutingTool(currentTool.id);
               
               setTimeout(async () => {
                 try {
@@ -630,11 +635,11 @@ export const ToolExecution = React.memo(function ToolExecution({
 
     const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
 
-    if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+    if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
       console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName} (ID: ${currentTool.id})`);
       
       // Mark this tool ID as being executed globally
-      globalExecutionTracker.current.add(currentTool.id);
+      addExecutingTool(currentTool.id);
 
       // Execute the tool directly
       handleApproveAction(currentTool.id, 'once').then(async response => {

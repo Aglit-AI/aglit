@@ -6,6 +6,7 @@ import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ToolsPage } from './pages/ToolsPage';
+import api from './services/api';
 import { View, useChatStateStore } from './stores/chatStateStore';
 
 // Window typings are declared in src/electron.d.ts
@@ -22,6 +23,8 @@ export default function App() {
     startChatStream,
     stopChatStream,
     setActiveChat,
+    startAutoRefresh,
+    stopAutoRefresh,
   } = useChatStateStore();
 
   const currentChat = currentChatId ? getChat(currentChatId) : undefined;
@@ -32,15 +35,11 @@ export default function App() {
   // Handle traffic light hover
   useEffect(() => {
     const handleMouseEnter = () => {
-      if (window.electronAPI?.send) {
-        window.electronAPI.send('traffic-lights-hover', true);
-      }
+      api.sendTrafficLightHover(true);
     };
 
     const handleMouseLeave = () => {
-      if (window.electronAPI?.send) {
-        window.electronAPI.send('traffic-lights-hover', false);
-      }
+      api.sendTrafficLightHover(false);
     };
 
     const trafficLightElement = trafficLightRef.current;
@@ -59,12 +58,24 @@ export default function App() {
   useEffect(() => {
     // Start streaming chat updates for real-time sync (includes initial load)
     startChatStream();
-    
+
     // Cleanup stream on unmount
     return () => {
       stopChatStream();
     };
   }, [startChatStream, stopChatStream]);
+
+  // Initialize automatic chat synchronization
+  useEffect(() => {
+    console.log('🔄 [APP INIT] Starting auto-refresh for chat synchronization...');
+    startAutoRefresh();
+
+    // Cleanup auto-refresh on unmount
+    return () => {
+      console.log('🔄 [APP CLEANUP] Stopping auto-refresh...');
+      stopAutoRefresh();
+    };
+  }, [startAutoRefresh, stopAutoRefresh]);
 
   // Browser view cleanup removed - functionality not currently needed
 

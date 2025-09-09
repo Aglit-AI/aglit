@@ -35,6 +35,26 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       prompt_user: false, // Prompt user requires approval
     },
   },
+  {
+    id: 'browser-explorer',
+    name: 'Browser Explorer',
+    description:
+      'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research. You help users interact with any website and gather information from the web efficiently.',
+    model: 'qwen3:latest',
+    toolIds: [
+      'run_browser_agent',
+      'run_deep_research',
+      'conversation_complete',
+      'prompt_user',
+    ],
+    contextsByTool: {},
+    autoExecuteTools: {
+      run_browser_agent: false, // Browser automation requires approval for safety
+      run_deep_research: false, // Web research requires approval
+      conversation_complete: true, // Allow conversations to complete automatically
+      prompt_user: false, // Prompt user requires approval
+    },
+  },
 ];
 
 export function getDefaultAgents(): AgentConfig[] {

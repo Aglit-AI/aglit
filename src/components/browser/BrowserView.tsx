@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import api from '../../services/api';
 
 interface BrowserViewProps {
   viewId?: string;
@@ -34,6 +35,18 @@ export function BrowserView({
       try {
         let currentViewId = viewId;
         
+        // TODO: Browser functionality needs API methods to be added to the unified API service
+        // The following functionality is currently commented out until browser methods are added:
+        // - api.createBrowserView()
+        // - api.setBrowserViewBounds()
+        // - api.loadURL()
+        
+        const envInfo = await api.getEnvironmentInfo();
+        if (!envInfo.isElectron) {
+          throw new Error('Browser views are only available in Electron environment');
+        }
+        
+        // Currently using direct window.electronAPI calls until unified API methods are implemented
         // Create browser view if no viewId is provided
         if (!currentViewId) {
           currentViewId = await window.electronAPI.createBrowserView({
@@ -93,6 +106,7 @@ export function BrowserView({
       }
     };
 
+    // TODO: Replace with api.onTextSelected() and api.removeTextSelectionListener() once browser methods are added to unified API
     window.electronAPI.onTextSelected(handleTextSelected);
 
     return () => {
@@ -108,6 +122,7 @@ export function BrowserView({
       try {
         setIsLoading(true);
         console.log('BrowserView navigating to:', url);
+        // TODO: Replace with api.loadURL() once browser methods are added to unified API
         await window.electronAPI.loadURL(viewId, url);
         setIsLoading(false);
       } catch (err) {
@@ -136,6 +151,7 @@ export function BrowserView({
             width: Math.round(rect.width),
             height: Math.round(rect.height)
           };
+          // TODO: Replace with api.setBrowserViewBounds() once browser methods are added to unified API
           await window.electronAPI.setBrowserViewBounds(viewId, bounds);
         }
       } catch (err) {

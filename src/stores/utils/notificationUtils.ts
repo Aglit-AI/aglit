@@ -1,4 +1,5 @@
 import { useChatStateStore } from '../chatStateStore';
+import api from '../../services/api';
 
 export class NotificationUtils {
   // Show desktop notification for completed chat responses
@@ -14,16 +15,16 @@ export class NotificationUtils {
       if (completedChat && !isCurrentChat) {
         console.log(`🔔 Showing desktop notification for completed chat: ${targetChatId}`);
 
-        if (window.electronAPI?.showNotification) {
-          await window.electronAPI.showNotification({
-            title: 'Chat Response Ready',
-            body: `Response ready in "${completedChat.title || 'Chat'}"`,
-            silent: false,
-          });
+        if (api.getEnvironmentInfo().isElectron) {
+          await api.showNotification(
+            'Chat Response Ready',
+            `Response ready in "${completedChat.title || 'Chat'}"`,
+            false
+          );
 
           console.log('✅ Desktop notification sent successfully');
         } else {
-          console.warn('⚠️ Desktop notifications not available');
+          console.warn('⚠️ Desktop notifications not available in web environment');
         }
 
         // Don't mark with green bubble since this is for completed responses (no user action needed)

@@ -310,16 +310,18 @@ export class AgentManagementService {
   async listAgents(req: Request, res: Response) {
     try {
       const { userId } = req.params;
-      // For now, return mock agents - this would be replaced with actual agent storage
-      const agents = [
-        { id: 'default', name: 'Default Agent', userId, tools: [] },
-        {
-          id: 'assistant',
-          name: 'Assistant Agent',
-          userId,
-          tools: ['google_calendar_list', 'google_drive_list'],
-        },
-      ];
+      // Get all available agents from the default agents configuration
+      const allAgents = await this.getAllAgents();
+      
+      // Map to the expected format for the frontend
+      const agents = allAgents.map(agent => ({
+        id: agent.id,
+        name: agent.name || agent.id,
+        userId,
+        description: agent.description,
+        model: agent.model,
+        tools: agent.toolIds || []
+      }));
 
       res.json({ agents });
     } catch (error) {

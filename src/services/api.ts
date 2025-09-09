@@ -1,0 +1,241 @@
+import { Chat, Message } from '../components/types';
+import { getApiUrl } from '../config/api';
+
+/**
+ * Unified API service that automatically chooses between IPC (Electron) and REST (web)
+ * based on the environment, without the calling code needing to know.
+ */
+class UnifiedAPIService {
+  private isElectron(): boolean {
+    return !!(window.electronAPI && typeof window.electronAPI === 'object');
+  }
+
+  /**
+   * Generic method to call either IPC or REST endpoint
+   */
+  private async callAPI<T>(
+    ipcMethod: string,
+    restConfig: {
+      method: string;
+      path: string;
+      body?: any;
+    },
+    ipcArgs?: any[]
+  ): Promise<T> {
+    // Try IPC first if available
+    if (this.isElectron()) {
+      try {
+        const electronAPI = window.electronAPI as any;
+        if (electronAPI[ipcMethod]) {
+          const result = await electronAPI[ipcMethod](...(ipcArgs || []));
+          console.log(`✅ [API] ${ipcMethod} via IPC:`, result);
+          return result;
+        }
+      } catch (ipcError) {
+        console.warn(`⚠️ [API] ${ipcMethod} IPC failed, falling back to REST:`, ipcError);
+      }
+    }
+
+    // Fallback to REST
+    try {
+      const response = await fetch(getApiUrl(restConfig.path), {
+        method: restConfig.method,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: restConfig.body ? JSON.stringify(restConfig.body) : undefined,
+      });
+
+      if (!response.ok) {
+        throw new Error(`REST API error: ${response.status} ${response.statusText}`);
+      }
+
+      const result = await response.json();
+      console.log(`✅ [API] ${ipcMethod} via REST:`, result);
+      return result;
+    } catch (restError) {
+      console.error(`❌ [API] ${ipcMethod} failed via both IPC and REST:`, restError);
+      throw restError;
+    }
+  }
+
+  // Chat API methods
+  async listChats(): Promise<{ chats: Chat[] }> {
+    return this.callAPI<{ chats: Chat[] }>(
+      'listChats',
+      {
+        method: 'GET',
+        path: `/chats`,
+      }
+    );
+  }
+
+  async getChat(chatId: string): Promise<{ chat: Chat }> {
+    return this.callAPI<{ chat: Chat }>(
+      'getChat',
+      {
+        method: 'GET',
+        path: `/chats/${chatId}`,
+      },
+      [chatId]
+    );
+  }
+
+  async createChat(title?: string, initialMessage?: string, agentId?: string): Promise<{ chat: Chat }> {
+    return this.callAPI<{ chat: Chat }>(
+      'createChat',
+      {
+        method: 'POST',
+        path: `/chats`,
+        body: { title, initialMessage, agentId },
+      },
+      [title, initialMessage]
+    );
+  }
+
+  async updateChat(chatId: string, updates: Partial<Chat>): Promise<{ chat: Chat }> {
+    return this.callAPI<{ chat: Chat }>(
+      'updateChat',
+      {
+        method: 'PUT',
+        path: `/chats/${chatId}`,
+        body: updates,
+      },
+      [chatId, updates]
+    );
+  }
+
+  async deleteChat(chatId: string): Promise<void> {
+    return this.callAPI<void>(
+      'deleteChat',
+      {
+        method: 'DELETE',
+        path: `/chats/${chatId}`,
+      },
+      [chatId]
+    );
+  }
+
+  async addMessage(chatId: string, message: Message): Promise<void> {
+    return this.callAPI<void>(
+      'addMessage',
+      {
+        method: 'POST',
+        path: `/chats/${chatId}/messages`,
+        body: message,
+      },
+      [chatId, message]
+    );
+  }
+
+  async updateMessage(chatId: string, messageIndex: number, updates: Partial<Message>): Promise<void> {
+    return this.callAPI<void>(
+      'updateMessage',
+      {
+        method: 'PUT',
+        path: `/chats/${chatId}/messages/${messageIndex}`,
+        body: updates,
+      },
+      [chatId, messageIndex, updates]
+    );
+  }
+
+  // Agent API methods
+  async getAllAgents(): Promise<{ agents: any[] }> {
+    return this.callAPI<{ agents: any[] }>(
+      'getAllAgents',
+      {
+        method: 'GET',
+        path: '/agents',
+      }
+    );
+  }
+
+  async getAgent(agentId: string): Promise<any> {
+    return this.callAPI<any>(
+      'getAgent',
+      {
+        method: 'GET',
+        path: `/agents/${agentId}`,
+      },
+      [agentId]
+    );
+  }
+
+  async createAgent(agentData: any): Promise<any> {
+    return this.callAPI<any>(
+      'createAgent',
+      {
+        method: 'POST',
+        path: '/agents',
+        body: agentData,
+      },
+      [agentData]
+    );
+  }
+
+  async updateAgent(agentId: string, updates: any): Promise<any> {
+    return this.callAPI<any>(
+      'updateAgent',
+      {
+        method: 'PUT',
+        path: `/agents/${agentId}`,
+        body: updates,
+      },
+      [agentId, updates]
+    );
+  }
+
+  async deleteAgent(agentId: string): Promise<void> {
+    return this.callAPI<void>(
+      'deleteAgent',
+      {
+        method: 'DELETE',
+        path: `/agents/${agentId}`,
+      },
+      [agentId]
+    );
+  }
+
+  // Tool execution methods
+  async executeTool(toolName: string, args: any, userId: string, agentId: string, providerId: string): Promise<any> {
+    return this.callAPI<any>(
+      'executeTool',
+      {
+        method: 'POST',
+        path: '/tools/execute',
+        body: { toolName, args, userId, agentId, providerId },
+      },
+      [toolName, args, userId, agentId, providerId]
+    );
+  }
+
+  async executeToolStreaming(toolName: string, args: any, userId: string, agentId: string, providerId: string, chatId: string, onUpdate: (type: string, data: any) => void): Promise<any> {
+    return this.callAPI<any>(
+      'executeToolStreaming',
+      {
+        method: 'POST',
+        path: '/tools/execute-streaming',
+        body: { toolName, args, userId, agentId, providerId, chatId },
+      },
+      [toolName, args, userId, agentId, providerId, chatId, onUpdate]
+    );
+  }
+
+  // Model execution methods
+  async streamChat(chatId: string, messageContent: string, agentId: string): Promise<any> {
+    return this.callAPI<any>(
+      'streamChat',
+      {
+        method: 'POST',
+        path: `/chats/${chatId}/stream`,
+        body: { messageContent, agentId },
+      },
+      [chatId, messageContent, agentId]
+    );
+  }
+}
+
+// Export singleton instance
+const api = new UnifiedAPIService();
+export default api;

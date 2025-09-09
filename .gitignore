@@ -66,3 +66,13 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+
+# Test artifacts and screenshots
+test-artifacts/
+test-results/
+playwright-report/
+*.png
+*.jpg
+*.jpeg
+*.webm
+*.gif
