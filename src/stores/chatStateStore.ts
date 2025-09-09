@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 
 import { AgentId, Chat, Message } from '../components/types';
 import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';
@@ -85,7 +86,11 @@ interface ChatState {
   createChat: (initialMessage?: string, agentId?: string) => Promise<string>;
   setActiveChat: (chatId: string | null, view?: View) => void; // Combines setCurrentChat + setCurrentView
   updateChat: (chatId: string, updates: ChatUpdateData) => void;
-  updateContext: (chatId: string, contextVariables?: Record<string, string>, contextVectorSets?: Record<string, any>) => void;
+  updateContext: (
+    chatId: string,
+    contextVariables?: Record<string, string>,
+    contextVectorSets?: Record<string, any>
+  ) => void;
   createVariable: (chatId: string, value: string) => string; // Create or reuse variable
   deleteChat: (chatId: string) => Promise<void>;
   getChat: (chatId: string) => Chat | undefined;
@@ -94,10 +99,13 @@ interface ChatState {
   stopChatStream: () => void;
   addMessageToChat: (chatId: string, message: Message) => Promise<void>;
   syncMessageToBackend: (chatId: string, messageIndex: number, message: Message) => Promise<void>;
-  updateMessageInChat: (chatId: string, messageIndex: number, updates: Partial<Message>) => Promise<void>;
+  updateMessageInChat: (
+    chatId: string,
+    messageIndex: number,
+    updates: Partial<Message>
+  ) => Promise<void>;
   clearChats: () => Promise<void>;
 }
-
 
 // Helper function to generate chat title
 const generateChatTitle = (firstMessage: string) => {
@@ -118,48 +126,43 @@ export const useChatStateStore = create<ChatState>()(
       // Essential actions only
       createChat: async (initialMessage?: string, agentId?: string) => {
         try {
-          // Create chat on backend
-          if (window.electronAPI && 'createChat' in window.electronAPI) {
-            const result = await (window.electronAPI as any).createChat(
-              DEFAULT_USER_ID,
-              initialMessage ? generateChatTitle(initialMessage) : undefined,
-              initialMessage
-            );
+          // Use unified API service
+          const title = initialMessage ? generateChatTitle(initialMessage) : undefined;
+          const result = await api.createChat(DEFAULT_USER_ID, title, initialMessage, agentId);
 
-            if (result?.chat) {
-              const newChat: Chat = {
-                id: result.chat.id,
-                title: result.chat.title,
-                messages: result.chat.messages || [],
-                createdAt: new Date(result.chat.createdAt),
-                updatedAt: new Date(result.chat.updatedAt),
-                userId: result.chat.userId || 'default-user',
-                agentId,
-              };
+          if (result?.chat) {
+            const newChat: Chat = {
+              id: result.chat.id,
+              title: result.chat.title,
+              messages: result.chat.messages || [],
+              createdAt: new Date(result.chat.createdAt),
+              updatedAt: new Date(result.chat.updatedAt),
+              userId: result.chat.userId || 'default-user',
+              agentId,
+            };
 
-              set(state => {
-                // Check if chat already exists to avoid duplicates
-                const exists = state.chats.some(chat => chat.id === newChat.id);
-                if (exists) {
-                  // Just update the current chat selection if it already exists
-                  return {
-                    currentChatId: newChat.id,
-                    currentView: 'chat' as const
-                  };
-                }
-                
+            set(state => {
+              // Check if chat already exists to avoid duplicates
+              const exists = state.chats.some(chat => chat.id === newChat.id);
+              if (exists) {
+                // Just update the current chat selection if it already exists
                 return {
-                  chats: [newChat, ...state.chats],
                   currentChatId: newChat.id,
-                  currentView: 'chat' as const
+                  currentView: 'chat' as const,
                 };
-              });
+              }
 
-              return newChat.id;
-            }
+              return {
+                chats: [newChat, ...state.chats],
+                currentChatId: newChat.id,
+                currentView: 'chat' as const,
+              };
+            });
+
+            return newChat.id;
           }
         } catch (error) {
-          console.error('Failed to create chat on backend:', error);
+          console.error('Failed to create chat via API:', error);
         }
 
         // Fallback to local creation if backend fails
@@ -171,14 +174,14 @@ export const useChatStateStore = create<ChatState>()(
           title,
           messages: initialMessage
             ? [
-              {
-                from: { name: 'User', id: 'user' as const },
-                to: { name: 'Assistant', id: agentId as AgentId },
-                content: initialMessage,
-                role: 'user',
-                chatId: chatId,
-              },
-            ]
+                {
+                  from: { name: 'User', id: 'user' as const },
+                  to: { name: 'Assistant', id: agentId as AgentId },
+                  content: initialMessage,
+                  role: 'user',
+                  chatId: chatId,
+                },
+              ]
             : [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -192,14 +195,14 @@ export const useChatStateStore = create<ChatState>()(
           if (exists) {
             return {
               currentChatId: chatId,
-              currentView: 'chat' as const
+              currentView: 'chat' as const,
             };
           }
-          
+
           return {
             chats: [newChat, ...state.chats],
             currentChatId: chatId,
-            currentView: 'chat' as const
+            currentView: 'chat' as const,
           };
         });
 
@@ -209,7 +212,7 @@ export const useChatStateStore = create<ChatState>()(
       setActiveChat: (chatId: string | null, view?: View) => {
         set({
           currentChatId: chatId,
-          currentView: view || (chatId ? 'chat' : 'home')
+          currentView: view || (chatId ? 'chat' : 'home'),
         });
       },
 
@@ -218,10 +221,10 @@ export const useChatStateStore = create<ChatState>()(
           const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
           if (chatIndex === -1) return state;
 
-          const updatedChat = { 
-            ...state.chats[chatIndex], 
+          const updatedChat = {
+            ...state.chats[chatIndex],
             ...updates,
-            updatedAt: updates.updatedAt || new Date()
+            updatedAt: updates.updatedAt || new Date(),
           };
           const newChats = [...state.chats];
           newChats[chatIndex] = updatedChat;
@@ -233,16 +236,20 @@ export const useChatStateStore = create<ChatState>()(
         });
       },
 
-      updateContext: (chatId: string, contextVariables?: Record<string, string>, contextVectorSets?: Record<string, any>) => {
+      updateContext: (
+        chatId: string,
+        contextVariables?: Record<string, string>,
+        contextVectorSets?: Record<string, any>
+      ) => {
         set(state => {
           const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
           if (chatIndex === -1) return state;
 
-          const updatedChat = { 
+          const updatedChat = {
             ...state.chats[chatIndex],
             contextVariables: contextVariables || state.chats[chatIndex].contextVariables || {},
             contextVectorSets: contextVectorSets || state.chats[chatIndex].contextVectorSets || {},
-            updatedAt: new Date()
+            updatedAt: new Date(),
           };
           const newChats = [...state.chats];
           newChats[chatIndex] = updatedChat;
@@ -251,7 +258,7 @@ export const useChatStateStore = create<ChatState>()(
             chatId,
             variableCount: Object.keys(updatedChat.contextVariables).length,
             vectorSetCount: Object.keys(updatedChat.contextVectorSets).length,
-            variableNames: Object.keys(updatedChat.contextVariables)
+            variableNames: Object.keys(updatedChat.contextVariables),
           });
 
           // Save to backend asynchronously
@@ -267,7 +274,7 @@ export const useChatStateStore = create<ChatState>()(
         if (!chat) return `VAR_1`;
 
         const contextVariables = chat.contextVariables || {};
-        
+
         // Check if this value already exists
         for (const [varName, existingValue] of Object.entries(contextVariables)) {
           if (existingValue === value) {
@@ -278,19 +285,19 @@ export const useChatStateStore = create<ChatState>()(
         // Create new variable with next counter
         const nextCounter = Object.keys(contextVariables).length + 1;
         const varName = `VAR_${nextCounter}`;
-        
+
         // Update the chat with the new variable
         set(state => {
           const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
           if (chatIndex === -1) return state;
 
-          const updatedChat = { 
+          const updatedChat = {
             ...state.chats[chatIndex],
             contextVariables: {
               ...contextVariables,
-              [varName]: value
+              [varName]: value,
             },
-            updatedAt: new Date()
+            updatedAt: new Date(),
           };
           const newChats = [...state.chats];
           newChats[chatIndex] = updatedChat;
@@ -331,7 +338,7 @@ export const useChatStateStore = create<ChatState>()(
         } catch (error) {
           // Check if it's a 404 error (chat already deleted)
           const is404Error = error instanceof Error && error.message.includes('404');
-          
+
           if (is404Error) {
             // Chat was already deleted, this is expected - no need to log as error
             console.log(`Chat ${chatId} was already deleted from backend`);
@@ -339,7 +346,7 @@ export const useChatStateStore = create<ChatState>()(
             // Log actual errors (network issues, server errors, etc.)
             console.error('Failed to delete chat from backend:', error);
           }
-          
+
           // Still remove from local state even if backend deletion fails
           set(state => {
             const wasCurrentChat = state.currentChatId === chatId;
@@ -404,10 +411,10 @@ export const useChatStateStore = create<ChatState>()(
           const streamUrl = getApiUrl('/chats/stream');
           const eventSource = new EventSource(streamUrl);
 
-          eventSource.onmessage = (event) => {
+          eventSource.onmessage = event => {
             try {
               const eventData = JSON.parse(event.data);
-              
+
               if (eventData.type === 'chats') {
                 // Initial chat list
                 const chats = eventData.chats
@@ -419,27 +426,29 @@ export const useChatStateStore = create<ChatState>()(
                   .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
                 set({ chats });
                 console.log(`🔄 [CHAT STREAM] Received initial chat list: ${chats.length} chats`);
-                
-              } else if (eventData.type === 'chat_created' || eventData.type === 'delegated_chat_created') {
+              } else if (
+                eventData.type === 'chat_created' ||
+                eventData.type === 'delegated_chat_created'
+              ) {
                 // New chat created
                 const newChat = {
                   ...eventData.data,
                   createdAt: new Date(eventData.data.createdAt),
                   updatedAt: new Date(eventData.data.updatedAt),
                 };
-                
+
                 set(state => {
                   // Check if chat already exists to avoid duplicates
                   const exists = state.chats.some(chat => chat.id === newChat.id);
                   if (exists) return state;
-                  
-                  const newChats = [newChat, ...state.chats]
-                    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-                  
+
+                  const newChats = [newChat, ...state.chats].sort(
+                    (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
+                  );
+
                   console.log(`🔄 [CHAT STREAM] Added new ${eventData.type}: ${newChat.title}`);
                   return { chats: newChats };
                 });
-                
               } else if (eventData.type === 'chat_updated') {
                 // Chat updated
                 const updatedChat = {
@@ -447,35 +456,33 @@ export const useChatStateStore = create<ChatState>()(
                   createdAt: new Date(eventData.data.createdAt),
                   updatedAt: new Date(eventData.data.updatedAt),
                 };
-                
+
                 set(state => {
                   const chatIndex = state.chats.findIndex(chat => chat.id === updatedChat.id);
                   if (chatIndex === -1) return state;
-                  
+
                   const newChats = [...state.chats];
                   newChats[chatIndex] = updatedChat;
-                  
+
                   return { chats: newChats };
                 });
-                
               } else if (eventData.type === 'chat_deleted') {
                 // Chat deleted
                 const { chatId } = eventData.data;
                 set(state => ({
                   chats: state.chats.filter(chat => chat.id !== chatId),
                   currentChatId: state.currentChatId === chatId ? null : state.currentChatId,
-                  currentView: state.currentChatId === chatId ? 'home' : state.currentView
+                  currentView: state.currentChatId === chatId ? 'home' : state.currentView,
                 }));
-                
+
                 console.log(`🔄 [CHAT STREAM] Deleted chat: ${chatId}`);
               }
-              
             } catch (error) {
               console.error('Error parsing chat stream event:', error);
             }
           };
 
-          eventSource.onerror = (error) => {
+          eventSource.onerror = error => {
             console.error('Chat stream error:', error);
             set({ isStreamingChats: false, chatStreamEventSource: null });
             // Retry connection after 5 seconds
@@ -488,7 +495,6 @@ export const useChatStateStore = create<ChatState>()(
 
           set({ isStreamingChats: true, chatStreamEventSource: eventSource });
           console.log('🔄 [CHAT STREAM] Started streaming chat updates');
-          
         } catch (error) {
           console.error('Failed to start chat stream:', error);
         }
@@ -545,7 +551,12 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // Sync message updates to backend - try IPC first, fallback to HTTP
           if (window.electronAPI && 'updateMessage' in window.electronAPI) {
-            await (window.electronAPI as any).updateMessage(DEFAULT_USER_ID, chatId, messageIndex, message);
+            await (window.electronAPI as any).updateMessage(
+              DEFAULT_USER_ID,
+              chatId,
+              messageIndex,
+              message
+            );
           } else {
             // Fallback to direct HTTP call for web browsers
             const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
@@ -565,7 +576,11 @@ export const useChatStateStore = create<ChatState>()(
         }
       },
 
-      updateMessageInChat: async (chatId: string, messageIndex: number, updates: Partial<Message>) => {
+      updateMessageInChat: async (
+        chatId: string,
+        messageIndex: number,
+        updates: Partial<Message>
+      ) => {
         // Get current message to merge updates
         const chatState = get();
         const chat = chatState.chats.find(c => c.id === chatId);
@@ -580,7 +595,12 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // First, sync to backend - try IPC first, fallback to HTTP
           if (window.electronAPI && 'updateMessage' in window.electronAPI) {
-            await (window.electronAPI as any).updateMessage(DEFAULT_USER_ID, chatId, messageIndex, updatedMessage);
+            await (window.electronAPI as any).updateMessage(
+              DEFAULT_USER_ID,
+              chatId,
+              messageIndex,
+              updatedMessage
+            );
           } else {
             // Fallback to direct HTTP call for web browsers
             const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
@@ -599,19 +619,21 @@ export const useChatStateStore = create<ChatState>()(
           // Only update local state after successful backend sync
           const updatedChat = {
             ...chat,
-            messages: chat.messages.map((msg, idx) => 
+            messages: chat.messages.map((msg, idx) =>
               idx === messageIndex ? updatedMessage : msg
             ),
             updatedAt: new Date(),
           };
-          
-          const newChats = chatState.chats.map(c => 
-            c.id === chatId ? updatedChat : c
-          );
-          
+
+          const newChats = chatState.chats.map(c => (c.id === chatId ? updatedChat : c));
+
           set({ chats: newChats });
 
-          console.log('✅ Message updated and synced to backend:', { chatId, messageIndex, updates: Object.keys(updates) });
+          console.log('✅ Message updated and synced to backend:', {
+            chatId,
+            messageIndex,
+            updates: Object.keys(updates),
+          });
         } catch (error) {
           console.error('Failed to update message in backend:', error);
           // Don't update local state if backend sync failed
@@ -631,7 +653,6 @@ export const useChatStateStore = create<ChatState>()(
         // Clear local state regardless of backend success/failure
         set({ chats: [], currentChatId: null, currentView: 'home' });
       },
-
     }),
     {
       name: 'chat-state-storage',
