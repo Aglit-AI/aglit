@@ -137,11 +137,23 @@ export const useChatStateStore = create<ChatState>()(
                 agentId,
               };
 
-              set(state => ({
-                chats: [newChat, ...state.chats],
-                currentChatId: newChat.id,
-                currentView: 'chat'
-              }));
+              set(state => {
+                // Check if chat already exists to avoid duplicates
+                const exists = state.chats.some(chat => chat.id === newChat.id);
+                if (exists) {
+                  // Just update the current chat selection if it already exists
+                  return {
+                    currentChatId: newChat.id,
+                    currentView: 'chat' as const
+                  };
+                }
+                
+                return {
+                  chats: [newChat, ...state.chats],
+                  currentChatId: newChat.id,
+                  currentView: 'chat' as const
+                };
+              });
 
               return newChat.id;
             }
@@ -174,11 +186,22 @@ export const useChatStateStore = create<ChatState>()(
           agentId,
         };
 
-        set(state => ({
-          chats: [newChat, ...state.chats],
-          currentChatId: chatId,
-          currentView: 'chat'
-        }));
+        set(state => {
+          // Check if chat already exists to avoid duplicates (fallback scenario)
+          const exists = state.chats.some(chat => chat.id === newChat.id);
+          if (exists) {
+            return {
+              currentChatId: chatId,
+              currentView: 'chat' as const
+            };
+          }
+          
+          return {
+            chats: [newChat, ...state.chats],
+            currentChatId: chatId,
+            currentView: 'chat' as const
+          };
+        });
 
         return chatId;
       },

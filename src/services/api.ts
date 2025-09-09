@@ -59,6 +59,17 @@ class UnifiedAPIService {
     }
   }
 
+  /**
+   * Get environment information (isElectron, hasIPC, etc.)
+   */
+  getEnvironmentInfo(): { isElectron: boolean; hasIPC: boolean } {
+    const isElectron = this.isElectron();
+    return {
+      isElectron,
+      hasIPC: isElectron && !!(window.electronAPI && typeof window.electronAPI === 'object'),
+    };
+  }
+
   // Chat API methods
   async listChats(): Promise<{ chats: Chat[] }> {
     return this.callAPI<{ chats: Chat[] }>(
@@ -232,6 +243,42 @@ class UnifiedAPIService {
         body: { messageContent, agentId },
       },
       [chatId, messageContent, agentId]
+    );
+  }
+
+  // System methods
+  async showNotification(title: string, body: string, silent: boolean = false): Promise<{ success: boolean; message?: string; error?: string }> {
+    return this.callAPI<{ success: boolean; message?: string; error?: string }>(
+      'showNotification',
+      {
+        method: 'POST',
+        path: '/system/notification',
+        body: { title, body, silent },
+      },
+      [{ title, body, silent }]
+    );
+  }
+
+  async openExternal(url: string): Promise<{ success: boolean; error?: string }> {
+    return this.callAPI<{ success: boolean; error?: string }>(
+      'openExternal',
+      {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url },
+      },
+      [url]
+    );
+  }
+
+  // Tool and user management methods
+  async getUserTools(): Promise<{ tools: any[] }> {
+    return this.callAPI<{ tools: any[] }>(
+      'getUserTools',
+      {
+        method: 'GET',
+        path: '/user/tools',
+      }
     );
   }
 }

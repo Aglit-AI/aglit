@@ -75,6 +75,19 @@ export function Sidebar({
     return d.toLocaleDateString();
   };
 
+  // Memoize deduplicated chats to avoid recalculating on every render
+  const deduplicatedChats = React.useMemo(() => {
+    return Object.values(
+      chats.reduce((acc, chat) => {
+        const existing = acc[chat.id];
+        if (!existing || new Date(chat.updatedAt || chat.createdAt) > new Date(existing.updatedAt || existing.createdAt)) {
+          acc[chat.id] = chat;
+        }
+        return acc;
+      }, {} as Record<string, typeof chats[0]>)
+    );
+  }, [chats]);
+
   const handleDeleteClick = (e: React.MouseEvent, chatId: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -223,10 +236,10 @@ export function Sidebar({
               </button>
             </div>
             <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
-              {chats.length === 0 ? (
+              {deduplicatedChats.length === 0 ? (
                 <div className="text-sm text-white/70 px-3 py-2">No conversations yet</div>
               ) : (
-                chats.map(c => {
+                deduplicatedChats.map(c => {
                   const updatedAt =
                     (c as any).updatedAt || (c as any).lastUpdated || (c as any).createdAt;
                   const messageCount = (c as any).messageCount ?? (c as any).messages?.length ?? 0;
