@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Monitor, Maximize2, ExternalLink } from 'lucide-react';
+import { Monitor, Maximize2, ExternalLink, RefreshCw, Globe } from 'lucide-react';
 
 interface BrowserPreviewData {
   screenshot: string;
   visible: boolean;
   timestamp: string;
+  sessionId?: string;
+  chatId?: string;
 }
 
 interface BrowserPreviewProps {
@@ -13,6 +15,19 @@ interface BrowserPreviewProps {
 
 export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) => {
   const [expanded, setExpanded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefreshScreenshot = async () => {
+    setRefreshing(true);
+    // TODO: Implement screenshot refresh via API call
+    setTimeout(() => setRefreshing(false), 1000); // Placeholder animation
+  };
+
+  const handleOpenLiveBrowser = () => {
+    // TODO: Implement live browser opening
+    // This would connect to the actual playwright browser instance
+    alert('Live browser access coming soon! This would open the actual browser session for direct interaction.');
+  };
 
   const handleExpandToWindow = () => {
     // Create a new window to show the browser preview
@@ -91,6 +106,15 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
         
         <div className="flex items-center gap-2">
           <button
+            onClick={handleRefreshScreenshot}
+            disabled={refreshing}
+            className="flex items-center gap-1 px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded transition-colors disabled:opacity-50"
+            title="Refresh screenshot"
+          >
+            <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+          <button
             onClick={() => setExpanded(!expanded)}
             className="flex items-center gap-1 px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded transition-colors"
           >
@@ -104,11 +128,22 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
             <ExternalLink size={12} />
             Open in Window
           </button>
+          <button
+            onClick={handleOpenLiveBrowser}
+            className="flex items-center gap-1 px-2 py-1 text-xs bg-green-100 hover:bg-green-200 text-green-700 rounded transition-colors"
+            title="Open live browser session"
+          >
+            <Globe size={12} />
+            Live Browser
+          </button>
         </div>
       </div>
 
-      <div className="text-xs text-gray-500 mb-2">
-        Captured: {new Date(previewData.timestamp).toLocaleString()}
+      <div className="text-xs text-gray-500 mb-2 space-y-1">
+        <div>Captured: {new Date(previewData.timestamp).toLocaleString()}</div>
+        {previewData.sessionId && (
+          <div>Session: {previewData.sessionId.split('-').slice(-1)[0]} {previewData.chatId && `(${previewData.chatId})`}</div>
+        )}
       </div>
 
       {/* Preview Image */}

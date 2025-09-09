@@ -287,15 +287,14 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const systemTools = new SystemToolsProvider();
       await toolRegistry.registerProvider(systemTools);
 
-      // Register browser control tool provider
+      // Register browser session tool provider
       try {
-        const { BrowserControlToolsProvider } = await import('../tools/providers/browser/browser-control-tools.js');
-        const browserTools = new BrowserControlToolsProvider();
-        await browserTools.initialize(); // Initialize and fetch tools from MCP server
+        const { BrowserSessionTools } = await import('../tools/providers/browser/browser-session-tools.js');
+        const browserTools = new BrowserSessionTools();
         await toolRegistry.registerProvider(browserTools);
-        console.log('✅ Browser control tools provider registered');
+        console.log('✅ Browser session tools provider registered');
       } catch (error) {
-        console.warn('⚠️ Failed to register browser control tools provider:', error);
+        console.warn('⚠️ Failed to register browser session tools provider:', error);
         // Continue without browser tools if initialization fails
       }
 

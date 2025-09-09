@@ -704,9 +704,16 @@ const streamMessage = async (
                 const data = JSON.parse(line.slice(6));
                 // Use the same handler function that was set up for electronAPI
                 if (window.handleStreamData) {
-                  (window as any).handleStreamData({ ...data, chatId }).catch((error: any) => {
+                  try {
+                    const result = (window as any).handleStreamData({ ...data, chatId });
+                    if (result && typeof result.catch === 'function') {
+                      result.catch((error: any) => {
+                        console.error('Error in handleStreamData:', error);
+                      });
+                    }
+                  } catch (error) {
                     console.error('Error in handleStreamData:', error);
-                  });
+                  }
                 }
               } catch (e) {
                 console.warn('Failed to parse SSE data:', line, e);
@@ -774,15 +781,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       return { activeStreams: newStreams };
     });
     // Streaming state managed locally in messageStore
-
-    // Cancel the actual stream on the backend
-    const { currentAgentId } = useAgentStore.getState();
-    if (api.getEnvironmentInfo().isElectron && currentAgentId) {
-      api.cancelChatStream(currentAgentId, { chatId })
-        .catch(error => {
-          console.error('Failed to cancel stream on backend:', error);
-        });
-    }
+    
+    // Note: Stream cancellation on backend is not implemented and not needed
+    // Streams will close naturally when complete or on page refresh
+    console.debug(`[messageStore] Stopped tracking stream for chat ${chatId}`);
   },
 
   isStreaming: (chatId: string) => {

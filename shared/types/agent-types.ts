@@ -15,8 +15,6 @@ export type ToolName =
   | 'search_conversation'
   | 'delegate'
   // Browser control tools
-  | 'create_browser_session'
-  | 'close_browser_session'
   | 'navigate_to_url'
   | 'click_element'
   | 'fill_input'

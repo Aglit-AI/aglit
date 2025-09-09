@@ -179,6 +179,22 @@ export const ToolExecution = React.memo(function ToolExecution({
     if (tool) return tool;
     if (!message) return null;
 
+    // Check for persisted tool executions in message.toolExecutions field
+    if (message.toolExecutions && message.toolExecutions.length > 0) {
+      // For now, display the first tool execution (we can enhance this later for multiple executions)
+      const toolExecution = message.toolExecutions[0];
+      
+      return {
+        id: `persisted_${Date.now()}`,
+        tool: toolExecution.tool || 'unknown',
+        status: 'completed' as const,
+        executionResult: toolExecution.result || toolExecution,
+        result: toolExecution.result || toolExecution,
+        arguments: toolExecution.arguments || {},
+        description: `Persisted tool execution: ${toolExecution.tool || 'unknown'}`,
+      } as ToolExecutionData;
+    }
+
     // If this is a tool message (already executed), parse the result and show as completed
     if (message.type === 'tool') {
       try {
@@ -310,6 +326,38 @@ export const ToolExecution = React.memo(function ToolExecution({
 
         // Store the result directly in state
         setToolResult(response);
+
+        // CRITICAL: Add tool result to chat history so AI can see it in context
+        if (response && targetChatId) {
+          const processedResponse = processToolResultForStorage(response, targetChatId);
+          
+          // Safely serialize the response to prevent JSON parsing issues later
+          let serializedContent: string;
+          try {
+            serializedContent = JSON.stringify(processedResponse, null, 2);
+            // Validate that we can parse it back
+            JSON.parse(serializedContent);
+            console.log(`🔧 [ToolExecution] Successfully serialized tool result, length: ${serializedContent.length}`);
+          } catch (serializationError) {
+            console.error(`🚨 [ToolExecution] Failed to serialize tool response:`, serializationError);
+            serializedContent = JSON.stringify({
+              error: 'Failed to serialize tool response',
+              originalError: serializationError instanceof Error ? serializationError.message : 'Unknown error'
+            }, null, 2);
+          }
+
+          // Add tool result as a message to the chat history
+          await useMessageStore.getState().sendMessage({
+            content: serializedContent,
+            chatId: targetChatId,
+            type: 'tool',
+            from: { id: 'system' as const, name: 'System' },
+            to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+            isHiddenFromUser: true,
+            id: `${currentTool.id}_result`,
+          });
+          console.log(`✅ [ToolExecution] Tool result added to chat history for AI context`);
+        }
 
         // Check if the response includes updated context variables from streaming execution
         console.log('🔍 [ToolExecution] Tool result structure:', {
@@ -516,7 +564,13 @@ export const ToolExecution = React.memo(function ToolExecution({
       // Small delay to ensure tool result is properly processed
       const timeoutId = setTimeout(async () => {
         try {
-          await useMessageStore.getState().triggerAIResponse(chatId, `Tool ${toolName} completed successfully. Continue with the next step.`);
+          // Get the last user message to continue from there instead of generic message
+          const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+          const lastUserMessage = chat?.messages.findLast(msg => msg.from?.id === 'user');
+          const messageContent = lastUserMessage?.content || `Please continue based on the ${toolName} results.`;
+          
+          console.log(`🔄 [CONTINUATION] Triggering AI response for ${toolName} with user context`);
+          await useMessageStore.getState().triggerAIResponse(chatId, messageContent);
           console.log(`✅ [CONTINUATION] AI response triggered for ${toolName}`);
         } catch (error) {
           console.error(`❌ [CONTINUATION] Failed to trigger AI response for ${toolName}:`, error);

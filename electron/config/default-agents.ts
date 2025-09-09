@@ -42,8 +42,6 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research. You help users interact with any website and gather information from the web efficiently.',
     model: 'qwen3:latest',
     toolIds: [
-      'create_browser_session',
-      'close_browser_session',
       'navigate_to_url',
       'click_element',
       'fill_input',
@@ -59,8 +57,6 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     ],
     contextsByTool: {},
     autoExecuteTools: {
-      create_browser_session: true, // Auto-execute browser session creation
-      close_browser_session: true, // Auto-execute browser session closure
       navigate_to_url: true, // Auto-execute page navigation
       click_element: true, // Auto-execute element clicking
       fill_input: true, // Auto-execute form filling
