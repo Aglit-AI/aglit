@@ -42,15 +42,35 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research. You help users interact with any website and gather information from the web efficiently.',
     model: 'qwen3:latest',
     toolIds: [
-      'run_browser_agent',
-      'run_deep_research',
+      'create_browser_session',
+      'close_browser_session',
+      'navigate_to_url',
+      'click_element',
+      'fill_input',
+      'wait_for_selector',
+      'get_text_content',
+      'get_element_attribute',
+      'get_page_title',
+      'get_page_url',
+      'take_screenshot',
+      'execute_javascript',
       'conversation_complete',
       'prompt_user',
     ],
     contextsByTool: {},
     autoExecuteTools: {
-      run_browser_agent: false, // Browser automation requires approval for safety
-      run_deep_research: false, // Web research requires approval
+      create_browser_session: true, // Auto-execute browser session creation
+      close_browser_session: true, // Auto-execute browser session closure
+      navigate_to_url: true, // Auto-execute page navigation
+      click_element: true, // Auto-execute element clicking
+      fill_input: true, // Auto-execute form filling
+      wait_for_selector: true, // Auto-execute waiting for elements
+      get_text_content: true, // Auto-execute text extraction
+      get_element_attribute: true, // Auto-execute attribute reading
+      get_page_title: true, // Auto-execute title reading
+      get_page_url: true, // Auto-execute URL reading
+      take_screenshot: true, // Auto-execute screenshot capture
+      execute_javascript: true, // Auto-execute JavaScript execution
       conversation_complete: true, // Allow conversations to complete automatically
       prompt_user: false, // Prompt user requires approval
     },

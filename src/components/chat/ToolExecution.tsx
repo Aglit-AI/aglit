@@ -14,6 +14,7 @@ import { useMessageStore } from '../../stores/messageStore';
 import { StreamUtils } from '../../stores/utils/streamUtils';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
+import { BrowserPreview } from './BrowserPreview';
 import { ProposedTool } from './ToolProposal';
 import { getActionConfig } from './types/actionTypes';
 import { createGoogleReauthHandler } from './utils/authUtils';
@@ -301,7 +302,7 @@ export const ToolExecution = React.memo(function ToolExecution({
           toolName,
           currentTool?.arguments || {},
           'default-user',
-          'executive-assistant-default',
+          agentId || 'executive-assistant-default',
           currentTool?.provider || 'unknown',
           targetChatId,
           handleStreamUpdate
@@ -379,6 +380,11 @@ export const ToolExecution = React.memo(function ToolExecution({
   const currentStatus = React.useMemo(() => {
     if (!currentTool) return 'pending';
 
+    // If tool is already marked as completed from message parsing, show as completed
+    if (currentTool.status === 'completed') {
+      return 'completed';
+    }
+
     // If execution has started but no result yet, show executing
     if (executionStarted.current && !toolResult) {
       return 'executing';
@@ -449,7 +455,6 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   // Auto-execution for this single tool
   React.useEffect(() => {
-    // Reduced logging for better performance
     if (!chatId || !agentConfig || !currentTool) {
       return;
     }
@@ -457,261 +462,87 @@ export const ToolExecution = React.memo(function ToolExecution({
     const toolName = currentTool.tool || currentTool.id || '';
     const isAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
     
-    // Only log significant events
+    // Skip if this tool is already executing
+    if (isToolExecuting(currentTool.id)) {
+      console.log(`🔄 [ToolExecution] Tool ${toolName} already executing, skipping`);
+      return;
+    }
+
+    // Skip if execution has already started
+    if (executionStarted.current) {
+      return;
+    }
+
+    // Handle tools that should auto-execute and are in pending status
     if (isAutoExecute && currentTool.status === 'pending') {
-      console.log(`🚀 [ToolExecution] Auto-executing: ${toolName}`);
-    }
-
-    // Special handling for tools that are already completed (from result messages)
-    if (currentTool.status === 'completed') {
-      console.log(`🔄 [ToolExecution] Tool ${toolName} already completed - triggering continuation`);
-      const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-      
-      if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
-        console.log(`🔄 [COMPLETED-AUTO-EXEC] Triggering continuation for completed auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
-        executionStarted.current = true;
-        addExecutingTool(currentTool.id);
-        
-        // Send continuation message immediately for completed tools
-        setTimeout(async () => {
-          try {
-            console.log(`🔄 [COMPLETED-AUTO-EXEC] Sending continuation message for ${toolName}`);
-            await useMessageStore.getState().sendMessage({
-              content: `Tool ${toolName} execution completed successfully. Continue with the next step.`,
-              chatId: chatId,
-              type: 'system',
-              from: { id: 'system', name: 'System' },
-              to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-              isHiddenFromUser: true,
-            });
-            console.log(`✅ [COMPLETED-AUTO-EXEC] Continuation message sent for ${toolName}`);
-          } catch (error) {
-            console.error(`❌ [COMPLETED-AUTO-EXEC] Failed to send continuation for ${toolName}:`, error);
-          }
-        }, 100);
-      }
-      return;
-    }
-
-    // Check if this specific execution ID was already processed
-    const executedMessage = chat?.messages.find(
-      message =>
-        message.isHiddenFromUser &&
-        (message.id === currentTool.id || message.id === `${currentTool.id}_result`)
-    );
-
-    if (executedMessage) {
-      // Load the result from chat history
-      try {
-        const result = JSON.parse(executedMessage.content);
-        setToolResult(result);
-
-        // DELEGATION VISIBILITY FIX: Check cached result for delegation and refresh chat list
-        if (result && typeof result === 'object' && result.delegatedChatId) {
-          console.log(`🔄 [DELEGATION] Refreshing chat list for delegation: ${result.delegatedChatId}`);
-          setTimeout(() => {
-            useChatStateStore.getState().listChats();
-          }, 2000);
-        }
-        
-        // IMPORTANT: For auto-execute tools, we still need to trigger continuation after loading cached result
-        const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-        if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
-          console.log(`🔄 [CACHED-AUTO-EXEC] Triggering continuation for cached auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
-          executionStarted.current = true;
-          addExecutingTool(currentTool.id);
-          
-          // Trigger continuation by sending the cached result as a tool message
-          setTimeout(async () => {
-            try {
-              await useMessageStore.getState().sendMessage({
-                content: executedMessage.content, // Use the cached content
-                chatId: chatId,
-                type: 'tool',
-                from: { id: 'system' as const, name: 'System' },
-                to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-                isHiddenFromUser: true,
-                id: `${currentTool.id}_continuation`,
-              });
-              console.log(`🔄 [CACHED-AUTO-EXEC] Continuation message sent for tool ${toolName}`);
-            } catch (error) {
-              console.error(`🚨 [CACHED-AUTO-EXEC] Error sending continuation:`, error);
-            }
-          }, 100); // Small delay to ensure UI updates
-        }
-        
-      } catch (error) {
-        console.error('Failed to parse execution result from chat history:', error);
-        
-        // Try to extract and clean the JSON more aggressively
-        let cleanedContent = executedMessage.content.trim();
-        
-        // Find the first { and last } to extract JSON
-        const firstBrace = cleanedContent.indexOf('{');
-        const lastBrace = cleanedContent.lastIndexOf('}');
-        
-        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-          try {
-            // Extract just the JSON portion
-            const jsonContent = cleanedContent.substring(firstBrace, lastBrace + 1);
-            
-            // Additional cleaning - remove any trailing non-JSON content
-            const lines = jsonContent.split('\n');
-            let jsonLines = [];
-            let braceCount = 0;
-            let foundStart = false;
-            
-            for (const line of lines) {
-              if (!foundStart && line.trim().startsWith('{')) {
-                foundStart = true;
-              }
-              
-              if (foundStart) {
-                // Count braces to know when JSON ends
-                for (const char of line) {
-                  if (char === '{') braceCount++;
-                  if (char === '}') braceCount--;
-                }
-                
-                jsonLines.push(line);
-                
-                // If braces are balanced, we've found the complete JSON
-                if (braceCount === 0) {
-                  break;
-                }
-              }
-            }
-            
-            const cleanJson = jsonLines.join('\n');
-            const result = JSON.parse(cleanJson);
-            setToolResult(result);
-            console.log(`✅ [ToolExecution] Successfully parsed cleaned JSON for tool ${currentTool.id}`);
-
-            // DELEGATION VISIBILITY FIX: Check cleaned result for delegation and refresh chat list
-            if (result && typeof result === 'object' && result.delegatedChatId) {
-              console.log(`🔄 [DELEGATION] Detected delegation in cleaned result with chatId: ${result.delegatedChatId}`);
-              setTimeout(() => {
-                useChatStateStore.getState().listChats();
-              }, 2000);
-            }
-            
-            // Also trigger continuation for the cleaned result
-            const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-            if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
-              console.log(`🔄 [CLEANED-AUTO-EXEC] Triggering continuation for cleaned auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
-              executionStarted.current = true;
-              addExecutingTool(currentTool.id);
-              
-              setTimeout(async () => {
-                try {
-                  await useMessageStore.getState().sendMessage({
-                    content: cleanJson,
-                    chatId: chatId,
-                    type: 'tool',
-                    from: { id: 'system' as const, name: 'System' },
-                    to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-                    isHiddenFromUser: true,
-                    id: `${currentTool.id}_continuation_cleaned`,
-                  });
-                  console.log(`🔄 [CLEANED-AUTO-EXEC] Continuation message sent for cleaned tool ${toolName}`);
-                } catch (error) {
-                  console.error(`🚨 [CLEANED-AUTO-EXEC] Error sending continuation:`, error);
-                }
-              }, 100);
-            }
-            
-            return;
-          } catch (cleanError) {
-            console.error('Failed to parse even after aggressive cleaning:', cleanError);
-            console.error('Raw content (first 500 chars):', executedMessage.content.substring(0, 500));
-          }
-        }
-        
-        // As a last resort, just skip this cached result and let tool execute fresh
-        console.warn(`🔧 [ToolExecution] Skipping corrupted cache for tool ${currentTool.id}, will execute fresh`);
-      }
-      return;
-    }
-
-    const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-
-    if (shouldAutoExecute && !executionStarted.current && !isToolExecuting(currentTool.id)) {
       console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName} (ID: ${currentTool.id})`);
       
-      // Mark this tool ID as being executed globally
+      // Mark execution as started and add to global tracker
+      executionStarted.current = true;
       addExecutingTool(currentTool.id);
 
       // Execute the tool directly
-      handleApproveAction(currentTool.id, 'once').then(async response => {
-        console.log(`🔄 [AUTO-EXEC] Tool ${toolName} completed, response:`, response ? 'exists' : 'null');
-        // Store the execution result in chat history for UI updates
-        if (response && chatId) {
-          // Process the tool result and create variables immediately
-          const processedResponse = processToolResultForStorage(response, chatId);
-          console.log(`🔄 [AUTO-EXEC] Sending tool result message to trigger continuation`);
-
-          // DELEGATION VISIBILITY FIX: Check if this is a delegation result and refresh chat list
-          if (processedResponse && typeof processedResponse === 'object' && processedResponse.delegatedChatId) {
-            console.log(`🔄 [DELEGATION] Detected delegation result with chatId: ${processedResponse.delegatedChatId}`);
-            // Refresh chat list after short delay to ensure backend has completed the chat creation
-            setTimeout(() => {
-              console.log(`🔄 [DELEGATION] Refreshing chat list to show delegated chat: ${processedResponse.delegatedChatId}`);
-              useChatStateStore.getState().listChats();
-            }, 2000);
-          }
-
-          // Safely serialize the response to prevent JSON parsing issues later
-          let serializedContent: string;
-          try {
-            serializedContent = JSON.stringify(processedResponse, null, 2);
-            // Validate that we can parse it back
-            JSON.parse(serializedContent);
-            console.log(`🔧 [AUTO-EXEC] Successfully serialized response, length: ${serializedContent.length}`);
-          } catch (serializationError) {
-            console.error(`🚨 [AUTO-EXEC] Failed to serialize tool response:`, serializationError);
-            serializedContent = JSON.stringify({
-              error: 'Failed to serialize tool response',
-              originalError: serializationError instanceof Error ? serializationError.message : 'Unknown error'
-            }, null, 2);
-          }
-
-          await useMessageStore.getState().sendMessage({
-            content: serializedContent,
-            chatId: chatId,
-            type: 'tool',
-            from: { id: 'system' as const, name: 'System' },
-            to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-            isHiddenFromUser: true,
-            id: `${currentTool.id}_result`,
-          });
-          console.log(`🔄 [AUTO-EXEC] Tool result message sent successfully`);
-
-          // CRITICAL FIX: Send continuation message to trigger next step (like cached/completed paths)
-          setTimeout(async () => {
-            try {
-              console.log(`🔄 [AUTO-EXEC] Sending continuation message for fresh execution: ${toolName}`);
-              await useMessageStore.getState().sendMessage({
-                content: `Tool ${toolName} execution completed successfully. Continue with the next step.`,
-                chatId: chatId,
-                type: 'system',
-                from: { id: 'system', name: 'System' },
-                to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-                isHiddenFromUser: true,
-                id: `${currentTool.id}_continuation`,
-              });
-              console.log(`✅ [AUTO-EXEC] Continuation message sent for fresh execution: ${toolName}`);
-            } catch (error) {
-              console.error(`❌ [AUTO-EXEC] Failed to send continuation for fresh execution ${toolName}:`, error);
-            }
-          }, 100);
-        } else {
-          console.log(`🔄 [AUTO-EXEC] No response or chatId, skipping sendMessage`);
-        }
-      }).catch(error => {
-        console.error(`🔄 [AUTO-EXEC] Error in tool execution:`, error);
-      });
+      handleApproveAction(currentTool.id, 'once')
+        .then(async response => {
+          console.log(`✅ [AUTO-EXEC] Tool ${toolName} completed successfully`);
+          
+          // The response will be stored in toolResult state by handleApproveAction
+          // Continuation will be handled by the separate continuation effect
+        })
+        .catch(error => {
+          console.error(`❌ [AUTO-EXEC] Error executing ${toolName}:`, error);
+          removeExecutingTool(currentTool.id);
+        });
     }
-  }, [chatId, agentConfig, currentTool, chat?.messages, handleApproveAction, agentId]);
+  }, [chatId, agentConfig, currentTool, handleApproveAction, addExecutingTool, removeExecutingTool, isToolExecuting]);
+
+  // Separate effect for handling continuation after tool completion
+  const hasContinued = React.useRef(false);
+  
+  React.useEffect(() => {
+    if (!chatId || !agentConfig || !currentTool || !toolResult) {
+      return;
+    }
+
+    const toolName = currentTool.tool || currentTool.id || '';
+    const isAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+    
+    // Only trigger continuation for auto-execute tools that have completed successfully
+    // and haven't already continued
+    if (isAutoExecute && currentStatus === 'completed' && !toolResult.error && !hasContinued.current) {
+      console.log(`🔄 [CONTINUATION] Triggering continuation for completed tool: ${toolName}`);
+      hasContinued.current = true;
+      
+      // Small delay to ensure tool result is properly processed
+      const timeoutId = setTimeout(async () => {
+        try {
+          await useMessageStore.getState().triggerAIResponse(chatId, `Tool ${toolName} completed successfully. Continue with the next step.`);
+          console.log(`✅ [CONTINUATION] AI response triggered for ${toolName}`);
+        } catch (error) {
+          console.error(`❌ [CONTINUATION] Failed to trigger AI response for ${toolName}:`, error);
+        } finally {
+          // Clean up execution tracking
+          removeExecutingTool(currentTool.id);
+        }
+      }, 500);
+
+      return () => clearTimeout(timeoutId);
+    }
+  }, [chatId, agentConfig, currentTool, toolResult, currentStatus, removeExecutingTool]);
+  
+  // Reset continuation flag when tool changes
+  React.useEffect(() => {
+    hasContinued.current = false;
+  }, [currentTool?.id]);
+  
+  // Cleanup execution tracking on unmount or tool change
+  React.useEffect(() => {
+    return () => {
+      if (currentTool?.id) {
+        removeExecutingTool(currentTool.id);
+      }
+    };
+  }, [currentTool?.id, removeExecutingTool]);
 
   // Early return after all hooks
   if (!currentTool) return null;
@@ -1043,16 +874,35 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Successful Result */}
             {shouldShowExecutionDetails &&
               currentStatus === 'completed' &&
-              result &&
+              (result || currentTool.executionResult) &&
               !hasFailedResult &&
               (() => {
-                // Extract structured data for display, handling MCP format
-                const displayData =
-                  result && typeof result === 'object' && result !== null && 'result' in result && result.result && result.result._meta?.toolResult
-                    ? result.result._meta.toolResult // MCP format with structured data in _meta
-                    : result && typeof result === 'object' && result !== null && 'result' in result && result.result
-                      ? result.result.data?.forUI || result.result // Legacy MCP format
-                      : result?.data?.forUI || result; // Legacy format
+                // Extract the actual result data, handling multiple response formats
+                const resultData = result || currentTool.executionResult;
+                
+                // Handle different response structures:
+                // 1. Direct tool result (from parsed message)
+                // 2. JSONRPC response with result field
+                // 3. MCP format with structured data
+                let displayData;
+                
+                if (resultData && typeof resultData === 'object' && 'result' in resultData) {
+                  // JSONRPC format: { jsonrpc: "2.0", id: ..., result: {...} }
+                  const jsonRpcResult = resultData.result;
+                  if (jsonRpcResult && typeof jsonRpcResult === 'object' && jsonRpcResult._meta?.toolResult) {
+                    // MCP format with structured data in _meta
+                    displayData = jsonRpcResult._meta.toolResult;
+                  } else if (jsonRpcResult && typeof jsonRpcResult === 'object' && jsonRpcResult.data?.forUI) {
+                    // Legacy MCP format with forUI data
+                    displayData = jsonRpcResult.data.forUI;
+                  } else {
+                    // Direct result data
+                    displayData = jsonRpcResult;
+                  }
+                } else {
+                  // Direct result data
+                  displayData = resultData;
+                }
 
                 const specializedResult = renderSpecializedResult(
                   displayData,
@@ -1060,27 +910,49 @@ export const ToolExecution = React.memo(function ToolExecution({
                   handleGoogleReauth,
                   currentTool.arguments
                 );
+                
                 if (specializedResult) {
                   // Check if the result contains an error - if so, don't wrap in green success styling
-                  const hasError =
-                    displayData && typeof displayData === 'object' && displayData.error;
+                  const hasError = displayData && typeof displayData === 'object' && displayData.error;
 
                   if (hasError) {
                     // Return the specialized result without success styling for errors
-                    return <div className="rounded p-2">{specializedResult}</div>;
+                    return (
+                      <div className="rounded p-2">
+                        {specializedResult}
+                        {/* Add browser preview for browser tools even on errors */}
+                        {displayData?._meta?.browserPreview && (
+                          <BrowserPreview previewData={displayData._meta.browserPreview} />
+                        )}
+                      </div>
+                    );
                   } else {
-                    // Normal success case - wrap in green styling
-                    return specializedResult;
+                    // Normal success case - wrap in green styling and add browser preview
+                    return (
+                      <div>
+                        {specializedResult}
+                        {/* Add browser preview for browser tools */}
+                        {displayData?._meta?.browserPreview && (
+                          <BrowserPreview previewData={displayData._meta.browserPreview} />
+                        )}
+                      </div>
+                    );
                   }
                 } else {
                   const substitutedData = substituteDataVariables(displayData);
                   return (
-                    <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-                      <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-96 overflow-y-auto whitespace-pre-wrap">
-                        {typeof substitutedData === 'string'
-                          ? substitutedData
-                          : JSON.stringify(substitutedData, null, 2)}
+                    <div>
+                      <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
+                        <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-96 overflow-y-auto whitespace-pre-wrap">
+                          {typeof substitutedData === 'string'
+                            ? substitutedData
+                            : JSON.stringify(substitutedData, null, 2)}
+                        </div>
                       </div>
+                      {/* Add browser preview for browser tools */}
+                      {displayData?._meta?.browserPreview && (
+                        <BrowserPreview previewData={displayData._meta.browserPreview} />
+                      )}
                     </div>
                   );
                 }
@@ -1089,18 +961,30 @@ export const ToolExecution = React.memo(function ToolExecution({
             {/* Failed Result */}
             {shouldShowExecutionDetails &&
               ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
-              (result || error) &&
+              (result || error || currentTool.executionError) &&
               (() => {
-                // Extract structured data for display, handling MCP format
-                const displayData =
-                  result && typeof result === 'object' && result !== null && 'result' in result && result.result && result.result._meta?.toolResult
-                    ? result.result._meta.toolResult // MCP format with structured data in _meta
-                    : result && typeof result === 'object' && result !== null && 'result' in result && result.result
-                      ? result.result.data?.forUI || result.result // Legacy MCP format
-                      : result?.data?.forUI || result; // Legacy format
+                const resultData = result || currentTool.executionResult;
+                const errorData = error || currentTool.executionError;
+                
+                // Extract error data from result if it exists
+                let displayData;
+                if (resultData && typeof resultData === 'object' && 'error' in resultData) {
+                  // JSONRPC error format
+                  displayData = resultData.error;
+                } else if (resultData && typeof resultData === 'object' && 'result' in resultData) {
+                  // Extract error from nested result
+                  const nestedResult = resultData.result;
+                  if (nestedResult && typeof nestedResult === 'object' && nestedResult._meta?.toolResult) {
+                    displayData = nestedResult._meta.toolResult;
+                  } else {
+                    displayData = nestedResult;
+                  }
+                } else {
+                  displayData = resultData || errorData;
+                }
 
                 // Try to render with specialized result renderer first
-                if (hasFailedResult) {
+                if (hasFailedResult && displayData) {
                   const specializedResult = renderSpecializedResult(
                     displayData,
                     toolName,
@@ -1113,20 +997,16 @@ export const ToolExecution = React.memo(function ToolExecution({
                 }
 
                 // Fallback to basic error display
-                const substitutedErrorData = hasFailedResult
-                  ? substituteDataVariables(displayData)
-                  : error;
+                const substitutedErrorData = displayData ? substituteDataVariables(displayData) : errorData;
                 return (
                   <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
                     <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
-                      {hasFailedResult ? 'Result:' : 'Error:'}
+                      Error:
                     </div>
                     <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
-                      {hasFailedResult
-                        ? typeof substitutedErrorData === 'string'
-                          ? substitutedErrorData
-                          : JSON.stringify(substitutedErrorData, null, 2)
-                        : error}
+                      {typeof substitutedErrorData === 'string'
+                        ? substitutedErrorData
+                        : JSON.stringify(substitutedErrorData, null, 2)}
                     </div>
                     {hasFailedResult && displayData?.fixTool && isAuthenticating && (
                       <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">

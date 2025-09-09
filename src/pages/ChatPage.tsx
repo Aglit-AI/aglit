@@ -24,7 +24,8 @@ const ChatPage = memo(function ChatPage({
   onSettingsClick,
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
-  const { sendMessage } = useMessageStore();
+  const { triggerAIResponse } = useMessageStore();
+  const hasTriggeredAutoSend = useRef<string | null>(null); // Track by chat ID
 
   // Early return with error state if chat is null/undefined
   if (!chat) {
@@ -49,7 +50,23 @@ const ChatPage = memo(function ChatPage({
     );
   }
 
-  // ChatPage no longer handles message sending - this is handled by ChatInput
+  // Auto-trigger AI response for new chats with initial message
+  useEffect(() => {
+    if (
+      chat &&
+      chat.messages.length === 1 && // Only one message (the initial user message)
+      chat.messages[0]?.from?.id === 'user' && // It's from user
+      hasTriggeredAutoSend.current !== chat.id // Haven't triggered auto-send for this chat yet
+    ) {
+      const initialMessage = chat.messages[0];
+      hasTriggeredAutoSend.current = chat.id; // Mark this chat as auto-sent
+      
+      console.log('🚀 [CHAT-PAGE] Auto-triggering AI response for new chat:', chat.id);
+      
+      // Use triggerAIResponse to avoid adding another user message
+      triggerAIResponse(chat.id, initialMessage.content, initialMessage.from);
+    }
+  }, [chat?.id, chat?.messages?.length]); // Only depend on chat ID and message count
 
   const handleSettingsClick = () => {
     setShowSettings(true);

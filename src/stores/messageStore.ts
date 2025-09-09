@@ -22,6 +22,7 @@ interface MessageState {
   stopStream: (chatId: string) => void;
   isStreaming: (chatId: string) => boolean;
   sendMessage: (options: Message) => Promise<void>;
+  triggerAIResponse: (chatId: string, lastUserMessage: string, from?: Participant) => Promise<void>;
   buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
 
   // Variable management for context optimization
@@ -31,17 +32,64 @@ interface MessageState {
 // Simple think tag filter
 const filterThinkTags = (content: string): string => {
   if (!content) return content;
-  
+
   // Remove all complete think blocks
   let filtered = content.replace(/<think>[\s\S]*?<\/think>/g, '');
-  
+
   // Remove incomplete think blocks (everything from <think> to end if no closing tag)
   const thinkStart = filtered.indexOf('<think>');
   if (thinkStart !== -1) {
     filtered = filtered.substring(0, thinkStart);
   }
-  
+
   return filtered;
+};
+
+// Build system prompt with agent description, tools, and user context
+const buildSystemPrompt = (
+  agentDescription: string,
+  toolDescriptions: string,
+  contextString: string,
+  userMessages: Message[]
+): string => {
+  // Global system prompt with critical instructions
+  const globalSystemPrompt = `${agentDescription}
+/nothink
+
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
+
+CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
+
+CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+
+Available tools (ONLY use these exact tool names):
+${toolDescriptions}
+
+Example format:
+Okay. I'll start by doing <action>.
+\`\`\`tool_call
+{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
+\`\`\`
+`;
+
+  let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
+
+  // Enhance the system prompt with all user requests
+  if (userMessages.length > 0) {
+    const aggregatedUserRequests = userMessages
+      .map((msg, index) => `${index + 1}. ${msg.content}`)
+      .join('\n');
+
+    systemPrompt = `${systemPrompt}
+
+USER INSTRUCTION HISTORY (prioritize the most recent):
+${aggregatedUserRequests}
+
+Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
+  }
+
+  return systemPrompt;
 };
 
 // Show desktop notification for completed chat responses (inactive chats only)
@@ -73,7 +121,7 @@ const showNotificationIfNeeded = async (targetChatId: string): Promise<void> => 
           console.log('🔔 [NOTIFICATION] Showing notification for:', chatTitle);
 
           await api.showNotification(
-`💬 ${chatTitle}`, `🔔 New Message: ${messagePreview}`, false);
+            `💬 ${chatTitle}`, `🔔 New Message: ${messagePreview}`, false);
         }
       }
     }
@@ -204,7 +252,7 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
   try {
     // Define system tools at the top
     const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
-    
+
     // Get the agent from the agentStore first (it's already loaded)
     const agentStore = useAgentStore.getState();
     const agent = agentStore.agents.find(a => a.id === agentId);
@@ -246,7 +294,7 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     // Filter tools for this agent including system tools
     const agentTools =
       allToolsResponse.tools?.filter(tool => allRequiredTools.includes(tool.id)) || [];
-      
+
     console.log('🔍 [TOOL DEBUG] Filtered agent tools:', agentTools.map(t => t.id));
     console.log('🔍 [TOOL DEBUG] Missing tools:', allRequiredTools.filter(id => !agentTools.find(t => t.id === id)));
 
@@ -283,7 +331,7 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
     const agentToolIds = agent?.toolIds || [];
     const allRequiredTools = [...new Set([...agentToolIds, ...systemTools])];
-    
+
     if (allRequiredTools.length > 0) {
       return allRequiredTools.map(id => `${id} - Tool available`).join('\\n\\n');
     }
@@ -555,29 +603,6 @@ const streamMessage = async (
 
     // Use agent's description and build complete system prompt
     const agentDescription = currentAgent?.description || 'You are a helpful AI assistant.';
-
-    // Global system prompt with critical instructions
-    const globalSystemPrompt = `${agentDescription}
-/nothink
-
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
-
-CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
-
-CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
-
-
-Available tools (ONLY use these exact tool names):
-${toolDescriptions}
-
-Example format:
-I'll start by searching in drive.
-\`\`\`tool_call
-{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
-\`\`\`
-`;
-
-    let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request
@@ -585,19 +610,9 @@ I'll start by searching in drive.
 
     // Find all user messages to provide complete context for instruction following
     const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
-    const aggregatedUserRequests = userMessages
-      .map((msg, index) => `${index + 1}. ${msg.content}`)
-      .join('\n');
 
-    // Enhance the system prompt with all user requests for streaming
-    if (userMessages.length > 0) {
-      systemPrompt = `${systemPrompt}
-
-USER INSTRUCTION HISTORY (prioritize the most recent):
-${aggregatedUserRequests}
-
-Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
-    }
+    // Build system prompt using shared method
+    const systemPrompt = buildSystemPrompt(agentDescription, toolDescriptions, contextString, userMessages);
 
     // Check if we need to trigger summarization using accurate token calculation
     // Use shared utility to calculate tokens based on what actually gets sent to model
@@ -644,7 +659,7 @@ Remember to follow ALL user instructions above, with priority on the most recent
       console.log('🚀 [REST API] Sending streaming request to:', getApiUrl(`/agents/${currentAgentId}/send`));
       console.log('🚀 [REST API] Request params:', params);
       console.log(`🔍 [REST API] About to make fetch request for chat ${chatId}`);
-      
+
       const response = await fetch(getApiUrl(`/agents/${currentAgentId}/send`), {
         method: 'POST',
         headers: {
@@ -689,7 +704,9 @@ Remember to follow ALL user instructions above, with priority on the most recent
                 const data = JSON.parse(line.slice(6));
                 // Use the same handler function that was set up for electronAPI
                 if (window.handleStreamData) {
-                  (window as any).handleStreamData({ ...data, chatId });
+                  (window as any).handleStreamData({ ...data, chatId }).catch((error: any) => {
+                    console.error('Error in handleStreamData:', error);
+                  });
                 }
               } catch (e) {
                 console.warn('Failed to parse SSE data:', line, e);
@@ -795,29 +812,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     // Use agent's description and build complete system prompt
     const agentDescription = currentAgent?.description || 'You are a helpful AI assistant.';
-
-    // Global system prompt with critical instructions
-    const globalSystemPrompt = `${agentDescription}
-/nothink
-
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
-
-CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
-
-CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
-
-
-Available tools (ONLY use these exact tool names):
-${toolDescriptions}
-
-Example format:
-I'll start by searching in drive.
-\`\`\`tool_call
-{"name":"exact_tool_name_from_above","arguments":{"param1":"value1","param2":"value2"}}
-\`\`\`
-`;
-
-    let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
     const model = currentAgent?.model || 'qwen3:latest';
 
     // Prepare request - use the chat's messages
@@ -825,19 +819,9 @@ I'll start by searching in drive.
 
     // Find all user messages to provide complete context for instruction following
     const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
-    const aggregatedUserRequests = userMessages
-      .map((msg, index) => `${index + 1}. ${msg.content}`)
-      .join('\n');
 
-    // Enhance the system prompt with all user requests for exports
-    if (userMessages.length > 0) {
-      systemPrompt = `${systemPrompt}
-
-USER INSTRUCTION HISTORY (prioritize the most recent):
-${aggregatedUserRequests}
-
-Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
-    }
+    // Build system prompt using shared method
+    const systemPrompt = buildSystemPrompt(agentDescription, toolDescriptions, contextString, userMessages);
 
     // Build and return the model request
     return await buildModelRequest(filteredMessages, systemPrompt, model, chatId, agentId);
@@ -907,18 +891,39 @@ Remember to follow ALL user instructions above, with priority on the most recent
 
     if (shouldTriggerAI) {
       try {
-        console.log(`🔄 [SEND-MESSAGE] Triggering AI for ${type} message in chat ${targetChatId}`);
-        console.log(`🔄 [SEND-MESSAGE] Is streaming before trigger:`, get().isStreaming(targetChatId));
-        
         // Create proper assistant participant for response
         const assistantParticipant: Participant = {
           name: 'Assistant',
           id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
         };
+
         await streamMessage(targetChatId, content, fromParticipant, assistantParticipant);
       } catch (error) {
         console.error('Failed to stream message:', error);
       }
+    }
+  },
+
+  triggerAIResponse: async (chatId: string, lastUserMessage: string, from?: Participant) => {
+    // Get the current chat
+    const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+    if (!currentChat) {
+      console.error('Chat not found for triggerAIResponse:', chatId);
+      return;
+    }
+
+    // Create proper participants
+    const userParticipant: Participant = from || { name: 'User', id: 'user' };
+    const assistantParticipant: Participant = {
+      name: 'Assistant',
+      id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
+    };
+
+    try {
+      console.log('🤖 [TRIGGER-AI] Triggering AI response without adding user message');
+      await streamMessage(chatId, lastUserMessage, userParticipant, assistantParticipant);
+    } catch (error) {
+      console.error('Failed to trigger AI response:', error);
     }
   },
 
@@ -1001,9 +1006,9 @@ const setupStreamHandler = () => {
     // Set up EventSource for Server-Sent Events (works in both browser and Electron)
     // Note: We'll create EventSource connections dynamically per chat when needed
     // For now, set up a global handler that can process streaming data from any source
-    
+
     // Function to handle streaming data (common logic for both EventSource and electronAPI)
-    const handleStreamData = (data: { text: string; done: boolean; chatId: string }) => {
+    const handleStreamData = async (data: { text: string; done: boolean; chatId: string }) => {
       const { isStreaming, stopStream } = useMessageStore.getState();
 
       // Only process if we're expecting a stream for this chat
@@ -1043,18 +1048,30 @@ const setupStreamHandler = () => {
               isLoading: false,
             };
 
-            // Update messages directly in the chat state
-            const chatState = useChatStateStore.getState();
-            const chatIndex = chatState.chats.findIndex(chat => chat.id === data.chatId);
-            if (chatIndex !== -1) {
-              const updatedChat = {
-                ...chatState.chats[chatIndex],
-                messages: updatedMessages,
-                updatedAt: new Date(),
-              };
-              const newChats = [...chatState.chats];
-              newChats[chatIndex] = updatedChat;
-              useChatStateStore.setState({ chats: newChats });
+            // Use proper backend-synced update instead of direct state manipulation
+            const finalMessage = updatedMessages[lastMessageIndex];
+            if (!finalMessage?.isLoading) {
+              // Streaming is complete, persist final message to backend
+              await useChatStateStore.getState().updateMessageInChat(data.chatId, lastMessageIndex, {
+                content: displayContent,
+                rawContent: newContent,
+                isLoading: false,
+              });
+            } else {
+              // During streaming, update local state only (for real-time UI updates)
+              // Final persistence will happen when isLoading becomes false
+              const chatState = useChatStateStore.getState();
+              const chatIndex = chatState.chats.findIndex(chat => chat.id === data.chatId);
+              if (chatIndex !== -1) {
+                const updatedChat = {
+                  ...chatState.chats[chatIndex],
+                  messages: updatedMessages,
+                  updatedAt: new Date(),
+                };
+                const newChats = [...chatState.chats];
+                newChats[chatIndex] = updatedChat;
+                useChatStateStore.setState({ chats: newChats });
+              }
             }
           }
         }
@@ -1077,42 +1094,44 @@ const setupStreamHandler = () => {
     // Set up EventSource for browser/web environments (REST API streaming)
     // Store active EventSource connections per chat
     const eventSources = new Map<string, EventSource>();
-    
+
     // Function to create EventSource connection for a specific chat
     const createEventSourceForChat = (chatId: string) => {
       if (eventSources.has(chatId)) {
         eventSources.get(chatId)?.close();
       }
-      
+
       const eventSource = new EventSource(getApiUrl(`/api/stream/${chatId}`));
-      
+
       eventSource.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          handleStreamData({ ...data, chatId });
+          handleStreamData({ ...data, chatId }).catch((error: any) => {
+            console.error('Error in handleStreamData from EventSource:', error);
+          });
         } catch (error) {
           console.warn('Failed to parse EventSource data:', error);
         }
       };
-      
+
       eventSource.onerror = (error) => {
         console.error('EventSource error for chat', chatId, ':', error);
         eventSource.close();
         eventSources.delete(chatId);
       };
-      
+
       eventSources.set(chatId, eventSource);
     };
-    
+
     // Export the handleStreamData function so it can be used by both REST API and electronAPI
     (window as any).handleStreamData = handleStreamData;
-    
+
     // Note: Chat streaming is now handled via EventSource in setupStreamListener
     // The unified API service handles the appropriate transport automatically
-    
+
     // Export function to start streaming for a specific chat (for EventSource approach)
     (window as any).startStreamForChat = createEventSourceForChat;
-    
+
     // Export function to stop streaming for a specific chat  
     (window as any).stopStreamForChat = (chatId: string) => {
       const eventSource = eventSources.get(chatId);

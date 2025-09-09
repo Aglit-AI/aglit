@@ -15,8 +15,18 @@ export type ToolName =
   | 'search_conversation'
   | 'delegate'
   // Browser control tools
-  | 'run_browser_agent'
-  | 'run_deep_research';
+  | 'create_browser_session'
+  | 'close_browser_session'
+  | 'navigate_to_url'
+  | 'click_element'
+  | 'fill_input'
+  | 'wait_for_selector'
+  | 'get_text_content'
+  | 'get_element_attribute'
+  | 'get_page_title'
+  | 'get_page_url'
+  | 'take_screenshot'
+  | 'execute_javascript';
 
 export interface AgentConfig {
   id: string;
