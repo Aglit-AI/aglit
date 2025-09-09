@@ -490,8 +490,10 @@ const streamMessage = async (
 
   // Prevent multiple concurrent streams for the same chat
   if (isStreaming(chatId)) {
+    console.log(`🚫 [STREAM-BLOCKED] Chat ${chatId} is already streaming, blocking new request`);
     return;
   }
+  console.log(`🚀 [STREAM-START] Starting stream for chat ${chatId}`);
 
   // Ensure stream handler is set up
   setupStreamHandler();
@@ -532,15 +534,17 @@ const streamMessage = async (
     }
 
     // Get user context (timezone, location, current time)
+    console.log(`🌍 [USER-CONTEXT] Getting user context for chat ${chatId}...`);
     const userContext = await userContextService.getUserContext();
+    console.log(`✅ [USER-CONTEXT] User context loaded successfully`);
     const contextString = userContextService.formatForSystemPrompt(userContext);
 
     // Get tool descriptions BEFORE starting stream - critical for proper tool calling
-    console.log('🔧 Loading tool descriptions before streaming...');
+    console.log(`🔧 [TOOL-LOAD] Loading tool descriptions for agent ${currentAgentId}...`);
     let toolDescriptions;
     try {
       toolDescriptions = await getAgentToolDescriptions(currentAgentId);
-      console.log('✅ Tool descriptions loaded, now starting stream');
+      console.log('✅ [TOOL-LOAD] Tool descriptions loaded successfully, now starting stream');
       console.log('Available tools:', toolDescriptions.split('\\n\\n').map(t => t.split(' - ')[0]).join(', '));
     } catch (toolError) {
       console.error('❌ Failed to load tool descriptions:', toolError);
@@ -640,6 +644,7 @@ Remember to follow ALL user instructions above, with priority on the most recent
     try {
       console.log('🚀 [REST API] Sending streaming request to:', `http://localhost:8080/agents/${currentAgentId}/send`);
       console.log('🚀 [REST API] Request params:', params);
+      console.log(`🔍 [REST API] About to make fetch request for chat ${chatId}`);
       
       const response = await fetch(`http://localhost:8080/agents/${currentAgentId}/send`, {
         method: 'POST',

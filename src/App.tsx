@@ -53,16 +53,11 @@ export default function App() {
     }
   }, []);
 
-  // Load chats from backend only if no local chats exist (avoid overwriting persisted data)
+  // Always sync with backend on startup to ensure web/Electron consistency
   useEffect(() => {
-    // Only load from backend if we have no local chats (first time startup)
-    if (chats.length === 0) {
-      // Add a simple test to see if IPC is working at all
-
-      listChats();
-    } else {
-    }
-  }, [listChats, chats.length]);
+    // Always load from backend to ensure delegated chats appear in both web and Electron
+    listChats();
+  }, [listChats]);
 
   // Browser view cleanup removed - functionality not currently needed
 

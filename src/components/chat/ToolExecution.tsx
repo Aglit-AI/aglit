@@ -91,6 +91,9 @@ export const ToolExecution = React.memo(function ToolExecution({
     Array<{ type: string; data: any; timestamp: number }>
   >([]);
   const executionStarted = React.useRef(false);
+  
+  // Global execution tracking to prevent duplicate executions of the same tool ID
+  const globalExecutionTracker = React.useRef<Set<string>>(new Set());
 
   // Get agent ID from chat state
   const { chats } = useChatStateStore();
@@ -441,25 +444,28 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   // Auto-execution for this single tool
   React.useEffect(() => {
-    console.log(`🔍 [ToolExecution] useEffect triggered - chatId: ${chatId}, agentConfig: ${!!agentConfig}, currentTool: ${!!currentTool}`);
-    
+    // Reduced logging for better performance
     if (!chatId || !agentConfig || !currentTool) {
-      console.log(`🔍 [ToolExecution] Early return - missing dependencies`);
       return;
     }
 
     const toolName = currentTool.tool || currentTool.id || '';
-    console.log(`🔍 [ToolExecution] Processing tool: ${toolName} (id: ${currentTool.id}), status: ${currentTool.status}`);
-    console.log(`🔍 [ToolExecution] AutoExecute config for ${toolName}:`, agentConfig.autoExecuteTools?.[toolName]);
+    const isAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+    
+    // Only log significant events
+    if (isAutoExecute && currentTool.status === 'pending') {
+      console.log(`🚀 [ToolExecution] Auto-executing: ${toolName}`);
+    }
 
     // Special handling for tools that are already completed (from result messages)
     if (currentTool.status === 'completed') {
       console.log(`🔄 [ToolExecution] Tool ${toolName} already completed - triggering continuation`);
       const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
       
-      if (shouldAutoExecute && !executionStarted.current) {
-        console.log(`🔄 [COMPLETED-AUTO-EXEC] Triggering continuation for completed auto-execute tool: ${toolName}`);
+      if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+        console.log(`🔄 [COMPLETED-AUTO-EXEC] Triggering continuation for completed auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
         executionStarted.current = true;
+        globalExecutionTracker.current.add(currentTool.id);
         
         // Send continuation message immediately for completed tools
         setTimeout(async () => {
@@ -490,20 +496,25 @@ export const ToolExecution = React.memo(function ToolExecution({
     );
 
     if (executedMessage) {
-      console.log(`🔍 [ToolExecution] Found cached result for tool ${currentTool.id}`);
       // Load the result from chat history
       try {
-        console.log(`🔍 [ToolExecution] Attempting to parse cached result, content length: ${executedMessage.content.length}`);
-        console.log(`🔍 [ToolExecution] Content preview:`, executedMessage.content.substring(0, 200) + '...');
         const result = JSON.parse(executedMessage.content);
         setToolResult(result);
-        console.log(`✅ [ToolExecution] Loaded cached result for tool ${currentTool.id}`);
+
+        // DELEGATION VISIBILITY FIX: Check cached result for delegation and refresh chat list
+        if (result && typeof result === 'object' && result.delegatedChatId) {
+          console.log(`🔄 [DELEGATION] Refreshing chat list for delegation: ${result.delegatedChatId}`);
+          setTimeout(() => {
+            useChatStateStore.getState().listChats();
+          }, 2000);
+        }
         
         // IMPORTANT: For auto-execute tools, we still need to trigger continuation after loading cached result
         const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-        if (shouldAutoExecute && !executionStarted.current) {
-          console.log(`🔄 [CACHED-AUTO-EXEC] Triggering continuation for cached auto-execute tool: ${toolName}`);
+        if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+          console.log(`🔄 [CACHED-AUTO-EXEC] Triggering continuation for cached auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
           executionStarted.current = true;
+          globalExecutionTracker.current.add(currentTool.id);
           
           // Trigger continuation by sending the cached result as a tool message
           setTimeout(async () => {
@@ -526,26 +537,65 @@ export const ToolExecution = React.memo(function ToolExecution({
         
       } catch (error) {
         console.error('Failed to parse execution result from chat history:', error);
-        console.error('Content causing error:', executedMessage.content.substring(17900, 17910));
-        console.error('Full content length:', executedMessage.content.length);
         
-        // Try to extract just the JSON part if there's extra content
-        const jsonStartIndex = executedMessage.content.indexOf('{');
-        const jsonEndIndex = executedMessage.content.lastIndexOf('}');
+        // Try to extract and clean the JSON more aggressively
+        let cleanedContent = executedMessage.content.trim();
         
-        if (jsonStartIndex !== -1 && jsonEndIndex !== -1 && jsonEndIndex > jsonStartIndex) {
+        // Find the first { and last } to extract JSON
+        const firstBrace = cleanedContent.indexOf('{');
+        const lastBrace = cleanedContent.lastIndexOf('}');
+        
+        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
           try {
-            const cleanJson = executedMessage.content.substring(jsonStartIndex, jsonEndIndex + 1);
-            console.log(`🔧 [ToolExecution] Attempting to parse cleaned JSON, length: ${cleanJson.length}`);
+            // Extract just the JSON portion
+            const jsonContent = cleanedContent.substring(firstBrace, lastBrace + 1);
+            
+            // Additional cleaning - remove any trailing non-JSON content
+            const lines = jsonContent.split('\n');
+            let jsonLines = [];
+            let braceCount = 0;
+            let foundStart = false;
+            
+            for (const line of lines) {
+              if (!foundStart && line.trim().startsWith('{')) {
+                foundStart = true;
+              }
+              
+              if (foundStart) {
+                // Count braces to know when JSON ends
+                for (const char of line) {
+                  if (char === '{') braceCount++;
+                  if (char === '}') braceCount--;
+                }
+                
+                jsonLines.push(line);
+                
+                // If braces are balanced, we've found the complete JSON
+                if (braceCount === 0) {
+                  break;
+                }
+              }
+            }
+            
+            const cleanJson = jsonLines.join('\n');
             const result = JSON.parse(cleanJson);
             setToolResult(result);
             console.log(`✅ [ToolExecution] Successfully parsed cleaned JSON for tool ${currentTool.id}`);
+
+            // DELEGATION VISIBILITY FIX: Check cleaned result for delegation and refresh chat list
+            if (result && typeof result === 'object' && result.delegatedChatId) {
+              console.log(`🔄 [DELEGATION] Detected delegation in cleaned result with chatId: ${result.delegatedChatId}`);
+              setTimeout(() => {
+                useChatStateStore.getState().listChats();
+              }, 2000);
+            }
             
             // Also trigger continuation for the cleaned result
             const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-            if (shouldAutoExecute && !executionStarted.current) {
-              console.log(`🔄 [CLEANED-AUTO-EXEC] Triggering continuation for cleaned auto-execute tool: ${toolName}`);
+            if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+              console.log(`🔄 [CLEANED-AUTO-EXEC] Triggering continuation for cleaned auto-execute tool: ${toolName} (ID: ${currentTool.id})`);
               executionStarted.current = true;
+              globalExecutionTracker.current.add(currentTool.id);
               
               setTimeout(async () => {
                 try {
@@ -567,19 +617,24 @@ export const ToolExecution = React.memo(function ToolExecution({
             
             return;
           } catch (cleanError) {
-            console.error('Failed to parse cleaned JSON:', cleanError);
+            console.error('Failed to parse even after aggressive cleaning:', cleanError);
+            console.error('Raw content (first 500 chars):', executedMessage.content.substring(0, 500));
           }
         }
         
-        setToolResult({ error: 'Failed to parse execution result' });
+        // As a last resort, just skip this cached result and let tool execute fresh
+        console.warn(`🔧 [ToolExecution] Skipping corrupted cache for tool ${currentTool.id}, will execute fresh`);
       }
       return;
     }
 
     const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
 
-    if (shouldAutoExecute && !executionStarted.current) {
-      console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName}`);
+    if (shouldAutoExecute && !executionStarted.current && !globalExecutionTracker.current.has(currentTool.id)) {
+      console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName} (ID: ${currentTool.id})`);
+      
+      // Mark this tool ID as being executed globally
+      globalExecutionTracker.current.add(currentTool.id);
 
       // Execute the tool directly
       handleApproveAction(currentTool.id, 'once').then(async response => {
@@ -589,6 +644,16 @@ export const ToolExecution = React.memo(function ToolExecution({
           // Process the tool result and create variables immediately
           const processedResponse = processToolResultForStorage(response, chatId);
           console.log(`🔄 [AUTO-EXEC] Sending tool result message to trigger continuation`);
+
+          // DELEGATION VISIBILITY FIX: Check if this is a delegation result and refresh chat list
+          if (processedResponse && typeof processedResponse === 'object' && processedResponse.delegatedChatId) {
+            console.log(`🔄 [DELEGATION] Detected delegation result with chatId: ${processedResponse.delegatedChatId}`);
+            // Refresh chat list after short delay to ensure backend has completed the chat creation
+            setTimeout(() => {
+              console.log(`🔄 [DELEGATION] Refreshing chat list to show delegated chat: ${processedResponse.delegatedChatId}`);
+              useChatStateStore.getState().listChats();
+            }, 2000);
+          }
 
           // Safely serialize the response to prevent JSON parsing issues later
           let serializedContent: string;
@@ -615,6 +680,25 @@ export const ToolExecution = React.memo(function ToolExecution({
             id: `${currentTool.id}_result`,
           });
           console.log(`🔄 [AUTO-EXEC] Tool result message sent successfully`);
+
+          // CRITICAL FIX: Send continuation message to trigger next step (like cached/completed paths)
+          setTimeout(async () => {
+            try {
+              console.log(`🔄 [AUTO-EXEC] Sending continuation message for fresh execution: ${toolName}`);
+              await useMessageStore.getState().sendMessage({
+                content: `Tool ${toolName} execution completed successfully. Continue with the next step.`,
+                chatId: chatId,
+                type: 'system',
+                from: { id: 'system', name: 'System' },
+                to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+                isHiddenFromUser: true,
+                id: `${currentTool.id}_continuation`,
+              });
+              console.log(`✅ [AUTO-EXEC] Continuation message sent for fresh execution: ${toolName}`);
+            } catch (error) {
+              console.error(`❌ [AUTO-EXEC] Failed to send continuation for fresh execution ${toolName}:`, error);
+            }
+          }, 100);
         } else {
           console.log(`🔄 [AUTO-EXEC] No response or chatId, skipping sendMessage`);
         }

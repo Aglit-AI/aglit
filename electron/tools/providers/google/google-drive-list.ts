@@ -17,7 +17,7 @@ export class GoogleDriveListTool extends GoogleToolBase {
       properties: {
         search: { 
           type: 'string', 
-          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'invoice\' and modifiedTime > \'2024-01-01\'", "(name contains \'report\' or fullText contains \'quarterly\') and mimeType contains \'pdf\'"' 
+          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Be BROAD in your searches to find all relevant files. Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'report\'", "fullText contains \'quarterly\'"' 
         },
         limit: { 
           type: 'number', 

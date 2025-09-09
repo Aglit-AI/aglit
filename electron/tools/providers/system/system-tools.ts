@@ -47,7 +47,7 @@ export class SystemToolsProvider extends ToolProvider {
         id: 'delegate',
         name: 'delegate',
         description:
-          'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Always delegate individual files, never multiple files at once.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- When you have multiple files to process\n- Delegate each file individually to separate agents\n- Each agent processes exactly 1 file and returns results\n\nEXAMPLE WORKFLOW:\n1. Find 5 documents to analyze\n2. Delegate file abc123: "Analyze document file abc123 and extract key information"\n3. Delegate file def456: "Analyze document file def456 and extract key information" \n4. Delegate file ghi789: "Analyze document file ghi789 and extract key information"\n5. Continue for each file individually\n\nALWAYS include the specific file ID in the request.',
+          'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Use this after finding files with google_drive_list to process each file individually.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- After using google_drive_list to find files\n- When you have multiple files to process from the search results\n- Delegate each file ID individually to separate agents\n- Each agent processes exactly 1 file and returns extracted data\n\nEXAMPLE WORKFLOW:\n1. Use google_drive_list to find documents\n2. Delegate file abc123: "Process file abc123 and extract relevant information"\n3. Delegate file def456: "Process file def456 and extract relevant information"\n4. Delegate file ghi789: "Process file ghi789 and extract relevant information"\n5. Continue for each file from the search results\n6. After all delegations complete, create summary\n\nALWAYS include the specific file ID in the request.',
         category: 'system',
         providerId: 'system', 
         requiresAuth: false,
@@ -469,8 +469,8 @@ ${reason ? `**Reason:** ${reason}` : ''}
 
       console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} at level ${currentLevel + 1}`);
 
-      // The delegated chat is now created and will be processed by the system
-      // The actual message processing will happen through the normal chat pipeline
+      // The delegated chat is now created and will auto-start based on delegation level
+      // No manual trigger needed - the chat service will handle auto-start
 
       const result = {
         delegatedChatId: delegatedChat.id,
@@ -489,5 +489,6 @@ ${reason ? `**Reason:** ${reason}` : ''}
       return this.createErrorResult(`Failed to delegate task: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
+
 
 }

@@ -381,4 +381,83 @@ export class OllamaInstaller {
   getDownloadProgress(model: string): { progress: number; status: string } | null {
     return this.installationStatus.downloadProgress[model] || null;
   }
+
+  /**
+   * List available models (required by model router)
+   */
+  async listModels(): Promise<string[]> {
+    await this.checkInstallation();
+    return this.installationStatus.models;
+  }
+
+  /**
+   * Install Ollama (wrapper for existing method)
+   */
+  async install(): Promise<boolean> {
+    return await this.installOllama();
+  }
+
+  /**
+   * Start Ollama service (wrapper for existing method)
+   */
+  async start(): Promise<void> {
+    await this.startOllamaService();
+    await this.waitForOllamaReady();
+  }
+
+  /**
+   * Stop Ollama service
+   */
+  async stop(): Promise<void> {
+    try {
+      // For now, we don't actively stop Ollama since it runs as a system service
+      // In a production environment, you might want to implement proper service stopping
+      console.log('🛑 Ollama stop requested (not implemented - service continues running)');
+    } catch (error) {
+      console.error('❌ Failed to stop Ollama service:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Pull a specific model
+   */
+  async pullModel(modelName: string): Promise<void> {
+    if (!modelName) {
+      throw new Error('Model name is required');
+    }
+
+    console.log(`📥 Pulling model: ${modelName}`);
+    await this.downloadModel(modelName);
+    
+    // Add to our models list
+    if (!this.installationStatus.models.includes(modelName)) {
+      this.installationStatus.models.push(modelName);
+    }
+  }
+
+  /**
+   * Remove a specific model
+   */
+  async removeModel(modelName: string): Promise<void> {
+    if (!modelName) {
+      throw new Error('Model name is required');
+    }
+
+    try {
+      const ollamaPath = this.getOllamaPath();
+      const { stdout, stderr } = await execAsync(`"${ollamaPath}" rm "${modelName}"`);
+      
+      // Remove from our models list
+      const index = this.installationStatus.models.indexOf(modelName);
+      if (index > -1) {
+        this.installationStatus.models.splice(index, 1);
+      }
+      
+      console.log(`🗑️ Model ${modelName} removed successfully`);
+    } catch (error) {
+      console.error(`❌ Failed to remove model ${modelName}:`, error);
+      throw error;
+    }
+  }
 }

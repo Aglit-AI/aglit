@@ -68,7 +68,7 @@ export class StreamUtils {
       }
 
       return {
-        id: `${toolCall.name}_${index}_${this.hashString(JSON.stringify(toolCall.arguments || {}))}`,
+        id: `${toolCall.name}_${index}_${Date.now()}_${this.hashString(JSON.stringify(toolCall.arguments || {}))}`,
         tool: toolCall.name,
         arguments: toolCall.arguments || {},
         description,

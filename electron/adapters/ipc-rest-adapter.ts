@@ -197,6 +197,14 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
     { ipc: 'updateMessage', method: 'PUT', path: '/chats/:userId/:chatId/messages/:messageIndex' },
     { ipc: 'deleteChat', method: 'DELETE', path: '/chats/:userId/:chatId' },
     { ipc: 'clearChats', method: 'DELETE', path: '/chats/:userId' },
+    // Model management endpoints
+    { ipc: 'getModels', method: 'GET', path: '/models' },
+    { ipc: 'pullModel', method: 'POST', path: '/models/pull' },
+    { ipc: 'removeModel', method: 'DELETE', path: '/models/:modelName' },
+    { ipc: 'getOllamaStatus', method: 'GET', path: '/models/ollama/status' },
+    { ipc: 'installOllama', method: 'POST', path: '/models/ollama/install' },
+    { ipc: 'startOllama', method: 'POST', path: '/models/ollama/start' },
+    { ipc: 'stopOllama', method: 'POST', path: '/models/ollama/stop' },
   ];
 
   adapter.createHandlers(commonRoutes);

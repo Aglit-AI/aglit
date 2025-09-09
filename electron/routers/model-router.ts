@@ -91,7 +91,7 @@ export function createModelRouter(deps: ModelRouterDependencies) {
   });
 
   // Model management
-  router.get('/models', async (req: Request, res: Response) => {
+  router.get('/', async (req: Request, res: Response) => {
     try {
       // This would list available models
       const models = await deps.ollamaInstaller.listModels();

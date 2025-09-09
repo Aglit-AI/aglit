@@ -22,6 +22,44 @@ export function createChatRouter(deps: ChatRouterDependencies) {
     }
   });
 
+  // Stream chats for real-time updates
+  router.get('/:userId/stream', async (req: Request, res: Response) => {
+    try {
+      const { userId } = req.params;
+      
+      // Set up SSE headers
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Cache-Control'
+      });
+
+      // Send initial chat list
+      const chats = await deps.chatService.getChatsByUserId(userId);
+      res.write(`data: ${JSON.stringify({ type: 'chats', chats })}\n\n`);
+
+      // Set up listener for chat updates
+      const listener = (eventData: any) => {
+        if (eventData.userId === userId) {
+          res.write(`data: ${JSON.stringify(eventData)}\n\n`);
+        }
+      };
+
+      deps.chatService.addChatUpdateListener(listener);
+
+      // Clean up on connection close
+      req.on('close', () => {
+        deps.chatService.removeChatUpdateListener(listener);
+      });
+
+    } catch (error) {
+      console.error('Stream chats error:', error);
+      res.status(500).json({ error: 'Failed to stream chats' });
+    }
+  });
+
   // Get a specific chat
   router.get('/:userId/:chatId', async (req: Request, res: Response) => {
     try {
