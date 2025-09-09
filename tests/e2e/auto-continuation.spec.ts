@@ -153,7 +153,8 @@ test.describe('Auto-continuation Debug Suite', () => {
       if (text.includes('🔍 [ToolExecution]') || 
           text.includes('🔄 [AUTO-EXEC]') || 
           text.includes('🔄 [CACHED-AUTO-EXEC]') ||
-          text.includes('🔄 [SEND-MESSAGE]')) {
+          text.includes('🔄 [SEND-MESSAGE]') ||
+          text.includes('✅ [AUTO-EXEC] Continuation message sent')) {
         console.log(`[Browser Console] ${text}`);
       }
     });
@@ -176,10 +177,12 @@ test.describe('Auto-continuation Debug Suite', () => {
     const hasToolExecutionLogs = consoleLogs.some(log => log.includes('🔍 [ToolExecution]'));
     const hasAutoExecLogs = consoleLogs.some(log => log.includes('🔄 [AUTO-EXEC]'));
     const hasSendMessageLogs = consoleLogs.some(log => log.includes('🔄 [SEND-MESSAGE]'));
+    const hasContinuationSent = consoleLogs.some(log => log.includes('✅ [AUTO-EXEC] Continuation message sent'));
     
     console.log(`- ToolExecution component triggered: ${hasToolExecutionLogs}`);
     console.log(`- Auto-execution triggered: ${hasAutoExecLogs}`);
     console.log(`- Send message triggered: ${hasSendMessageLogs}`);
+    console.log(`- Continuation message sent: ${hasContinuationSent}`);
     
     // This will help us understand exactly where the flow is breaking
     if (!hasToolExecutionLogs) {
@@ -188,8 +191,10 @@ test.describe('Auto-continuation Debug Suite', () => {
       console.log('🚨 ROOT CAUSE: Auto-execution logic is not triggering within ToolExecution!');
     } else if (!hasSendMessageLogs) {
       console.log('🚨 ROOT CAUSE: Send message is not being called after tool completion!');
+    } else if (!hasContinuationSent) {
+      console.log('🚨 ROOT CAUSE: Continuation message is not being sent after tool execution!');
     } else {
-      console.log('🤔 All debug logs present - issue might be elsewhere in the flow');
+      console.log('🎉 SUCCESS: All debug logs present - auto-continuation should be working!');
     }
     
     // Save debug information
@@ -227,7 +232,9 @@ test.describe('Auto-continuation Debug Suite', () => {
       
       if (text.includes('🔥🔥🔥 DELEGATE TOOL IS BEING EXECUTED!') ||
           text.includes('🔄 [DELEGATE]') ||
-          text.includes('🔄 [CACHED-AUTO-EXEC]')) {
+          text.includes('🔄 [CACHED-AUTO-EXEC]') ||
+          text.includes('🔄 [DELEGATION]') ||
+          text.includes('Refreshing chat list')) {
         console.log(`[Browser Console] ${text}`);
       }
     });
@@ -244,10 +251,15 @@ test.describe('Auto-continuation Debug Suite', () => {
     const hasCachedAutoExec = consoleLogs.some(log => 
       log.includes('🔄 [CACHED-AUTO-EXEC]')
     );
+
+    const hasChatListRefresh = consoleLogs.some(log =>
+      log.includes('🔄 [DELEGATION]') && log.includes('Refreshing chat list')
+    );
     
     console.log('📊 Delegate Test Results:');
     console.log(`- Delegate execution detected: ${hasDelegateExecution}`);
     console.log(`- Cached auto-exec triggered: ${hasCachedAutoExec}`);
+    console.log(`- Chat list refresh triggered: ${hasChatListRefresh}`);
     
     // Test the manual refresh button
     try {

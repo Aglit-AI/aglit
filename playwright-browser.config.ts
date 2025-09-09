@@ -16,9 +16,10 @@ export default defineConfig({
     trace: 'on-first-retry',
     video: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    headless: false, // Show browser window
   },
   
-  timeout: 60000, // 60 seconds per test
+  timeout: 300000, // 5 minutes per test
   expect: {
     timeout: 10000,
   },

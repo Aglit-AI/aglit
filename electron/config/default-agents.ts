@@ -17,6 +17,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'google_find_contact',
       'cite_document',
       'delegate',
+      'conversation_complete',
+      'prompt_user',
     ],
     contextsByTool: {},
     autoExecuteTools: {
@@ -29,6 +31,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       google_gmail_send: false, // Email sending requires approval
       cite_document: true, // Citation creation is safe to auto-execute
       delegate: true, // Delegation auto-executes for seamless workflow
+      conversation_complete: true, // Allow delegated chats to complete automatically
+      prompt_user: false, // Prompt user requires approval
     },
   },
 ];

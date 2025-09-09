@@ -104,20 +104,42 @@ class UserContextService {
         return undefined;
       }
 
-      // Get position with timeout
-      const position = await this.getCurrentPosition();
+      // Add overall timeout for the entire location gathering process
+      const locationPromise = this.getLocationWithTimeout();
       
-      // Reverse geocode to get city/country
-      const location = await this.reverseGeocode(
-        position.coords.latitude,
-        position.coords.longitude
-      );
-      
-      return location;
+      return await locationPromise;
     } catch (error) {
       console.log('Location context unavailable:', error.message);
       return undefined;
     }
+  }
+
+  /**
+   * Get location with a strict timeout to prevent hanging
+   */
+  private async getLocationWithTimeout(): Promise<UserContext['location'] | undefined> {
+    return Promise.race([
+      this.getLocationInternal(),
+      new Promise<undefined>((_, reject) => 
+        setTimeout(() => reject(new Error('Location timeout')), 3000) // 3 second max
+      )
+    ]);
+  }
+
+  /**
+   * Internal location gathering logic
+   */
+  private async getLocationInternal(): Promise<UserContext['location'] | undefined> {
+    // Get position with timeout
+    const position = await this.getCurrentPosition();
+    
+    // Reverse geocode to get city/country
+    const location = await this.reverseGeocode(
+      position.coords.latitude,
+      position.coords.longitude
+    );
+    
+    return location;
   }
 
   /**
@@ -144,14 +166,21 @@ class UserContextService {
   private async reverseGeocode(lat: number, lon: number): Promise<ReverseGeocodeResponse> {
     try {
       // Using Nominatim (OpenStreetMap) API - free and privacy-friendly
+      // Add timeout to prevent hanging on CSP-blocked requests
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2000); // 2 second timeout
+      
       const response = await fetch(
         `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=10&addressdetails=1`,
         {
           headers: {
             'User-Agent': 'EnterpriseDesktop/1.0',
           },
+          signal: controller.signal,
         }
       );
+      
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         throw new Error(`Geocoding failed: ${response.status}`);

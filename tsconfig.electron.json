@@ -17,5 +17,12 @@
   "include": [
     "electron",
     "shared"
+  ],
+  "exclude": [
+    "dist-electron",
+    "node_modules",
+    "tests",
+    "test-results",
+    "playwright-report"
   ]
 }
