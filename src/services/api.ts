@@ -72,13 +72,10 @@ class UnifiedAPIService {
 
   // Chat API methods
   async listChats(): Promise<{ chats: Chat[] }> {
-    return this.callAPI<{ chats: Chat[] }>(
-      'listChats',
-      {
-        method: 'GET',
-        path: `/chats`,
-      }
-    );
+    return this.callAPI<{ chats: Chat[] }>('listChats', {
+      method: 'GET',
+      path: `/chats`,
+    });
   }
 
   async getChat(chatId: string): Promise<{ chat: Chat }> {
@@ -92,15 +89,20 @@ class UnifiedAPIService {
     );
   }
 
-  async createChat(title?: string, initialMessage?: string, agentId?: string): Promise<{ chat: Chat }> {
+  async createChat(
+    userId: string = 'default-user',
+    title?: string,
+    initialMessage?: string,
+    agentId?: string
+  ): Promise<{ chat: Chat }> {
     return this.callAPI<{ chat: Chat }>(
       'createChat',
       {
         method: 'POST',
         path: `/chats`,
-        body: { title, initialMessage, agentId },
+        body: { userId, title, initialMessage, agentId },
       },
-      [title, initialMessage]
+      [userId, title, initialMessage]
     );
   }
 
@@ -139,7 +141,11 @@ class UnifiedAPIService {
     );
   }
 
-  async updateMessage(chatId: string, messageIndex: number, updates: Partial<Message>): Promise<void> {
+  async updateMessage(
+    chatId: string,
+    messageIndex: number,
+    updates: Partial<Message>
+  ): Promise<void> {
     return this.callAPI<void>(
       'updateMessage',
       {
@@ -153,13 +159,10 @@ class UnifiedAPIService {
 
   // Agent API methods
   async getAllAgents(): Promise<{ agents: any[] }> {
-    return this.callAPI<{ agents: any[] }>(
-      'getAllAgents',
-      {
-        method: 'GET',
-        path: '/agents',
-      }
-    );
+    return this.callAPI<{ agents: any[] }>('getAllAgents', {
+      method: 'GET',
+      path: '/agents',
+    });
   }
 
   async getAgent(agentId: string): Promise<any> {
@@ -209,7 +212,13 @@ class UnifiedAPIService {
   }
 
   // Tool execution methods
-  async executeTool(toolName: string, args: any, userId: string, agentId: string, providerId: string): Promise<any> {
+  async executeTool(
+    toolName: string,
+    args: any,
+    userId: string,
+    agentId: string,
+    providerId: string
+  ): Promise<any> {
     return this.callAPI<any>(
       'executeTool',
       {
@@ -221,7 +230,15 @@ class UnifiedAPIService {
     );
   }
 
-  async executeToolStreaming(toolName: string, args: any, userId: string, agentId: string, providerId: string, chatId: string, onUpdate: (type: string, data: any) => void): Promise<any> {
+  async executeToolStreaming(
+    toolName: string,
+    args: any,
+    userId: string,
+    agentId: string,
+    providerId: string,
+    chatId: string,
+    onUpdate: (type: string, data: any) => void
+  ): Promise<any> {
     return this.callAPI<any>(
       'executeToolStreaming',
       {
@@ -247,7 +264,11 @@ class UnifiedAPIService {
   }
 
   // System methods
-  async showNotification(title: string, body: string, silent: boolean = false): Promise<{ success: boolean; message?: string; error?: string }> {
+  async showNotification(
+    title: string,
+    body: string,
+    silent: boolean = false
+  ): Promise<{ success: boolean; message?: string; error?: string }> {
     return this.callAPI<{ success: boolean; message?: string; error?: string }>(
       'showNotification',
       {
@@ -273,13 +294,10 @@ class UnifiedAPIService {
 
   // Tool and user management methods
   async getUserTools(): Promise<{ tools: any[] }> {
-    return this.callAPI<{ tools: any[] }>(
-      'getUserTools',
-      {
-        method: 'GET',
-        path: '/user/tools',
-      }
-    );
+    return this.callAPI<{ tools: any[] }>('getUserTools', {
+      method: 'GET',
+      path: '/user/tools',
+    });
   }
 }
 
