@@ -87,6 +87,68 @@ The application implements a frontend-driven context optimization system that re
 - **Benefit**: Supports much longer conversations without hitting limits
 - **Threshold**: Increased `SUMMARIZATION_THRESHOLD` to 6000 for better optimization
 
+## Router Architecture System
+
+### BaseRouter Class for Unified IPC/REST Support
+
+The application uses a unified router system that automatically creates both REST endpoints and IPC handlers from a single route definition, eliminating the need for manual IPC adapter configuration.
+
+#### Key Components
+
+- **BaseRouter Class**: `/electron/utils/base-router.ts` - Unified router that creates both REST and IPC endpoints
+- **Router Mode Configuration**: Supports 'rest', 'ipc', or 'both' modes for flexible deployment
+- **Automatic IPC Channel Mapping**: Converts REST paths to IPC channel names automatically
+- **SSE Streaming Support**: Built-in Server-Sent Events support for real-time features
+
+#### Usage Example
+
+```typescript
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
+
+export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRouterConfig) {
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'chats'
+  });
+
+  // Register unified routes that work for both REST and IPC
+  baseRouter.registerRoutes([
+    {
+      path: '/',
+      method: 'GET',
+      handler: listChatsHandler,
+      streaming: true,  // Enables SSE for real-time updates
+      ipcChannel: 'listChats'
+    },
+    {
+      path: '/:chatId',
+      method: 'GET',
+      handler: getChatHandler,
+      ipcChannel: 'getChat'
+    }
+  ]);
+
+  return baseRouter.getRouter();
+}
+```
+
+#### IPC Channel Mapping
+
+The BaseRouter automatically converts REST endpoints to IPC channels:
+- `GET /chats` → `listChats`
+- `GET /chats/:chatId` → `getChat`
+- `POST /chats` → `createChat`
+- `PUT /chats/:chatId` → `updateChat`
+- `DELETE /chats/:chatId` → `deleteChat`
+
+#### Benefits
+
+1. **Unified Development**: Write routes once, get both REST and IPC automatically
+2. **Consistent API**: Same endpoint logic for web and Electron clients
+3. **SSE Streaming**: Built-in real-time update support with proper headers
+4. **Type Safety**: Full TypeScript support with proper error handling
+5. **Reduced Boilerplate**: No need for manual IPC adapter configuration
+
 ## Chat Delegation System
 
 ### Overview
@@ -119,7 +181,7 @@ The application implements a sophisticated chat delegation system that allows th
 - **ChatService**: Core service handling CRUD operations for chats
 - **In-Memory Storage**: Fast access with Map-based storage
 - **Event System**: Real-time updates via listener pattern
-- **Standalone Server**: Independent HTTP server on port 8080 for reliability
+- **Express Integration**: HTTP server integrated with Electron main process
 
 #### 2. Persistence Features
 - **Cross-refresh Persistence**: Chats survive browser refreshes
@@ -179,9 +241,9 @@ npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwrigh
 ##### Chat Persistence System
 - **Issue**: All chats disappearing on browser refresh
 - **Root Cause**: Backend HTTP server not running due to TypeScript watch mode conflicts
-- **Solution**: Created standalone HTTP server (`standalone-server.js`) on port 8080
-- **Files**: `standalone-server.js`, `package.json` scripts updated
-- **Status**: ✅ RESOLVED - Chats now persist across refreshes
+- **Solution**: Integrated Express server into Electron main process with unified BaseRouter system
+- **Files**: `base-router.ts`, `chat-router.ts`, main process updated
+- **Status**: ✅ RESOLVED - Chats now persist across refreshes with unified routing
 
 ##### Development Environment
 - **Issue**: TypeScript watch mode causing infinite Electron restarts
@@ -214,7 +276,7 @@ npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwrigh
 #### Development Server Status
 Current setup provides stable development environment:
 - **Frontend**: http://localhost:5173 (Vite)
-- **Backend**: http://localhost:8080 (Standalone Express server) 
-- **Status**: Both servers running independently for reliability
+- **Backend**: http://localhost:8081 (Express server in Electron main process)
+- **Status**: Unified architecture with BaseRouter system for both REST and IPC
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.

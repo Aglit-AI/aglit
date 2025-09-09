@@ -1,4 +1,5 @@
-import { Router, Request, Response } from 'express';
+import { Request, Response } from 'express';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
 import { ChatService } from '../services/chat-service.js';
 import { AgentChatService } from './services/agent-chat-service.js';
 
@@ -7,24 +8,17 @@ export interface ChatRouterDependencies {
   agentChatService?: AgentChatService;
 }
 
-export function createChatRouter(deps: ChatRouterDependencies) {
-  const router = Router();
+export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRouterConfig) {
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'chats'
+  });
 
-  // List chats for a user (always streaming for real-time updates)
-  router.get('/', async (req: Request, res: Response) => {
+  // List chats handler with streaming support
+  const listChatsHandler = async (req: Request, res: Response) => {
     try {
       // For now, default to 'default-user' - this can be made dynamic later
       const userId = 'default-user';
-      
-      // Set up SSE headers BEFORE any other response operations
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Headers', 'Cache-Control');
-      
-      // Send 200 status
-      res.status(200);
 
       // Send initial chat list
       const chats = await deps.chatService.getChatsByUserId(userId);
@@ -45,7 +39,6 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       });
 
       // Keep connection open (don't call res.end())
-
     } catch (error) {
       console.error('Stream chats error:', error);
       // Only send JSON error if headers haven't been sent yet
@@ -56,10 +49,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
         res.end();
       }
     }
-  });
+  };
 
-  // Get a specific chat
-  router.get('/:chatId', async (req: Request, res: Response) => {
+  // Get a specific chat handler
+  const getChatHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const userId = 'default-user';
@@ -75,10 +68,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Get chat error:', error);
       res.status(500).json({ error: 'Failed to get chat' });
     }
-  });
+  };
 
-  // Debug endpoint: Get chat variables
-  router.get('/:chatId/variables', async (req: Request, res: Response) => {
+  // Debug endpoint: Get chat variables handler
+  const getChatVariablesHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const userId = 'default-user';
@@ -109,10 +102,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Get chat variables error:', error);
       res.status(500).json({ error: 'Failed to get chat variables' });
     }
-  });
+  };
 
-  // Test endpoint: Substitute variables in text
-  router.post('/:chatId/substitute-variables', async (req: Request, res: Response) => {
+  // Test endpoint: Substitute variables in text handler
+  const substituteVariablesHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const { text } = req.body;
@@ -157,10 +150,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Variable substitution test error:', error);
       res.status(500).json({ error: 'Failed to substitute variables' });
     }
-  });
+  };
 
-  // Create a new chat
-  router.post('/', async (req: Request, res: Response) => {
+  // Create a new chat handler
+  const createChatHandler = async (req: Request, res: Response) => {
     try {
       const { title, initialMessage } = req.body;
       const userId = 'default-user';
@@ -171,10 +164,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Create chat error:', error);
       res.status(500).json({ error: 'Failed to create chat' });
     }
-  });
+  };
 
-  // Update a chat
-  router.put('/:chatId', async (req: Request, res: Response) => {
+  // Update a chat handler
+  const updateChatHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const updates = req.body;
@@ -192,10 +185,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Update chat error:', error);
       res.status(500).json({ error: 'Failed to update chat' });
     }
-  });
+  };
 
-  // Add a message to a chat
-  router.post('/:chatId/messages', async (req: Request, res: Response) => {
+  // Add a message to a chat handler
+  const addMessageHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const { from, to, content, rawContent, toolExecutions } = req.body;
@@ -215,10 +208,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Add message error:', error);
       res.status(500).json({ error: 'Failed to add message' });
     }
-  });
+  };
 
-  // Update a message in a chat
-  router.put('/:chatId/messages/:messageIndex', async (req: Request, res: Response) => {
+  // Update a message in a chat handler
+  const updateMessageHandler = async (req: Request, res: Response) => {
     try {
       const { chatId, messageIndex } = req.params;
       const updates = req.body;
@@ -236,10 +229,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Update message error:', error);
       res.status(500).json({ error: 'Failed to update message' });
     }
-  });
+  };
 
-  // Delete a chat
-  router.delete('/:chatId', async (req: Request, res: Response) => {
+  // Delete a chat handler
+  const deleteChatHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
       const userId = 'default-user';
@@ -255,10 +248,10 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Delete chat error:', error);
       res.status(500).json({ error: 'Failed to delete chat' });
     }
-  });
+  };
 
-  // Clear all chats for a user
-  router.delete('/', async (req: Request, res: Response) => {
+  // Clear all chats for a user handler
+  const clearChatsHandler = async (req: Request, res: Response) => {
     try {
       const userId = 'default-user';
       await deps.chatService.clearChats(userId);
@@ -267,8 +260,79 @@ export function createChatRouter(deps: ChatRouterDependencies) {
       console.error('Clear chats error:', error);
       res.status(500).json({ error: 'Failed to clear chats' });
     }
-  });
+  };
 
+  // Register all routes using BaseRouter
+  baseRouter.registerRoutes([
+    // List chats (streaming)
+    {
+      path: '/',
+      method: 'GET',
+      handler: listChatsHandler,
+      streaming: true,
+      ipcChannel: 'listChats'
+    },
+    // Get specific chat
+    {
+      path: '/:chatId',
+      method: 'GET',
+      handler: getChatHandler,
+      ipcChannel: 'getChat'
+    },
+    // Create new chat
+    {
+      path: '/',
+      method: 'POST',
+      handler: createChatHandler,
+      ipcChannel: 'createChat'
+    },
+    // Update chat
+    {
+      path: '/:chatId',
+      method: 'PUT',
+      handler: updateChatHandler,
+      ipcChannel: 'updateChat'
+    },
+    // Delete chat
+    {
+      path: '/:chatId',
+      method: 'DELETE',
+      handler: deleteChatHandler,
+      ipcChannel: 'deleteChat'
+    },
+    // Clear all chats
+    {
+      path: '/',
+      method: 'DELETE',
+      handler: clearChatsHandler,
+      ipcChannel: 'clearChats'
+    },
+    // Add message to chat
+    {
+      path: '/:chatId/messages',
+      method: 'POST',
+      handler: addMessageHandler,
+      ipcChannel: 'addMessage'
+    },
+    // Update message in chat
+    {
+      path: '/:chatId/messages/:messageIndex',
+      method: 'PUT',
+      handler: updateMessageHandler,
+      ipcChannel: 'updateMessage'
+    },
+    // Debug endpoints
+    {
+      path: '/:chatId/variables',
+      method: 'GET',
+      handler: getChatVariablesHandler
+    },
+    {
+      path: '/:chatId/substitute-variables',
+      method: 'POST',
+      handler: substituteVariablesHandler
+    }
+  ]);
 
-  return router;
+  return baseRouter.getRouter();
 }
