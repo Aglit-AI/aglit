@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { ToolName } from '../../shared/types/agent-types';
+import { getApiUrl } from '../config/api';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -85,7 +86,7 @@ const getDefaultAgentConfig = (): Agent => ({
 // Load agents from backend REST API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   try {
-    const response = await fetch('http://localhost:8080/agents');
+    const response = await fetch(getApiUrl('/agents'));
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }

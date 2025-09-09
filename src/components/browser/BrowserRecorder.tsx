@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Play, Square, Save, Eye, Code, Trash2, Edit, Plus, ArrowRight, Globe, Mouse, Keyboard, Navigation, Clock, AlertCircle, ExternalLink } from 'lucide-react';
 import { PageLayout } from './PageLayout';
+import { getApiUrl } from '../../config/api';
 
 interface RecordedAction {
   id: string;
@@ -69,7 +70,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // Start Chrome recording session
   const startChromeRecording = async () => {
     try {
-      const response = await fetch('http://localhost:8080/api/selenium/start-recording', {
+      const response = await fetch(getApiUrl('/api/selenium/start-recording'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: currentUrl })
@@ -93,7 +94,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // Stop Chrome recording session
   const stopChromeRecording = async () => {
     try {
-      const response = await fetch('http://localhost:8080/api/selenium/stop-recording', {
+      const response = await fetch(getApiUrl('/api/selenium/stop-recording'), {
         method: 'POST'
       });
 
@@ -116,7 +117,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
     if (isRecording && chromeWindowOpen) {
       interval = setInterval(async () => {
         try {
-          const response = await fetch('http://localhost:8080/api/selenium/captured-text');
+          const response = await fetch(getApiUrl('/api/selenium/captured-text'));
           if (response.ok) {
             const result = await response.json();
             if (result.text && result.text !== previewOutput) {
@@ -141,7 +142,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
 
   const loadCustomTools = async () => {
     try {
-      const response = await fetch('http://localhost:8080/api/custom-tools');
+      const response = await fetch(getApiUrl('/api/custom-tools'));
       if (response.ok) {
         const tools = await response.json();
         setCustomTools(tools);
@@ -156,7 +157,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
     if (!confirm('Are you sure you want to delete this tool?')) return;
 
     try {
-      const response = await fetch(`http://localhost:8080/api/custom-tools/${toolId}`, {
+      const response = await fetch(getApiUrl(`/api/custom-tools/${toolId}`), {
         method: 'DELETE'
       });
 
@@ -206,7 +207,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
 
   const saveTool = async (tool: CustomTool) => {
     try {
-      const response = await fetch('http://localhost:8080/api/custom-tools', {
+      const response = await fetch(getApiUrl('/api/custom-tools'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(tool)

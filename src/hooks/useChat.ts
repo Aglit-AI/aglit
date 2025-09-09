@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useToolExecution, useTools as useToolsHook } from './useTools';
+import { getApiUrl } from '../config/api';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -60,7 +61,7 @@ export function useSendChatMessage() {
     mutationFn: async (request: ChatRequest): Promise<ChatResponse> => {
       try {
         // Send request to backend agent chat service
-        const response = await fetch(`http://localhost:8080/agents/${request.agentId || 'default'}/send`, {
+        const response = await fetch(getApiUrl(`/agents/${request.agentId || 'default'}/send`), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -151,7 +152,7 @@ export function useAvailableTools(agentId?: string) {
     queryFn: async (): Promise<Tool[]> => {
       try {
         // Fetch all available tools for the user
-        const response = await fetch('http://localhost:8080/users/tools');
+        const response = await fetch(getApiUrl('/users/tools'));
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }

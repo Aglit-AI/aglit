@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getApiUrl } from '../config/api';
 
 interface ToolsStore {
   enabledTools: Set<string>;
@@ -32,7 +33,7 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
 
   initializeFromConfig: async () => {
     try {
-      const response = await fetch('http://localhost:8080/tools/available');
+      const response = await fetch(getApiUrl('/tools/available'));
       if (response.ok) {
         const data = await response.json();
         // Use all available tools as default enabled tools

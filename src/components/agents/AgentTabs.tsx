@@ -4,6 +4,7 @@ import { Save, Settings, Upload, Wrench } from 'lucide-react';
 
 import { MCPTool } from '../../hooks/useTools';
 import { Agent } from '../../stores/agentStore';
+import { getApiUrl } from '../../config/api';
 import { GradientButton } from '../universal/GradientButton';
 import { TabNavigation } from '../universal/TabNavigation';
 import { ScalableToolSelection } from './ScalableToolSelection';
@@ -206,13 +207,13 @@ export function AgentTabs({
                   <div className="flex items-center gap-3 mb-4">
                     <input
                       readOnly
-                      value={`http://localhost:8080/mcp/agents/${agent.id}`}
+                      value={getApiUrl(`/mcp/agents/${agent.id}`)}
                       className="flex-1 px-3 py-2 bg-white dark:bg-neutral-700 border border-neutral-300 dark:border-neutral-600 rounded-lg font-mono text-xs text-neutral-700 dark:text-neutral-300"
                     />
                     <button
                       onClick={() =>
                         navigator.clipboard.writeText(
-                          `http://localhost:8080/mcp/agents/${agent.id}`
+                          getApiUrl(`/mcp/agents/${agent.id}`)
                         )
                       }
                       className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors"

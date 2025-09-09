@@ -6,6 +6,7 @@ import { Message, Chat } from '../../shared/types/message-types';
 export class ChatService {
   private dataDir: string;
   private chats: Map<string, Chat> = new Map();
+  private chatUpdateListeners: ((eventData: any) => void)[] = [];
 
   constructor() {
     // Create data directory in user's home directory
@@ -129,6 +130,9 @@ export class ChatService {
     this.chats.set(key, chat);
     this.saveChats(userId);
 
+    // Emit chat created event
+    this.emitChatUpdate(userId, 'chat_created', chat);
+
     return chat;
   }
 
@@ -158,6 +162,9 @@ export class ChatService {
     this.chats.set(key, updatedChat);
     this.saveChats(userId);
 
+    // Emit chat updated event
+    this.emitChatUpdate(userId, 'chat_updated', updatedChat);
+
     return updatedChat;
   }
 
@@ -184,6 +191,9 @@ export class ChatService {
 
     this.chats.set(key, chat);
     this.saveChats(userId);
+
+    // Emit chat updated event (message added)
+    this.emitChatUpdate(userId, 'message_added', { chatId, message: messageWithTimestamp });
 
     return messageWithTimestamp;
   }
@@ -220,6 +230,9 @@ export class ChatService {
     if (exists) {
       this.chats.delete(key);
       this.saveChats(userId);
+      
+      // Emit chat deleted event
+      this.emitChatUpdate(userId, 'chat_deleted', { chatId });
     }
 
     return exists;
@@ -285,6 +298,35 @@ export class ChatService {
     );
   }
 
+  // Event listener management for real-time updates
+  addChatUpdateListener(listener: (eventData: any) => void): void {
+    this.chatUpdateListeners.push(listener);
+  }
+
+  removeChatUpdateListener(listener: (eventData: any) => void): void {
+    const index = this.chatUpdateListeners.indexOf(listener);
+    if (index > -1) {
+      this.chatUpdateListeners.splice(index, 1);
+    }
+  }
+
+  private emitChatUpdate(userId: string, eventType: string, data: any): void {
+    const eventData = {
+      type: eventType,
+      userId,
+      timestamp: new Date().toISOString(),
+      data
+    };
+    
+    this.chatUpdateListeners.forEach(listener => {
+      try {
+        listener(eventData);
+      } catch (error) {
+        console.error('Error in chat update listener:', error);
+      }
+    });
+  }
+
   // Delegation-specific methods
   async createDelegatedChat(
     userId: string, 
@@ -318,6 +360,13 @@ export class ChatService {
       parentChatId: parentChatId,
       contextVariables: { ...parentChat.contextVariables },
       contextVectorSets: { ...parentChat.contextVectorSets }
+    });
+
+    // Emit delegated chat created event (in addition to the regular chat_created event)
+    this.emitChatUpdate(userId, 'delegated_chat_created', {
+      delegatedChat: updatedChat,
+      parentChatId,
+      delegationLevel: currentLevel + 1
     });
 
     return updatedChat!;

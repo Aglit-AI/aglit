@@ -87,14 +87,73 @@ The application implements a frontend-driven context optimization system that re
 - **Benefit**: Supports much longer conversations without hitting limits
 - **Threshold**: Increased `SUMMARIZATION_THRESHOLD` to 6000 for better optimization
 
+## Chat Delegation System
+
+### Overview
+The application implements a sophisticated chat delegation system that allows the AI to delegate file-by-file processing tasks to specialized agents. This enables complex workflows like analyzing multiple resume files and generating summary tables.
+
+### Key Components
+
+#### 1. Delegation Architecture
+- **Parent Chat**: Main conversation where user makes requests
+- **Delegated Chats**: Child chats created for specific sub-tasks
+- **Auto-continuation**: Delegated chats automatically continue processing via `ToolExecution` component
+- **Result Merging**: Completed delegations return results to parent chat context
+
+#### 2. Delegation Flow
+1. **User Request**: "Find the top resumes and make a table based on name, college, graduation date, and rank"
+2. **Tool Discovery**: AI uses `google_drive_list` to find relevant files
+3. **Delegation**: AI uses `delegate` tool to create specialized chats for each file
+4. **Processing**: Each delegated chat processes one file using `google_drive_read_files`
+5. **Completion**: Delegated chats use `conversation_complete` to finish and return results
+6. **Aggregation**: Parent chat receives all results and creates final summary table
+
+#### 3. Real-time Synchronization
+- **SSE Streaming**: Backend provides Server-Sent Events for real-time chat updates
+- **Frontend Streaming**: `EventSource` connection maintains live sync of chat list
+- **Event Types**: `chat_created`, `chat_updated`, `message_added`, `delegated_chat_created`
+
+### Chat Persistence System
+
+#### 1. Backend Architecture
+- **ChatService**: Core service handling CRUD operations for chats
+- **In-Memory Storage**: Fast access with Map-based storage
+- **Event System**: Real-time updates via listener pattern
+- **Standalone Server**: Independent HTTP server on port 8080 for reliability
+
+#### 2. Persistence Features
+- **Cross-refresh Persistence**: Chats survive browser refreshes
+- **Real-time Updates**: Changes instantly reflected across all clients  
+- **Context Variables**: Large content stored as variables to optimize token usage
+- **Delegation Support**: Parent-child chat relationships maintained
+
+#### 3. API Endpoints
+- `GET /chats/:userId` - List all chats for user
+- `POST /chats/:userId` - Create new chat
+- `GET /chats/:userId/:chatId` - Get specific chat
+- `PUT /chats/:userId/:chatId` - Update chat
+- `DELETE /chats/:userId/:chatId` - Delete chat
+- `GET /chats/:userId/stream` - SSE stream for real-time updates
+
 ### Development Commands
 
 #### Build & Development
 ```bash
-npm run dev          # Start development server
+npm run dev          # Start both web and electron development servers
+npm run dev:web      # Start Vite frontend server only (port 5173)
+npm run dev:electron # Start Electron backend only
 npm run build:electron   # Build TypeScript (electron)
 npm run typecheck    # Run TypeScript checks
 npm run lint         # Run linting
+```
+
+#### Testing
+```bash
+# Run delegation workflow tests
+npx playwright test tests/e2e/delegate-iterative.spec.ts --headed
+
+# Test with browser visibility  
+npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwright-browser.config.ts
 ```
 
 #### Key Files Modified
@@ -112,10 +171,50 @@ npm run lint         # Run linting
 2. **Context Not Optimizing**: Check tool response structure uses `data.forModel/forUI`
 3. **Export Missing Data**: Verify `getRawModelRequest()` uses shared `buildModelRequest()`
 4. **Variable Substitution**: Ensure context middleware is properly initialized
+5. **Chat Persistence**: Ensure backend server is running on port 8080
+6. **TypeScript Watch Mode**: Exclude output directories to prevent infinite restarts
+
+#### Recent Fixes (2025-01-09)
+
+##### Chat Persistence System
+- **Issue**: All chats disappearing on browser refresh
+- **Root Cause**: Backend HTTP server not running due to TypeScript watch mode conflicts
+- **Solution**: Created standalone HTTP server (`standalone-server.js`) on port 8080
+- **Files**: `standalone-server.js`, `package.json` scripts updated
+- **Status**: ✅ RESOLVED - Chats now persist across refreshes
+
+##### Development Environment
+- **Issue**: TypeScript watch mode causing infinite Electron restarts
+- **Root Cause**: TypeScript watching output directory `dist-electron`
+- **Solution**: Added proper excludes to `tsconfig.electron.json`
+- **Files**: `tsconfig.electron.json`, `package.json` (renamed dev scripts)
+- **Status**: ✅ RESOLVED - Stable development environment
+
+##### Tool Integration
+- **Issue**: Missing tools in delegation workflow
+- **Root Cause**: `conversation_complete` and `prompt_user` missing from default agent
+- **Solution**: Added missing tools to `DEFAULT_AGENTS` configuration
+- **Files**: `electron/config/default-agents.ts`
+- **Status**: ✅ RESOLVED - Delegated chats can complete properly
+
+##### Real-time Synchronization
+- **Issue**: Delegated chats not visible in frontend immediately
+- **Root Cause**: No real-time sync between backend and frontend
+- **Solution**: Implemented SSE streaming with EventSource
+- **Files**: `chat-router.ts`, `chat-service.ts`, `chatStateStore.ts`, `App.tsx`
+- **Status**: ✅ RESOLVED - Real-time chat list updates working
 
 #### Debug Information
 - Context optimization logs show input/output sizes
 - Message processing includes token estimation
 - System prompt explains variable format to model
+- Backend server logs all chat operations with ✅ status indicators
+- SSE streaming provides real-time debugging of chat events
+
+#### Development Server Status
+Current setup provides stable development environment:
+- **Frontend**: http://localhost:5173 (Vite)
+- **Backend**: http://localhost:8080 (Standalone Express server) 
+- **Status**: Both servers running independently for reliability
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.

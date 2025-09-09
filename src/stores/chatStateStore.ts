@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { AgentId, Chat, Message } from '../components/types';
+import { getApiUrl } from '../config/api';
 
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';
@@ -34,7 +35,7 @@ const saveChatToBackend = async (chat: Chat) => {
     }
 
     // Fallback to direct HTTP call
-    const response = await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}/${chat.id}`, {
+    const response = await fetch(getApiUrl(`/chats/${chat.id}`), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -44,7 +45,7 @@ const saveChatToBackend = async (chat: Chat) => {
 
     if (!response.ok && response.status === 404) {
       // Try creating the chat via HTTP
-      await fetch(`http://localhost:8080/chats/${DEFAULT_USER_ID}`, {
+      await fetch(getApiUrl(`/chats`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -77,6 +78,8 @@ interface ChatState {
   chats: Chat[];
   currentChatId: string | null;
   currentView: View;
+  isStreamingChats: boolean;
+  chatStreamEventSource: EventSource | null;
 
   // Essential actions only
   createChat: (initialMessage?: string, agentId?: string) => Promise<string>;
@@ -87,6 +90,8 @@ interface ChatState {
   deleteChat: (chatId: string) => Promise<void>;
   getChat: (chatId: string) => Chat | undefined;
   listChats: () => Promise<void>;
+  startChatStream: () => void;
+  stopChatStream: () => void;
   addMessageToChat: (chatId: string, message: Message) => Promise<void>;
   clearChats: () => Promise<void>;
 }
@@ -105,6 +110,8 @@ export const useChatStateStore = create<ChatState>()(
       chats: [],
       currentChatId: null,
       currentView: 'home',
+      isStreamingChats: false,
+      chatStreamEventSource: null,
 
       // Essential actions only
       createChat: async (initialMessage?: string, agentId?: string) => {
@@ -343,7 +350,7 @@ export const useChatStateStore = create<ChatState>()(
           }
 
           // Fallback to direct HTTP call
-          const response = await fetch('http://localhost:8080/chats/default-user');
+          const response = await fetch(getApiUrl('/chats'));
           if (response.ok) {
             const result = await response.json();
             if (result?.chats) {
@@ -360,6 +367,115 @@ export const useChatStateStore = create<ChatState>()(
         } catch (error) {
           console.error('Failed to load chats from backend:', error);
         }
+      },
+
+      startChatStream: () => {
+        const state = get();
+        if (state.isStreamingChats || state.chatStreamEventSource) {
+          return; // Already streaming
+        }
+
+        try {
+          const streamUrl = getApiUrl('/chats');
+          const eventSource = new EventSource(streamUrl);
+
+          eventSource.onmessage = (event) => {
+            try {
+              const eventData = JSON.parse(event.data);
+              
+              if (eventData.type === 'chats') {
+                // Initial chat list
+                const chats = eventData.chats
+                  .map((chat: any) => ({
+                    ...chat,
+                    createdAt: new Date(chat.createdAt),
+                    updatedAt: new Date(chat.updatedAt),
+                  }))
+                  .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
+                set({ chats });
+                console.log(`🔄 [CHAT STREAM] Received initial chat list: ${chats.length} chats`);
+                
+              } else if (eventData.type === 'chat_created' || eventData.type === 'delegated_chat_created') {
+                // New chat created
+                const newChat = {
+                  ...eventData.data,
+                  createdAt: new Date(eventData.data.createdAt),
+                  updatedAt: new Date(eventData.data.updatedAt),
+                };
+                
+                set(state => {
+                  // Check if chat already exists to avoid duplicates
+                  const exists = state.chats.some(chat => chat.id === newChat.id);
+                  if (exists) return state;
+                  
+                  const newChats = [newChat, ...state.chats]
+                    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+                  
+                  console.log(`🔄 [CHAT STREAM] Added new ${eventData.type}: ${newChat.title}`);
+                  return { chats: newChats };
+                });
+                
+              } else if (eventData.type === 'chat_updated') {
+                // Chat updated
+                const updatedChat = {
+                  ...eventData.data,
+                  createdAt: new Date(eventData.data.createdAt),
+                  updatedAt: new Date(eventData.data.updatedAt),
+                };
+                
+                set(state => {
+                  const chatIndex = state.chats.findIndex(chat => chat.id === updatedChat.id);
+                  if (chatIndex === -1) return state;
+                  
+                  const newChats = [...state.chats];
+                  newChats[chatIndex] = updatedChat;
+                  
+                  return { chats: newChats };
+                });
+                
+              } else if (eventData.type === 'chat_deleted') {
+                // Chat deleted
+                const { chatId } = eventData.data;
+                set(state => ({
+                  chats: state.chats.filter(chat => chat.id !== chatId),
+                  currentChatId: state.currentChatId === chatId ? null : state.currentChatId,
+                  currentView: state.currentChatId === chatId ? 'home' : state.currentView
+                }));
+                
+                console.log(`🔄 [CHAT STREAM] Deleted chat: ${chatId}`);
+              }
+              
+            } catch (error) {
+              console.error('Error parsing chat stream event:', error);
+            }
+          };
+
+          eventSource.onerror = (error) => {
+            console.error('Chat stream error:', error);
+            set({ isStreamingChats: false, chatStreamEventSource: null });
+            // Retry connection after 5 seconds
+            setTimeout(() => {
+              if (!get().isStreamingChats) {
+                get().startChatStream();
+              }
+            }, 5000);
+          };
+
+          set({ isStreamingChats: true, chatStreamEventSource: eventSource });
+          console.log('🔄 [CHAT STREAM] Started streaming chat updates');
+          
+        } catch (error) {
+          console.error('Failed to start chat stream:', error);
+        }
+      },
+
+      stopChatStream: () => {
+        const state = get();
+        if (state.chatStreamEventSource) {
+          state.chatStreamEventSource.close();
+        }
+        set({ isStreamingChats: false, chatStreamEventSource: null });
+        console.log('🔄 [CHAT STREAM] Stopped streaming chat updates');
       },
 
       addMessageToChat: async (chatId: string, message: Message) => {
@@ -408,6 +524,7 @@ export const useChatStateStore = create<ChatState>()(
         chats: state.chats,
         currentChatId: state.currentChatId,
         currentView: state.currentView,
+        // Don't persist streaming state
       }),
       onRehydrateStorage: () => state => {
         if (state) {
