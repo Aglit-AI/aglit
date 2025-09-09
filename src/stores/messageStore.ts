@@ -200,7 +200,7 @@ function describeSchema(schema: any, isArray: boolean = false): string {
 
 // Build optimized model request with context optimization
 
-// Helper function to get tool descriptions for an agent
+// Helper function to get tool descriptions for an agent using REST API
 const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
   try {
     // Define system tools at the top
@@ -218,23 +218,38 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     const agentToolIds = agent.toolIds || [];
     const allRequiredTools = [...new Set([...agentToolIds, ...systemTools])];
 
-    console.log('Agent toolIds:', agent.toolIds);
-    console.log('System tools being added:', systemTools);
-    console.log('All required tools:', allRequiredTools);
+    console.log('🔍 [AGENT DEBUG] Agent found:', {
+      id: agent.id,
+      name: agent.name,
+      toolIds: agent.toolIds,
+      totalToolIds: agent.toolIds?.length || 0
+    });
+    console.log('🔍 [AGENT DEBUG] System tools being added:', systemTools);
+    console.log('🔍 [AGENT DEBUG] All required tools:', allRequiredTools);
 
-    // Get all tools directly via API call
-    if (!window.electronAPI?.getUserTools) {
-      throw new Error('getUserTools API not available');
+    // Use REST API directly - works in both Electron and web
+    const response = await fetch('http://localhost:8080/user/tools', {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
     }
 
-    const allToolsResponse = await window.electronAPI.getUserTools({});
+    const allToolsResponse = await response.json();
+
+    console.log('🔍 [TOOL DEBUG] All tools from API:', allToolsResponse.tools?.map(t => t.id) || []);
+    console.log('🔍 [TOOL DEBUG] Agent required tools:', allRequiredTools);
 
     // Filter tools for this agent including system tools
     const agentTools =
       allToolsResponse.tools?.filter(tool => allRequiredTools.includes(tool.id)) || [];
       
-    console.log('Available tools from API:', allToolsResponse.tools?.map(t => t.id) || []);
-    console.log('Filtered agent tools:', agentTools.map(t => t.id));
+    console.log('🔍 [TOOL DEBUG] Filtered agent tools:', agentTools.map(t => t.id));
+    console.log('🔍 [TOOL DEBUG] Missing tools:', allRequiredTools.filter(id => !agentTools.find(t => t.id === id)));
 
     // Build tool descriptions with schema information
     const toolDescriptions = agentTools.map(tool => {
@@ -510,9 +525,6 @@ const streamMessage = async (
       await useChatStateStore.getState().addMessageToChat(chatId, assistantMessage);
     }
 
-    // Start streaming
-    startStream(chatId);
-
     // Get chat messages for context
     const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
     if (!chat) {
@@ -523,8 +535,20 @@ const streamMessage = async (
     const userContext = await userContextService.getUserContext();
     const contextString = userContextService.formatForSystemPrompt(userContext);
 
-    // Get tool descriptions first
-    const toolDescriptions = await getAgentToolDescriptions(currentAgentId);
+    // Get tool descriptions BEFORE starting stream - critical for proper tool calling
+    console.log('🔧 Loading tool descriptions before streaming...');
+    let toolDescriptions;
+    try {
+      toolDescriptions = await getAgentToolDescriptions(currentAgentId);
+      console.log('✅ Tool descriptions loaded, now starting stream');
+      console.log('Available tools:', toolDescriptions.split('\\n\\n').map(t => t.split(' - ')[0]).join(', '));
+    } catch (toolError) {
+      console.error('❌ Failed to load tool descriptions:', toolError);
+      throw new Error(`System not ready: ${toolError instanceof Error ? toolError.message : 'Tool registry unavailable'}. Please wait for the system to fully initialize before sending messages.`);
+    }
+
+    // Start streaming ONLY after tools are loaded
+    startStream(chatId);
 
     // Use agent's description and build complete system prompt
     const agentDescription = currentAgent?.description || 'You are a helpful AI assistant.';
@@ -612,9 +636,69 @@ Remember to follow ALL user instructions above, with priority on the most recent
       chatId,
     };
 
-    // Call backend - let backend handle queueing
-    if (window.electronAPI?.sendChatMessage) {
-      const result = await window.electronAPI.sendChatMessage(params);
+    // Call backend using REST API with streaming (works in both Electron and browser)
+    try {
+      console.log('🚀 [REST API] Sending streaming request to:', `http://localhost:8080/agents/${currentAgentId}/send`);
+      console.log('🚀 [REST API] Request params:', params);
+      
+      const response = await fetch(`http://localhost:8080/agents/${currentAgentId}/send`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+          'x-streaming': 'true',
+        },
+        body: JSON.stringify(params),
+      });
+
+      console.log('📡 [REST API] Response status:', response.status);
+      console.log('📡 [REST API] Response headers:', Object.fromEntries(response.headers.entries()));
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ [REST API] Error response:', errorText);
+        throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
+      }
+
+      // Handle Server-Sent Events directly from the response body
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        console.log('✅ Starting to read streaming response');
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value);
+          buffer += chunk;
+
+          // Process Server-Sent Events
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || ''; // Keep incomplete line in buffer
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              try {
+                const data = JSON.parse(line.slice(6));
+                // Use the same handler function that was set up for electronAPI
+                if (window.handleStreamData) {
+                  (window as any).handleStreamData({ ...data, chatId });
+                }
+              } catch (e) {
+                console.warn('Failed to parse SSE data:', line, e);
+              }
+            }
+          }
+        }
+
+        console.log('✅ Streaming response completed');
+      }
+    } catch (fetchError) {
+      console.error('❌ Failed to send streaming request:', fetchError);
+      throw fetchError;
     }
   } catch (error) {
     stopStream(chatId);
@@ -823,6 +907,9 @@ Remember to follow ALL user instructions above, with priority on the most recent
 
     if (shouldTriggerAI) {
       try {
+        console.log(`🔄 [SEND-MESSAGE] Triggering AI for ${type} message in chat ${targetChatId}`);
+        console.log(`🔄 [SEND-MESSAGE] Is streaming before trigger:`, get().isStreaming(targetChatId));
+        
         // Create proper assistant participant for response
         const assistantParticipant: Participant = {
           name: 'Assistant',
@@ -908,10 +995,15 @@ let streamHandlerSetup = false;
 const setupStreamHandler = () => {
   if (streamHandlerSetup) return;
 
-  if (typeof window !== 'undefined' && window.electronAPI?.onChatStream) {
+  if (typeof window !== 'undefined') {
     streamHandlerSetup = true;
 
-    window.electronAPI.onChatStream((data: { text: string; done: boolean; chatId: string }) => {
+    // Set up EventSource for Server-Sent Events (works in both browser and Electron)
+    // Note: We'll create EventSource connections dynamically per chat when needed
+    // For now, set up a global handler that can process streaming data from any source
+    
+    // Function to handle streaming data (common logic for both EventSource and electronAPI)
+    const handleStreamData = (data: { text: string; done: boolean; chatId: string }) => {
       const { isStreaming, stopStream } = useMessageStore.getState();
 
       // Only process if we're expecting a stream for this chat
@@ -980,6 +1072,56 @@ const setupStreamHandler = () => {
           // showNotificationIfNeeded(data.chatId);
         }
       }
-    });
+    };
+
+    // Set up EventSource for browser/web environments (REST API streaming)
+    // Store active EventSource connections per chat
+    const eventSources = new Map<string, EventSource>();
+    
+    // Function to create EventSource connection for a specific chat
+    const createEventSourceForChat = (chatId: string) => {
+      if (eventSources.has(chatId)) {
+        eventSources.get(chatId)?.close();
+      }
+      
+      const eventSource = new EventSource(`http://localhost:8080/api/stream/${chatId}`);
+      
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handleStreamData({ ...data, chatId });
+        } catch (error) {
+          console.warn('Failed to parse EventSource data:', error);
+        }
+      };
+      
+      eventSource.onerror = (error) => {
+        console.error('EventSource error for chat', chatId, ':', error);
+        eventSource.close();
+        eventSources.delete(chatId);
+      };
+      
+      eventSources.set(chatId, eventSource);
+    };
+    
+    // Export the handleStreamData function so it can be used by both REST API and electronAPI
+    (window as any).handleStreamData = handleStreamData;
+    
+    // Fallback: Use electronAPI if available (for Electron app)
+    if (window.electronAPI?.onChatStream) {
+      window.electronAPI.onChatStream(handleStreamData);
+    }
+    
+    // Export function to start streaming for a specific chat (for EventSource approach)
+    (window as any).startStreamForChat = createEventSourceForChat;
+    
+    // Export function to stop streaming for a specific chat  
+    (window as any).stopStreamForChat = (chatId: string) => {
+      const eventSource = eventSources.get(chatId);
+      if (eventSource) {
+        eventSource.close();
+        eventSources.delete(chatId);
+      }
+    };
   }
 };

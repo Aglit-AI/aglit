@@ -25,6 +25,13 @@ export class AgentManagementService {
     return defaultAgents.find(agent => agent.id === agentId);
   }
 
+  // Get all agents
+  async getAllAgents(): Promise<AgentConfig[]> {
+    const defaultAgents = getDefaultAgents();
+    // TODO: Also load user-created agents from database
+    return defaultAgents;
+  }
+
   // Get agent data
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);

@@ -50,27 +50,58 @@ interface AgentState {
   ) => void;
 }
 
-// Create the default Executive Assistant agent (frontend-only, backend manages tools/contexts/auto-execute)
-const createExecutiveAssistantAgent = (): Agent => {
-  const id = 'executive-assistant-default';
-  return {
-    id,
-    name: 'Executive Assistant',
-    description:
-      'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
-    toolIds: [], // Backend manages the actual tool list
-    systemPrompt: `You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You are talented at writing and organizing documents.`,
-    model: 'qwen3:latest',
-    contextsByTool: {} as Partial<Record<ToolName, string>>, // Backend manages contexts
-    autoExecuteTools: {} as Partial<Record<ToolName, boolean>>, // Backend manages auto-execute settings
-  };
+// Default agent configuration for browser/fallback mode
+const getDefaultAgentConfig = (): Agent => ({
+  id: 'executive-assistant-default',
+  name: 'Executive Assistant (Google)',
+  description: 'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
+  toolIds: [
+    'google_calendar_list',
+    'google_drive_list', 
+    'google_drive_read_files',
+    'google_drive_write_file',
+    'google_gmail_list',
+    'google_gmail_send',
+    'google_find_contact',
+    'cite_document',
+    'delegate'
+  ],
+  systemPrompt: 'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
+  model: 'qwen3:latest',
+  contextsByTool: {},
+  autoExecuteTools: {
+    google_calendar_list: true,
+    google_drive_list: true,
+    google_drive_read_files: true,
+    google_drive_write_file: false,
+    google_gmail_list: true,
+    google_find_contact: true,
+    google_gmail_send: false,
+    cite_document: true,
+    delegate: true,
+  },
+});
+
+// Load agents from backend REST API with fallback
+const loadAgentsFromBackend = async (): Promise<Agent[]> => {
+  try {
+    const response = await fetch('http://localhost:8080/agents');
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    const data = await response.json();
+    return data.agents || [];
+  } catch (error) {
+    console.warn('Backend not available, using default agent configuration:', error.message);
+    return [getDefaultAgentConfig()];
+  }
 };
 
 export const useAgentStore = create<AgentState>()(
   persist(
     (set, get) => ({
-      agents: [], // Will be initialized by the onRehydrateStorage callback
-      currentAgentId: null, // Will be set by the onRehydrateStorage callback
+      agents: [], // Will be loaded from backend REST API
+      currentAgentId: null, // Will be set after loading agents
       createAgent: (name?: string) => {
         const id =
           typeof crypto !== 'undefined' && (crypto as any).randomUUID
@@ -130,22 +161,15 @@ export const useAgentStore = create<AgentState>()(
     }),
     {
       name: 'agents-store',
-      onRehydrateStorage: () => state => {
+      onRehydrateStorage: () => async (state) => {
         if (state) {
-          let executiveAgent: Agent | undefined;
-
-          if (state.agents.length === 0) {
-            // If no agents exist, add the default Executive Assistant
-            executiveAgent = createExecutiveAssistantAgent();
-            state.agents = [executiveAgent];
-            state.currentAgentId = executiveAgent.id;
-          } else if (!state.agents.find(a => a.id === 'executive-assistant-default')) {
-            // If Executive Assistant doesn't exist, add it
-            executiveAgent = createExecutiveAssistantAgent();
-            state.agents = [executiveAgent, ...state.agents];
-            // Set as current if no current agent is selected
-            if (!state.currentAgentId) {
-              state.currentAgentId = executiveAgent.id;
+          // Load agents from backend
+          const backendAgents = await loadAgentsFromBackend();
+          if (backendAgents.length > 0) {
+            state.agents = backendAgents;
+            // Set current agent to first agent if none selected
+            if (!state.currentAgentId || !state.agents.find(a => a.id === state.currentAgentId)) {
+              state.currentAgentId = backendAgents[0].id;
             }
           }
         }

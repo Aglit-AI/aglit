@@ -13,6 +13,7 @@ import {
   Mail,
   MessageSquare,
   Plus,
+  RefreshCw,
   Settings,
   Trash2,
   User,
@@ -48,6 +49,7 @@ export function Sidebar({
     deleteChat,
     updateChat,
     clearChats,
+    listChats,
   } = useChatStateStore();
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
   const { isStreaming } = useMessageStore();
@@ -209,6 +211,15 @@ export function Sidebar({
                 title="New conversation"
               >
                 <Plus size={14} />
+              </button>
+              <button
+                onClick={async () => {
+                  await listChats();
+                }}
+                className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
+                title="Refresh conversations"
+              >
+                <RefreshCw size={14} />
               </button>
             </div>
             <div className="space-y-0.5 overflow-auto flex-1 min-h-0">

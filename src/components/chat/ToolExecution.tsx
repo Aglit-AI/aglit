@@ -179,16 +179,35 @@ export const ToolExecution = React.memo(function ToolExecution({
       try {
         const toolResult = jsonic(message.content);
 
-        // Get tool name from meta field
-        const toolName = toolResult._meta?.toolName || 'unknown';
+        // Get tool name from meta field or result structure
+        let toolName = toolResult._meta?.toolName || 'unknown';
+        
+        // For tool result messages (ending with _result), extract original tool ID
+        let toolId = message.id || `tool_${Date.now()}`;
+        if (message.id && message.id.endsWith('_result')) {
+          toolId = message.id.replace('_result', '');
+        }
+
+        // Handle different response formats (JSONRPC vs direct result)
+        let executionResult = toolResult;
+        if (toolResult.result) {
+          // This is a JSONRPC response - use the result field
+          executionResult = toolResult.result;
+          // Try to get tool name from result meta
+          if (toolResult.result._meta?.toolName) {
+            toolName = toolResult.result._meta.toolName;
+          }
+        }
+
+        console.log(`🔍 [ToolExecution] Parsing tool result message: toolName=${toolName}, toolId=${toolId}`);
 
         // Create a completed tool data structure from the result
         return {
-          id: message.id || `tool_${Date.now()}`,
+          id: toolId,
           tool: toolName,
           status: 'completed' as const,
-          executionResult: toolResult,
-          result: toolResult,
+          executionResult: executionResult,
+          result: executionResult,
           arguments: {},
           description: 'Tool execution completed',
         } as ToolExecutionData;
@@ -422,11 +441,46 @@ export const ToolExecution = React.memo(function ToolExecution({
 
   // Auto-execution for this single tool
   React.useEffect(() => {
+    console.log(`🔍 [ToolExecution] useEffect triggered - chatId: ${chatId}, agentConfig: ${!!agentConfig}, currentTool: ${!!currentTool}`);
+    
     if (!chatId || !agentConfig || !currentTool) {
+      console.log(`🔍 [ToolExecution] Early return - missing dependencies`);
       return;
     }
 
     const toolName = currentTool.tool || currentTool.id || '';
+    console.log(`🔍 [ToolExecution] Processing tool: ${toolName} (id: ${currentTool.id}), status: ${currentTool.status}`);
+    console.log(`🔍 [ToolExecution] AutoExecute config for ${toolName}:`, agentConfig.autoExecuteTools?.[toolName]);
+
+    // Special handling for tools that are already completed (from result messages)
+    if (currentTool.status === 'completed') {
+      console.log(`🔄 [ToolExecution] Tool ${toolName} already completed - triggering continuation`);
+      const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+      
+      if (shouldAutoExecute && !executionStarted.current) {
+        console.log(`🔄 [COMPLETED-AUTO-EXEC] Triggering continuation for completed auto-execute tool: ${toolName}`);
+        executionStarted.current = true;
+        
+        // Send continuation message immediately for completed tools
+        setTimeout(async () => {
+          try {
+            console.log(`🔄 [COMPLETED-AUTO-EXEC] Sending continuation message for ${toolName}`);
+            await useMessageStore.getState().sendMessage({
+              content: `Tool ${toolName} execution completed successfully. Continue with the next step.`,
+              chatId: chatId,
+              type: 'system',
+              from: { id: 'system', name: 'System' },
+              to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+              isHiddenFromUser: true,
+            });
+            console.log(`✅ [COMPLETED-AUTO-EXEC] Continuation message sent for ${toolName}`);
+          } catch (error) {
+            console.error(`❌ [COMPLETED-AUTO-EXEC] Failed to send continuation for ${toolName}:`, error);
+          }
+        }, 100);
+      }
+      return;
+    }
 
     // Check if this specific execution ID was already processed
     const executedMessage = chat?.messages.find(
@@ -439,11 +493,84 @@ export const ToolExecution = React.memo(function ToolExecution({
       console.log(`🔍 [ToolExecution] Found cached result for tool ${currentTool.id}`);
       // Load the result from chat history
       try {
+        console.log(`🔍 [ToolExecution] Attempting to parse cached result, content length: ${executedMessage.content.length}`);
+        console.log(`🔍 [ToolExecution] Content preview:`, executedMessage.content.substring(0, 200) + '...');
         const result = JSON.parse(executedMessage.content);
         setToolResult(result);
         console.log(`✅ [ToolExecution] Loaded cached result for tool ${currentTool.id}`);
+        
+        // IMPORTANT: For auto-execute tools, we still need to trigger continuation after loading cached result
+        const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+        if (shouldAutoExecute && !executionStarted.current) {
+          console.log(`🔄 [CACHED-AUTO-EXEC] Triggering continuation for cached auto-execute tool: ${toolName}`);
+          executionStarted.current = true;
+          
+          // Trigger continuation by sending the cached result as a tool message
+          setTimeout(async () => {
+            try {
+              await useMessageStore.getState().sendMessage({
+                content: executedMessage.content, // Use the cached content
+                chatId: chatId,
+                type: 'tool',
+                from: { id: 'system' as const, name: 'System' },
+                to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+                isHiddenFromUser: true,
+                id: `${currentTool.id}_continuation`,
+              });
+              console.log(`🔄 [CACHED-AUTO-EXEC] Continuation message sent for tool ${toolName}`);
+            } catch (error) {
+              console.error(`🚨 [CACHED-AUTO-EXEC] Error sending continuation:`, error);
+            }
+          }, 100); // Small delay to ensure UI updates
+        }
+        
       } catch (error) {
         console.error('Failed to parse execution result from chat history:', error);
+        console.error('Content causing error:', executedMessage.content.substring(17900, 17910));
+        console.error('Full content length:', executedMessage.content.length);
+        
+        // Try to extract just the JSON part if there's extra content
+        const jsonStartIndex = executedMessage.content.indexOf('{');
+        const jsonEndIndex = executedMessage.content.lastIndexOf('}');
+        
+        if (jsonStartIndex !== -1 && jsonEndIndex !== -1 && jsonEndIndex > jsonStartIndex) {
+          try {
+            const cleanJson = executedMessage.content.substring(jsonStartIndex, jsonEndIndex + 1);
+            console.log(`🔧 [ToolExecution] Attempting to parse cleaned JSON, length: ${cleanJson.length}`);
+            const result = JSON.parse(cleanJson);
+            setToolResult(result);
+            console.log(`✅ [ToolExecution] Successfully parsed cleaned JSON for tool ${currentTool.id}`);
+            
+            // Also trigger continuation for the cleaned result
+            const shouldAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
+            if (shouldAutoExecute && !executionStarted.current) {
+              console.log(`🔄 [CLEANED-AUTO-EXEC] Triggering continuation for cleaned auto-execute tool: ${toolName}`);
+              executionStarted.current = true;
+              
+              setTimeout(async () => {
+                try {
+                  await useMessageStore.getState().sendMessage({
+                    content: cleanJson,
+                    chatId: chatId,
+                    type: 'tool',
+                    from: { id: 'system' as const, name: 'System' },
+                    to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
+                    isHiddenFromUser: true,
+                    id: `${currentTool.id}_continuation_cleaned`,
+                  });
+                  console.log(`🔄 [CLEANED-AUTO-EXEC] Continuation message sent for cleaned tool ${toolName}`);
+                } catch (error) {
+                  console.error(`🚨 [CLEANED-AUTO-EXEC] Error sending continuation:`, error);
+                }
+              }, 100);
+            }
+            
+            return;
+          } catch (cleanError) {
+            console.error('Failed to parse cleaned JSON:', cleanError);
+          }
+        }
+        
         setToolResult({ error: 'Failed to parse execution result' });
       }
       return;
@@ -456,13 +583,30 @@ export const ToolExecution = React.memo(function ToolExecution({
 
       // Execute the tool directly
       handleApproveAction(currentTool.id, 'once').then(async response => {
+        console.log(`🔄 [AUTO-EXEC] Tool ${toolName} completed, response:`, response ? 'exists' : 'null');
         // Store the execution result in chat history for UI updates
         if (response && chatId) {
           // Process the tool result and create variables immediately
           const processedResponse = processToolResultForStorage(response, chatId);
+          console.log(`🔄 [AUTO-EXEC] Sending tool result message to trigger continuation`);
+
+          // Safely serialize the response to prevent JSON parsing issues later
+          let serializedContent: string;
+          try {
+            serializedContent = JSON.stringify(processedResponse, null, 2);
+            // Validate that we can parse it back
+            JSON.parse(serializedContent);
+            console.log(`🔧 [AUTO-EXEC] Successfully serialized response, length: ${serializedContent.length}`);
+          } catch (serializationError) {
+            console.error(`🚨 [AUTO-EXEC] Failed to serialize tool response:`, serializationError);
+            serializedContent = JSON.stringify({
+              error: 'Failed to serialize tool response',
+              originalError: serializationError instanceof Error ? serializationError.message : 'Unknown error'
+            }, null, 2);
+          }
 
           await useMessageStore.getState().sendMessage({
-            content: JSON.stringify(processedResponse, null, 2),
+            content: serializedContent,
             chatId: chatId,
             type: 'tool',
             from: { id: 'system' as const, name: 'System' },
@@ -470,7 +614,12 @@ export const ToolExecution = React.memo(function ToolExecution({
             isHiddenFromUser: true,
             id: `${currentTool.id}_result`,
           });
+          console.log(`🔄 [AUTO-EXEC] Tool result message sent successfully`);
+        } else {
+          console.log(`🔄 [AUTO-EXEC] No response or chatId, skipping sendMessage`);
         }
+      }).catch(error => {
+        console.error(`🔄 [AUTO-EXEC] Error in tool execution:`, error);
       });
     }
   }, [chatId, agentConfig, currentTool, chat?.messages, handleApproveAction, agentId]);
