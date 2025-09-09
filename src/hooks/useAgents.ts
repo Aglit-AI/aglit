@@ -7,6 +7,7 @@ import {
   AgentToolsResponse,
   ToolName,
 } from '../../shared/types/agent-types';
+import { getApiUrl } from '../config/api';
 
 // Query keys for caching
 export const agentKeys = {
@@ -19,7 +20,7 @@ export const agentKeys = {
 
 // Helper function to make HTTP requests
 const makeRequest = async (url: string, options?: RequestInit) => {
-  const response = await fetch(`http://localhost:8080${url}`, {
+  const response = await fetch(getApiUrl(url), {
     headers: {
       'Content-Type': 'application/json',
       ...options?.headers,

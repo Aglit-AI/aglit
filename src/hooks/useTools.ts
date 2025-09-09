@@ -23,6 +23,7 @@ import {
   CallToolResultChunk,
   TextContent,
 } from '../../shared/types/api';
+import { getApiUrl } from '../config/api';
 
 // Types moved from the tools service
 export interface MCPConnection {
@@ -49,12 +50,9 @@ export interface MCPProvider {
   scopes: string[];
 }
 
-// Base configuration
-const BASE_URL = 'http://localhost:8080';
-
 // Utility function for making requests
 async function makeRequest(endpoint: string, options: RequestOptions = {}): Promise<unknown> {
-  const url = `${BASE_URL}${endpoint}`;
+  const url = getApiUrl(endpoint);
 
   try {
     const response = await window.fetch(url, {
@@ -246,7 +244,7 @@ export function useOAuth() {
     try {
       setError(null);
       // The MCP auth route redirects directly, so we construct the URL and open it
-      const authUrl = `http://localhost:8080/mcp/auth/${providerId}?userId=${userId}`;
+      const authUrl = getApiUrl(`/mcp/auth/${providerId}?userId=${userId}`);
 
       // Open in user's default browser (works in both Electron and web)
       if (typeof window !== 'undefined') {
@@ -773,12 +771,14 @@ export function useToolExecution() {
           }
         };
 
+        const executeUrl = getApiUrl(`/agents/${agentId || 'executive-assistant-default'}/tools/execute`);
+        
         console.log(`🔧 [TOOL-EXECUTION] Calling tool: ${toolName}`, {
-          url: `${BASE_URL}/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
+          url: executeUrl,
           body: mcpRequestBody
         });
 
-        const response = await fetch(`${BASE_URL}/agents/${agentId || 'executive-assistant-default'}/tools/execute`, {
+        const response = await fetch(executeUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

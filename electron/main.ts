@@ -260,7 +260,7 @@ async function createWindow() {
       expressApp.use('/proxy', proxyRouter);
 
       // Start the Express server
-      const port = parseInt(process.env.SERVER_PORT || '8080');
+      const port = parseInt(process.env.SERVER_PORT || '8081');
       const host = process.env.SERVER_HOST || 'localhost';
 
       expressApp.listen(port, host, async () => {

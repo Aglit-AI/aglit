@@ -19,6 +19,8 @@ export default function App() {
     currentChatId,
     getChat,
     listChats,
+    startChatStream,
+    stopChatStream,
     setActiveChat,
   } = useChatStateStore();
 
@@ -53,11 +55,16 @@ export default function App() {
     }
   }, []);
 
-  // Always sync with backend on startup to ensure web/Electron consistency
+  // Start streaming chats for real-time sync
   useEffect(() => {
-    // Always load from backend to ensure delegated chats appear in both web and Electron
-    listChats();
-  }, [listChats]);
+    // Start streaming chat updates for real-time sync (includes initial load)
+    startChatStream();
+    
+    // Cleanup stream on unmount
+    return () => {
+      stopChatStream();
+    };
+  }, [startChatStream, stopChatStream]);
 
   // Browser view cleanup removed - functionality not currently needed
 

@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { ExtendedJSONSchema, JSONRPCResponse } from '../../shared/types/api.js';
 import { calculateEffectiveTokens } from '../../shared/utils/message-processing.js';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
+import { getApiUrl } from '../config/api';
 import { agentKeys } from '../hooks/useAgents';
 import { userContextService } from '../services/user-context';
 import { simplifyMimeType } from '../utils/mimeTypes';
@@ -228,7 +229,7 @@ const getAgentToolDescriptions = async (agentId: string): Promise<string> => {
     console.log('🔍 [AGENT DEBUG] All required tools:', allRequiredTools);
 
     // Use REST API directly - works in both Electron and web
-    const response = await fetch('http://localhost:8080/user/tools', {
+    const response = await fetch(getApiUrl('/user/tools'), {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -642,11 +643,11 @@ Remember to follow ALL user instructions above, with priority on the most recent
 
     // Call backend using REST API with streaming (works in both Electron and browser)
     try {
-      console.log('🚀 [REST API] Sending streaming request to:', `http://localhost:8080/agents/${currentAgentId}/send`);
+      console.log('🚀 [REST API] Sending streaming request to:', getApiUrl(`/agents/${currentAgentId}/send`));
       console.log('🚀 [REST API] Request params:', params);
       console.log(`🔍 [REST API] About to make fetch request for chat ${chatId}`);
       
-      const response = await fetch(`http://localhost:8080/agents/${currentAgentId}/send`, {
+      const response = await fetch(getApiUrl(`/agents/${currentAgentId}/send`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1089,7 +1090,7 @@ const setupStreamHandler = () => {
         eventSources.get(chatId)?.close();
       }
       
-      const eventSource = new EventSource(`http://localhost:8080/api/stream/${chatId}`);
+      const eventSource = new EventSource(getApiUrl(`/api/stream/${chatId}`));
       
       eventSource.onmessage = (event) => {
         try {
