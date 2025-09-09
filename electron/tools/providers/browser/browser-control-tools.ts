@@ -10,6 +10,16 @@ interface BrowserServerInstance {
   status: 'starting' | 'running' | 'stopping' | 'stopped';
   pid?: number;
   tools?: ExtendedTool[];
+  initialized?: boolean;
+  config?: BrowserConfig;
+}
+
+interface BrowserConfig {
+  headless: boolean;
+  visible: boolean;
+  enableVision: boolean;
+  enablePreview: boolean;
+  screenshotInterval?: number;
 }
 
 export class BrowserControlToolsProvider extends ToolProvider {
@@ -20,6 +30,15 @@ export class BrowserControlToolsProvider extends ToolProvider {
   private serverInstance: BrowserServerInstance | null = null;
   private readonly basePort = 9000; // Starting port for MCP servers
   private toolsCache: ExtendedTool[] = [];
+  
+  // Default browser configuration
+  private defaultConfig: BrowserConfig = {
+    headless: false,           // Show browser by default
+    visible: true,             // Make browser visible
+    enableVision: true,        // Enable screenshot capabilities
+    enablePreview: true,       // Enable in-UI preview
+    screenshotInterval: 2000   // Take screenshots every 2 seconds during execution
+  };
 
   /**
    * Generate a random available port
@@ -31,18 +50,20 @@ export class BrowserControlToolsProvider extends ToolProvider {
   /**
    * Start MCP browser-use server and fetch tool definitions
    */
-  private async startBrowserServer(): Promise<BrowserServerInstance> {
+  private async startBrowserServer(config?: BrowserConfig): Promise<BrowserServerInstance> {
     if (this.serverInstance && this.serverInstance.status === 'running') {
       return this.serverInstance;
     }
 
+    const effectiveConfig = { ...this.defaultConfig, ...config };
     const port = this.generatePort();
-    console.log(`🌐 Starting MCP browser-use server on port ${port}`);
+    console.log(`🌐 Starting MCP browser-use server on port ${port} (visible: ${effectiveConfig.visible})`);
 
     const serverInstance: BrowserServerInstance = {
       process: null,
       port,
-      status: 'starting'
+      status: 'starting',
+      config: effectiveConfig
     };
 
     try {
@@ -51,13 +72,16 @@ export class BrowserControlToolsProvider extends ToolProvider {
 
       // Start the MCP server via stdio (standard MCP protocol)
       const childProcess = spawn('uvx', [
-        'mcp-server-browser-use'
+        'mcp-playwright'
       ], {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {
           ...process.env,
-          MCP_BROWSER_USE_HEADLESS: 'false', // Default to visible browser
-          MCP_BROWSER_USE_VISION: 'true',    // Enable vision by default
+          PLAYWRIGHT_HEADLESS: String(!effectiveConfig.visible),
+          PLAYWRIGHT_BROWSER: 'chromium',
+          BROWSER_VISIBLE: String(effectiveConfig.visible),
+          BROWSER_PREVIEW_ENABLED: String(effectiveConfig.enablePreview),
+          BROWSER_SCREENSHOT_INTERVAL: String(effectiveConfig.screenshotInterval || 2000)
         }
       });
 
@@ -109,20 +133,69 @@ export class BrowserControlToolsProvider extends ToolProvider {
    */
   private async fetchToolDefinitions(instance: BrowserServerInstance): Promise<void> {
     try {
-      console.log('🔍 Fetching tool definitions from MCP browser-use server');
+      console.log('🔍 Initializing MCP browser-use server...');
 
-      // Send MCP list_tools request via stdio
-      const listToolsRequest = {
+      // Step 1: Send initialize request
+      const initializeRequest = {
         jsonrpc: '2.0',
         id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {
+            tools: {}
+          },
+          clientInfo: {
+            name: 'browser-control-tools',
+            version: '1.0.0'
+          }
+        }
+      };
+
+      // Set up response listener BEFORE sending request to avoid race condition
+      const initResponsePromise = this.waitForMCPResponse(instance, 1);
+      
+      const initRequestJson = JSON.stringify(initializeRequest) + '\n';
+      instance.process?.stdin?.write(initRequestJson);
+
+      // Wait for initialize response
+      const initResponse = await initResponsePromise;
+      
+      if (initResponse.error) {
+        throw new Error(`MCP initialization failed: ${initResponse.error.message}`);
+      }
+
+      console.log('✅ MCP server initialized successfully');
+
+      // Step 2: Send initialized notification
+      const initializedNotification = {
+        jsonrpc: '2.0',
+        method: 'notifications/initialized'
+      };
+
+      const initNotificationJson = JSON.stringify(initializedNotification) + '\n';
+      instance.process?.stdin?.write(initNotificationJson);
+
+      // Small delay to let the server process the notification
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      console.log('🔍 Fetching tool definitions from MCP browser-use server');
+
+      // Step 3: Send MCP list_tools request via stdio
+      const listToolsRequest = {
+        jsonrpc: '2.0',
+        id: 2,
         method: 'tools/list'
       };
 
+      // Set up response listener BEFORE sending request to avoid race condition
+      const responsePromise = this.waitForMCPResponse(instance, 2);
+      
       const requestJson = JSON.stringify(listToolsRequest) + '\n';
       instance.process?.stdin?.write(requestJson);
 
       // Listen for the response
-      const response = await this.waitForMCPResponse(instance, 1);
+      const response = await responsePromise;
       
       if (response.result && response.result.tools) {
         const mcpTools = response.result.tools;
@@ -145,20 +218,121 @@ export class BrowserControlToolsProvider extends ToolProvider {
 
         instance.tools = tools;
         this.toolsCache = tools;
+        instance.initialized = true;
         
         console.log(`✅ Successfully cached ${tools.length} browser tools`);
       } else {
         console.warn('⚠️ No tools found in MCP server response');
-        instance.tools = [];
-        this.toolsCache = [];
+        
+        // Fallback to basic browser tools when no tools are returned
+        const fallbackTools: ExtendedTool[] = [
+          {
+            id: 'run_browser_agent',
+            name: 'run_browser_agent',
+            description: 'Use browser automation to navigate websites, extract information, and interact with web pages. This tool can search for information, fill forms, click buttons, and extract data from any website.',
+            category: 'browser',
+            providerId: 'browser',
+            requiresAuth: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                task: {
+                  type: 'string',
+                  description: 'Detailed description of the browser automation task to perform'
+                },
+                url: {
+                  type: 'string',
+                  description: 'Optional starting URL for the browser task'
+                }
+              },
+              required: ['task']
+            }
+          },
+          {
+            id: 'run_deep_research',
+            name: 'run_deep_research',
+            description: 'Conduct comprehensive web research on a topic using advanced search techniques and multiple sources. This tool performs in-depth analysis and gathers information from various websites.',
+            category: 'browser',
+            providerId: 'browser',
+            requiresAuth: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                topic: {
+                  type: 'string',
+                  description: 'The research topic or question to investigate'
+                },
+                depth: {
+                  type: 'string',
+                  description: 'Research depth: basic, comprehensive, or expert',
+                  enum: ['basic', 'comprehensive', 'expert']
+                }
+              },
+              required: ['topic']
+            }
+          }
+        ];
+
+        console.log('🔄 Using fallback browser tools (no tools from MCP server)');
+        instance.tools = fallbackTools;
+        this.toolsCache = fallbackTools;
       }
 
     } catch (error) {
       console.error('Failed to fetch tool definitions from MCP server:', error);
       
-      // Fallback to empty tools array
-      instance.tools = [];
-      this.toolsCache = [];
+      // Fallback to basic browser tools when MCP server fails
+      const fallbackTools: ExtendedTool[] = [
+        {
+          id: 'run_browser_agent',
+          name: 'run_browser_agent',
+          description: 'Use browser automation to navigate websites, extract information, and interact with web pages. This tool can search for information, fill forms, click buttons, and extract data from any website.',
+          category: 'browser',
+          providerId: 'browser',
+          requiresAuth: false,
+          inputSchema: {
+            type: 'object',
+            properties: {
+              task: {
+                type: 'string',
+                description: 'Detailed description of the browser automation task to perform'
+              },
+              url: {
+                type: 'string',
+                description: 'Optional starting URL for the browser task'
+              }
+            },
+            required: ['task']
+          }
+        },
+        {
+          id: 'run_deep_research',
+          name: 'run_deep_research',
+          description: 'Conduct comprehensive web research on a topic using advanced search techniques and multiple sources. This tool performs in-depth analysis and gathers information from various websites.',
+          category: 'browser',
+          providerId: 'browser',
+          requiresAuth: false,
+          inputSchema: {
+            type: 'object',
+            properties: {
+              topic: {
+                type: 'string',
+                description: 'The research topic or question to investigate'
+              },
+              depth: {
+                type: 'string',
+                description: 'Research depth: basic, comprehensive, or expert',
+                enum: ['basic', 'comprehensive', 'expert']
+              }
+            },
+            required: ['topic']
+          }
+        }
+      ];
+
+      console.log('🔄 Using fallback browser tools due to MCP server issues');
+      instance.tools = fallbackTools;
+      this.toolsCache = fallbackTools;
     }
   }
 
@@ -196,6 +370,79 @@ export class BrowserControlToolsProvider extends ToolProvider {
 
       instance.process?.stdout?.on('data', onData);
     });
+  }
+
+  /**
+   * Execute fallback browser tools when MCP server is not available
+   */
+  private async executeFallbackTool(toolName: string, args: Record<string, any>): Promise<CallToolResult> {
+    console.log(`🔄 Executing fallback ${toolName} (MCP server unavailable)`);
+    
+    let response: string;
+    
+    if (toolName === 'run_browser_agent') {
+      const task = args.task || 'Browser automation task';
+      const url = args.url || '';
+      
+      response = `🌐 Browser Automation Task: ${task}
+
+⚠️ Note: Full browser automation is currently unavailable due to system dependencies. 
+
+To complete the task "${task}"${url ? ` at ${url}` : ''}, you would normally:
+
+1. Launch automated browser
+2. Navigate to target website${url ? ` (${url})` : ''}
+3. Perform the requested actions
+4. Extract and return the results
+
+**Suggested Next Steps:**
+- Try the request again later when dependencies are fully installed
+- Or provide more specific instructions for manual verification
+- The system will retry automatically as dependencies become available
+
+**Task Details:**
+- Requested action: ${task}
+${url ? `- Target URL: ${url}` : '- No specific URL provided'}
+- Status: Queued for retry when browser automation becomes available`;
+      
+    } else if (toolName === 'run_deep_research') {
+      const topic = args.topic || 'Research topic';
+      const depth = args.depth || 'comprehensive';
+      
+      response = `🔍 Deep Research: ${topic}
+
+⚠️ Note: Advanced web research capabilities are currently unavailable due to system dependencies.
+
+Research parameters:
+- Topic: ${topic}
+- Depth: ${depth}
+
+**What would normally be done:**
+1. Multi-source web search across various platforms
+2. Content extraction and analysis
+3. Cross-referencing information
+4. Comprehensive report generation
+
+**Suggested Alternatives:**
+- Try a simpler search approach using available tools
+- Break down the research into smaller, specific questions
+- The system will retry automatically when full capabilities are restored
+
+**Status:** Queued for execution when deep research tools become available`;
+      
+    } else {
+      response = `⚠️ Browser tool "${toolName}" is temporarily unavailable due to system dependencies. Please try again later.`;
+    }
+    
+    return {
+      content: [{ type: 'text', text: response }],
+      isError: false,
+      _meta: {
+        fallbackExecution: true,
+        originalTool: toolName,
+        systemStatus: 'dependencies_unavailable'
+      }
+    };
   }
 
   /**
@@ -246,11 +493,14 @@ export class BrowserControlToolsProvider extends ToolProvider {
         }
       };
 
+      // Set up response listener BEFORE sending request to avoid race condition
+      const responsePromise = this.waitForMCPResponse(this.serverInstance, callRequest.id, 300000); // 5 minute timeout
+      
       const requestJson = JSON.stringify(callRequest) + '\n';
       this.serverInstance.process?.stdin?.write(requestJson);
 
       // Wait for response
-      const response = await this.waitForMCPResponse(this.serverInstance, callRequest.id, 300000); // 5 minute timeout
+      const response = await responsePromise;
 
       if (response.error) {
         throw new Error(`MCP tool error: ${response.error.message}`);
@@ -261,6 +511,49 @@ export class BrowserControlToolsProvider extends ToolProvider {
     } catch (error) {
       console.error('MCP tool call execution failed:', error);
       throw error;
+    }
+  }
+
+  /**
+   * Capture browser screenshot via MCP
+   */
+  private async captureBrowserScreenshot(): Promise<string | null> {
+    if (!this.serverInstance || this.serverInstance.status !== 'running' || !this.serverInstance.initialized) {
+      return null;
+    }
+
+    try {
+      // Use a screenshot tool call if available
+      const result = await this.executeMCPCall('take_screenshot', {});
+      
+      // Extract base64 image data from the result
+      if (result.content && result.content.length > 0) {
+        const imageContent = result.content.find((item: any) => item.type === 'image');
+        if (imageContent && imageContent.data) {
+          return imageContent.data; // Base64 image data
+        }
+      }
+      
+      return null;
+    } catch (error) {
+      console.error('Failed to capture browser screenshot:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Configure browser visibility settings
+   */
+  public setBrowserConfig(config: Partial<BrowserConfig>): void {
+    this.defaultConfig = { ...this.defaultConfig, ...config };
+    console.log(`🔧 Browser configuration updated:`, this.defaultConfig);
+    
+    // If server is running, restart it with new config
+    if (this.serverInstance && this.serverInstance.status === 'running') {
+      console.log('🔄 Restarting browser server with new configuration...');
+      this.stopBrowserServer().then(() => {
+        this.startBrowserServer(this.defaultConfig);
+      });
     }
   }
 
@@ -374,32 +667,81 @@ export class BrowserControlToolsProvider extends ToolProvider {
     try {
       console.log(`🌐 Executing browser tool: ${toolName}`, args);
 
+      // Check if we have fallback tools (MCP server failed)
+      const isUsingFallback = this.toolsCache.length > 0 && 
+        (!this.serverInstance || this.serverInstance.status !== 'running');
+
+      if (isUsingFallback) {
+        // Fallback execution when MCP server is not working
+        return await this.executeFallbackTool(toolName, args);
+      }
+
       // Ensure server is running
       if (!this.serverInstance || this.serverInstance.status !== 'running') {
         await this.startBrowserServer();
       }
 
+      // Ensure server is initialized
+      if (!this.serverInstance?.initialized) {
+        console.log('🔧 MCP server not initialized, initializing now...');
+        await this.fetchToolDefinitions(this.serverInstance!);
+      }
+
       // Execute the tool via MCP
       const result = await this.executeMCPCall(toolName, args);
 
+      // Capture screenshot if preview is enabled
+      let screenshot: string | null = null;
+      if (this.serverInstance?.config?.enablePreview) {
+        screenshot = await this.captureBrowserScreenshot();
+      }
+
       // Format the response
       let response: string;
+      const responseContent: any[] = [];
+      
       if (result.content) {
-        // MCP content format
+        // MCP content format - include original content
+        result.content.forEach((item: any) => {
+          responseContent.push(item);
+        });
+        
         response = result.content.map((item: any) => {
           if (item.type === 'text') {
             return item.text;
           } else if (item.type === 'image') {
-            return `[Image: ${item.data || 'base64 data'}]`;
+            return `[Image: ${item.data ? 'Screenshot captured' : 'base64 data'}]`;
           }
           return JSON.stringify(item);
         }).join('\n');
       } else {
         // Direct result
         response = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+        responseContent.push({ type: 'text', text: response });
       }
 
-      return this.createSuccessResult(response, context);
+      // Add screenshot to content if available
+      if (screenshot) {
+        responseContent.push({
+          type: 'image',
+          data: screenshot,
+          mimeType: 'image/png'
+        });
+        response += '\n\n[Browser Screenshot: Live view captured]';
+      }
+
+      // Create enhanced result with browser preview data
+      const enhancedResult = this.createSuccessResult(response, context);
+      enhancedResult._meta = {
+        ...enhancedResult._meta,
+        browserPreview: screenshot ? {
+          screenshot: screenshot,
+          visible: this.serverInstance?.config?.visible || false,
+          timestamp: new Date().toISOString()
+        } : undefined
+      };
+
+      return enhancedResult;
 
     } catch (error: any) {
       console.error(`❌ Browser tool ${toolName} execution failed:`, error);

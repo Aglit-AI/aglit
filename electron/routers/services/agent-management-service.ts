@@ -61,12 +61,36 @@ export class AgentManagementService {
       }
 
       const agenttoolIds = agentConfig.toolIds;
-      if (!agenttoolIds.includes(toolName)) {
+      
+      // Check if tool is in agent's static configuration
+      const hasStaticAccess = agenttoolIds.includes(toolName);
+      
+      // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
+      const toolExists = this.toolRegistry.getTool(toolName);
+      
+      if (!hasStaticAccess && !toolExists) {
         res.status(403).json({
           error: `Agent ${agentId} does not have access to tool: ${toolName}`,
           availableTools: agenttoolIds,
         });
         return;
+      }
+      
+      // For dynamically loaded tools, verify the agent is allowed to use them
+      // This is a temporary solution - in the future we may want more granular control
+      if (!hasStaticAccess && toolExists) {
+        // Allow browser tools for browser-explorer agent
+        if (agentId === 'browser-explorer' && toolName.includes('browser')) {
+          // Allow access to dynamically loaded browser tools
+        } else if (agentId === 'browser-explorer' && ['create_browser_session', 'close_browser_session', 'navigate_to_url', 'click_element', 'fill_input', 'wait_for_selector', 'get_text_content', 'get_element_attribute', 'get_page_title', 'get_page_url', 'take_screenshot', 'execute_javascript'].includes(toolName)) {
+          // Allow access to specific browser automation tools for browser-explorer agent
+        } else {
+          res.status(403).json({
+            error: `Agent ${agentId} does not have access to tool: ${toolName}`,
+            availableTools: agenttoolIds,
+          });
+          return;
+        }
       }
 
       // Set up Server-Sent Events streaming
@@ -154,7 +178,14 @@ export class AgentManagementService {
       }
 
       const agenttoolIds = agentConfig.toolIds;
-      if (!agenttoolIds.includes(toolName)) {
+      
+      // Check if tool is in agent's static configuration
+      const hasStaticAccess = agenttoolIds.includes(toolName);
+      
+      // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
+      const toolExists = this.toolRegistry.getTool(toolName);
+      
+      if (!hasStaticAccess && !toolExists) {
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
@@ -166,6 +197,28 @@ export class AgentManagementService {
         };
         res.status(403).json(errorResponse);
         return;
+      }
+      
+      // For dynamically loaded tools, verify the agent is allowed to use them
+      if (!hasStaticAccess && toolExists) {
+        // Allow browser tools for browser-explorer agent
+        if (agentId === 'browser-explorer' && toolName.includes('browser')) {
+          // Allow access to dynamically loaded browser tools
+        } else if (agentId === 'browser-explorer' && ['create_browser_session', 'close_browser_session', 'navigate_to_url', 'click_element', 'fill_input', 'wait_for_selector', 'get_text_content', 'get_element_attribute', 'get_page_title', 'get_page_url', 'take_screenshot', 'execute_javascript'].includes(toolName)) {
+          // Allow access to specific browser automation tools for browser-explorer agent
+        } else {
+          const errorResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            error: {
+              code: -32003,
+              message: `Agent ${agentId} does not have access to tool: ${toolName}`,
+              data: { availableTools: agenttoolIds }
+            }
+          };
+          res.status(403).json(errorResponse);
+          return;
+        }
       }
 
       if (stream) {

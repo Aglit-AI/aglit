@@ -267,13 +267,15 @@ The application implements a sophisticated chat delegation system that allows th
 
 #### Build & Development
 ```bash
-npm run dev          # Start both web and electron development servers
-npm run dev:web      # Start Vite frontend server only (port 5173)
-npm run dev:electron # Start Electron backend only
+npm run dev          # Start Electron backend first, then frontend (RECOMMENDED)
+npm run dev:web      # Start Vite frontend server only (port 5173)  
+npm run dev:electron # Start Electron backend only (port 8081)
 npm run build:electron   # Build TypeScript (electron)
 npm run typecheck    # Run TypeScript checks
 npm run lint         # Run linting
 ```
+
+**IMPORTANT**: Always use `npm run dev` to ensure proper startup order. The backend must start before the frontend to avoid connection errors.
 
 #### Testing
 ```bash
@@ -342,7 +344,9 @@ npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwrigh
 #### Development Server Status
 Current setup provides stable development environment:
 - **Frontend**: http://localhost:5173 (Vite)
-- **Backend**: http://localhost:8081 (Express server in Electron main process)
-- **Status**: Unified architecture with BaseRouter system for both REST and IPC
+- **Backend**: http://localhost:8081 (Express server in Electron main process) 
+- **Status**: Backend starts first, then frontend waits for backend to be ready
+
+**Key Change (2025-01-09)**: Fixed race condition by ensuring backend starts before frontend using `wait-on tcp:8081`
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.

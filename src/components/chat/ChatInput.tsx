@@ -75,28 +75,14 @@ export function ChatInput({
         : '';
     const contentToSend = `${content}${attachmentNote}`.trim();
 
-    // If there's no current chat ID, create a new chat and send the message
+    // If there's no current chat ID, create a new chat
     if (!currentChatId) {
       try {
         const { createChat } = useChatStateStore.getState();
-        const chatId = await createChat(contentToSend, currentAgentId);
-        // createChat automatically sets the view to 'chat'
-        
-        // Now send the message to trigger AI response
-        const userParticipant = { name: 'User', id: 'user' as const };
-        const agentParticipant = { name: 'Assistant', id: currentAgentId as AgentId };
-
-        await sendMessage({
-          content: contentToSend,
-          chatId: chatId,
-          from: userParticipant,
-          to: agentParticipant,
-          type: 'task',
-        });
+        await createChat(contentToSend, currentAgentId);
         return;
       } catch (error) {
         console.error('Failed to create new chat:', error);
-        // Restore the input if creating chat failed
         setCurrentInput(content);
         return;
       }

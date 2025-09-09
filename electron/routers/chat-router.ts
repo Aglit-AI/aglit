@@ -14,7 +14,7 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
     prefix: 'chats'
   });
 
-  // List chats handler with streaming support
+  // List chats handler with streaming support (for HTTP)
   const listChatsHandler = async (req: Request, res: Response) => {
     try {
       // For now, default to 'default-user' - this can be made dynamic later
@@ -48,6 +48,18 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
         // If we're already streaming, just close the connection
         res.end();
       }
+    }
+  };
+
+  // Simple list chats handler (for IPC)
+  const getChatsHandler = async (req: Request, res: Response) => {
+    try {
+      const userId = 'default-user';
+      const chats = await deps.chatService.getChatsByUserId(userId);
+      res.json({ chats });
+    } catch (error) {
+      console.error('Get chats error:', error);
+      res.status(500).json({ error: 'Failed to get chats' });
     }
   };
 
@@ -264,9 +276,16 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
 
   // Register all routes using BaseRouter
   baseRouter.registerRoutes([
-    // List chats (streaming)
+    // Get chats (non-streaming JSON response)
     {
       path: '/',
+      method: 'GET',
+      handler: getChatsHandler,
+      ipcChannel: 'getChats'
+    },
+    // Stream chats (streaming SSE response)
+    {
+      path: '/stream',
       method: 'GET',
       handler: listChatsHandler,
       streaming: true,

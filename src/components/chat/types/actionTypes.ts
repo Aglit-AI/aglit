@@ -5,6 +5,7 @@ import {
   CalendarListPreview, 
   DriveListPreview, 
   GmailListPreview,
+  BrowserActionPreview,
   ParametersPreview 
 } from '../components/actionPreviews';
 
@@ -17,6 +18,7 @@ export type ActionType =
   | 'calendar_list'
   | 'drive_list'
   | 'gmail_list'
+  | 'browser_action'
   | 'default';
 
 /**
@@ -75,6 +77,56 @@ export const ACTION_TYPE_MAP: Record<string, ActionComponentConfig> = {
   'google_gmail_list': {
     type: 'gmail_list',
     previewComponent: GmailListPreview
+  },
+  
+  // Browser tools
+  'create_browser_session': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'close_browser_session': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'navigate_to_url': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'click_element': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'fill_input': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'wait_for_selector': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'get_text_content': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'get_element_attribute': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'get_page_title': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'get_page_url': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'take_screenshot': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
+  },
+  'execute_javascript': {
+    type: 'browser_action',
+    previewComponent: BrowserActionPreview
   }
 };
 

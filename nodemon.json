@@ -1,10 +1,15 @@
 {
-  "watch": ["dist-electron/**/*"],
-  "ext": "js",
+  "watch": ["electron/**/*", "shared/**/*"],
+  "ext": "ts",
   "ignore": [
     "node_modules/**/*", 
-    "dist-electron/mcp-server/**/*",
-    "dist-electron/**/*.map"
+    "dist-electron/**/*",
+    "*.log",
+    "test-results/**/*",
+    "playwright-report/**/*", 
+    "test-artifacts/**/*",
+    ".coverage/**/*",
+    "coverage/**/*"
   ],
   "delay": 1000,
   "env": {
@@ -12,7 +17,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "electron dist-electron/electron/main.js",
+  "exec": "tsc -p tsconfig.electron.json && electron dist-electron/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to changes'"
   }

@@ -23,8 +23,6 @@ export default function App() {
     startChatStream,
     stopChatStream,
     setActiveChat,
-    startAutoRefresh,
-    stopAutoRefresh,
   } = useChatStateStore();
 
   const currentChat = currentChatId ? getChat(currentChatId) : undefined;
@@ -56,26 +54,28 @@ export default function App() {
 
   // Start streaming chats for real-time sync
   useEffect(() => {
-    // Start streaming chat updates for real-time sync (includes initial load)
-    startChatStream();
+    // Load chats on app startup and start streaming for real-time sync
+    const initializeChats = async () => {
+      try {
+        // First try to load chats directly
+        await listChats();
+        // Then start streaming for real-time updates
+        startChatStream();
+      } catch (error) {
+        console.warn('Failed to initialize chats:', error);
+        // Still try streaming as fallback
+        startChatStream();
+      }
+    };
+
+    initializeChats();
 
     // Cleanup stream on unmount
     return () => {
       stopChatStream();
     };
-  }, [startChatStream, stopChatStream]);
+  }, [startChatStream, stopChatStream, listChats]);
 
-  // Initialize automatic chat synchronization
-  useEffect(() => {
-    console.log('🔄 [APP INIT] Starting auto-refresh for chat synchronization...');
-    startAutoRefresh();
-
-    // Cleanup auto-refresh on unmount
-    return () => {
-      console.log('🔄 [APP CLEANUP] Stopping auto-refresh...');
-      stopAutoRefresh();
-    };
-  }, [startAutoRefresh, stopAutoRefresh]);
 
   // Browser view cleanup removed - functionality not currently needed
 

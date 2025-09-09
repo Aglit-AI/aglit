@@ -93,6 +93,8 @@ interface ChatState {
   startChatStream: () => void;
   stopChatStream: () => void;
   addMessageToChat: (chatId: string, message: Message) => Promise<void>;
+  syncMessageToBackend: (chatId: string, messageIndex: number, message: Message) => Promise<void>;
+  updateMessageInChat: (chatId: string, messageIndex: number, updates: Partial<Message>) => Promise<void>;
   clearChats: () => Promise<void>;
 }
 
@@ -376,7 +378,7 @@ export const useChatStateStore = create<ChatState>()(
         }
 
         try {
-          const streamUrl = getApiUrl('/chats');
+          const streamUrl = getApiUrl('/chats/stream');
           const eventSource = new EventSource(streamUrl);
 
           eventSource.onmessage = (event) => {
@@ -480,9 +482,22 @@ export const useChatStateStore = create<ChatState>()(
 
       addMessageToChat: async (chatId: string, message: Message) => {
         try {
-          // Save message to backend
+          // Save message to backend - try IPC first, fallback to HTTP
           if (window.electronAPI && 'addMessage' in window.electronAPI) {
             await (window.electronAPI as any).addMessage(DEFAULT_USER_ID, chatId, message);
+          } else {
+            // Fallback to direct HTTP call for web browsers
+            const response = await fetch(getApiUrl(`/chats/${chatId}/messages`), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(message),
+            });
+
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`);
+            }
           }
         } catch (error) {
           console.error('Failed to save message to backend:', error);
@@ -500,6 +515,83 @@ export const useChatStateStore = create<ChatState>()(
           const newChats = [...chatState.chats];
           newChats[chatIndex] = updatedChat;
           set({ chats: newChats });
+        }
+      },
+
+      syncMessageToBackend: async (chatId: string, messageIndex: number, message: Message) => {
+        try {
+          // Sync message updates to backend - try IPC first, fallback to HTTP
+          if (window.electronAPI && 'updateMessage' in window.electronAPI) {
+            await (window.electronAPI as any).updateMessage(DEFAULT_USER_ID, chatId, messageIndex, message);
+          } else {
+            // Fallback to direct HTTP call for web browsers
+            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(message),
+            });
+
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`);
+            }
+          }
+        } catch (error) {
+          console.error('Failed to sync message to backend:', error);
+        }
+      },
+
+      updateMessageInChat: async (chatId: string, messageIndex: number, updates: Partial<Message>) => {
+        // Get current message to merge updates
+        const chatState = get();
+        const chat = chatState.chats.find(c => c.id === chatId);
+        if (!chat || messageIndex >= chat.messages.length) {
+          console.error('Chat or message not found for update:', { chatId, messageIndex });
+          return;
+        }
+
+        const currentMessage = chat.messages[messageIndex];
+        const updatedMessage: Message = { ...currentMessage, ...updates };
+
+        try {
+          // First, sync to backend - try IPC first, fallback to HTTP
+          if (window.electronAPI && 'updateMessage' in window.electronAPI) {
+            await (window.electronAPI as any).updateMessage(DEFAULT_USER_ID, chatId, messageIndex, updatedMessage);
+          } else {
+            // Fallback to direct HTTP call for web browsers
+            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(updatedMessage),
+            });
+
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`);
+            }
+          }
+
+          // Only update local state after successful backend sync
+          const updatedChat = {
+            ...chat,
+            messages: chat.messages.map((msg, idx) => 
+              idx === messageIndex ? updatedMessage : msg
+            ),
+            updatedAt: new Date(),
+          };
+          
+          const newChats = chatState.chats.map(c => 
+            c.id === chatId ? updatedChat : c
+          );
+          
+          set({ chats: newChats });
+
+          console.log('✅ Message updated and synced to backend:', { chatId, messageIndex, updates: Object.keys(updates) });
+        } catch (error) {
+          console.error('Failed to update message in backend:', error);
+          // Don't update local state if backend sync failed
         }
       },
 
