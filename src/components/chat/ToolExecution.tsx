@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle, Clock, Loader2, XCircle, AlertCircle } from 'lucide-react';
+
 import jsonic from 'jsonic';
+import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
 import { useGetAgent } from '../../hooks/useAgents';
 import { useToolExecution } from '../../hooks/useTools';
@@ -9,8 +10,8 @@ import { useMessageStore } from '../../stores/messageStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { Message } from '../types';
-import { ToolParams } from './components/ToolParams';
 import { ToolOutput } from './components/ToolOutput';
+import { ToolParams } from './components/ToolParams';
 
 interface ToolExecutionProps {
   messageContent?: string;
@@ -25,17 +26,19 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   message,
   chatId,
   agentId,
-  onComplete
+  onComplete,
 }) => {
   const [toolCall, setToolCall] = useState<any>(null);
-  const [status, setStatus] = useState<'parsing' | 'pending' | 'executing' | 'completed' | 'error'>('parsing');
+  const [status, setStatus] = useState<'parsing' | 'pending' | 'executing' | 'completed' | 'error'>(
+    'parsing'
+  );
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Extract values from either interface
   const currentChatId = chatId || message?.chatId;
   const content = messageContent || message?.content || '';
-  
+
   // Get agent ID from chat state if not provided directly
   const { chats } = useChatStateStore();
   const chat = currentChatId ? chats.find(c => c.id === currentChatId) : null;
@@ -80,7 +83,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   useEffect(() => {
     if (toolCall && status === 'pending') {
       const isAutoExecute = agent?.autoExecuteTools?.[toolCall.name] === true;
-      
+
       if (isAutoExecute) {
         handleExecute();
       }
@@ -103,35 +106,10 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
 
       setResult(response);
       setStatus('completed');
-      
-      // Only continue AI response if the chat hasn't been stopped by user
-      const messageStore = useMessageStore.getState();
-      const chatStateStore = useChatStateStore.getState();
-      
-      if (!messageStore.stoppedChats.has(currentChatId)) {
-        // Send invisible message with tool execution response first
-        const toolResultMessage = {
-          id: `tool-result-${Date.now()}`,
-          chatId: currentChatId,
-          content: JSON.stringify({
-            tool_name: toolCall.name,
-            tool_result: response
-          }),
-          participant: { name: 'System', id: 'system' },
-          type: 'text' as MessageType,
-          timestamp: new Date(),
-          isHiddenFromUser: true // Make it invisible to user
-        };
-        
-        await messageStore.sendMessage(toolResultMessage);
-        
-        // Then trigger AI response
-        const { triggerAIResponse } = messageStore;
-        await triggerAIResponse(currentChatId, 'Please continue with your response based on the tool results.');
-      } else {
-        console.log(`🛑 Tool completed but chat ${currentChatId} is stopped - not continuing AI response`);
-      }
-      
+
+      // Just complete the tool execution - don't trigger any more responses
+      console.log(`✅ Tool ${toolCall.name} completed successfully for chat ${currentChatId}`);
+
       onComplete?.();
     } catch (err: any) {
       setError(err.message || 'Tool execution failed');
@@ -181,7 +159,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
     <ToolCard className="space-y-3 p-4">
       {/* Tool Header */}
       <div className="flex items-center gap-2">
-        {React.createElement(toolIcon, { size: 16, className: "text-gray-600" })}
+        {React.createElement(toolIcon, { size: 16, className: 'text-gray-600' })}
         <span className="font-medium text-gray-900">{toolDisplayName}</span>
         <StatusIcon status={status} />
       </div>
@@ -216,9 +194,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       )}
 
       {/* Tool Result */}
-      {status === 'completed' && result && (
-        <ToolOutput result={result} toolName={toolCall.name} />
-      )}
+      {status === 'completed' && result && <ToolOutput result={result} toolName={toolCall.name} />}
     </ToolCard>
   );
 };
