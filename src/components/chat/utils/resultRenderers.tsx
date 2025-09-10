@@ -39,6 +39,9 @@ export function renderSpecializedResult(
   const extractData = (result: any) => {
     if (!result) return result;
     
+    // MCP format with structuredContent (preferred for tool rendering)
+    if (result.structuredContent) return result.structuredContent;
+    
     // MCP format with _meta.toolResult
     if (result._meta?.toolResult) return result._meta.toolResult;
     

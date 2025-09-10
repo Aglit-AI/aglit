@@ -9,7 +9,7 @@
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --watch dist-electron --exec electron dist-electron/electron/main.js\"",
     "dev:web": "vite",
     "dev:backend": "echo 'Backend now runs in Electron - use npm run dev instead'",
-    "dev:electron": "tsc -p tsconfig.electron.json && nodemon",
+    "dev:electron": "nodemon",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:ui && npm run build:electron",

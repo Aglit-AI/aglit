@@ -4,12 +4,14 @@ import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 import { ToolExecutionContext } from '../../tool-registry.js';
 import { ModelManagementService } from '../../../routers/services/model-management-service.js';
 import { ContextManager } from '../../../services/context-manager.js';
+import { ChatService } from '../../../services/chat-service.js';
+import { ToolRegistry } from '../../tool-registry.js';
 
 export class SystemToolsProvider extends ToolProvider {
   name = 'System';
   requiresAuth = false;
   authProviderId = '';
-  
+
   private modelManagementService = new ModelManagementService();
   private contextManager = new ContextManager();
 
@@ -43,29 +45,29 @@ export class SystemToolsProvider extends ToolProvider {
           required: [],
         },
       },
-      {
-        id: 'delegate',
-        name: 'delegate',
-        description:
-          'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Use this after finding files with google_drive_list to process each file individually.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- After using google_drive_list to find files\n- When you have multiple files to process from the search results\n- Delegate each file ID individually to separate agents\n- Each agent processes exactly 1 file and returns extracted data\n\nEXAMPLE WORKFLOW:\n1. Use google_drive_list to find documents\n2. Delegate file abc123: "Process file abc123 and extract relevant information"\n3. Delegate file def456: "Process file def456 and extract relevant information"\n4. Delegate file ghi789: "Process file ghi789 and extract relevant information"\n5. Continue for each file from the search results\n6. After all delegations complete, create summary\n\nALWAYS include the specific file ID in the request.',
-        category: 'system',
-        providerId: 'system', 
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            name: {
-              type: 'string',
-              description: 'A descriptive name for the delegated agent (e.g., "Document Processor for file abc123")',
-            },
-            request: {
-              type: 'string',
-              description: 'The specific, focused task with file IDs included. Example: "Read file ID abc123 and extract the key information needed"',
-            }
-          },
-          required: ['name', 'request'],
-        },
-      },
+      // {
+      //   id: 'delegate',
+      //   name: 'delegate',
+      //   description:
+      //     'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Use this after finding files with google_drive_list to process each file individually.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- After using google_drive_list to find files\n- When you have multiple files to process from the search results\n- Delegate each file ID individually to separate agents\n- Each agent processes exactly 1 file and returns extracted data\n\nEXAMPLE WORKFLOW:\n1. Use google_drive_list to find documents\n2. Delegate file abc123: "Process file abc123 and extract relevant information"\n3. Delegate file def456: "Process file def456 and extract relevant information"\n4. Delegate file ghi789: "Process file ghi789 and extract relevant information"\n5. Continue for each file from the search results\n6. After all delegations complete, create summary\n\nALWAYS include the specific file ID in the request.',
+      //   category: 'system',
+      //   providerId: 'system',
+      //   requiresAuth: false,
+      //   inputSchema: {
+      //     type: 'object',
+      //     properties: {
+      //       name: {
+      //         type: 'string',
+      //         description: 'A descriptive name for the delegated agent (e.g., "Document Processor for file abc123")',
+      //       },
+      //       request: {
+      //         type: 'string',
+      //         description: 'The specific, focused task with file IDs included. Example: "Read file ID abc123 and extract the key information needed"',
+      //       }
+      //     },
+      //     required: ['name', 'request'],
+      //   },
+      // },
       // {
       //   id: 'cite_document',
       //   name: 'Cite Document Content',
@@ -191,9 +193,9 @@ export class SystemToolsProvider extends ToolProvider {
         };
         return this.createSuccessResult(result, context);
       }
-      case 'delegate': {
-        return await this.handleDelegate(args, context);
-      }
+      // case 'delegate': {
+      //   return await this.handleDelegate(args, context);
+      // }
       case 'cite_document': {
         const result = {
           citation: this.formatCitation(args),
@@ -299,11 +301,11 @@ export class SystemToolsProvider extends ToolProvider {
 
   private async handleDelegatedCompletion(args: any, context: ToolExecutionContext): Promise<CallToolResult> {
     const { summary, reason } = args;
-    
-    console.log('🔄 [DELEGATED COMPLETION] Merging results back to parent:', { 
-      summary, 
+
+    console.log('🔄 [DELEGATED COMPLETION] Merging results back to parent:', {
+      summary,
       delegationLevel: context.chat?.delegationLevel,
-      parentChatId: context.chat?.parentChatId 
+      parentChatId: context.chat?.parentChatId
     });
 
     try {
@@ -318,7 +320,7 @@ export class SystemToolsProvider extends ToolProvider {
       // Get all messages from the delegated chat to create a summary
       const delegatedChat = context.chat;
       const delegatedAgentName = delegatedChat?.title?.replace('[DELEGATED] ', '') || 'Delegated Agent';
-      
+
       // Collect key information from the delegated chat
       const delegatedMessages = delegatedChat.messages || [];
       const lastAssistantMessage = delegatedMessages
@@ -362,11 +364,11 @@ ${lastAssistantMessage?.content ? `**Final Response:** ${lastAssistantMessage.co
 
   private async handleDelegatedPromptUser(args: any, context: ToolExecutionContext): Promise<CallToolResult> {
     const { question, context: argContext, reason } = args;
-    
-    console.log('🔄 [DELEGATED PROMPT] Routing prompt to parent agent:', { 
-      question, 
+
+    console.log('🔄 [DELEGATED PROMPT] Routing prompt to parent agent:', {
+      question,
       delegationLevel: context.chat?.delegationLevel,
-      parentChatId: context.chat?.parentChatId 
+      parentChatId: context.chat?.parentChatId
     });
 
     try {
@@ -425,8 +427,8 @@ ${reason ? `**Reason:** ${reason}` : ''}
 
   private async handleDelegate(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     const { name, request } = args;
-    
-    console.log('🔄 [DELEGATE] Starting delegation:', { name, request });
+
+    console.log('🔄 [DELEGATE] Creating delegated chat:', { name, request });
 
     if (!context?.chat) {
       return this.createErrorResult('No chat context available for delegation');
@@ -444,51 +446,52 @@ ${reason ? `**Reason:** ${reason}` : ''}
     }
 
     try {
-      // Import ChatService to create delegated chat
+      // Import required services
       const { ChatService } = await import('../../../services/chat-service.js');
+      const { AgentChatService } = await import('../../../routers/services/agent-chat-service.js');
+
       const chatService = new ChatService();
 
-      // Create delegated chat with inherited context
-      const delegatedChatId = `${context.chatId}_delegate_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
-      
-      const delegatedChat = await chatService.createChat(
+      // Create delegated chat using the proper delegation method
+      const delegatedChat = await chatService.createDelegatedChat(
         context.userId || 'default-user',
-        `[DELEGATED] ${name}`,
-        request,
-        'executive-assistant-default' // Use default agent for delegation
+        context.chatId || context.chat.id, // parent chat ID
+        name, // agent name 
+        request, // delegated request
+        'executive-assistant-default' // agent ID
       );
 
-      // Set delegation properties
-      await chatService.updateChat(context.userId || 'default-user', delegatedChat.id, {
-        delegationLevel: currentLevel + 1,
-        parentChatId: context.chatId,
-        // Inherit context variables from parent
-        contextVariables: { ...context.chat.contextVariables },
-        contextVectorSets: { ...context.chat.contextVectorSets }
-      });
+      console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} - processing automatically`);
 
-      console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} at level ${currentLevel + 1}`);
+      // Just return the essential message - nothing else
+      const message = `✅ Delegated task "${name}" to specialized agent - processing in background. Results will be merged back when complete.`;
 
-      // The delegated chat is now created and will auto-start based on delegation level
-      // No manual trigger needed - the chat service will handle auto-start
-
-      const result = {
-        delegatedChatId: delegatedChat.id,
-        delegatedAgentName: name,
-        delegationLevel: currentLevel + 1,
-        parentChatId: context.chatId,
-        request: request,
-        status: 'delegated',
-        message: `Task has been delegated to ${name}. The specialized agent will work on: "${request}"`
+      // Create success result with structured content containing only the message string
+      const content: TextContent = {
+        type: 'text',
+        text: message
       };
 
-      return this.createSuccessResult(result, context);
+      return {
+        content: [content],
+        isError: false,
+        _meta: {
+          toolName: 'delegate',
+          // Store technical details in meta, not in main content
+          delegatedChatId: delegatedChat.id,
+          delegationLevel: currentLevel + 1,
+          parentChatId: context.chatId || context.chat.id,
+          structuredContent: message // Move structured content to meta
+          // Don't pass context variables to prevent bloating delegated chats
+        }
+      };
 
     } catch (error) {
       console.error('🔄 [DELEGATE] Delegation failed:', error);
       return this.createErrorResult(`Failed to delegate task: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
+
 
 
 }

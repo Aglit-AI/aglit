@@ -15,9 +15,9 @@ export class GoogleDriveListTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        search: { 
+        query: { 
           type: 'string', 
-          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Be BROAD in your searches to find all relevant files. Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'report\'", "fullText contains \'quarterly\'"' 
+          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Be BROAD in your searches to find all relevant files. Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'report\'", "fullText contains \'quarterly\'". Avoid mimeType filters - keep queries simple.' 
         },
         limit: { 
           type: 'number', 
@@ -28,7 +28,7 @@ export class GoogleDriveListTool extends GoogleToolBase {
           description: 'Number of files to skip (for pagination)' 
         }
       },
-      required: ['search']
+      required: ['query']
     };
   }
 
@@ -71,12 +71,12 @@ export class GoogleDriveListTool extends GoogleToolBase {
       const auth = this.createAuthClient(userConnection);
       const drive = google.drive({ version: 'v3', auth });
 
-      // Use search query verbatim from AI - no transformation
-      if (!parameters.search || typeof parameters.search !== 'string') {
+      // Use query verbatim from AI - no transformation
+      if (!parameters.query || typeof parameters.query !== 'string') {
         throw new Error('Search query is required');
       }
 
-      let query = parameters.search.trim();
+      let query = parameters.query.trim();
       console.log('📁 Using search query verbatim:', query);
 
       // Handle limit and offset parameters

@@ -8,6 +8,7 @@ export class StreamUtils {
     const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
     let match;
     const parsedToolCalls: any[] = [];
+    const malformedToolCalls: any[] = [];
 
     while ((match = toolCallPattern.exec(content)) !== null) {
       try {
@@ -21,6 +22,18 @@ export class StreamUtils {
             name: toolCall.name,
             arguments: toolCall.arguments,
           });
+        } else {
+          // Track malformed tool calls for debugging
+          malformedToolCalls.push({
+            originalText: toolCallText,
+            parsed: toolCall,
+            issue: !toolCall.name ? 'missing or empty name field' : 'missing arguments field'
+          });
+          console.warn('🚨 [MALFORMED-TOOL] Found malformed tool call:', {
+            originalText: toolCallText,
+            parsed: toolCall,
+            issue: !toolCall.name ? 'missing or empty name field' : 'missing arguments field'
+          });
         }
       } catch (e) {
         console.warn('Failed to parse tool call from message:', {
@@ -30,7 +43,34 @@ export class StreamUtils {
       }
     }
 
+    // Log summary if we found malformed tool calls
+    if (malformedToolCalls.length > 0) {
+      console.error(`🚨 [MALFORMED-TOOLS] Found ${malformedToolCalls.length} malformed tool calls out of ${parsedToolCalls.length + malformedToolCalls.length} total. Model may need correction.`);
+    }
+
     return parsedToolCalls;
+  }
+
+  // Check if content has malformed tool calls that need correction
+  static hasMalformedToolCalls(content: string): boolean {
+    const toolCallPattern = /```tool_call\s*\n([\s\S]*?)\n```/g;
+    let match;
+
+    while ((match = toolCallPattern.exec(content)) !== null) {
+      try {
+        const toolCallText = match[1].trim();
+        const toolCall = jsonic(toolCallText);
+        
+        // Check if tool call is malformed (missing or empty name/arguments)
+        if (!toolCall.name || !toolCall.arguments) {
+          return true;
+        }
+      } catch (e) {
+        return true; // If we can't parse it, it's malformed
+      }
+    }
+
+    return false;
   }
 
   // Convert tool calls to action proposals

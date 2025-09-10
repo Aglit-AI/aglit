@@ -15,15 +15,28 @@ export class UserToolsService {
     const unavailableTools: Array<any & { reason: string }> = [];
 
     for (const tool of allTools) {
+      // Create a serializable version of the tool (remove functions and non-serializable objects)
+      const serializableTool = {
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        category: tool.category,
+        inputSchema: tool.inputSchema,
+        outputSchema: tool.outputSchema,
+        providerId: tool.providerId,
+        requiresAuth: tool.requiresAuth,
+        // Explicitly exclude functions and other non-serializable properties
+      };
+
       if (tool.requiresAuth) {
         const connection = this.oauthManager.getConnection(userId, tool.providerId || '');
         if (connection) {
-          availableTools.push(tool);
+          availableTools.push(serializableTool);
         } else {
-          unavailableTools.push({ ...tool, reason: 'Authentication required' });
+          unavailableTools.push({ ...serializableTool, reason: 'Authentication required' });
         }
       } else {
-        availableTools.push(tool);
+        availableTools.push(serializableTool);
       }
     }
 

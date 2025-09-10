@@ -1,6 +1,13 @@
 import { Chat, Message } from '../components/types';
 import { getApiUrl } from '../config/api';
 
+// Extend Window interface for stream handling
+declare global {
+  interface Window {
+    handleStreamData?: (data: any) => void;
+  }
+}
+
 /**
  * Unified API service that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -250,16 +257,85 @@ class UnifiedAPIService {
     );
   }
 
-  // Model execution methods
-  async streamChat(chatId: string, messageContent: string, agentId: string): Promise<any> {
-    return this.callAPI<any>(
-      'streamChat',
+  // Model execution methods - Special handling for streaming
+  async streamChat(chatId: string, requestBody: any, agentId: string): Promise<any> {
+    // Try IPC first if available
+    if (this.isElectron()) {
+      try {
+        const electronAPI = window.electronAPI as any;
+        if (electronAPI.streamChat) {
+          const result = await electronAPI.streamChat(chatId, requestBody, agentId);
+          console.log(`✅ [API] streamChat via IPC:`, result);
+          return result;
+        }
+      } catch (ipcError) {
+        console.warn(`⚠️ [API] streamChat IPC failed, falling back to REST:`, ipcError);
+      }
+    }
+
+    // Fallback to REST with proper SSE handling
+    try {
+      const response = await fetch(getApiUrl(`/agents/${agentId}/send`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      if (!response.ok) {
+        throw new Error(`REST API error: ${response.status} ${response.statusText}`);
+      }
+
+      // Handle SSE stream
+      if (!response.body) {
+        throw new Error('No response body for streaming');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value);
+          const lines = chunk.split('\n').filter(line => line.trim());
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              try {
+                const data = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
+                if (window.handleStreamData) {
+                  window.handleStreamData(data);
+                }
+              } catch (parseError) {
+                console.warn('Failed to parse SSE data:', line);
+              }
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      console.log(`✅ [API] streamChat via REST completed`);
+      return { success: true };
+    } catch (restError) {
+      console.error(`❌ [API] streamChat failed via both IPC and REST:`, restError);
+      throw restError;
+    }
+  }
+
+  async stopStream(chatId: string): Promise<{ success: boolean }> {
+    return this.callAPI<{ success: boolean }>(
+      'stopStream',
       {
         method: 'POST',
-        path: `/chats/${chatId}/stream`,
-        body: { messageContent, agentId },
+        path: `/chats/${chatId}/stop`,
       },
-      [chatId, messageContent, agentId]
+      [chatId]
     );
   }
 

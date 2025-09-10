@@ -34,17 +34,41 @@ export function ChatInput({
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
-  const { sendMessage, stopStream } = useMessageStore();
+  const sendMessage = useMessageStore(state => state.sendMessage);
+  const stopStream = useMessageStore(state => state.stopStream);
   const { currentChatId, chats } = useChatStateStore();
   const { getAgentTools } = useAgentTools();
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Check if there's an active stream for the current chat
+  // Check if there's any activity for the current chat - only show stop button while actively streaming
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
-  const { isStreaming } = useMessageStore();
-  const isStreamActive = currentChatId ? isStreaming(currentChatId) : false;
+  const isActivelyStreaming = useMessageStore(state => currentChatId ? state.isStreaming(currentChatId) : false);
+  
+  // Simple chat active state - only show Send button when user input is genuinely needed
+  const isChatActive = () => {
+    if (!currentChat || !currentChatId) return false; // Empty/no chat = show Send
+    if (isActivelyStreaming) return true; // Actively streaming = show Stop
+    
+    // Check if chat was manually stopped by user
+    const messageStore = useMessageStore.getState();
+    if (messageStore.stoppedChats.has(currentChatId)) return false; // User stopped = show Send
+    
+    const lastMessage = currentChat.messages[currentChat.messages.length - 1];
+    if (!lastMessage || currentChat.messages.length === 0) return false; // Empty chat = show Send
+    
+    // If last message is from user, chat is active (AI should respond)
+    if (lastMessage.participant?.name === 'User') return true; // Show Stop
+    
+    // If last message contains tool calls, chat is active (tool execution will continue)
+    if (lastMessage.content.includes('```tool_call')) return true; // Show Stop
+    
+    // If assistant finished without tool calls, ready for user input
+    return false; // Show Send
+  };
+  
+  const showStopButton = isChatActive();
   
   // Use chat's agent or fall back to global current agent
   const effectiveAgentId = currentChat?.agentId || currentAgentId;
@@ -60,13 +84,23 @@ export function ChatInput({
     onInputChange?.(newValue);
   };
 
-  const handleStopStream = () => {
-    stopStream(currentChatId);
+  const handleStopStream = async () => {
+    if (currentChatId) {
+      await stopStream(currentChatId);
+    }
   };
 
   const handleSendMessage = async () => {
     const content = currentInput.trim();
     if (!content && attachedFiles.length === 0) return;
+
+    // Clear stopped state immediately when user starts sending (before AI response triggers)
+    if (currentChatId) {
+      const messageStore = useMessageStore.getState();
+      useMessageStore.setState(state => ({
+        stoppedChats: new Set([...state.stoppedChats].filter(id => id !== currentChatId))
+      }));
+    }
 
     // Include attachment filenames inline so downstream parsing can pick them up
     const attachmentNote =
@@ -130,7 +164,7 @@ export function ChatInput({
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (isStreamActive) {
+      if (isActivelyStreaming) {
         handleStopStream();
       } else {
         handleSendMessage();
@@ -311,7 +345,7 @@ export function ChatInput({
         </div>
 
         <div className="flex items-center gap-2">
-          {isStreamActive ? (
+          {showStopButton ? (
             <button
               onClick={handleStopStream}
               className="grid place-items-center rounded-full bg-red-500 hover:bg-red-600 w-9 h-9 text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-red-500"

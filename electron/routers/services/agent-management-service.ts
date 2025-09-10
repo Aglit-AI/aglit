@@ -47,6 +47,8 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args, userId, chatId } = req.body;
+      
+      // Parameters now properly extracted
 
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
@@ -107,7 +109,7 @@ export class AgentManagementService {
         const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId, undefined, undefined);
         
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}, hasUpdatedContext: ${!!result?.updatedContext}`);
+        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
         // Send only the final result
         const event = JSON.stringify({ type: 'result', data: result, timestamp: Date.now() });
@@ -288,29 +290,12 @@ export class AgentManagementService {
         const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId);
         
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}, hasUpdatedContext: ${!!result?.updatedContext}`);
+        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
         
-        // Include updated context in _meta if present
-        if (result.updatedContext) {
-          const { chatId: updatedChatId, chat } = result.updatedContext;
-          
-          const updatedChatContext: UpdatedChatContext = {
-            chatId: updatedChatId,
-            chat,
-            hasContextVariables: !!(chat.contextVariables),
-            variableNames: Object.keys(chat.contextVariables || {}),
-            vectorSetIds: Object.keys(chat.contextVectorSets || {})
-          };
-          
-          mcpResult._meta = {
-            ...(mcpResult._meta || {}),
-            updatedChatContext
-          };
-          console.log(`📤 [RESPONSE] Including updatedChatContext in response with ${Object.keys(chat.contextVariables || {}).length} variables`);
-        }
+        // updatedContext handling removed - no longer needed in _meta response
 
         const response: JSONRPCResponse = {
           jsonrpc: '2.0',

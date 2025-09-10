@@ -15,6 +15,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    open: false, // Prevent auto-opening browser since we use Electron
     hmr: {
       port: 5173,
       overlay: true,

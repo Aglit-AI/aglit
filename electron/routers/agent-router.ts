@@ -83,6 +83,71 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
+  // EMERGENCY: Cancel all streams to prevent GPU overheating
+  router.post('/emergency/cancel-all-streams', (req, res) => {
+    try {
+      console.log('🚨 [EMERGENCY] Cancelling all active streams to prevent GPU overload');
+      const cancelled = agentChatService.cancelAllStreams();
+      res.json({ 
+        success: true, 
+        cancelled,
+        message: `Emergency stop: Cancelled ${cancelled} active streams`
+      });
+    } catch (error) {
+      console.error('Emergency cancel error:', error);
+      res.status(500).json({ error: 'Failed to cancel streams' });
+    }
+  });
+
+  // ENHANCED EMERGENCY: Cancel streams and optionally force model unload
+  router.post('/emergency/full-stop', async (req, res) => {
+    try {
+      const { forceUnload } = req.body;
+      
+      console.log(`🚨 [ENHANCED-EMERGENCY] Full stop initiated, forceUnload: ${forceUnload}`);
+      
+      // Cancel all active streams
+      const cancelledCount = agentChatService.cancelAllStreams();
+      
+      let unloadResult = null;
+      if (forceUnload) {
+        // Force unload model if requested
+        await agentChatService.forceUnloadModel();
+        unloadResult = 'Model force unload requested';
+      }
+      
+      res.json({
+        success: true,
+        message: `Enhanced emergency stop completed. Cancelled ${cancelledCount} active streams.`,
+        data: {
+          cancelledStreams: cancelledCount,
+          unloadResult
+        }
+      });
+    } catch (error) {
+      console.error('Enhanced emergency stop error:', error);
+      res.status(500).json({ 
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to perform enhanced emergency stop' 
+      });
+    }
+  });
+
+  // EMERGENCY: Force unload Ollama model
+  router.post('/emergency/unload-model', async (req, res) => {
+    try {
+      console.log('🔥 [EMERGENCY] Force unloading Ollama model');
+      await agentChatService.forceUnloadModel();
+      res.json({ 
+        success: true, 
+        message: 'Emergency model unload completed'
+      });
+    } catch (error) {
+      console.error('Emergency unload error:', error);
+      res.status(500).json({ error: 'Failed to unload model' });
+    }
+  });
+
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // No dynamic agent management needed
 

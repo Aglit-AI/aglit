@@ -104,6 +104,7 @@ interface ChatState {
     messageIndex: number,
     updates: Partial<Message>
   ) => Promise<void>;
+  removeLastMessage: (chatId: string) => Promise<void>;
   clearChats: () => Promise<void>;
 }
 
@@ -637,6 +638,61 @@ export const useChatStateStore = create<ChatState>()(
         } catch (error) {
           console.error('Failed to update message in backend:', error);
           // Don't update local state if backend sync failed
+        }
+      },
+
+      removeLastMessage: async (chatId: string) => {
+        const chatState = get();
+        const chat = chatState.chats.find(c => c.id === chatId);
+        if (!chat || chat.messages.length === 0) {
+          console.error('Chat not found or has no messages to remove:', chatId);
+          return;
+        }
+
+        const lastMessageIndex = chat.messages.length - 1;
+        try {
+          // Remove from backend first
+          if (window.electronAPI && 'removeMessage' in window.electronAPI) {
+            await (window.electronAPI as any).removeMessage(DEFAULT_USER_ID, chatId, lastMessageIndex);
+          } else {
+            // Fallback to HTTP for web browsers (if backend supports it)
+            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${lastMessageIndex}`), {
+              method: 'DELETE',
+            });
+            
+            if (!response.ok) {
+              throw new Error(`HTTP error! status: ${response.status}`);
+            }
+          }
+
+          // Update local state after successful backend removal
+          const updatedMessages = chat.messages.slice(0, -1); // Remove last message
+          const updatedChat = {
+            ...chat,
+            messages: updatedMessages,
+            updatedAt: new Date(),
+          };
+
+          set({
+            chats: chatState.chats.map(c => c.id === chatId ? updatedChat : c),
+          });
+
+          console.log(`✅ [REMOVE-MESSAGE] Removed last message from chat ${chatId}`);
+        } catch (error) {
+          console.error('Failed to remove message from backend:', error);
+          // For retry scenarios, we still want to remove locally to trigger retry
+          const updatedMessages = chat.messages.slice(0, -1);
+          const updatedChat = {
+            ...chat,
+            messages: updatedMessages,
+            updatedAt: new Date(),
+          };
+
+          set({
+            chats: chatState.chats.map(c => c.id === chatId ? updatedChat : c),
+          });
+          
+          console.log(`⚠️ [REMOVE-MESSAGE] Removed message locally despite backend error`);
         }
       },
 

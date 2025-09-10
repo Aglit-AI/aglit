@@ -274,6 +274,25 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
     }
   };
 
+  // Stop stream for a chat handler
+  const stopStreamHandler = async (req: Request, res: Response) => {
+    try {
+      const { chatId } = req.params;
+      
+      if (deps.agentChatService) {
+        const cancelled = deps.agentChatService.cancelStream(chatId);
+        console.log(`🛑 Stream stop requested for chat ${chatId}, cancelled: ${cancelled}`);
+        res.json({ success: true, cancelled });
+      } else {
+        console.warn('⚠️ AgentChatService not available, cannot cancel stream');
+        res.json({ success: false, error: 'Agent chat service not available' });
+      }
+    } catch (error) {
+      console.error('Stop stream error:', error);
+      res.status(500).json({ error: 'Failed to stop stream' });
+    }
+  };
+
   // Register all routes using BaseRouter
   baseRouter.registerRoutes([
     // Get chats (non-streaming JSON response)
@@ -339,6 +358,13 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       method: 'PUT',
       handler: updateMessageHandler,
       ipcChannel: 'updateMessage'
+    },
+    // Stop stream for chat
+    {
+      path: '/:chatId/stop',
+      method: 'POST',
+      handler: stopStreamHandler,
+      ipcChannel: 'stopStream'
     },
     // Debug endpoints
     {
