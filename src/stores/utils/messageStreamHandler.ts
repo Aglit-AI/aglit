@@ -30,8 +30,8 @@ export class MessageStreamHandler {
     // Clean up this stream handler from the router
     streamRouter.removeHandler(myStreamId);
 
-    // Stop streaming using messageStore
-    useMessageStore.getState().stopStream(targetChatId);
+    // Mark stream complete without marking chat as user-stopped
+    useMessageStore.getState().stopStream(targetChatId, false);
 
     // Mark chat with new message (will show green bubble on inactive chats only)
     const { currentChatId } = useChatStateStore.getState();

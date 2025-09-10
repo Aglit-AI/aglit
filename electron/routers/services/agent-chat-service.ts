@@ -79,7 +79,7 @@ export class AgentChatService {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'qwen3:latest',
+          model: 'qwen3:4b-instruct',
           messages: [{ role: 'user', content: 'unload' }],
           stream: false,
           options: { keep_alive: 0 }

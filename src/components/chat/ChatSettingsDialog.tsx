@@ -18,7 +18,7 @@ export function ChatSettingsDialog({
   currentTitle,
   onNavigateHome 
 }: ChatSettingsDialogProps) {
-  const { deleteChat, updateChat } = useChatStateStore();
+  const { deleteChat, updateChat, showHiddenMessages, setShowHiddenMessages } = useChatStateStore();
   const [isEditing, setIsEditing] = React.useState(false);
   const [editingTitle, setEditingTitle] = React.useState(currentTitle);
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
@@ -129,6 +129,21 @@ export function ChatSettingsDialog({
             <label className="block text-sm font-medium text-warm-700 dark:text-dark-surface-300 mb-2">
               Actions
             </label>
+            <div className="flex items-center justify-between p-3 bg-warm-50 dark:bg-dark-surface-75 rounded-md mb-3">
+              <div>
+                <div className="text-sm text-warm-900 dark:text-dark-bg-800">Show hidden messages</div>
+                <div className="text-xs text-warm-600 dark:text-dark-surface-500">Toggle debug visibility of system/tool messages</div>
+              </div>
+              <label className="inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="sr-only peer"
+                  checked={!!showHiddenMessages}
+                  onChange={(e) => setShowHiddenMessages(e.target.checked)}
+                />
+                <div className="w-10 h-5 bg-warm-300 peer-focus:outline-none rounded-full peer dark:bg-dark-surface-300 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:w-4 after:h-4 after:bg-white after:border-warm-300 after:border after:rounded-full after:transition-all dark:border-dark-surface-400 peer-checked:bg-blue-600"></div>
+              </label>
+            </div>
             <button
               onClick={handleDeleteClick}
               className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md transition-colors"

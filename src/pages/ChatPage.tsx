@@ -4,7 +4,7 @@ import { Download, Settings } from 'lucide-react';
 
 import { ChatSettingsDialog } from '../components/chat/ChatSettingsDialog';
 import { ChatView } from '../components/chat/ChatView';
-import { Chat, Provider } from '../components/types';
+import { AgentId, Chat, Provider } from '../components/types';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
 
@@ -24,8 +24,36 @@ const ChatPage = memo(function ChatPage({
   onSettingsClick,
 }: ChatPageProps) {
   const [showSettings, setShowSettings] = React.useState(false);
-  const { triggerAIResponse } = useMessageStore();
-  const hasTriggeredAutoSend = useRef<string | null>(null); // Track by chat ID
+  const hasAutoSentRef = useRef<string | null>(null);
+
+  // Auto-send if the last message is from the user (handles initial messages and crash recovery)
+  useEffect(() => {
+    if (!chat || !Array.isArray(chat.messages) || chat.messages.length === 0) return;
+
+    const timeout = setTimeout(() => {
+      const current = useChatStateStore.getState().getChat(chat.id);
+      if (!current || current.messages.length === 0) return;
+
+      const last = current.messages[current.messages.length - 1];
+      const isLastFromUser = last?.from?.id === 'user' || (last as any).role === 'user';
+      if (!isLastFromUser) return;
+
+      // Avoid re-triggering for the same chat
+      if (hasAutoSentRef.current === chat.id) return;
+
+      const { isStreaming, triggerAIResponse } = useMessageStore.getState();
+      if (isStreaming(chat.id)) return;
+
+      console.log('🔁 [CHAT-PAGE] Auto-triggering AI for last user message in chat', chat.id);
+      hasAutoSentRef.current = chat.id;
+      triggerAIResponse(chat.id).catch(err => {
+        console.error('❌ [CHAT-PAGE] Failed to auto-trigger AI response:', err);
+        hasAutoSentRef.current = null;
+      });
+    }, 250); // Small delay to allow any in-flight creation logic to run first
+
+    return () => clearTimeout(timeout);
+  }, [chat]);
 
   // Early return with error state if chat is null/undefined
   if (!chat) {
@@ -49,24 +77,6 @@ const ChatPage = memo(function ChatPage({
       </div>
     );
   }
-
-  // Auto-trigger AI response for new chats with initial message
-  useEffect(() => {
-    if (
-      chat &&
-      chat.messages.length === 1 && // Only one message (the initial user message)
-      chat.messages[0]?.from?.id === 'user' && // It's from user
-      hasTriggeredAutoSend.current !== chat.id // Haven't triggered auto-send for this chat yet
-    ) {
-      const initialMessage = chat.messages[0];
-      hasTriggeredAutoSend.current = chat.id; // Mark this chat as auto-sent
-      
-      console.log('🚀 [CHAT-PAGE] Auto-triggering AI response for new chat:', chat.id);
-      
-      // Use triggerAIResponse to avoid adding another user message
-      triggerAIResponse(chat.id, initialMessage.content, initialMessage.from);
-    }
-  }, [chat?.id, chat?.messages?.length]); // Only depend on chat ID and message count
 
   const handleSettingsClick = () => {
     setShowSettings(true);

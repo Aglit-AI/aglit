@@ -1,4 +1,5 @@
 /// <reference types="react" />
+/// <reference types="vite/client" />
 
 import { StreamData, ChatMessage as ImportedChatMessage } from '../../shared/types/api';
 

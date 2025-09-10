@@ -12,7 +12,6 @@ interface HomePageProps {
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { createChat, setActiveChat } = useChatStateStore();
-  const { sendMessage } = useMessageStore();
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {

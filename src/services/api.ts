@@ -294,6 +294,8 @@ class UnifiedAPIService {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      let sawAnyEvent = false;
+      let sawDone = false;
 
       try {
         while (true) {
@@ -307,6 +309,8 @@ class UnifiedAPIService {
             if (line.startsWith('data: ')) {
               try {
                 const data = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
+                sawAnyEvent = true;
+                if (data && data.done) sawDone = true;
                 if (window.handleStreamData) {
                   window.handleStreamData(data);
                 }
@@ -318,6 +322,16 @@ class UnifiedAPIService {
         }
       } finally {
         reader.releaseLock();
+      }
+
+      // If the server ended the stream without an explicit done event, emit one so UI can finalize
+      if (!sawDone) {
+        try {
+          if (window.handleStreamData) {
+            console.log('⚠️ [API] No explicit done event; emitting synthetic completion');
+            window.handleStreamData({ chatId, done: true });
+          }
+        } catch {}
       }
 
       console.log(`✅ [API] streamChat via REST completed`);
@@ -365,6 +379,18 @@ class UnifiedAPIService {
         body: { url },
       },
       [url]
+    );
+  }
+
+  async sendTrafficLightHover(isHovered: boolean): Promise<void> {
+    return this.callAPI<void>(
+      'sendTrafficLightHover',
+      {
+        method: 'POST',
+        path: '/system/traffic-light-hover',
+        body: { isHovered },
+      },
+      [isHovered]
     );
   }
 

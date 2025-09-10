@@ -5,6 +5,20 @@ import { DEFAULT_MODEL, DEFAULT_MODEL_OPTIONS } from '../config/constants';
 import api from '../services/api';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
+import { ExtendedJSONSchema } from '../../shared/types/api';
+
+// Utility function for variable substitution
+const substituteVariables = (content: string, contextVariables: Record<string, any>): string => {
+  if (!content || !contextVariables) return content;
+
+  let substituted = content;
+  for (const [varName, varValue] of Object.entries(contextVariables)) {
+    const pattern = new RegExp(`\\$\\{${varName}\\}`, 'g');
+    substituted = substituted.replace(pattern, JSON.stringify(varValue));
+  }
+
+  return substituted;
+};
 
 // Shared helper function for building model requests
 const buildModelRequestHelper = async (chat: any, agentId: string) => {
@@ -34,8 +48,25 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
       );
 
       return relevantTools
-        .map((tool: any) => `${tool.id}: ${tool.description || 'No description'}`)
-        .join('\n');
+        .map((tool: any) => {
+          let toolDesc = `${tool.id}: ${tool.description || 'No description'}`;
+
+          // Add input schema if available
+          if (tool.inputSchema && tool.inputSchema.properties) {
+            const params = Object.entries(tool.inputSchema.properties)
+              .map(([name, schema]: [string, any]) => {
+                const required = tool.inputSchema.required?.includes(name) ? ' (required)' : '';
+                const type = schema.type || 'string';
+                const desc = schema.description || '';
+                return `  - ${name}${required}: ${type} - ${desc}`;
+              })
+              .join('\n');
+            toolDesc += `\n${params}`;
+          }
+
+          return toolDesc;
+        })
+        .join('\n\n');
     } catch (error) {
       console.warn('Failed to get tool descriptions:', error);
       return 'No tools available';
@@ -72,26 +103,15 @@ Okay. I'll start by doing <action>.
 \`\`\`
 `;
 
-    let systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
-
-    if (userMessages.length > 0) {
-      const aggregatedUserRequests = userMessages
-        .map((msg, index) => `${index + 1}. ${msg.content}`)
-        .join('\n');
-
-      systemPrompt = `${systemPrompt}
-
-USER INSTRUCTION HISTORY (prioritize the most recent):
-${aggregatedUserRequests}
-
-Remember to follow ALL user instructions above, with priority on the most recent request. Always refer to this complete instruction history when using tools or providing responses.`;
-    }
+    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
 
     return systemPrompt;
   };
 
-  // Get filtered messages - exclude hidden messages and loading messages
-  const filteredMessages = chat.messages.filter(m => !m.isLoading && !m.isHiddenFromUser);
+  // Get filtered messages - exclude loading messages; include hidden tool results for model context
+  const filteredMessages = chat.messages.filter(
+    m => !m.isLoading && (!m.isHiddenFromUser || m.type === 'tool')
+  );
   const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
 
   const systemPrompt = buildSystemPrompt(
@@ -101,11 +121,95 @@ Remember to follow ALL user instructions above, with priority on the most recent
     userMessages
   );
 
-  // Build model request
-  const ollamaMessages = filteredMessages.map(msg => ({
-    role: msg.from?.id === 'user' ? 'user' : 'assistant',
-    content: msg.content,
-  }));
+  // Get current chat context for variable substitution
+  const contextVariables = chat.contextVariables || {};
+
+  // Convert messages to Ollama format with variable substitution and MCP processing
+  const ollamaMessages = [];
+  for (const msg of filteredMessages) {
+    const originalRole = msg.from?.id || 'user';
+    let content = msg.content;
+
+    // Set role for model
+    let role: 'user' | 'system' | 'assistant' = 'user';
+    if (msg.type === 'tool') {
+      role = 'system'; // Treat tool results as system context to guide continuation
+    } else if (originalRole === 'executive-assistant-default' || originalRole === 'assistant') {
+      role = 'assistant';
+    } else if (originalRole === 'user') {
+      role = 'user';
+    }
+
+    // Process tool messages to extract MCP format and apply context optimization
+    if (msg.type === 'tool') {
+      try {
+        console.log('🔧 [buildModelRequest] Processing tool message:', msg.content.substring(0, 200));
+        const toolResponse = JSON.parse(msg.content);
+        console.log('🔧 [buildModelRequest] Tool response:', toolResponse);
+
+        // Handle MCP format: extract content from result and replace with variables
+        if ('result' in toolResponse && toolResponse.result) {
+          const result = toolResponse.result;
+
+          if (!result.isError) {
+            if (result.structuredContent) {
+              // Process structured content and convert to variables based on schema
+              let processedContent = result.structuredContent;
+
+              // Apply context optimization - create variable for large structured content
+              const contentSize = JSON.stringify(processedContent).length;
+              if (contentSize > 500) { // Only create variables for substantial content
+                const timestamp = Date.now();
+                const random = Math.random().toString(36).substr(2, 5);
+                const variableName = `VAR_${timestamp}_${random}`;
+
+                // Store in context variables
+                contextVariables[variableName] = processedContent;
+
+                // Use summary text + variable reference
+                const summaryText = result.content?.[0]?.text || 'Tool execution completed';
+                content = `Tool ${toolResponse.toolName} responded with: ${summaryText} \${${variableName}}`;
+              } else {
+                // Small content, use summary text directly
+                content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
+              }
+
+              console.log('🔧 [buildModelRequest] Processed structured content, size:', contentSize, 'optimized content length:', content.length);
+            } else {
+              // No structured content, use text content
+              content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || 'Success'}`;
+            }
+          } else {
+            // Error response
+            content = `Tool ${toolResponse.toolName} failed: ${result.content?.[0]?.text || 'Unknown error'}`;
+            console.log('🔧 [buildModelRequest] Tool execution error, using error content');
+          }
+        } else if ('error' in toolResponse) {
+          // JSON-RPC error response
+          content = `Tool execution error: ${toolResponse.error.message}`;
+          console.log('🔧 [buildModelRequest] JSON-RPC error, using error message');
+        }
+      } catch (parseError) {
+        console.warn('Failed to parse tool response:', parseError);
+        // Keep original content if parsing fails
+      }
+    }
+
+    // Apply variable substitution to all content
+    content = substituteVariables(content, contextVariables);
+
+    ollamaMessages.push({
+      role,
+      content,
+    });
+  }
+
+  // Update chat context variables if we created any new ones
+  if (Object.keys(contextVariables).length > Object.keys(chat.contextVariables || {}).length) {
+    // We created new variables, update the chat
+    const chatState = useChatStateStore.getState();
+    chatState.updateChat(chat.id, { contextVariables });
+  }
 
   const messagesWithSystem = [
     {
@@ -127,18 +231,21 @@ interface MessageState {
   // Simple stream tracking
   activeStreams: Set<string>;
   stoppedChats: Set<string>;
-  triggeringResponse: Set<string>; // Track chats that are triggering AI response to prevent duplicates
 
   // Store exact requests sent to model for each chat
   lastModelRequests: Record<string, any>; // chatId -> last model request
 
   // Core actions
   sendMessage: (options: Message) => Promise<void>;
-  triggerAIResponse: (chatId: string, lastUserMessage: string, from?: Participant) => Promise<void>;
+  triggerAIResponse: (chatId: string) => Promise<void>;
+  triggerAssistantContinue: (chatId: string) => Promise<void>;
   buildModelRequestForExport: (chatId: string, agentId: string) => Promise<any>;
   isStreaming: (chatId: string) => boolean;
-  stopStream: (chatId: string) => Promise<void>;
+  stopStream: (chatId: string, markStopped?: boolean) => Promise<void>;
   hasAnyActivity: (chatId: string) => boolean;
+
+  // Variable management for context optimization
+  replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => any;
 }
 
 export const useMessageStore = create<MessageState>((set, get) => ({
@@ -150,11 +257,84 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     return get().activeStreams.has(chatId);
   },
 
-  stopStream: async (chatId: string) => {
+  // Trigger assistant to continue regardless of who sent the last message (used after tool execution)
+  triggerAssistantContinue: async (targetChatId: string) => {
+    if (get().isStreaming(targetChatId)) return;
+
+    const currentChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+    if (!currentChat) {
+      throw new Error(`Chat ${targetChatId} not found`);
+    }
+
+    // Create initial loading AI message
+    const aiMessage: Message = {
+      chatId: targetChatId,
+      from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+      to: { name: 'User', id: 'user' },
+      type: 'response',
+      content: '',
+      isLoading: true,
+      isHiddenFromUser: false,
+    };
+
+    await useChatStateStore.getState().addMessageToChat(targetChatId, aiMessage);
+
+    // Mark as streaming and clear user-stopped flag
+    set(state => ({
+      activeStreams: new Set([...state.activeStreams, targetChatId]),
+      stoppedChats: new Set([...state.stoppedChats].filter(id => id !== targetChatId)),
+    }));
+
+    try {
+      const freshChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+      if (!freshChat) {
+        throw new Error(`Chat ${targetChatId} not found after message creation`);
+      }
+
+      {
+        const baseReq = await buildModelRequestHelper(freshChat, freshChat.agentId);
+        const reqWithContinue = {
+          ...baseReq,
+          messages: [
+            ...baseReq.messages,
+            { role: 'user' as const, content: 'Continue with the next step using the latest tool results.' },
+          ],
+        };
+        await api.streamChat(
+          targetChatId,
+          { modelRequest: reqWithContinue, chatId: targetChatId },
+          freshChat.agentId
+        );
+      }
+    } catch (error: any) {
+      // Remove streaming status on error
+      set(state => ({
+        activeStreams: new Set([...state.activeStreams].filter(id => id !== targetChatId)),
+      }));
+
+      // Update the AI message to show error
+      const chatAfterError = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+      if (chatAfterError && chatAfterError.messages.length > 0) {
+        const lastIndex = chatAfterError.messages.length - 1;
+        const lastMsg = chatAfterError.messages[lastIndex];
+        if (lastMsg.isLoading && lastMsg.from?.id !== 'user') {
+          await useChatStateStore.getState().updateMessageInChat(targetChatId, lastIndex, {
+            content: `Error: ${error?.message || 'Failed to start AI response'}`,
+            isLoading: false,
+            isHiddenFromUser: false,
+          });
+        }
+      }
+    }
+  },
+
+  stopStream: async (chatId: string, markStopped: boolean = true) => {
     // Immediately update local state to show stopped in UI
     set(state => ({
       activeStreams: new Set([...state.activeStreams].filter(id => id !== chatId)),
-      stoppedChats: new Set([...state.stoppedChats, chatId]),
+      stoppedChats: markStopped
+        ? new Set([...state.stoppedChats, chatId])
+        : state.stoppedChats,
     }));
 
     // Tell backend to stop the actual stream to reduce load
@@ -223,100 +403,144 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     await useChatStateStore.getState().addMessageToChat(targetChatId, message);
 
-    // DISABLED: No automatic AI responses to prevent infinite loops
-    // if (type === 'task' && !isHiddenFromUser) {
-    //   await get().triggerAIResponse(targetChatId, content, fromParticipant);
-    // }
+    // Auto-trigger AI response for non-hidden task messages (user messages)
+    if (type === 'task' && !isHiddenFromUser) {
+      console.log(`🚀 Auto-triggering AI response for user message in chat ${targetChatId}`);
+      console.log(`🔍 [DEBUG] currentChat.agentId: ${currentChat.agentId}, chat:`, currentChat);
+
+      // Create initial loading AI message with better initialization
+      const aiMessage: Message = {
+        chatId: targetChatId,
+        from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+        to: { name: 'User', id: 'user' },
+        type: 'response',
+        content: '',
+        isLoading: true,
+        isHiddenFromUser: false // Show immediately to display thinking box
+      };
+
+      await useChatStateStore.getState().addMessageToChat(targetChatId, aiMessage);
+      console.log(`📝 [SEND-MESSAGE] Created AI message for chat ${targetChatId}, total messages now: ${currentChat.messages.length + 1}`);
+
+      // Mark as streaming and clear user-stopped flag
+      set(state => ({
+        activeStreams: new Set([...state.activeStreams, targetChatId]),
+        stoppedChats: new Set([...state.stoppedChats].filter(id => id !== targetChatId)),
+      }));
+
+      try {
+        // Get fresh chat state for building model request (important for first messages)
+        const freshChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+        if (!freshChat) {
+          throw new Error(`Chat ${targetChatId} not found after message creation`);
+        }
+
+        // Use the unified API to start streaming
+        console.log(`🌐 [SEND-MESSAGE] Starting stream for chat ${targetChatId} with agent ${freshChat.agentId}`);
+        await api.streamChat(
+          targetChatId,
+          {
+            modelRequest: await buildModelRequestHelper(freshChat, freshChat.agentId),
+            chatId: targetChatId,
+          },
+          freshChat.agentId
+        );
+        console.log(`✅ [SEND-MESSAGE] Stream initiated successfully for chat ${targetChatId}`);
+      } catch (error) {
+        console.error(`❌ [SEND-MESSAGE] Failed to auto-trigger AI response for chat ${targetChatId}:`, error);
+        // Remove streaming status on error
+        set(state => ({
+          activeStreams: new Set([...state.activeStreams].filter(id => id !== targetChatId)),
+        }));
+
+        // Update the AI message to show error instead of staying in loading state
+        const currentChatAfterError = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+        if (currentChatAfterError && currentChatAfterError.messages.length > 0) {
+          const lastMessageIndex = currentChatAfterError.messages.length - 1;
+          const lastMessage = currentChatAfterError.messages[lastMessageIndex];
+          if (lastMessage.isLoading && lastMessage.from?.id !== 'user') {
+            await useChatStateStore.getState().updateMessageInChat(targetChatId, lastMessageIndex, {
+              content: `Error: ${error.message || 'Failed to start AI response'}`,
+              isLoading: false,
+              isHiddenFromUser: false
+            });
+          }
+        }
+      }
+    }
   },
 
-  triggerAIResponse: async (chatId: string, lastUserMessage: string, from?: Participant) => {
-    const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
+  // Trigger an AI response based on the existing last user message without adding a duplicate user message
+  triggerAIResponse: async (targetChatId: string) => {
+    // Prevent duplicate streams
+    if (get().isStreaming(targetChatId)) return;
+
+    const currentChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
     if (!currentChat) {
-      throw new Error(`Chat ${chatId} not found`);
+      throw new Error(`Chat ${targetChatId} not found`);
     }
 
-    // Mark as streaming
+    if (!currentChat.messages || currentChat.messages.length === 0) return;
+
+    const last = currentChat.messages[currentChat.messages.length - 1];
+    const isLastFromUser = last?.from?.id === 'user' || (last as any).role === 'user';
+    if (!isLastFromUser) return;
+
+    // Create initial loading AI message
+    const aiMessage: Message = {
+      chatId: targetChatId,
+      from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+      to: { name: 'User', id: 'user' },
+      type: 'response',
+      content: '',
+      isLoading: true,
+      isHiddenFromUser: false,
+    };
+
+    await useChatStateStore.getState().addMessageToChat(targetChatId, aiMessage);
+
+    // Mark as streaming and clear user-stopped flag
     set(state => ({
-      activeStreams: new Set([...state.activeStreams, chatId]),
+      activeStreams: new Set([...state.activeStreams, targetChatId]),
+      stoppedChats: new Set([...state.stoppedChats].filter(id => id !== targetChatId)),
     }));
 
     try {
-      // Create assistant message
-      const assistantParticipant: Participant = {
-        name: 'Assistant',
-        id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
-      };
+      const freshChat = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+      if (!freshChat) {
+        throw new Error(`Chat ${targetChatId} not found after message creation`);
+      }
 
-      // Add placeholder message (hidden until it gets content)
-      const placeholderMessage: Message = {
-        chatId,
-        from: assistantParticipant,
-        to: from || { name: 'User', id: 'user' },
-        type: 'system',
-        content: '',
-        isHiddenFromUser: true, // Hide empty placeholder until it gets content
-      };
-
-      await useChatStateStore.getState().addMessageToChat(chatId, placeholderMessage);
-
-      // Add the new user message to chat before building model request
-      const newUserMessage: Message = {
-        chatId,
-        from: from || { name: 'User', id: 'user' },
-        to: assistantParticipant,
-        type: 'task',
-        content: lastUserMessage,
-        isHiddenFromUser: false,
-      };
-
-      // Temporarily add the new message for model request building (excluding placeholder)
-      const chatWithNewMessage = {
-        ...currentChat,
-        messages: [...currentChat.messages.slice(0, -1), newUserMessage], // Replace placeholder with actual message
-      };
-
-      // Use shared helper to build model request
-      const modelRequest = await buildModelRequestHelper(chatWithNewMessage, currentChat.agentId);
-
-      // Store the exact request being sent
+      await api.streamChat(
+        targetChatId,
+        {
+          modelRequest: await buildModelRequestHelper(freshChat, freshChat.agentId),
+          chatId: targetChatId,
+        },
+        freshChat.agentId
+      );
+    } catch (error: any) {
+      // Remove streaming status on error
       set(state => ({
-        lastModelRequests: { ...state.lastModelRequests, [chatId]: modelRequest },
+        activeStreams: new Set([...state.activeStreams].filter(id => id !== targetChatId)),
       }));
 
-      // Log the request being sent for debugging
-      console.log(`📤 [FRONTEND-REQUEST] Sending to backend:`, {
-        model: modelRequest.model,
-        messageCount: modelRequest.messages.length,
-        hasSystemPrompt: modelRequest.messages[0]?.role === 'system',
-        systemPromptLength:
-          modelRequest.messages[0]?.role === 'system' ? modelRequest.messages[0].content.length : 0,
-        messages: modelRequest.messages.map((msg, index) => ({
-          index,
-          role: msg.role,
-          contentLength: msg.content.length,
-          contentPreview: msg.content.substring(0, 200) + (msg.content.length > 200 ? '...' : ''),
-        })),
-        stream: modelRequest.stream,
-        options: modelRequest.options,
-        agentId: currentChat.agentId,
-      });
-
-      // Start streaming from backend with proper format
-      await api.streamChat(
-        chatId,
-        {
-          modelRequest,
-          chatId,
-        },
-        currentChat.agentId
-      );
-    } catch (error) {
-      console.error('Failed to trigger AI response:', error);
-      // Remove streaming status
-      get().stopStream(chatId);
-      throw error;
+      // Update the AI message to show error
+      const chatAfterError = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+      if (chatAfterError && chatAfterError.messages.length > 0) {
+        const lastIndex = chatAfterError.messages.length - 1;
+        const lastMsg = chatAfterError.messages[lastIndex];
+        if (lastMsg.isLoading && lastMsg.from?.id !== 'user') {
+          await useChatStateStore.getState().updateMessageInChat(targetChatId, lastIndex, {
+            content: `Error: ${error?.message || 'Failed to start AI response'}`,
+            isLoading: false,
+            isHiddenFromUser: false,
+          });
+        }
+      }
     }
   },
+
 
   buildModelRequestForExport: async (chatId: string, agentId: string) => {
     // First try to get the stored exact request
@@ -333,6 +557,52 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
     // Use shared helper to build model request
     return await buildModelRequestHelper(currentChat, agentId);
+  },
+
+  // Variable management for context optimization
+  // This function converts large structured content to variables based on output schema
+  // Fields marked with x-type: 'id' or 'url' become variables, 'plaintext' stays as-is
+  //
+  // Example tool output schema:
+  // {
+  //   "type": "object",
+  //   "properties": {
+  //     "id": { "type": "string", "x-type": "id" },        // -> ${VAR_123}
+  //     "name": { "type": "string", "x-type": "plaintext" }, // -> "My Document"
+  //     "driveUrl": { "type": "string", "x-type": "url" }    // -> ${VAR_456}
+  //   }
+  // }
+  replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => {
+    if (Array.isArray(data)) {
+      // For arrays, apply the same schema to all items
+      const itemSchema = schema?.items;
+      return data.map(item => get().replaceWithVariableValue(item, chatId, itemSchema));
+    } else if (data && typeof data === 'object') {
+      const processed: any = {};
+      for (const [key, value] of Object.entries(data)) {
+        if (typeof value === 'string' || typeof value === 'number') {
+          // Check if this field should use variables based on x-type
+          const fieldSchema = schema?.properties?.[key];
+          const xType = fieldSchema?.['x-type'];
+
+          // Only create variables for fields marked as 'id' or 'url', or if no schema is provided (default behavior)
+          if (!schema || xType === 'id' || xType === 'url') {
+            const { createVariable } = useChatStateStore.getState();
+            const varName = createVariable(chatId, String(value));
+            processed[key] = `\${${varName}}`;
+          } else {
+            // Keep as plaintext for fields marked as 'plaintext' or no x-type specified
+            processed[key] = value;
+          }
+        } else {
+          // Recursively process nested objects/arrays
+          const fieldSchema = schema?.properties?.[key];
+          processed[key] = get().replaceWithVariableValue(value, chatId, fieldSchema);
+        }
+      }
+      return processed;
+    }
+    return data;
   },
 }));
 
@@ -365,6 +635,31 @@ if (typeof window !== 'undefined') {
         const lastMessage = currentChat.messages[currentChat.messages.length - 1];
         const hasToolCall = lastMessage.content.includes('```tool_call');
         console.log(`🔍 Stream ended - hasToolCall: ${hasToolCall}`);
+
+        // Ensure thinking state ends even if model left an open <think> tag
+        if (lastMessage.from?.id !== 'user') {
+          let updatedContent = lastMessage.content || '';
+          let needsUpdate = false;
+          if (updatedContent.includes('<think>') && !updatedContent.includes('</think>')) {
+            updatedContent = `${updatedContent}</think>`;
+            needsUpdate = true;
+          }
+          // Fallback text if no assistant content was produced at all
+          if (!updatedContent.trim()) {
+            updatedContent = '(no response received)';
+            needsUpdate = true;
+          }
+          // Always clear loading on completion
+          const shouldClearLoading = lastMessage.isLoading === true;
+          if (needsUpdate || shouldClearLoading) {
+            await useChatStateStore
+              .getState()
+              .updateMessageInChat(chatId, currentChat.messages.length - 1, {
+                content: updatedContent,
+                isLoading: false,
+              });
+          }
+        }
       }
       return;
     }
@@ -379,9 +674,11 @@ if (typeof window !== 'undefined') {
           const updatedContent = lastMessage.content + text;
           const updateData: any = { content: updatedContent };
 
-          // If this is the first text content, make the message visible
+          // If this is the first text content, make the message visible AND clear loading state
           if (lastMessage.content === '' && text.trim()) {
             updateData.isHiddenFromUser = false;
+            updateData.isLoading = false; // Clear loading state when content starts arriving
+            console.log(`🎯 [STREAM] First content received for chat ${chatId} - clearing loading state`);
           }
 
           await useChatStateStore

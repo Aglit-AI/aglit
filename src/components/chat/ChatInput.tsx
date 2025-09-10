@@ -59,7 +59,7 @@ export function ChatInput({
     if (!lastMessage || currentChat.messages.length === 0) return false; // Empty chat = show Send
     
     // If last message is from user, chat is active (AI should respond)
-    if (lastMessage.participant?.name === 'User') return true; // Show Stop
+    if (lastMessage.from?.name === 'User') return true; // Show Stop
     
     // If last message contains tool calls, chat is active (tool execution will continue)
     if (lastMessage.content.includes('```tool_call')) return true; // Show Stop
