@@ -87,7 +87,9 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
     const globalSystemPrompt = `${agentDescription}
 /nothink
 
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. If a required value is not available, call a listing/search tool to obtain it.
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. =
+
+CRITICAL: Use as few tools as possible. If you already have the tool results, do not try to get it again.
 
 CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
 
@@ -292,7 +294,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       }
 
       {
-        const baseReq = await buildModelRequestHelper(freshChat, freshChat.agentId);
+        const effectiveAgentId = freshChat.agentId || 'executive-assistant-default';
+        const baseReq = await buildModelRequestHelper(freshChat, effectiveAgentId);
         const reqWithContinue = {
           ...baseReq,
           messages: [
@@ -303,7 +306,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         await api.streamChat(
           targetChatId,
           { modelRequest: reqWithContinue, chatId: targetChatId },
-          freshChat.agentId
+          effectiveAgentId
         );
       }
     } catch (error: any) {
@@ -436,14 +439,15 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         }
 
         // Use the unified API to start streaming
-        console.log(`🌐 [SEND-MESSAGE] Starting stream for chat ${targetChatId} with agent ${freshChat.agentId}`);
+        const effectiveAgentId = freshChat.agentId || 'executive-assistant-default';
+        console.log(`🌐 [SEND-MESSAGE] Starting stream for chat ${targetChatId} with agent ${effectiveAgentId}`);
         await api.streamChat(
           targetChatId,
           {
-            modelRequest: await buildModelRequestHelper(freshChat, freshChat.agentId),
+            modelRequest: await buildModelRequestHelper(freshChat, effectiveAgentId),
             chatId: targetChatId,
           },
-          freshChat.agentId
+          effectiveAgentId
         );
         console.log(`✅ [SEND-MESSAGE] Stream initiated successfully for chat ${targetChatId}`);
       } catch (error) {
@@ -511,14 +515,17 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         throw new Error(`Chat ${targetChatId} not found after message creation`);
       }
 
-      await api.streamChat(
-        targetChatId,
-        {
-          modelRequest: await buildModelRequestHelper(freshChat, freshChat.agentId),
-          chatId: targetChatId,
-        },
-        freshChat.agentId
-      );
+      {
+        const effectiveAgentId = freshChat.agentId || 'executive-assistant-default';
+        await api.streamChat(
+          targetChatId,
+          {
+            modelRequest: await buildModelRequestHelper(freshChat, effectiveAgentId),
+            chatId: targetChatId,
+          },
+          effectiveAgentId
+        );
+      }
     } catch (error: any) {
       // Remove streaming status on error
       set(state => ({
@@ -555,8 +562,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       throw new Error(`Chat ${chatId} not found`);
     }
 
-    // Use shared helper to build model request
-    return await buildModelRequestHelper(currentChat, agentId);
+    // Use shared helper to build model request with default agent
+    const effectiveAgentId = agentId || currentChat.agentId || 'executive-assistant-default';
+    return await buildModelRequestHelper(currentChat, effectiveAgentId);
   },
 
   // Variable management for context optimization

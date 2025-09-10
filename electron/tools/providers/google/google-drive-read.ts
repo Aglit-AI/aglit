@@ -11,6 +11,8 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   protected readonly toolName = 'Google Drive Read File';
   protected readonly toolDescription = 'Read content from a Google Drive file using Google\'s built-in text extraction';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive';
+  // Simple in-memory cache keyed by fileId:modifiedTime
+  private static cache: Map<string, any> = new Map();
 
   public getInputSchema() {
     return {
@@ -19,6 +21,14 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         fileId: {
           type: 'string',
           description: 'Google Drive file ID to read'
+        },
+        extractText: {
+          type: 'boolean',
+          description: 'Extract text content (slower). Defaults to false for performance.'
+        },
+        deepExtract: {
+          type: 'boolean',
+          description: 'Use slower copy-conversion for non-Google docs to improve extraction (size-limited).'
         }
       },
       required: ['fileId']
@@ -60,6 +70,8 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       const drive = google.drive({ version: 'v3', auth });
 
       const { fileId } = parameters;
+      const extractText: boolean = parameters?.extractText === true; // default false for speed
+      const deepExtract: boolean = parameters?.deepExtract === true; // opt-in
 
       if (!fileId || typeof fileId !== 'string') {
         throw new Error('fileId is required and must be a string');
@@ -70,7 +82,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         throw new Error(`Invalid file ID format: "${fileId}"`);
       }
 
-      const fileResult = await this.readSingleFile(drive, auth, fileId);
+      const fileResult = await this.readSingleFile(drive, auth, fileId, { extractText, deepExtract });
 
       return this.createSuccessResult(fileResult);
 
@@ -82,7 +94,12 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     }
   }
 
-  private async readSingleFile(drive: any, auth: any, fileId: string) {
+  private async readSingleFile(
+    drive: any,
+    auth: any,
+    fileId: string,
+    opts: { extractText: boolean; deepExtract: boolean }
+  ) {
     // Get file metadata
     const fileMetadata = await drive.files.get({
       fileId: fileId,
@@ -109,17 +126,74 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     const signedUrl = this.generateSignedDownloadUrl(auth, file.id, file.name);
     const signedPreviewUrl = this.generateSignedPreviewUrl(auth, file.id, file.name);
 
-    // Extract text content using Google's built-in capabilities
-    let parsedContent: string | undefined;
+    // Check cache first
+    const cacheKey = `${file.id}:${file.modifiedTime || ''}`;
+    const cached = GoogleDriveReadTool.cache.get(cacheKey);
 
-    try {
-      parsedContent = await this.extractTextContent(drive, fileId, file.mimeType || '', file.name || '');
-    } catch (error) {
-      console.log('📖 Text extraction failed:', error);
-      // Don't throw, just leave parsedContent undefined
+    // Fast path: if not extracting, return metadata + preview immediately, optionally reusing cached parsedContent
+    if (!opts.extractText) {
+      const fastResult = {
+        fileId: file.id,
+        fileName: file.name || 'Unknown',
+        mimeType: file.mimeType || 'application/octet-stream',
+        size: file.size,
+        url,
+        signedUrl,
+        signedPreviewUrl,
+        parsedContent: cached?.parsedContent, // reuse if available
+        createdTime: file.createdTime,
+        modifiedTime: file.modifiedTime,
+        owners: file.owners,
+      };
+      // Update cache base entry
+      GoogleDriveReadTool.cache.set(cacheKey, fastResult);
+      return fastResult;
     }
 
-    return {
+    // Extract text content using Google's capabilities (selectively)
+    let parsedContent: string | undefined = cached?.parsedContent;
+    if (!parsedContent) {
+      try {
+        if (file.mimeType?.startsWith('application/vnd.google-apps.')) {
+          // Google Workspace docs: fast export
+          parsedContent = await this.extractGoogleWorkspaceContent(
+            drive,
+            fileId,
+            file.mimeType || ''
+          );
+        } else {
+          // Non-Google formats: avoid heavy conversion by default
+          const sizeLimit = 10 * 1024 * 1024; // 10MB
+          const withinSize = (file.size || 0) <= sizeLimit;
+          if (opts.deepExtract && withinSize) {
+            parsedContent = await this.extractOfficeDocumentContent(
+              drive,
+              fileId,
+              file.mimeType || '',
+              file.name || ''
+            );
+          } else {
+            // Try a lightweight direct export where possible
+            parsedContent = await (async () => {
+              try {
+                const response = await drive.files.export({
+                  fileId: fileId,
+                  mimeType: 'text/plain',
+                });
+                return String(response.data || '').trim() || undefined;
+              } catch {
+                return undefined;
+              }
+            })();
+          }
+        }
+      } catch (error) {
+        console.log('📖 Text extraction failed:', error);
+        // Leave parsedContent undefined
+      }
+    }
+
+    const result = {
       fileId: file.id,
       fileName: file.name || 'Unknown',
       mimeType: file.mimeType || 'application/octet-stream',
@@ -132,6 +206,8 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       modifiedTime: file.modifiedTime,
       owners: file.owners
     };
+    GoogleDriveReadTool.cache.set(cacheKey, result);
+    return result;
   }
 
   /**

@@ -48,6 +48,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   // State for iframe loading errors
   const [iframeError, setIframeError] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [embedUrl, setEmbedUrl] = useState<string | null>(null);
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
@@ -169,6 +170,12 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const hasPreviewableContent =
     result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
 
+  // Determine if we can embed a viewer even without parsed content
+  const previewUrl = (result.documentPreview?.documentMetadata)
+    || (result.driveUrl ? result.driveUrl.replace('/view', '/preview') : '')
+    || (result.fileId ? `https://drive.google.com/file/d/${result.fileId}/preview` : '');
+  const canEmbedViewer = !!previewUrl;
+
   const getDocumentPreview = () => {
     const mimeType = result.mimeType || '';
     const content = getActiveContent() || '';
@@ -227,7 +234,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
         <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1 relative">
           <iframe
             ref={iframeRef}
-            src={result.documentPreview.documentMetadata}
+            src={embedUrl || result.documentPreview.documentMetadata || ''}
             width="100%"
             height="300"
             frameBorder="0"
@@ -235,8 +242,15 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
             title={`Preview of ${result.fileName}`}
             sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
             loading="lazy"
-            onError={handleIframeError}
-            onLoad={() => {}}
+            onError={() => {
+              // Fallback to direct Google preview URL
+              setIframeError(true);
+              setEmbedUrl(`https://drive.google.com/file/d/${result.fileId}/preview`);
+            }}
+            onLoad={() => {
+              // If it loads successfully after error, clear error state
+              if (iframeError) setIframeError(false);
+            }}
           />
           
           {/* Debug info and reload button - positioned in top-right corner */}
@@ -244,9 +258,8 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
             <button
               onClick={() => {
                 setIframeError(false);
-                if (iframeRef.current) {
-                  iframeRef.current.src = result.documentPreview?.documentMetadata || '';
-                }
+                const next = result.documentPreview?.documentMetadata || `https://drive.google.com/file/d/${result.fileId}/preview`;
+                setEmbedUrl(next);
               }}
               className="px-2 py-1 bg-white/80 hover:bg-white text-xs text-warm-600 border border-warm-300 rounded shadow-sm"
               title="Reload preview"
@@ -254,7 +267,10 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
               ↻
             </button>
             <button
-              onClick={() => setIframeError(true)}
+              onClick={() => {
+                setIframeError(true);
+                setEmbedUrl(`https://drive.google.com/file/d/${result.fileId}/preview`);
+              }}
               className="px-2 py-1 bg-white/80 hover:bg-white text-xs text-warm-600 border border-warm-300 rounded shadow-sm"
               title="Show fallback view"
             >
@@ -273,20 +289,21 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
         const fileId = parsed.viewerUrl?.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] || result.fileId;
         const googleViewerUrl = `https://drive.google.com/file/d/${fileId}/preview`;
 
-        return (
-          <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
-            <iframe
-              src={googleViewerUrl}
-              width="100%"
-              height="300"
-              frameBorder="0"
-              className="rounded"
-              title={`Preview of ${parsed.fileName}`}
-              sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-              loading="lazy"
-            />
-          </div>
-        );
+      return (
+        <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
+          <iframe
+            src={embedUrl || googleViewerUrl}
+            width="100%"
+            height="300"
+            frameBorder="0"
+            className="rounded"
+            title={`Preview of ${parsed.fileName}`}
+            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+            loading="lazy"
+            onError={() => setEmbedUrl(`https://drive.google.com/file/d/${result.fileId}/preview`)}
+          />
+        </div>
+      );
       }
     } catch {
       // Not a JSON metadata preview, continue with other checks
@@ -429,7 +446,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
       />
 
       {/* Content Preview - Only show if there's previewable content */}
-      {hasPreviewableContent && (
+      {(hasPreviewableContent || canEmbedViewer) && (
         <ToolCard className="p-4">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -470,7 +487,22 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
               </div>
             </div>
 
-            {getDocumentPreview()}
+            {hasPreviewableContent ? (
+              getDocumentPreview()
+            ) : (
+              <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
+                <iframe
+                  src={previewUrl}
+                  width="100%"
+                  height="300"
+                  frameBorder="0"
+                  className="rounded"
+                  title={`Preview of ${result.fileName}`}
+                  sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                  loading="lazy"
+                />
+              </div>
+            )}
           </div>
         </ToolCard>
       )}

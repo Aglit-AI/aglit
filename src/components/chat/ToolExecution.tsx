@@ -67,7 +67,30 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       if (toolCallMatch) {
         // We have a complete tool call block - parse it regardless of streaming status
         // This allows tool execution to start as soon as the tool call is complete
-        const parsed = jsonic(toolCallMatch[1].trim());
+        const sanitizeToolCall = (text: string): string => {
+          let t = text.trim();
+          // Fix duplicated quotes around simple values, e.g. "fileId":""abc"" -> "fileId":"abc"
+          t = t.replace(/:\s*""([^"\\]+)""/g, ': "$1"');
+          // If the key name is empty, map it to name, e.g. {"":"tool_name", ...} -> {"name":"tool_name", ...}
+          t = t.replace(/\{\s*""\s*:\s*"([^"]+)"\s*,/g, '{"name":"$1",');
+          // Ensure arguments block remains JSON-like: remove stray backticks/newlines
+          t = t.replace(/```/g, '').replace(/\r/g, '');
+          return t;
+        };
+
+        const rawBlock = toolCallMatch[1].trim();
+        const cleaned = sanitizeToolCall(rawBlock);
+        let parsed: any;
+        try {
+          parsed = jsonic(cleaned);
+        } catch (jsonicErr) {
+          // Last resort: try JSON.parse after minimal fixes
+          try {
+            parsed = JSON.parse(cleaned);
+          } catch {
+            throw jsonicErr; // rethrow original for logging below
+          }
+        }
         setToolCall(parsed);
         setStatus('pending');
         console.log(
@@ -125,9 +148,11 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
                 setResult(parsedHidden.result);
               } catch {}
               setStatus('completed');
-              console.log(
-                '🔁 [TOOL-EXECUTION] Skipping execution; found existing hidden tool result in history'
-              );
+              console.log('🔁 [TOOL-EXECUTION] Cached result found, skipping execution and auto-continuing');
+              useMessageStore
+                .getState()
+                .triggerAssistantContinue(currentChatId)
+                .catch(e => console.warn('Failed to trigger assistant continue after cached result:', e));
               return;
             }
           }
@@ -210,7 +235,13 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
               const parsed = JSON.parse(found.content);
               setResult(parsed.result);
               setStatus('completed');
-              return; // Skip executing and auto-continue; this was already handled earlier
+              console.log('🔁 [TOOL-EXECUTION] Using cached result and auto-continuing');
+              try {
+                await useMessageStore.getState().triggerAssistantContinue(currentChatId);
+              } catch (e) {
+                console.warn('Failed to trigger assistant continue after cached reuse:', e);
+              }
+              return; // Skip executing; continuation triggered
             } catch {
               // fallthrough
             }
