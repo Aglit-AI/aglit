@@ -41,8 +41,7 @@ export function ChatView({
       if (chatId) {
         setActiveChat(chatId);
       }
-    } catch (error) {
-    }
+    } catch (error) {}
   }, [chatId, setActiveChat]);
 
   // Track scroll position to determine if user is near bottom
@@ -78,15 +77,18 @@ export function ChatView({
             Start a conversation by typing a message below.
           </div>
         ) : (
-          (showHiddenMessages ? messages : messages.filter(message => !message.isHiddenFromUser))
-            .map((message, index) => (
-              <ChatMessage
-                key={index}
-                message={message}
-                chatId={chatId}
-                isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
-              />
-            ))
+          (showHiddenMessages
+            ? messages
+            : messages.filter(message => !(message.isHiddenFromUser ?? message.type === 'tool'))
+          ).map((message, index) => (
+            <ChatMessage
+              key={index}
+              message={message}
+              chatId={chatId}
+              messageIndex={index}
+              isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+            />
+          ))
         )}
 
         {/* sentinel removed; we programmatically scroll the container */}

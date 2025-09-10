@@ -3,15 +3,15 @@ import ReactMarkdown from 'react-markdown';
 
 import remarkGfm from 'remark-gfm';
 
+import { useGetAgent } from '../../hooks/useAgents';
 import { useOAuth } from '../../hooks/useTools';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
+import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { Message } from '../types';
 import { SystemNote } from './SystemNote';
 import { ToolExecution } from './ToolExecution';
-import { useAgentStore } from '../../stores/agentStore';
-import { useGetAgent } from '../../hooks/useAgents';
-import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 
 // Loading animation component
 function TypingIndicator() {
@@ -120,8 +120,9 @@ function ThoughtProcess({
           {showThoughts && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}
-              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''
-                }`}
+              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
             >
               <svg
                 width="12"
@@ -169,6 +170,7 @@ interface ChatMessageProps {
   className?: string;
   isBrowserActive?: boolean;
   chatId?: string;
+  messageIndex?: number;
 }
 
 // Tool result checking will be handled by the ToolExecution component
@@ -178,10 +180,11 @@ export function ChatMessage({
   className = '',
   isBrowserActive = false,
   chatId,
+  messageIndex,
 }: ChatMessageProps) {
   // *** IMPORTANT: ALL HOOKS MUST BE CALLED BEFORE ANY EARLY RETURNS ***
   const { startAuth } = useOAuth();
-  
+
   // Get chat context for variable substitution
   const { chats } = useChatStateStore();
   const chat = chatId ? chats.find(c => c.id === chatId) : undefined;
@@ -221,14 +224,12 @@ export function ChatMessage({
     if (message.isLoading && !content.trim()) {
       return true;
     }
-    
+
     return false;
   }, [message.content, message.rawContent, message.isLoading]);
 
-
   // Get think content (moved after all hooks)
   const thinkContent = extractThinkContent(message);
-
 
   // Check if this is an OAuth error message and extract OAuth details
   const messageContent = message.content || '';
@@ -281,7 +282,9 @@ export function ChatMessage({
     }
 
     // Apply variable substitution to user content
-    const processedUserContent = hasVariables(userContent) ? substituteVariables(userContent) : userContent;
+    const processedUserContent = hasVariables(userContent)
+      ? substituteVariables(userContent)
+      : userContent;
 
     // Right-aligned black bubble for user messages
     return (
@@ -324,11 +327,13 @@ export function ChatMessage({
               .replace(/<think>[\s\S]*?<\/think>/g, '') // Remove complete think tags
               .replace(/<think>[\s\S]*$/g, '') // Remove incomplete think tags
               .replace(/<\/think>/g, '') // Remove any lingering closing tags
-              .replace(/```tool_call\s*\n[\s\S]*?\n```/g, '') // Remove tool call blocks
+              .replace(/```tool_call[\s\S]*?```/g, '') // Remove tool call blocks (robust)
               .trim();
 
             // Apply variable substitution to assistant content
-            const contentToRender = hasVariables(cleanContent) ? substituteVariables(cleanContent) : cleanContent;
+            const contentToRender = hasVariables(cleanContent)
+              ? substituteVariables(cleanContent)
+              : cleanContent;
 
             // Always render as regular markdown - no tool parsing
             // Tool calls are handled by action proposals only
@@ -457,13 +462,9 @@ export function ChatMessage({
       {/* Render tool execution component - it will parse and handle tools from message content */}
       <div className="mt-4">
         <div className="w-2/3 space-y-2">
-          <ToolExecution
-            chatId={chatId}
-            message={message}
-          />
+          <ToolExecution chatId={chatId} message={message} messageIndex={messageIndex} />
         </div>
       </div>
     </div>
   );
 }
-
