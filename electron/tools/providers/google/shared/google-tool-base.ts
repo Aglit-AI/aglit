@@ -189,7 +189,8 @@ export abstract class GoogleToolBase implements ToolProvider {
         return `https://drive.google.com/file/d/${fileId}/preview`;
       }
       
-      const serverPort = process.env.SERVER_PORT || '8080';
+      // Use the same default port as the Express server (8081)
+      const serverPort = process.env.SERVER_PORT || '8081';
       const serverHost = process.env.SERVER_HOST || 'localhost';
       return `http://${serverHost}:${serverPort}/proxy/preview/google/${fileId}?access_token=${accessToken}&user_id=default-user`;
     } catch (error) {

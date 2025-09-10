@@ -9,6 +9,7 @@ import { DriveMultipleFilesPreview } from '../../tools/DriveMultipleFilesPreview
 import { GenericResult } from '../../tools/GenericResult';
 import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
+import { getApiUrl } from '../../../config/api';
 
 
 /**
@@ -95,6 +96,14 @@ export function renderSpecializedResult(
 
     case 'google_drive_read_files':
       if (data?.fileId && data?.fileName) {
+        let previewUrl = data.signedPreviewUrl || (data.url ? String(data.url).replace('/view', '/preview') : `https://drive.google.com/file/d/${data.fileId}/preview`);
+        // Only rewrite if the URL is relative (starts with /proxy). For absolute URLs, keep backend-provided host.
+        try {
+          if (previewUrl && previewUrl.startsWith('/proxy/')) {
+            previewUrl = getApiUrl(previewUrl);
+          }
+        } catch {}
+
         return <DriveFilePreview result={{
           fileId: data.fileId,
           fileName: data.fileName,
@@ -102,11 +111,11 @@ export function renderSpecializedResult(
           size: data.size,
           content: data.parsedContent || '',
           driveUrl: data.url,
-          documentPreview: data.parsedContent ? {
-            hasParsedContent: true,
-            hasDocumentMetadata: false,
-            parsedContent: data.parsedContent,
-            documentMetadata: null,
+          documentPreview: {
+            hasParsedContent: !!data.parsedContent,
+            hasDocumentMetadata: true,
+            parsedContent: data.parsedContent || null,
+            documentMetadata: previewUrl,
             originalDocument: {
               fileId: data.fileId,
               fileName: data.fileName,
@@ -116,8 +125,9 @@ export function renderSpecializedResult(
               downloadLink: data.signedUrl,
               createdTime: data.createdTime,
               modifiedTime: data.modifiedTime
-            }
-          } : undefined
+            },
+            supportsToggle: !!data.parsedContent,
+          }
         }} />;
       }
       break;
