@@ -611,9 +611,7 @@ export function useToolExecution() {
     async (
       toolName: string,
       args: Record<string, unknown>,
-      userId: string,
       agentId?: string,
-      provider?: string,
       chatId?: string
     ): Promise<ToolExecutionResult> => {
       try {
@@ -640,9 +638,7 @@ export function useToolExecution() {
           },
           _meta: {
             chatId,
-            userId,
-            agentId,
-            provider
+            agentId
           }
         };
 
@@ -735,9 +731,7 @@ export function useToolExecution() {
     async (
       toolName: string,
       args: Record<string, unknown>,
-      userId: string,
       agentId?: string,
-      provider?: string,
       chatId?: string,
       onStreamUpdate?: (type: string, data: any) => void
     ): Promise<ToolExecutionResult> => {
@@ -759,9 +753,7 @@ export function useToolExecution() {
             stream: true,
             progressToken,
             chatId,
-            userId,
-            agentId,
-            provider
+            agentId
           }
         };
 

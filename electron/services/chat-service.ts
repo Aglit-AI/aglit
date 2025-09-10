@@ -22,52 +22,136 @@ export class ChatService {
     this.loadChats();
   }
 
-  private getChatFilePath(userId: string): string {
-    return path.join(this.dataDir, `${userId}.json`);
+  private getChatFilePath(userId: string, chatId: string): string {
+    return path.join(this.dataDir, `${userId}_${chatId}.json`);
+  }
+
+  private getUserChatsIndexPath(userId: string): string {
+    return path.join(this.dataDir, `${userId}_index.json`);
   }
 
   private loadChats(): void {
     try {
-      // Load all chat files
+      // Load all individual chat files
       const files = fs.readdirSync(this.dataDir);
 
       for (const file of files) {
-        if (file.endsWith('.json')) {
-          const userId = file.replace('.json', '');
-          const filePath = path.join(this.dataDir, file);
-          const data = fs.readFileSync(filePath, 'utf8');
-          const chats: Chat[] = JSON.parse(data);
+        if (file.endsWith('.json') && !file.endsWith('_index.json')) {
+          try {
+            // Parse filename: userId_chatId.json
+            const parts = file.replace('.json', '').split('_');
+            if (parts.length < 2) continue; // Skip malformed filenames
+            
+            const userId = parts[0];
+            const chatId = parts.slice(1).join('_'); // Handle chat IDs with underscores
+            
+            const filePath = path.join(this.dataDir, file);
+            const data = fs.readFileSync(filePath, 'utf8');
+            const chat: Chat = JSON.parse(data);
 
-          // Convert date strings back to Date objects
-          for (const chat of chats) {
+            // Convert date strings back to Date objects
             chat.createdAt = new Date(chat.createdAt);
             chat.updatedAt = new Date(chat.updatedAt);
-            this.chats.set(`${userId}:${chat.id}`, chat);
+            
+            const key = `${userId}:${chat.id}`;
+            
+            // Check if this is an orphaned delegated chat
+            if (this.isDelegatedChat(chat) && chat.parentChatId) {
+              const parentKey = `${chat.userId}:${chat.parentChatId}`;
+              // We need to defer this check until after all chats are loaded
+              // For now, load it and we'll clean up orphaned ones later
+            }
+            
+            this.chats.set(key, chat);
+          } catch (error) {
+            console.warn(`Failed to load chat file ${file}:`, error);
           }
         }
       }
+      console.log(`📚 Loaded ${this.chats.size} chats from disk`);
+      
+      // Clean up any orphaned delegated chats
+      this.cleanupOrphanedDelegatedChats();
     } catch (error) {
       console.error('Failed to load chats:', error);
     }
   }
+  
+  private isDelegatedChat(chat: Chat): boolean {
+    return (chat.title?.startsWith('[DELEGATED]') || false) && 
+           (chat.delegationLevel || 0) > 0;
+  }
+  
+  private cleanupOrphanedDelegatedChats(): void {
+    const toDelete: string[] = [];
+    let cleanedCount = 0;
+    
+    console.log(`🗑️ [CLEANUP] Starting orphaned delegated chat cleanup...`);
+    
+    for (const [key, chat] of this.chats.entries()) {
+      if (this.isDelegatedChat(chat) && chat.parentChatId) {
+        const parentKey = `${chat.userId}:${chat.parentChatId}`;
+        const parentExists = this.chats.has(parentKey);
+        
+        if (!parentExists) {
+          console.warn(`🗑️ [CLEANUP] Found orphaned delegated chat: ${chat.title} (${chat.id}) - parent ${chat.parentChatId} not found`);
+          toDelete.push(key);
+          
+          // Delete the orphaned chat file immediately
+          try {
+            this.deleteChatFile(chat.userId, chat.id);
+            cleanedCount++;
+            console.log(`🗑️ [CLEANUP] Deleted orphaned delegated chat file: ${chat.id}`);
+          } catch (error) {
+            console.error(`Failed to delete orphaned chat file ${chat.id}:`, error);
+          }
+        }
+      }
+    }
+    
+    // Remove from memory
+    for (const key of toDelete) {
+      this.chats.delete(key);
+    }
+    
+    console.log(`🗑️ [CLEANUP] Completed: Removed ${cleanedCount} orphaned delegated chats`);
+  }
 
-  private saveChats(userId: string): void {
+  private saveChat(chat: Chat): void {
     try {
-      const userChats = Array.from(this.chats.values())
-        .filter(chat => chat.userId === userId)
-        .map(chat => ({
-          ...chat,
-          createdAt: this.ensureDate(chat.createdAt).toISOString(),
-          updatedAt: this.ensureDate(chat.updatedAt).toISOString(),
-          // Ensure context optimization fields are preserved
-          contextVariables: chat.contextVariables || {},
-          contextVectorSets: chat.contextVectorSets || {},
-        }));
+      // Skip saving delegated chats - they are temporary/in-memory only
+      if (this.isDelegatedChat(chat)) {
+        console.log(`🚫 [TEMP-CHAT] Skipping save for delegated chat: ${chat.title} (${chat.id}) - temporary in-memory only`);
+        return;
+      }
 
-      const filePath = this.getChatFilePath(userId);
-      fs.writeFileSync(filePath, JSON.stringify(userChats, null, 2));
+      const chatToSave = {
+        ...chat,
+        createdAt: this.ensureDate(chat.createdAt).toISOString(),
+        updatedAt: this.ensureDate(chat.updatedAt).toISOString(),
+        // Ensure context optimization fields are preserved
+        contextVariables: chat.contextVariables || {},
+        contextVectorSets: chat.contextVectorSets || {},
+      };
+
+      const filePath = this.getChatFilePath(chat.userId, chat.id);
+      fs.writeFileSync(filePath, JSON.stringify(chatToSave, null, 2));
     } catch (error) {
-      console.error('Failed to save chats:', error);
+      console.error('Failed to save chat:', error);
+    }
+  }
+
+  private deleteChatFile(userId: string, chatId: string): boolean {
+    try {
+      const filePath = this.getChatFilePath(userId, chatId);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Failed to delete chat file:', error);
+      return false;
     }
   }
 
@@ -128,7 +212,7 @@ export class ChatService {
 
     const key = `${userId}:${chatId}`;
     this.chats.set(key, chat);
-    this.saveChats(userId);
+    this.saveChat(chat);
 
     // Emit chat created event
     this.emitChatUpdate(userId, 'chat_created', chat);
@@ -160,7 +244,7 @@ export class ChatService {
     };
 
     this.chats.set(key, updatedChat);
-    this.saveChats(userId);
+    this.saveChat(updatedChat);
 
     // Emit chat updated event
     this.emitChatUpdate(userId, 'chat_updated', updatedChat);
@@ -190,7 +274,7 @@ export class ChatService {
     }
 
     this.chats.set(key, chat);
-    this.saveChats(userId);
+    this.saveChat(chat);
 
     // Emit chat updated event (message added)
     this.emitChatUpdate(userId, 'message_added', { chatId, message: messageWithTimestamp });
@@ -218,7 +302,7 @@ export class ChatService {
 
     chat.updatedAt = new Date();
     this.chats.set(key, chat);
-    this.saveChats(userId);
+    this.saveChat(chat);
 
     return chat.messages[messageIndex];
   }
@@ -229,7 +313,7 @@ export class ChatService {
 
     if (exists) {
       this.chats.delete(key);
-      this.saveChats(userId);
+      this.deleteChatFile(userId, chatId);
       
       // Emit chat deleted event
       this.emitChatUpdate(userId, 'chat_deleted', { chatId });
@@ -248,10 +332,12 @@ export class ChatService {
     }
 
     for (const key of keysToDelete) {
+      const chat = this.chats.get(key);
+      if (chat) {
+        this.deleteChatFile(chat.userId, chat.id);
+      }
       this.chats.delete(key);
     }
-
-    this.saveChats(userId);
     
     // Emit event to notify all listeners that chats were cleared
     this.emitChatUpdate(userId, 'chats_cleared', { userId });
@@ -338,18 +424,32 @@ export class ChatService {
     request: string, 
     agentId: string
   ): Promise<Chat> {
+    console.log(`🔄 [DELEGATION-CREATE] Starting delegation process:`, {
+      userId,
+      parentChatId,
+      agentName,
+      agentId,
+      requestLength: request.length,
+      requestPreview: request.substring(0, 100) + '...'
+    });
+
     // Get parent chat to inherit context
     const parentChat = await this.getChat(userId, parentChatId);
     if (!parentChat) {
+      console.error(`❌ [DELEGATION-ERROR] Parent chat ${parentChatId} not found`);
       throw new Error(`Parent chat ${parentChatId} not found`);
     }
 
     const currentLevel = parentChat.delegationLevel || 0;
+    console.log(`🔍 [DELEGATION-LEVEL] Parent chat level: ${currentLevel}, new level will be: ${currentLevel + 1}`);
+
     if (currentLevel >= 3) {
+      console.error(`🚫 [DELEGATION-LIMIT] Maximum delegation level (3) reached for parent ${parentChatId}`);
       throw new Error('Maximum delegation level (3) reached');
     }
 
     // Create delegated chat
+    console.log(`⚙️ [DELEGATION-CHAT] Creating temporary delegated chat for ${agentName}`);
     const delegatedChat = await this.createChat(
       userId,
       `[DELEGATED] ${agentName}`,
@@ -357,12 +457,13 @@ export class ChatService {
       agentId
     );
 
-    // Update with delegation properties and inherited context
+    // Update with delegation properties - start with clean context for focused processing
+    console.log(`🔗 [DELEGATION-LINK] Linking delegated chat ${delegatedChat.id} to parent ${parentChatId}`);
     const updatedChat = await this.updateChat(userId, delegatedChat.id, {
       delegationLevel: currentLevel + 1,
       parentChatId: parentChatId,
-      contextVariables: { ...parentChat.contextVariables },
-      contextVectorSets: { ...parentChat.contextVectorSets }
+      contextVariables: {}, // Start with empty context for focused delegation
+      contextVectorSets: {} // Start with empty vector sets for focused delegation
     });
 
     // Emit delegated chat created event (in addition to the regular chat_created event)
@@ -370,6 +471,13 @@ export class ChatService {
       delegatedChat: updatedChat,
       parentChatId,
       delegationLevel: currentLevel + 1
+    });
+
+    console.log(`✅ [DELEGATION-SUCCESS] Delegated chat created successfully:`, {
+      delegatedChatId: updatedChat!.id,
+      delegationLevel: currentLevel + 1,
+      parentChatId,
+      isTemporary: true
     });
 
     return updatedChat!;
@@ -391,15 +499,35 @@ export class ChatService {
     delegatedChatId: string, 
     result: string
   ): Promise<void> {
+    console.log(`🔄 [DELEGATION-MERGE] Starting merge process:`, {
+      userId,
+      parentChatId,
+      delegatedChatId,
+      resultLength: result.length,
+      resultPreview: result.substring(0, 200) + '...'
+    });
+
     const parentChat = await this.getChat(userId, parentChatId);
     const delegatedChat = await this.getChat(userId, delegatedChatId);
 
     if (!parentChat || !delegatedChat) {
+      console.error(`❌ [DELEGATION-MERGE] Missing chats - parent: ${!!parentChat}, delegated: ${!!delegatedChat}`);
       throw new Error('Parent or delegated chat not found');
     }
 
+    console.log(`📊 [DELEGATION-STATS] Delegation stats:`, {
+      parentChatId,
+      parentTitle: parentChat.title,
+      delegatedChatId,
+      delegatedTitle: delegatedChat.title,
+      delegationLevel: delegatedChat.delegationLevel,
+      parentMessageCount: parentChat.messages.length,
+      delegatedMessageCount: delegatedChat.messages.length
+    });
+
     // Create a variable name for the delegation result
     const varName = `DELEGATION_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    console.log(`📝 [DELEGATION-VAR] Creating context variable: ${varName}`);
     
     // Add result to parent's context variables
     const updatedContextVariables = {
@@ -417,13 +545,23 @@ export class ChatService {
       isHiddenFromUser: false,
     };
 
+    console.log(`💬 [DELEGATION-MESSAGE] Adding completion message to parent chat`);
     await this.addMessage(userId, parentChatId, completionMessage);
+    
+    console.log(`📂 [DELEGATION-CONTEXT] Updating parent context with ${Object.keys(updatedContextVariables).length} variables`);
     await this.updateChat(userId, parentChatId, {
       contextVariables: updatedContextVariables
     });
 
     // Clean up delegated chat after successful completion
+    console.log(`🗑️ [DELEGATION-CLEANUP] Cleaning up temporary delegated chat: ${delegatedChatId}`);
     await this.deleteChat(userId, delegatedChatId);
+
+    console.log(`✅ [DELEGATION-COMPLETE] Merge completed successfully:`, {
+      parentChatId,
+      variableCreated: varName,
+      delegatedChatDeleted: delegatedChatId
+    });
   }
 
 }

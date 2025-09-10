@@ -1,1079 +1,241 @@
-import React from 'react';
-
+import React, { useEffect, useState } from 'react';
+import { CheckCircle, Clock, Loader2, XCircle, AlertCircle } from 'lucide-react';
 import jsonic from 'jsonic';
-import { CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
-import { ExtendedJSONSchema, JSONRPCResponse } from '../../../shared/types/api';
-import { AgentId, Message } from '../../../shared/types/message-types';
 import { useGetAgent } from '../../hooks/useAgents';
-import { useOAuth, useToolExecution } from '../../hooks/useTools';
-import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
+import { useToolExecution } from '../../hooks/useTools';
 import { useChatStateStore } from '../../stores/chatStateStore';
-import { useExecutionStore } from '../../stores/executionStore';
 import { useMessageStore } from '../../stores/messageStore';
-import { StreamUtils } from '../../stores/utils/streamUtils';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
-import { BrowserPreview } from './BrowserPreview';
-import { ProposedTool } from './ToolProposal';
-import { getActionConfig } from './types/actionTypes';
-import { createGoogleReauthHandler } from './utils/authUtils';
-import { renderSpecializedResult } from './utils/resultRenderers';
-
-// Function to process tool results before storing them
-const processToolResultForStorage = (
-  response: any,
-  chatId: string,
-  outputSchema?: ExtendedJSONSchema
-) => {
-  if (!response || typeof response !== 'object') return response;
-
-  // Process structuredContent if it exists
-  if (response.structuredContent) {
-    const { replaceWithVariableValue } = useMessageStore.getState();
-    const optimizedStructuredContent = replaceWithVariableValue(
-      response.structuredContent,
-      chatId,
-      outputSchema
-    );
-
-    return {
-      ...response,
-      structuredContent: optimizedStructuredContent,
-    };
-  }
-
-  return response;
-};
-
-export interface ToolExecutionData {
-  id: string;
-  tool?: string;
-  description?: string;
-  arguments: Record<string, unknown>;
-  reasoning?: string;
-  timestamp?: number;
-  executionResult?: unknown;
-  executionError?: string;
-  approvalStatus?: 'pending' | 'approved' | 'rejected';
-  rejectionReason?: string;
-  name?: string; // alias for tool
-  status?: 'pending' | 'executing' | 'completed' | 'failed' | 'requires_auth'; // alias for status
-  result?: unknown; // alias for executionResult
-  error?: string; // alias for executionError
-  startTime?: Date | string;
-  endTime?: Date | string;
-  provider?: string; // Provider for the tool (e.g., 'google', 'microsoft')
-}
+import { Message } from '../types';
+import { ToolParams } from './components/ToolParams';
+import { ToolOutput } from './components/ToolOutput';
 
 interface ToolExecutionProps {
-  tool?: ToolExecutionData; // Optional now since we might parse from message
-  className?: string;
+  messageContent?: string;
+  message?: Message;
   chatId?: string;
-  showAsProposal?: boolean; // If true, show approval UI regardless of status
-  isInlineLayout?: boolean; // If true, use flexible width for inline display
-  message?: Message; // Message containing the tool call for parsing
+  agentId?: string;
+  onComplete?: () => void;
 }
 
-export const ToolExecution = React.memo(function ToolExecution({
-  tool,
-  className = '',
-  chatId,
-  showAsProposal = false,
-  isInlineLayout = false,
+export const ToolExecution: React.FC<ToolExecutionProps> = ({
+  messageContent,
   message,
-}: ToolExecutionProps) {
-  const [rejectionFeedback, setRejectionFeedback] = React.useState('');
-  const [showFeedback, setShowFeedback] = React.useState(false);
-  const [isExpanded, setIsExpanded] = React.useState(true);
-  const [isAuthenticating, setIsAuthenticating] = React.useState(false);
-  const [hasTriggeredFix, setHasTriggeredFix] = React.useState(false);
-  const [streamingStatus, setStreamingStatus] = React.useState<string>('');
-  const [streamingProgress, setStreamingProgress] = React.useState<
-    Array<{ type: string; data: any; timestamp: number }>
-  >([]);
-  const executionStarted = React.useRef(false);
-  
-  // Global execution tracking to prevent duplicate executions of the same tool ID
-  const { isToolExecuting, addExecutingTool, removeExecutingTool } = useExecutionStore();
+  chatId,
+  agentId,
+  onComplete
+}) => {
+  const [toolCall, setToolCall] = useState<any>(null);
+  const [status, setStatus] = useState<'parsing' | 'pending' | 'executing' | 'completed' | 'error'>('parsing');
+  const [result, setResult] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // Get agent ID from chat state
+  // Extract values from either interface
+  const currentChatId = chatId || message?.chatId;
+  const content = messageContent || message?.content || '';
+  
+  // Get agent ID from chat state if not provided directly
   const { chats } = useChatStateStore();
-  const chat = chats.find(c => c.id === chatId);
-  const agentId = chat?.agentId;
+  const chat = currentChatId ? chats.find(c => c.id === currentChatId) : null;
+  const currentAgentId = agentId || chat?.agentId || 'executive-assistant-default';
 
-  // ToolExecutionContext only handles auto-approval tracking now
-  const { startAuth, waitForAuth } = useOAuth();
-  const { executeToolStreaming } = useToolExecution();
-  const { data: agentConfig } = useGetAgent(agentId || '');
-  const { substituteVariables, hasVariables, contextVariables } = useVariableSubstitution(chat);
+  const { executeTool } = useToolExecution();
+  const { data: agent } = useGetAgent(currentAgentId);
+  const isStreamingFn = useMessageStore(state => state.isStreaming);
+  const isCurrentlyStreaming = useMessageStore(state => state.isStreaming(currentChatId || ''));
 
-  // Function to substitute variables in arguments object
-  const substituteArgumentsVariables = React.useCallback(
-    (args: Record<string, unknown>): Record<string, unknown> => {
-      // Temporary debug logging
-      if (
-        args &&
-        Object.values(args).some(
-          v =>
-            (typeof v === 'string' && v.includes('${VAR_')) ||
-            (Array.isArray(v) &&
-              v.some(item => typeof item === 'string' && item.includes('${VAR_')))
-        )
-      ) {
-        console.log('🔍 [ToolExecution] Variable substitution debug:', {
-          args,
-          hasChat: !!chat,
-          hasContextVariables: !!chat?.contextVariables,
-          contextVariables: chat?.contextVariables,
-          chatId,
-        });
-      }
+  // Only parse tool call when streaming is complete
+  useEffect(() => {
+    // Don't parse if currently streaming or no content/chatId
+    if (!content || !currentChatId || isCurrentlyStreaming) {
+      return;
+    }
 
-      const substituted = { ...args };
-      for (const [key, value] of Object.entries(substituted)) {
-        if (typeof value === 'string' && hasVariables(value)) {
-          const result = substituteVariables(value);
-          console.log(`🔧 [ToolExecution] String substitution: ${value} -> ${result}`);
-          substituted[key] = result;
-        } else if (Array.isArray(value)) {
-          // Handle arrays that might contain variables
-          substituted[key] = value.map(item => {
-            if (typeof item === 'string' && hasVariables(item)) {
-              const result = substituteVariables(item);
-              console.log(`🔧 [ToolExecution] Array item substitution: ${item} -> ${result}`);
-              return result;
-            }
-            return item;
-          });
+    try {
+      const toolCallMatch = content.match(/```tool_call\s*\n([\s\S]*?)\n```/);
+      if (toolCallMatch) {
+        const parsed = jsonic(toolCallMatch[1].trim());
+        setToolCall(parsed);
+        setStatus('pending');
+      } else {
+        // Only show error if message contains partial tool call block
+        if (content.includes('```tool_call')) {
+          return; // Still streaming, don't show error yet
         }
+        // No tool call found and not streaming - this is normal, don't render anything
+        return;
       }
-      return substituted;
-    },
-    [substituteVariables, hasVariables, chat, chatId]
-  );
+    } catch (err) {
+      // Only show error if not streaming and has complete tool call block
+      if (content.includes('```tool_call') && content.includes('```\n')) {
+        setError('Failed to parse tool call');
+        setStatus('error');
+      }
+    }
+  }, [content, currentChatId, isCurrentlyStreaming]);
 
-  // Function to substitute variables in any data structure
-  const substituteDataVariables = React.useCallback(
-    (data: any): any => {
-      if (typeof data === 'string' && hasVariables(data)) {
-        return substituteVariables(data);
-      }
-      if (Array.isArray(data)) {
-        return data.map(item => substituteDataVariables(item));
-      }
-      if (data && typeof data === 'object') {
-        const substituted = { ...data };
-        for (const [key, value] of Object.entries(substituted)) {
-          substituted[key] = substituteDataVariables(value);
-        }
-        return substituted;
-      }
-      return data;
-    },
-    [substituteVariables, hasVariables]
-  );
-
-  // Parse tool from message if not provided directly
-  const parsedTool = React.useMemo(() => {
-    if (tool) return tool;
-    if (!message) return null;
-
-    // Check for persisted tool executions in message.toolExecutions field
-    if (message.toolExecutions && message.toolExecutions.length > 0) {
-      // For now, display the first tool execution (we can enhance this later for multiple executions)
-      const toolExecution = message.toolExecutions[0];
+  // Auto-execute if configured, otherwise show approve/reject buttons
+  useEffect(() => {
+    if (toolCall && status === 'pending') {
+      const isAutoExecute = agent?.autoExecuteTools?.[toolCall.name] === true;
       
-      return {
-        id: `persisted_${Date.now()}`,
-        tool: toolExecution.tool || 'unknown',
-        status: 'completed' as const,
-        executionResult: toolExecution.result || toolExecution,
-        result: toolExecution.result || toolExecution,
-        arguments: toolExecution.arguments || {},
-        description: `Persisted tool execution: ${toolExecution.tool || 'unknown'}`,
-      } as ToolExecutionData;
-    }
-
-    // If this is a tool message (already executed), parse the result and show as completed
-    if (message.type === 'tool') {
-      try {
-        const toolResult = jsonic(message.content);
-
-        // Get tool name from meta field or result structure
-        let toolName = toolResult._meta?.toolName || 'unknown';
-        
-        // For tool result messages (ending with _result), extract original tool ID
-        let toolId = message.id || `tool_${Date.now()}`;
-        if (message.id && message.id.endsWith('_result')) {
-          toolId = message.id.replace('_result', '');
-        }
-
-        // Handle different response formats (JSONRPC vs direct result)
-        let executionResult = toolResult;
-        if (toolResult.result) {
-          // This is a JSONRPC response - use the result field
-          executionResult = toolResult.result;
-          // Try to get tool name from result meta
-          if (toolResult.result._meta?.toolName) {
-            toolName = toolResult.result._meta.toolName;
-          }
-        }
-
-        console.log(`🔍 [ToolExecution] Parsing tool result message: toolName=${toolName}, toolId=${toolId}`);
-
-        // Create a completed tool data structure from the result
-        return {
-          id: toolId,
-          tool: toolName,
-          status: 'completed' as const,
-          executionResult: executionResult,
-          result: executionResult,
-          arguments: {},
-          description: 'Tool execution completed',
-        } as ToolExecutionData;
-      } catch (error) {
-        console.warn('Failed to parse tool result from message:', error);
-        return null;
+      if (isAutoExecute) {
+        handleExecute();
       }
     }
+  }, [toolCall, status, agent]);
 
-    // For non-tool messages, parse tool calls from content (existing behavior)
-    const messageContent = message.rawContent || message.content || '';
-    const substitutedContent = hasVariables(messageContent)
-      ? substituteVariables(messageContent)
-      : messageContent;
+  const handleExecute = async () => {
+    if (!toolCall || !currentAgentId || !currentChatId) return;
 
-    const toolCalls = StreamUtils.parseToolCallsFromText(substitutedContent);
-    if (toolCalls.length > 0) {
-      const actionProposals = StreamUtils.createActionProposals(toolCalls);
-      return actionProposals[0] || null;
-    }
-    return null;
-  }, [tool, message, hasVariables, substituteVariables]);
+    setStatus('executing');
+    setError(null);
 
-  // Use the parsed or provided tool
-  const currentTool: ProposedTool | ToolExecutionData | null = parsedTool || tool;
+    try {
+      const response = await executeTool(
+        toolCall.name,
+        toolCall.arguments || {},
+        currentAgentId,
+        currentChatId
+      );
 
-  // Track tool result with useState to avoid infinite recursion
-  const [toolResult, setToolResult] = React.useState(null);
-
-  // Determine if we should show as proposal based on agent config
-  const shouldShowAsProposalComputed = React.useMemo(() => {
-    if (!currentTool) return false;
-    if (showAsProposal !== undefined) return showAsProposal;
-    if (!agentConfig) return true; // Default to showing proposal if no agent config
-    const toolName = currentTool.tool || currentTool.id || '';
-    return agentConfig.autoExecuteTools?.[toolName] !== true;
-  }, [showAsProposal, agentConfig, currentTool]);
-
-  // Handle stream updates
-  const handleStreamUpdate = React.useCallback((type: string, data: any) => {
-    const timestamp = Date.now();
-
-    console.log(`🌊 [STREAM UPDATE] ${type}:`, data);
-
-    // Update streaming progress
-    setStreamingProgress(prev => [...prev, { type, data, timestamp }]);
-
-    // Update streaming status for certain event types
-    switch (type) {
-      case 'start':
-        setStreamingStatus(data.status || 'Starting execution...');
-        break;
-      case 'progress':
-        setStreamingStatus(data.message || 'Processing...');
-        break;
-      case 'file_done':
-        setStreamingStatus(data.message || 'File completed');
-        break;
-      case 'result':
-        setStreamingStatus('Completed');
-        break;
-      case 'error':
-        setStreamingStatus(`Error: ${data.error || 'Unknown error'}`);
-        break;
-      case 'complete':
-        setStreamingStatus('Finished');
-        break;
-    }
-  }, []);
-
-  // Handle tool approval
-  const handleApproveAction = React.useCallback(
-    async (actionId: string, approvalType: 'once'): Promise<JSONRPCResponse> => {
-      const targetChatId = chatId || 'default';
-
-      try {
-        // Mark as executing
-        executionStarted.current = true;
-        setToolResult(null);
-        setStreamingProgress([]);
-        setStreamingStatus('Starting...');
-
-        // Always use streaming execution for consistent context handling
-        const toolName = currentTool?.tool || currentTool?.id || '';
-
-        const response: JSONRPCResponse = await executeToolStreaming(
-          toolName,
-          currentTool?.arguments || {},
-          'default-user',
-          agentId || 'executive-assistant-default',
-          currentTool?.provider || 'unknown',
-          targetChatId,
-          handleStreamUpdate
-        );
-
-        // Store the result directly in state
-        setToolResult(response);
-
-        // CRITICAL: Add tool result to chat history so AI can see it in context
-        if (response && targetChatId) {
-          const processedResponse = processToolResultForStorage(response, targetChatId);
-          
-          // Safely serialize the response to prevent JSON parsing issues later
-          let serializedContent: string;
-          try {
-            serializedContent = JSON.stringify(processedResponse, null, 2);
-            // Validate that we can parse it back
-            JSON.parse(serializedContent);
-            console.log(`🔧 [ToolExecution] Successfully serialized tool result, length: ${serializedContent.length}`);
-          } catch (serializationError) {
-            console.error(`🚨 [ToolExecution] Failed to serialize tool response:`, serializationError);
-            serializedContent = JSON.stringify({
-              error: 'Failed to serialize tool response',
-              originalError: serializationError instanceof Error ? serializationError.message : 'Unknown error'
-            }, null, 2);
-          }
-
-          // Add tool result as a message to the chat history
-          await useMessageStore.getState().sendMessage({
-            content: serializedContent,
-            chatId: targetChatId,
-            type: 'tool',
-            from: { id: 'system' as const, name: 'System' },
-            to: { id: (agentId || 'executive-assistant-default') as AgentId, name: 'Assistant' },
-            isHiddenFromUser: true,
-            id: `${currentTool.id}_result`,
-          });
-          console.log(`✅ [ToolExecution] Tool result added to chat history for AI context`);
-        }
-
-        // Check if the response includes updated context variables from streaming execution
-        console.log('🔍 [ToolExecution] Tool result structure:', {
-          hasResponse: !!response,
-          hasUpdatedChatContext: !!(response as any)?.updatedChatContext,
-          responseKeys: response ? Object.keys(response) : [],
-          chatId: targetChatId,
-          currentChatContextVariables: chat?.contextVariables,
-        });
-
-        // If the streaming tool result includes updated chat context, update the frontend chat state
-        if (response && typeof response === 'object' && (response as any).updatedChatContext) {
-          const updatedChatContext = (response as any).updatedChatContext;
-          if (updatedChatContext.chat && updatedChatContext.chat.contextVariables) {
-            console.log(
-              '🔄 [ToolExecution] Applying updated context variables from streaming response:',
-              {
-                chatId: updatedChatContext.chatId,
-                variableCount: Object.keys(updatedChatContext.chat.contextVariables).length,
-                variables: updatedChatContext.chat.contextVariables,
-              }
-            );
-
-            // Update the chat state with the new context variables
-            useChatStateStore
-              .getState()
-              .updateContext(
-                updatedChatContext.chatId,
-                updatedChatContext.chat.contextVariables,
-                updatedChatContext.chat.contextVectorSets
-              );
-          }
-        }
-
-        // Clean up execution tracking
-        removeExecutingTool(actionId);
-        return response;
-      } catch (error: unknown) {
-        console.error('Tool execution error:', error);
-        const errorResponse = {
-          jsonrpc: '2.0' as const,
-          id: currentTool?.id || actionId,
-          error: {
-            code: -32000,
-            message: error instanceof Error ? error.message : 'Failed to execute tool',
-          },
+      setResult(response);
+      setStatus('completed');
+      
+      // Only continue AI response if the chat hasn't been stopped by user
+      const messageStore = useMessageStore.getState();
+      const chatStateStore = useChatStateStore.getState();
+      
+      if (!messageStore.stoppedChats.has(currentChatId)) {
+        // Send invisible message with tool execution response first
+        const toolResultMessage = {
+          id: `tool-result-${Date.now()}`,
+          chatId: currentChatId,
+          content: JSON.stringify({
+            tool_name: toolCall.name,
+            tool_result: response
+          }),
+          participant: { name: 'System', id: 'system' },
+          type: 'text' as MessageType,
+          timestamp: new Date(),
+          isHiddenFromUser: true // Make it invisible to user
         };
-        setToolResult(errorResponse);
-        setStreamingStatus(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
-        // Clean up execution tracking on error too
-        removeExecutingTool(actionId);
-        return errorResponse;
+        
+        await messageStore.sendMessage(toolResultMessage);
+        
+        // Then trigger AI response
+        const { triggerAIResponse } = messageStore;
+        await triggerAIResponse(currentChatId, 'Please continue with your response based on the tool results.');
+      } else {
+        console.log(`🛑 Tool completed but chat ${currentChatId} is stopped - not continuing AI response`);
       }
-    },
-    [chatId, executeToolStreaming, currentTool, handleStreamUpdate, removeExecutingTool]
-  );
-
-  // Handle tool rejection
-  const handleRejectAction = React.useCallback((actionId: string, feedback?: string) => {
-    console.log('Tool rejected:', actionId, feedback);
-    if (feedback) {
-      console.log('Tool rejected with feedback:', actionId, feedback);
-      // In a full implementation, you might send this feedback to the AI
-    }
-  }, []);
-
-  // Enhanced status determination
-  const currentStatus = React.useMemo(() => {
-    if (!currentTool) return 'pending';
-
-    // If tool is already marked as completed from message parsing, show as completed
-    if (currentTool.status === 'completed') {
-      return 'completed';
-    }
-
-    // If execution has started but no result yet, show executing
-    if (executionStarted.current && !toolResult) {
-      return 'executing';
-    }
-
-    // If we have a result, determine success/failure
-    if (toolResult) {
-      // Check if result indicates failure (MCP format or legacy format)
-      if (
-        (typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult && toolResult.error) ||
-        (typeof toolResult === 'object' && toolResult !== null && toolResult.success === false)
-      ) {
-        return 'failed';
-      }
-      return 'completed';
-    }
-
-    // Check legacy status properties
-    const status = currentTool.status || (currentTool as any).executionStatus || 'pending';
-    return status;
-  }, [currentTool, toolResult]);
-
-  // Handle fix tool function
-  const handleFixTool = React.useCallback(async () => {
-    if (!currentTool) return;
-    const fixToolData = (currentTool as any).executionResult?.fixTool;
-    if (!fixToolData) return;
-
-    try {
-      switch (fixToolData.type) {
-        case 'restart_auth':
-          console.log(`🔐 Starting authentication for ${fixToolData.providerId}`);
-          setIsAuthenticating(true);
-
-          await startAuth(fixToolData.providerId, 'default-user');
-          console.log(`🔐 Waiting for authentication to complete...`);
-          await waitForAuth(fixToolData.providerId, 'default-user');
-          console.log(`✅ Authentication completed successfully`);
-
-          setIsAuthenticating(false);
-          break;
-        case 'api_key':
-          console.log('API key prompt not implemented yet');
-          break;
-        default:
-          console.warn('Unknown fix tool type:', fixToolData.type);
-      }
-    } catch (error) {
-      console.error('Failed to execute fix tool:', error);
-      setIsAuthenticating(false);
-    }
-  }, [currentTool, startAuth, waitForAuth, setIsAuthenticating]);
-
-  // Automatically trigger fix tool when detected (once)
-  React.useEffect(() => {
-    if (!currentTool) return;
-    const hasFailedResult =
-      toolResult &&
-      ((typeof toolResult === 'object' && toolResult !== null && toolResult.success === false) ||
-        (typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult && toolResult.error));
-    const fixToolData = hasFailedResult && typeof toolResult === 'object' && toolResult !== null && 'fixTool' in toolResult ? toolResult.fixTool : null;
-
-    if (fixToolData && !hasTriggeredFix && !isAuthenticating) {
-      setHasTriggeredFix(true);
-      handleFixTool();
-    }
-  }, [toolResult, hasTriggeredFix, isAuthenticating, handleFixTool, currentTool]);
-
-  // Auto-execution for this single tool
-  React.useEffect(() => {
-    if (!chatId || !agentConfig || !currentTool) {
-      return;
-    }
-
-    const toolName = currentTool.tool || currentTool.id || '';
-    const isAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-    
-    // Skip if this tool is already executing
-    if (isToolExecuting(currentTool.id)) {
-      console.log(`🔄 [ToolExecution] Tool ${toolName} already executing, skipping`);
-      return;
-    }
-
-    // Skip if execution has already started
-    if (executionStarted.current) {
-      return;
-    }
-
-    // Handle tools that should auto-execute and are in pending status
-    if (isAutoExecute && currentTool.status === 'pending') {
-      console.log(`🚀 [TOOL-EXECUTION] Auto-executing tool: ${toolName} (ID: ${currentTool.id})`);
       
-      // Mark execution as started and add to global tracker
-      executionStarted.current = true;
-      addExecutingTool(currentTool.id);
-
-      // Execute the tool directly
-      handleApproveAction(currentTool.id, 'once')
-        .then(async response => {
-          console.log(`✅ [AUTO-EXEC] Tool ${toolName} completed successfully`);
-          
-          // The response will be stored in toolResult state by handleApproveAction
-          // Continuation will be handled by the separate continuation effect
-        })
-        .catch(error => {
-          console.error(`❌ [AUTO-EXEC] Error executing ${toolName}:`, error);
-          removeExecutingTool(currentTool.id);
-        });
-    }
-  }, [chatId, agentConfig, currentTool, handleApproveAction, addExecutingTool, removeExecutingTool, isToolExecuting]);
-
-  // Separate effect for handling continuation after tool completion
-  const hasContinued = React.useRef(false);
-  
-  React.useEffect(() => {
-    if (!chatId || !agentConfig || !currentTool || !toolResult) {
-      return;
-    }
-
-    const toolName = currentTool.tool || currentTool.id || '';
-    const isAutoExecute = agentConfig.autoExecuteTools?.[toolName] === true;
-    
-    // Only trigger continuation for auto-execute tools that have completed successfully
-    // and haven't already continued
-    if (isAutoExecute && currentStatus === 'completed' && !toolResult.error && !hasContinued.current) {
-      console.log(`🔄 [CONTINUATION] Triggering continuation for completed tool: ${toolName}`);
-      hasContinued.current = true;
-      
-      // Small delay to ensure tool result is properly processed
-      const timeoutId = setTimeout(async () => {
-        try {
-          // Get the last user message to continue from there instead of generic message
-          const chat = useChatStateStore.getState().chats.find(c => c.id === chatId);
-          const lastUserMessage = chat?.messages.findLast(msg => msg.from?.id === 'user');
-          const messageContent = lastUserMessage?.content || `Please continue based on the ${toolName} results.`;
-          
-          console.log(`🔄 [CONTINUATION] Triggering AI response for ${toolName} with user context`);
-          await useMessageStore.getState().triggerAIResponse(chatId, messageContent);
-          console.log(`✅ [CONTINUATION] AI response triggered for ${toolName}`);
-        } catch (error) {
-          console.error(`❌ [CONTINUATION] Failed to trigger AI response for ${toolName}:`, error);
-        } finally {
-          // Clean up execution tracking
-          removeExecutingTool(currentTool.id);
-        }
-      }, 500);
-
-      return () => clearTimeout(timeoutId);
-    }
-  }, [chatId, agentConfig, currentTool, toolResult, currentStatus, removeExecutingTool]);
-  
-  // Reset continuation flag when tool changes
-  React.useEffect(() => {
-    hasContinued.current = false;
-  }, [currentTool?.id]);
-  
-  // Cleanup execution tracking on unmount or tool change
-  React.useEffect(() => {
-    return () => {
-      if (currentTool?.id) {
-        removeExecutingTool(currentTool.id);
-      }
-    };
-  }, [currentTool?.id, removeExecutingTool]);
-
-  // Early return after all hooks
-  if (!currentTool) return null;
-
-  // Get tool name with legacy compatibility
-  const toolName = currentTool.tool || currentTool.id || '';
-
-  const actionConfig = getActionConfig(toolName);
-  const result = toolResult;
-  const error = toolResult && typeof toolResult === 'object' && toolResult !== null && 'error' in toolResult ? toolResult.error.message : undefined;
-
-  const getStatusIcon = () => {
-    const hasFailedResult =
-      currentTool.executionResult &&
-      typeof currentTool.executionResult === 'object' &&
-      currentTool.executionResult.success === false;
-
-    switch (currentStatus) {
-      case 'pending':
-        return shouldShowAsProposalComputed ? null : (
-          <Clock className="text-warm-500 dark:text-dark-surface-500" size={12} />
-        );
-      case 'executing':
-        return (
-          <Loader2 className="animate-spin text-warm-500 dark:text-dark-surface-500" size={12} />
-        );
-      case 'completed':
-        if (hasFailedResult) {
-          return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
-        }
-        return <CheckCircle className="text-green-600 dark:text-green-400" size={12} />;
-      case 'failed':
-        return <XCircle className="text-red-600 dark:text-red-400" size={12} />;
-      default:
-        return null;
-    }
-  };
-
-  const getStatusText = () => {
-    const hasFailedResult =
-      currentTool.executionResult &&
-      typeof currentTool.executionResult === 'object' &&
-      currentTool.executionResult.success === false;
-
-    switch (currentStatus) {
-      case 'pending':
-        return shouldShowAsProposalComputed
-          ? 'Awaiting approval'
-          : streamingStatus || 'Executing...';
-      case 'executing':
-        return streamingStatus || 'Executing...';
-      case 'completed':
-        if (hasFailedResult) {
-          return 'Failed';
-        }
-        return 'Completed';
-      case 'failed':
-        return 'Failed';
-      default:
-        return '';
-    }
-  };
-
-  const getDuration = () => {
-    // Only ToolExecutionData has startTime/endTime
-    const toolData = currentTool as ToolExecutionData;
-    if (!toolData.startTime) return null;
-
-    try {
-      const start =
-        toolData.startTime instanceof Date ? toolData.startTime : new Date(toolData.startTime);
-      const end = toolData.endTime
-        ? toolData.endTime instanceof Date
-          ? toolData.endTime
-          : new Date(toolData.endTime)
-        : new Date();
-
-      const duration = end.getTime() - start.getTime();
-      return duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`;
-    } catch (error) {
-      console.error('Error calculating duration:', error);
-      return null;
+      onComplete?.();
+    } catch (err: any) {
+      setError(err.message || 'Tool execution failed');
+      setStatus('error');
     }
   };
 
   const handleReject = () => {
-    handleRejectAction(currentTool.id, rejectionFeedback);
-    setRejectionFeedback('');
-    setShowFeedback(false);
+    setStatus('error');
+    setError('Tool execution rejected by user');
   };
 
-  // Handle Google OAuth re-authentication
-  const handleGoogleReauth = createGoogleReauthHandler({
-    startAuth,
-    waitForAuth,
-    setIsAuthenticating,
-  });
+  // Don't render anything if no tool call and not streaming
+  if (!toolCall && !content.includes('```tool_call')) {
+    return null;
+  }
 
-  // Show approval UI only if status is pending and we should show as proposal
-  const shouldShowApprovalUI = currentStatus === 'pending' && shouldShowAsProposalComputed;
-  const shouldShowExecutionDetails = !shouldShowApprovalUI;
+  if (status === 'parsing') {
+    return (
+      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+        <div className="flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+          <span className="text-blue-700">Parsing tool call...</span>
+        </div>
+      </div>
+    );
+  }
 
-  const hasFailedResult = result && typeof result === 'object' && result.success === false;
-  const hasAuthError = hasFailedResult && result.errorType === 'auth';
+  if (status === 'error') {
+    return (
+      <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+        <div className="flex items-center gap-2">
+          <XCircle className="h-4 w-4 text-red-600" />
+          <span className="text-red-700">{error}</span>
+        </div>
+      </div>
+    );
+  }
 
-  // For all other tools, render as cards
-  const hasDetails =
-    Object.keys(currentTool.arguments).length > 0 || result || error || shouldShowApprovalUI;
+  if (!toolCall) return null;
+
+  const isAutoExecute = agent?.autoExecuteTools?.[toolCall.name] === true;
+  const toolIcon = getToolIcon(toolCall.name);
+  const toolDisplayName = getFriendlyName(toolCall.name);
 
   return (
-    <ToolCard className={`mb-3 ${className} w-full`} flexGrow={isInlineLayout}>
-      <div className="px-3 py-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-1.5">
-            {(() => {
-              const Icon = getToolIcon(toolName);
-              return (
-                <Icon size={12} className="text-warm-400 dark:text-dark-surface-400 opacity-60" />
-              );
-            })()}
-            <span className="text-xs font-medium text-warm-600 dark:text-dark-surface-600 uppercase tracking-wide">
-              {getFriendlyName(toolName)}
-            </span>
-            {(currentStatus === 'executing' ||
-              (currentStatus === 'pending' && !shouldShowApprovalUI)) && (
-              <div className="flex space-x-0.5 ml-1">
-                <div className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"></div>
-                <div
-                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
-                  style={{ animationDelay: '0.15s' }}
-                ></div>
-                <div
-                  className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full opacity-70 animate-pulse"
-                  style={{ animationDelay: '0.3s' }}
-                ></div>
-              </div>
-            )}
-            <div className="flex items-center space-x-1 ml-auto">
-              {getStatusIcon()}
-              <span className="text-xs text-warm-500 dark:text-dark-surface-500">
-                {getStatusText()}
-              </span>
-              {getDuration() && (
-                <span className="text-xs text-warm-400 dark:text-dark-surface-400">
-                  ({getDuration()})
-                </span>
-              )}
-            </div>
-          </div>
-          {hasDetails && (
-            <button
-              onClick={() => setIsExpanded(!isExpanded)}
-              className={`text-warm-500 dark:text-dark-surface-500 hover:text-warm-700 dark:hover:text-dark-surface-700 transform transition-transform duration-200 ${
-                isExpanded ? 'rotate-90' : ''
-              }`}
-            >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path
-                  d="M4.5 2.5L8 6L4.5 9.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          )}
-        </div>
-
-        {isExpanded && hasDetails && (
-          <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
-            {/* Action Preview Component - Show during approval */}
-            {shouldShowApprovalUI && (
-              <>
-                <actionConfig.previewComponent
-                  arguments={substituteArgumentsVariables(currentTool.arguments)}
-                  chat={chat}
-                />
-                <br />
-              </>
-            )}
-
-            {/* Always show parameters for completed/failed tools (but not during approval to avoid duplication) */}
-            {!shouldShowApprovalUI && Object.keys(currentTool.arguments).length > 0 && (
-              <>
-                <actionConfig.previewComponent
-                  arguments={substituteArgumentsVariables(currentTool.arguments)}
-                  chat={chat}
-                />
-                <br />
-              </>
-            )}
-
-            {/* Approval UI */}
-            {shouldShowApprovalUI && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={async () => {
-                      if (chatId) {
-                        const response = await handleApproveAction(currentTool.id, 'once');
-
-                        // Add the execution result to chat history
-                        if (response) {
-                          const resultMessage = {
-                            id: currentTool.id,
-                            content: JSON.stringify(response, null, 2),
-                            from: { id: 'system' as const, name: 'System' },
-                            to: { id: 'user' as const, name: 'User' },
-                            timestamp: Date.now().toString(),
-                            isHiddenFromUser: true,
-                            chatId: chatId,
-                          };
-
-                          await useChatStateStore
-                            .getState()
-                            .addMessageToChat(chatId, resultMessage);
-                        }
-                      }
-                    }}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-neutral-700 hover:bg-neutral-600 text-white text-xs rounded-md font-medium transition-colors"
-                  >
-                    <CheckCircle size={12} />
-                    Approve
-                  </button>
-
-                  <button
-                    onClick={() => setShowFeedback(!showFeedback)}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 text-xs rounded-md font-medium transition-colors"
-                  >
-                    <XCircle size={12} />
-                    Reject
-                  </button>
-                </div>
-
-                {showFeedback && (
-                  <div className="space-y-2">
-                    <textarea
-                      value={rejectionFeedback}
-                      onChange={e => setRejectionFeedback(e.target.value)}
-                      placeholder="Optional: Tell the AI what to do differently..."
-                      className="w-full h-16 px-2 py-1 text-xs rounded border border-warm-300 dark:border-dark-surface-400 bg-white dark:bg-dark-surface-100 resize-none"
-                    />
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleReject}
-                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs rounded-md font-medium transition-colors"
-                      >
-                        Submit Rejection
-                      </button>
-                      <button
-                        onClick={() => setShowFeedback(false)}
-                        className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 text-xs rounded-md font-medium transition-colors"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Streaming Progress Display */}
-            {(currentStatus === 'executing' ||
-              (currentStatus === 'pending' && !shouldShowApprovalUI)) &&
-              streamingProgress.length > 0 && (
-                <div className="mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
-                  <div className="text-xs font-medium text-blue-800 dark:text-blue-300 mb-2">
-                    {streamingStatus}
-                  </div>
-
-                  {(() => {
-                    // Check if we have progress info
-                    const latestProgress = streamingProgress.find(
-                      e => e.data?.total && e.data?.current
-                    );
-                    const completedFiles = streamingProgress.filter(e => e.type === 'file_done');
-
-                    return (
-                      <div className="space-y-2">
-                        {/* Simple Progress Bar */}
-                        {latestProgress && (
-                          <div className="space-y-1">
-                            <div className="flex justify-between text-xs text-blue-600 dark:text-blue-400">
-                              <span>Processing files...</span>
-                              <span>
-                                {latestProgress.data.current}/{latestProgress.data.total}
-                              </span>
-                            </div>
-                            <div className="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-1.5">
-                              <div
-                                className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
-                                style={{
-                                  width: `${(latestProgress.data.current / latestProgress.data.total) * 100}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Completed Files */}
-                        {completedFiles.length > 0 && (
-                          <div className="text-xs text-green-600 dark:text-green-400">
-                            ✓ {completedFiles.length} file{completedFiles.length === 1 ? '' : 's'}{' '}
-                            completed
-                            {completedFiles.length <= 3 && (
-                              <div className="ml-2 space-y-0.5">
-                                {completedFiles.slice(-3).map((event, index) => (
-                                  <div key={`completed-${event.timestamp}`} className="truncate">
-                                    • {event.data?.fileName || `File ${index + 1}`}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-            {/* Successful Result */}
-            {shouldShowExecutionDetails &&
-              currentStatus === 'completed' &&
-              (result || currentTool.executionResult) &&
-              !hasFailedResult &&
-              (() => {
-                // Extract the actual result data, handling multiple response formats
-                const resultData = result || currentTool.executionResult;
-                
-                // Handle different response structures:
-                // 1. Direct tool result (from parsed message)
-                // 2. JSONRPC response with result field
-                // 3. MCP format with structured data
-                let displayData;
-                
-                if (resultData && typeof resultData === 'object' && 'result' in resultData) {
-                  // JSONRPC format: { jsonrpc: "2.0", id: ..., result: {...} }
-                  const jsonRpcResult = resultData.result;
-                  if (jsonRpcResult && typeof jsonRpcResult === 'object' && jsonRpcResult._meta?.toolResult) {
-                    // MCP format with structured data in _meta
-                    displayData = jsonRpcResult._meta.toolResult;
-                  } else if (jsonRpcResult && typeof jsonRpcResult === 'object' && jsonRpcResult.data?.forUI) {
-                    // Legacy MCP format with forUI data
-                    displayData = jsonRpcResult.data.forUI;
-                  } else {
-                    // Direct result data
-                    displayData = jsonRpcResult;
-                  }
-                } else {
-                  // Direct result data
-                  displayData = resultData;
-                }
-
-                const specializedResult = renderSpecializedResult(
-                  displayData,
-                  toolName,
-                  handleGoogleReauth,
-                  currentTool.arguments
-                );
-                
-                if (specializedResult) {
-                  // Check if the result contains an error - if so, don't wrap in green success styling
-                  const hasError = displayData && typeof displayData === 'object' && displayData.error;
-
-                  if (hasError) {
-                    // Return the specialized result without success styling for errors
-                    return (
-                      <div className="rounded p-2">
-                        {specializedResult}
-                        {/* Add browser preview for browser tools even on errors */}
-                        {displayData?._meta?.browserPreview && (
-                          <BrowserPreview previewData={displayData._meta.browserPreview} />
-                        )}
-                      </div>
-                    );
-                  } else {
-                    // Normal success case - wrap in green styling and add browser preview
-                    return (
-                      <div>
-                        {specializedResult}
-                        {/* Add browser preview for browser tools */}
-                        {displayData?._meta?.browserPreview && (
-                          <BrowserPreview previewData={displayData._meta.browserPreview} />
-                        )}
-                      </div>
-                    );
-                  }
-                } else {
-                  const substitutedData = substituteDataVariables(displayData);
-                  return (
-                    <div>
-                      <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-200 dark:border-green-800">
-                        <div className="text-xs text-green-700 dark:text-green-400 font-mono max-h-96 overflow-y-auto whitespace-pre-wrap">
-                          {typeof substitutedData === 'string'
-                            ? substitutedData
-                            : JSON.stringify(substitutedData, null, 2)}
-                        </div>
-                      </div>
-                      {/* Add browser preview for browser tools */}
-                      {displayData?._meta?.browserPreview && (
-                        <BrowserPreview previewData={displayData._meta.browserPreview} />
-                      )}
-                    </div>
-                  );
-                }
-              })()}
-
-            {/* Failed Result */}
-            {shouldShowExecutionDetails &&
-              ((currentStatus === 'completed' && hasFailedResult) || currentStatus === 'failed') &&
-              (result || error || currentTool.executionError) &&
-              (() => {
-                const resultData = result || currentTool.executionResult;
-                const errorData = error || currentTool.executionError;
-                
-                // Extract error data from result if it exists
-                let displayData;
-                if (resultData && typeof resultData === 'object' && 'error' in resultData) {
-                  // JSONRPC error format
-                  displayData = resultData.error;
-                } else if (resultData && typeof resultData === 'object' && 'result' in resultData) {
-                  // Extract error from nested result
-                  const nestedResult = resultData.result;
-                  if (nestedResult && typeof nestedResult === 'object' && nestedResult._meta?.toolResult) {
-                    displayData = nestedResult._meta.toolResult;
-                  } else {
-                    displayData = nestedResult;
-                  }
-                } else {
-                  displayData = resultData || errorData;
-                }
-
-                // Try to render with specialized result renderer first
-                if (hasFailedResult && displayData) {
-                  const specializedResult = renderSpecializedResult(
-                    displayData,
-                    toolName,
-                    handleGoogleReauth,
-                    currentTool.arguments
-                  );
-                  if (specializedResult) {
-                    return specializedResult;
-                  }
-                }
-
-                // Fallback to basic error display
-                const substitutedErrorData = displayData ? substituteDataVariables(displayData) : errorData;
-                return (
-                  <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
-                    <div className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
-                      Error:
-                    </div>
-                    <div className="text-xs text-red-700 dark:text-red-400 font-mono max-h-32 overflow-y-auto mb-2">
-                      {typeof substitutedErrorData === 'string'
-                        ? substitutedErrorData
-                        : JSON.stringify(substitutedErrorData, null, 2)}
-                    </div>
-                    {hasFailedResult && displayData?.fixTool && isAuthenticating && (
-                      <div className="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-800/20 text-blue-700 dark:text-blue-300 text-xs rounded border border-blue-300 dark:border-blue-700">
-                        <Loader2 size={12} className="mr-1 animate-spin" />
-                        Authenticating...
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-          </div>
-        )}
+    <ToolCard className="space-y-3 p-4">
+      {/* Tool Header */}
+      <div className="flex items-center gap-2">
+        {React.createElement(toolIcon, { size: 16, className: "text-gray-600" })}
+        <span className="font-medium text-gray-900">{toolDisplayName}</span>
+        <StatusIcon status={status} />
       </div>
+
+      {/* Tool Arguments */}
+      <ToolParams arguments={toolCall.arguments || {}} />
+
+      {/* Manual Approval Buttons */}
+      {status === 'pending' && !isAutoExecute && (
+        <div className="flex gap-2">
+          <button
+            onClick={handleExecute}
+            className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700"
+          >
+            Execute
+          </button>
+          <button
+            onClick={handleReject}
+            className="bg-gray-600 text-white px-3 py-1 rounded text-sm hover:bg-gray-700"
+          >
+            Reject
+          </button>
+        </div>
+      )}
+
+      {/* Executing State */}
+      {status === 'executing' && (
+        <div className="flex items-center gap-2 text-blue-600">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Executing tool...</span>
+        </div>
+      )}
+
+      {/* Tool Result */}
+      {status === 'completed' && result && (
+        <ToolOutput result={result} toolName={toolCall.name} />
+      )}
     </ToolCard>
   );
-});
+};
+
+const StatusIcon: React.FC<{ status: string }> = ({ status }) => {
+  switch (status) {
+    case 'pending':
+      return <Clock className="h-4 w-4 text-yellow-600" />;
+    case 'executing':
+      return <Loader2 className="h-4 w-4 animate-spin text-blue-600" />;
+    case 'completed':
+      return <CheckCircle className="h-4 w-4 text-green-600" />;
+    case 'error':
+      return <XCircle className="h-4 w-4 text-red-600" />;
+    default:
+      return <AlertCircle className="h-4 w-4 text-gray-600" />;
+  }
+};
+
+export default ToolExecution;

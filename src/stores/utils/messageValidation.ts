@@ -26,6 +26,14 @@ export class MessageValidation {
     const toolCallsInStream = data.toolCalls || [];
     const toolCallsInText = StreamUtils.parseToolCallsFromText(lastMessage.content);
     const totalToolCalls = toolCallsInStream.length + toolCallsInText.length;
+    
+    // Check for malformed tool calls first
+    const hasMalformedToolCalls = StreamUtils.hasMalformedToolCalls(lastMessage.content);
+    if (hasMalformedToolCalls) {
+      console.error(`🚨 [MALFORMED-VALIDATION] Detected malformed tool calls in response for chat ${targetChatId}`);
+      MessageValidation.handleMalformedToolCalls(targetChatId, lastMessage);
+      return; // Don't proceed with normal validation
+    }
 
     // Store validation info for frontend to use - only for complex requests that should have tools
     if (totalToolCalls === 0 && lastMessage.content.trim().length > 0) {
@@ -86,6 +94,19 @@ export class MessageValidation {
           // Actions are now parsed dynamically from content, no need to store separately
         }
       }
+    }
+  }
+
+  // Handle malformed tool calls by logging error (removed automatic retry to prevent message flood)
+  static async handleMalformedToolCalls(targetChatId: string, lastMessage: any): Promise<void> {
+    try {
+      console.log(`🔄 [MALFORMED-CORRECTION] Detected malformed tool calls in chat ${targetChatId} - logging error instead of retrying to prevent message flood`);
+      console.error(`❌ [MALFORMED-TOOL-CALL] Chat ${targetChatId} - Response contained malformed tool calls. Manual user intervention may be required.`);
+      
+      // Note: Removed automatic sendMessage retry to prevent excessive message flood
+      // Tool calls should be handled by ToolExecution component instead
+    } catch (error) {
+      console.error(`❌ [MALFORMED-CORRECTION] Error handling malformed tool calls:`, error);
     }
   }
 }

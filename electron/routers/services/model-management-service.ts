@@ -30,14 +30,14 @@ interface ModelConfig {
 
 const DEFAULT_MODELS: ModelConfig[] = [
   {
-    id: 'qwen3:latest',
-    name: 'Qwen 3 Latest',
+    id: 'qwen3:4b-instruct',
+    name: 'Qwen 3 4B Instruct',
     endpoint: 'http://localhost:11434',
     apiType: 'ollama',
     options: {
       temperature: 0.1,
-      keep_alive: '5m',
-      num_predict: 128, // Higher token limit to prevent repetition
+      keep_alive: '-1', // Keep model loaded indefinitely for consistent performance
+      num_predict: 8192, // Large response size for complex tool outputs and descriptions
     },
   },
 ];
@@ -63,6 +63,6 @@ export class ModelManagementService {
   }
 
   getDefaultModelId(): string {
-    return 'qwen3:latest';
+    return 'qwen3:4b-instruct';
   }
 }

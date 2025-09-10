@@ -65,14 +65,37 @@ export class AgentChatService {
       cancelled++;
     }
     this.activeStreams.clear();
+    console.log(`🚨 [EMERGENCY-STOP] Cancelled ${cancelled} active streams to prevent GPU overload`);
     return cancelled;
+  }
+
+  // Emergency method to force unload Ollama model
+  async forceUnloadModel(): Promise<void> {
+    try {
+      console.log(`🔥 [EMERGENCY-UNLOAD] Force unloading Ollama model to free VRAM`);
+      
+      // Send a minimal request with keep_alive: 0 to force unload
+      await fetch('http://localhost:11434/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'qwen3:latest',
+          messages: [{ role: 'user', content: 'unload' }],
+          stream: false,
+          options: { keep_alive: 0 }
+        })
+      });
+      
+      console.log(`✅ [EMERGENCY-UNLOAD] Model unload request sent`);
+    } catch (error) {
+      console.error(`❌ [EMERGENCY-UNLOAD] Failed to unload model:`, error);
+    }
   }
 
   async sendMessage(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const { modelRequest, userId, chatId }: { modelRequest: OllamaModelRequest, userId: string, chatId: string } = req.body;
-
+      const { modelRequest, chatId }: { modelRequest: OllamaModelRequest, chatId: string } = req.body;
 
       if (!modelRequest || !modelRequest.messages || !Array.isArray(modelRequest.messages) || modelRequest.messages.length === 0) {
         return res.status(400).json({
@@ -81,14 +104,8 @@ export class AgentChatService {
         });
       }
 
-      if (!userId) {
-        return res.status(400).json({
-          success: false,
-          error: 'userId is required',
-        });
-      }
-
-      // Simplified: Just pass the pre-built model request to streaming
+      // Simplified: Just pass the pre-built model request to streaming  
+      console.log('🔄 [BACKEND] Processing model request for chat:', chatId);
       return await this.handleStreamingResponse(req, res, modelRequest, chatId);
     } catch (error) {
       console.error('Agent send error:', error);
@@ -141,26 +158,98 @@ export class AgentChatService {
     });
 
     try {
-      // Log for debugging
+      // Improved request size analysis - check actual content sent to Ollama
       const totalContentLength = modelRequest.messages.reduce((total, msg) => total + msg.content.length, 0);
       const estimatedInputTokens = Math.ceil(totalContentLength / 4);
-      console.log(`📤 [BACKEND] Streaming ${modelRequest.messages.length} messages, ~${estimatedInputTokens} tokens`);
+      const maxMessageLength = Math.max(...modelRequest.messages.map(msg => msg.content.length));
+      
+      // Count context variables that may indicate expanded content
+      const variableCount = modelRequest.messages.reduce((count, msg) => {
+        const matches = msg.content.match(/\$\{VAR_\d+\}/g);
+        return count + (matches ? matches.length : 0);
+      }, 0);
+      
+      console.log(`📤 [BACKEND] REQUEST SIZE ANALYSIS:`, {
+        messageCount: modelRequest.messages.length,
+        totalContentLength,
+        estimatedInputTokens,
+        maxMessageLength,
+        averageMessageLength: Math.round(totalContentLength / modelRequest.messages.length),
+        contextVariableCount: variableCount,
+        isLargeRequest: estimatedInputTokens > 50000,
+        isGiantRequest: estimatedInputTokens > 200000 // Increased threshold
+      });
+
+      // Log the actual content of largest messages to debug (but less verbose)
+      if (maxMessageLength > 100000) {
+        console.log(`🚨 [LARGE-MESSAGE] Found message with ${maxMessageLength} chars (role: ${modelRequest.messages.find(msg => msg.content.length === maxMessageLength)?.role})`);
+        console.log(`Content preview: ${modelRequest.messages.find(msg => msg.content.length === maxMessageLength)?.content.substring(0, 200)}...`);
+      }
+
+      // More reasonable blocking threshold - raised to 250k tokens
+      if (estimatedInputTokens > 250000) {
+        console.error(`🚨 [BLOCKED] Rejecting extremely large request: ${estimatedInputTokens} tokens! This could cause system issues.`);
+        throw new Error(`Request too large: ${estimatedInputTokens} tokens (max 250,000). Please reduce context size or clear chat history.`);
+      }
+
+      // Warn for large requests but don't block them
+      if (estimatedInputTokens > 75000) {
+        console.warn(`⚠️ [LARGE-REQUEST] Processing large request: ${estimatedInputTokens} tokens with ${variableCount} context variables.`);
+      }
 
 
-      // Use direct Ollama API call with concurrent support and abort controller
+      // Use reasonable keep_alive time to balance performance and memory usage
+      // Only use keep_alive: 0 in emergency situations (e.g., when manually requested)
+      const keepAlive = process.env.FORCE_MODEL_UNLOAD === 'true' ? '0' : '10m';
+      const modelRequestWithKeepAlive = {
+        ...modelRequest,
+        options: {
+          ...modelRequest.options,
+          keep_alive: keepAlive
+        }
+      };
+
+      console.log(`🔧 [MODEL-CONFIG] Using keep_alive: ${keepAlive} for balanced performance`);
+
+      // Log the complete request being sent to Ollama for debugging
+      console.log(`📤 [OLLAMA-REQUEST] Complete request to Ollama:`, {
+        model: modelRequestWithKeepAlive.model,
+        messageCount: modelRequestWithKeepAlive.messages.length,
+        hasSystemPrompt: modelRequestWithKeepAlive.messages[0]?.role === 'system',
+        systemPromptLength: modelRequestWithKeepAlive.messages[0]?.role === 'system' ? modelRequestWithKeepAlive.messages[0].content.length : 0,
+        messages: modelRequestWithKeepAlive.messages.map((msg, index) => ({
+          index,
+          role: msg.role,
+          contentLength: msg.content.length,
+          contentPreview: msg.content.substring(0, 200) + (msg.content.length > 200 ? '...' : '')
+        })),
+        stream: modelRequestWithKeepAlive.stream,
+        options: modelRequestWithKeepAlive.options
+      });
+
+      // Simple direct Ollama API call - no complex timeout management
       const response = await fetch('http://localhost:11434/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(modelRequest),
+        body: JSON.stringify(modelRequestWithKeepAlive),
         signal: abortController.signal,
       });
+      
+      console.log(`✅ [OLLAMA-RESPONSE] Got response from Ollama (status: ${response.status}, chatId: ${chatId})`);
 
-      if (!response.body) {
-        throw new Error('No response body from Ollama');
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`❌ [OLLAMA-ERROR] HTTP ${response.status}: ${errorText}`);
+        throw new Error(`Ollama HTTP error: ${response.status} - ${errorText}`);
       }
 
+      if (!response.body) {
+        console.error(`❌ [OLLAMA-ERROR] No response body from Ollama`);
+        throw new Error('No response body from Ollama');
+      }
+      
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let fullResponse = '';
@@ -201,19 +290,21 @@ export class AgentChatService {
         }
       } finally {
         reader.releaseLock();
+        
         // Clean up this stream from active streams
         if (chatId) {
           this.activeStreams.delete(chatId);
         }
       }
 
-
-      // Only end response if no auto-tools were executed (manual approval case)
+      // End stream naturally - tool execution will trigger new stream if needed
       if (!res.writableEnded) {
         const doneData = JSON.stringify({ text: '', done: true, chatId });
         res.write(`data: ${doneData}\n\n`);
         res.end();
       }
+
+      console.log(`✅ Stream completed successfully for chat ${chatId}`);
 
     } catch (streamError: any) {
       // Clean up active stream
@@ -221,8 +312,10 @@ export class AgentChatService {
         this.activeStreams.delete(chatId);
       }
 
-      // Handle AbortError (stream was cancelled)
+      // Handle AbortError (stream was cancelled/timed out)
       if (streamError.name === 'AbortError') {
+        console.warn(`⏰ Stream aborted for chat ${chatId}`);
+        
         if (!res.writableEnded) {
           const cancelledData = JSON.stringify({
             text: '',
@@ -237,7 +330,8 @@ export class AgentChatService {
       }
 
       const errorMessage = streamError instanceof Error ? streamError.message : 'Unknown error';
-      console.error('Streaming failed:', errorMessage);
+      console.error(`❌ Streaming failed:`, errorMessage);
+      
       if (!res.writableEnded) {
         const errorData = JSON.stringify({
           text: `Error: ${errorMessage}`,

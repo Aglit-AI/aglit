@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Sidebar } from './components';
+import { ErrorToastContainer } from './components/ui/ErrorToast';
+import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
@@ -29,6 +31,9 @@ export default function App() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
+  
+  // Console error toast notifications
+  const { errors, removeError } = useConsoleErrorToast();
 
   // Handle traffic light hover
   useEffect(() => {
@@ -160,6 +165,9 @@ export default function App() {
           </div>
         </div>
       </main>
+      
+      {/* Error Toast Container */}
+      <ErrorToastContainer errors={errors} onRemoveError={removeError} />
     </div>
   );
 }
