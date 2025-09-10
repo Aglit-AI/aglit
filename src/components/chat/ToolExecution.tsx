@@ -63,7 +63,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
     }
 
     try {
-      const toolCallMatch = content.match(/```tool_call\s*\n([\s\S]*?)\n```/);
+      const toolCallMatch = content.match(/```tool_call\s*\n?([\s\S]*?)```/);
       if (toolCallMatch) {
         // We have a complete tool call block - parse it regardless of streaming status
         // This allows tool execution to start as soon as the tool call is complete
@@ -92,7 +92,19 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
               }
               return data;
             };
-            const effectiveArgs = deepSubstitute(parsed.arguments || {});
+            const normalizeArgs = (args: any): any => {
+              if (!args || typeof args !== 'object') return args;
+              const out: any = { ...args };
+              if (out.fileId && !out.fileIds) {
+                out.fileIds = Array.isArray(out.fileId) ? out.fileId : [out.fileId];
+                delete out.fileId;
+              }
+              if (out.fileIds && Array.isArray(out.fileIds)) {
+                out.fileIds = [...out.fileIds].map(String).sort();
+              }
+              return out;
+            };
+            const effectiveArgs = normalizeArgs(deepSubstitute(parsed.arguments || {}));
 
             const existingHiddenTool = c.messages.find(m => {
               if (m.type !== 'tool' || !(m.isHiddenFromUser ?? true)) return false;
