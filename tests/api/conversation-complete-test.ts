@@ -1,0 +1,155 @@
+import fetch from 'node-fetch';
+
+/**
+ * Simple API test to check if conversation ends with conversation_complete tool
+ */
+
+const BASE_URL = 'http://localhost:8081';
+const USER_ID = 'default-user';
+const AGENT_ID = 'default-agent';
+
+interface Chat {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+}
+
+interface ChatMessage {
+  id: string;
+  content: string;
+  from: string;
+  toolExecutions?: ToolExecution[];
+}
+
+interface ToolExecution {
+  toolName: string;
+  status: string;
+}
+
+class ConversationCompleteTest {
+  private chatId: string = '';
+
+  private async apiCall(method: string, endpoint: string, body?: any): Promise<any> {
+    const url = `${BASE_URL}${endpoint}`;
+    console.log(`${method} ${endpoint}`);
+    
+    const response = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    return await response.json();
+  }
+
+  private async createChat(): Promise<void> {
+    const response = await this.apiCall('POST', '/chats', {
+      title: 'Conversation Complete Test',
+      initialMessage: 'Test conversation'
+    });
+
+    this.chatId = response.chat.id;
+    console.log(`Created chat: ${this.chatId}`);
+  }
+
+  private async sendMessage(content: string): Promise<void> {
+    console.log(`Sending: "${content}"`);
+    
+    await this.apiCall('POST', `/agents/${AGENT_ID}/send`, {
+      chatId: this.chatId,
+      message: content,
+      userId: USER_ID
+    });
+  }
+
+  private async getChat(): Promise<Chat> {
+    const response = await this.apiCall('GET', `/chats/${this.chatId}`);
+    return response.chat;
+  }
+
+  private async executeTools(chat: Chat): Promise<void> {
+    const lastMessage = chat.messages[chat.messages.length - 1];
+    
+    if (!lastMessage?.toolExecutions) return;
+
+    const pendingTools = lastMessage.toolExecutions.filter(
+      te => te.status === 'pending' || te.status === 'running'
+    );
+
+    for (const tool of pendingTools) {
+      console.log(`Executing tool: ${tool.toolName}`);
+      
+      await this.apiCall('POST', `/agents/${AGENT_ID}/tools/execute`, {
+        chatId: this.chatId,
+        messageId: lastMessage.id,
+        toolExecutionId: tool.id,
+        toolName: tool.toolName,
+        arguments: tool.arguments || {}
+      });
+    }
+  }
+
+  private checkConversationComplete(chat: Chat): boolean {
+    for (const message of chat.messages) {
+      if (message.toolExecutions) {
+        const hasConversationComplete = message.toolExecutions.some(
+          te => te.toolName === 'conversation_complete'
+        );
+        if (hasConversationComplete) {
+          console.log('✅ Found conversation_complete tool');
+          return true;
+        }
+      }
+    }
+    console.log('❌ No conversation_complete tool found');
+    return false;
+  }
+
+  async run(): Promise<boolean> {
+    console.log('🚀 Testing conversation_complete');
+    
+    try {
+      // Create chat and send message
+      await this.createChat();
+      await this.sendMessage('Please complete this conversation using conversation_complete tool');
+      
+      // Wait and monitor for tools
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        
+        const chat = await this.getChat();
+        await this.executeTools(chat);
+        
+        if (this.checkConversationComplete(chat)) {
+          return true;
+        }
+      }
+      
+      return false;
+      
+    } catch (error) {
+      console.error('Test failed:', error);
+      return false;
+    }
+  }
+}
+
+// Run test
+if (require.main === module) {
+  const test = new ConversationCompleteTest();
+  test.run()
+    .then(success => {
+      console.log(success ? '✅ SUCCESS' : '❌ FAILED');
+      process.exit(success ? 0 : 1);
+    })
+    .catch(error => {
+      console.error('Error:', error);
+      process.exit(1);
+    });
+}
+
+export { ConversationCompleteTest };
