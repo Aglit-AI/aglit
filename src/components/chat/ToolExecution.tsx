@@ -3,8 +3,11 @@ import React, { useEffect, useState } from 'react';
 import jsonic from 'jsonic';
 import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
+import { ExtendedJSONSchema } from '../../../shared/types/api';
 import { useGetAgent } from '../../hooks/useAgents';
 import { useToolExecution } from '../../hooks/useTools';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
+import api from '../../services/api';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
@@ -12,8 +15,6 @@ import { ToolCard } from '../tools/ui';
 import { Message } from '../types';
 import { ToolOutput } from './components/ToolOutput';
 import { ParametersPreview } from './components/actionPreviews';
-import { ExtendedJSONSchema } from '../../../shared/types/api';
-import api from '../../services/api';
 
 interface ToolExecutionProps {
   messageContent?: string;
@@ -21,6 +22,7 @@ interface ToolExecutionProps {
   chatId?: string;
   agentId?: string;
   onComplete?: () => void;
+  messageIndex?: number;
 }
 
 export const ToolExecution: React.FC<ToolExecutionProps> = ({
@@ -29,6 +31,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   chatId,
   agentId,
   onComplete,
+  messageIndex,
 }) => {
   const [toolCall, setToolCall] = useState<any>(null);
   const [status, setStatus] = useState<'parsing' | 'pending' | 'executing' | 'completed' | 'error'>(
@@ -48,6 +51,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
 
   const { executeTool } = useToolExecution();
   const { data: agent } = useGetAgent(currentAgentId);
+  const { substituteVariables, hasVariables } = useVariableSubstitution(chat || undefined);
   const isStreamingFn = useMessageStore(state => state.isStreaming);
   const isCurrentlyStreaming = useMessageStore(state => state.isStreaming(currentChatId || ''));
 
@@ -66,7 +70,58 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         const parsed = jsonic(toolCallMatch[1].trim());
         setToolCall(parsed);
         setStatus('pending');
-        console.log(`🔧 [TOOL-EXECUTION] Parsed tool call: ${parsed.name} for chat ${currentChatId}`);
+        console.log(
+          `🔧 [TOOL-EXECUTION] Parsed tool call: ${parsed.name} for chat ${currentChatId}`
+        );
+
+        // Check if this tool likely already executed (e.g., after refresh)
+        try {
+          const chatState = useChatStateStore.getState();
+          const c = chatState.getChat(currentChatId);
+          if (c) {
+            // Compute effective args with substitution for matching
+            const deepSubstitute = (data: any): any => {
+              if (typeof data === 'string') {
+                return hasVariables(data) ? substituteVariables(data) : data;
+              }
+              if (Array.isArray(data)) return data.map(deepSubstitute);
+              if (data && typeof data === 'object') {
+                const out: any = {};
+                for (const [k, v] of Object.entries(data)) out[k] = deepSubstitute(v);
+                return out;
+              }
+              return data;
+            };
+            const effectiveArgs = deepSubstitute(parsed.arguments || {});
+
+            const existingHiddenTool = c.messages.find(m => {
+              if (m.type !== 'tool' || !(m.isHiddenFromUser ?? true)) return false;
+              try {
+                const p = JSON.parse(m.content);
+                return (
+                  p &&
+                  p.toolName === parsed.name &&
+                  JSON.stringify(p.arguments || {}) === JSON.stringify(effectiveArgs || {})
+                );
+              } catch {
+                return false;
+              }
+            });
+            if (existingHiddenTool) {
+              try {
+                const parsedHidden = JSON.parse(existingHiddenTool.content);
+                setResult(parsedHidden.result);
+              } catch {}
+              setStatus('completed');
+              console.log(
+                '🔁 [TOOL-EXECUTION] Skipping execution; found existing hidden tool result in history'
+              );
+              return;
+            }
+          }
+        } catch (e) {
+          console.warn('ToolExecution prior-result check failed:', e);
+        }
       } else if (content.includes('```tool_call')) {
         // Partial tool call block - wait for completion
         return;
@@ -77,7 +132,10 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       if (content.includes('```tool_call') && content.includes('```')) {
         setError('Failed to parse tool call');
         setStatus('error');
-        console.error(`❌ [TOOL-EXECUTION] Failed to parse tool call in chat ${currentChatId}:`, err);
+        console.error(
+          `❌ [TOOL-EXECUTION] Failed to parse tool call in chat ${currentChatId}:`,
+          err
+        );
       }
     }
   }, [content, currentChatId]);
@@ -100,9 +158,59 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
     setError(null);
 
     try {
+      // Prepare arguments with variable substitution
+      const deepSubstitute = (data: any): any => {
+        if (typeof data === 'string') {
+          return hasVariables(data) ? substituteVariables(data) : data;
+        }
+        if (Array.isArray(data)) {
+          return data.map(deepSubstitute);
+        }
+        if (data && typeof data === 'object') {
+          const out: any = {};
+          for (const [k, v] of Object.entries(data)) out[k] = deepSubstitute(v);
+          return out;
+        }
+        return data;
+      };
+      const effectiveArgs = deepSubstitute(toolCall.arguments || {});
+
+      // First, check if an identical tool result already exists in chat (prevents re-execution on refresh)
+      try {
+        const chatState = useChatStateStore.getState();
+        const existingChat = chatState.getChat(currentChatId);
+        if (existingChat) {
+          const found = existingChat.messages.find(m => {
+            if (m.type !== 'tool' || !m.isHiddenFromUser) return false;
+            try {
+              const parsed = JSON.parse(m.content);
+              return (
+                parsed &&
+                parsed.toolName === toolCall.name &&
+                JSON.stringify(parsed.arguments || {}) === JSON.stringify(effectiveArgs || {})
+              );
+            } catch {
+              return false;
+            }
+          });
+          if (found) {
+            try {
+              const parsed = JSON.parse(found.content);
+              setResult(parsed.result);
+              setStatus('completed');
+              return; // Skip executing and auto-continue; this was already handled earlier
+            } catch {
+              // fallthrough
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Cached tool result check failed:', e);
+      }
+
       const response = await executeTool(
         toolCall.name,
-        toolCall.arguments || {},
+        effectiveArgs,
         currentAgentId,
         currentChatId
       );
@@ -113,7 +221,9 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       // Send tool result using replaceWithVariableValue (matching working pattern from e84576a)
       const messageStore = useMessageStore.getState();
       if (!messageStore.stoppedChats.has(currentChatId)) {
-        console.log(`🔄 Tool ${toolCall.name} completed, sending optimized result for chat ${currentChatId}`);
+        console.log(
+          `🔄 Tool ${toolCall.name} completed, sending optimized result for chat ${currentChatId}`
+        );
 
         try {
           // Get tool's output schema for optimization
@@ -152,22 +262,44 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
             currentChatId,
             outputSchema
           );
-          const toolResultContent = JSON.stringify(optimizedStructuredContent, null, 2);
+          // Envelope the hidden tool message for caching and context
+          const hiddenEnvelope = JSON.stringify(
+            {
+              toolName: toolCall.name,
+              arguments: effectiveArgs || {},
+              result: {
+                structuredContent: optimizedStructuredContent,
+              },
+            },
+            null,
+            2
+          );
 
-          // Send the optimized tool result as a hidden message first (with simple de-duplication)
+          // Send the optimized tool result as a hidden message first (with robust de-duplication)
           try {
             const chatState = useChatStateStore.getState();
             const existingChat = chatState.getChat(currentChatId);
-            const lastMsg = existingChat?.messages[existingChat.messages.length - 1];
-            const isDuplicate = lastMsg && lastMsg.type === 'tool' && lastMsg.isHiddenFromUser && lastMsg.content === toolResultContent;
-            if (!isDuplicate) {
+            const duplicateExists = existingChat?.messages.some(m => {
+              if (m.type !== 'tool' || !m.isHiddenFromUser) return false;
+              try {
+                const parsed = JSON.parse(m.content);
+                return (
+                  parsed &&
+                  parsed.toolName === toolCall.name &&
+                  JSON.stringify(parsed.arguments || {}) === JSON.stringify(effectiveArgs || {})
+                );
+              } catch {
+                return false;
+              }
+            });
+            if (!duplicateExists) {
               await messageStore.sendMessage({
                 chatId: currentChatId,
                 from: { name: 'System', id: 'system' },
                 to: { name: 'Assistant', id: 'assistant' },
-                content: toolResultContent,
+                content: hiddenEnvelope,
                 type: 'tool',
-                isHiddenFromUser: true
+                isHiddenFromUser: true,
               });
             } else {
               console.log('🔁 Skipping duplicate hidden tool result message');
