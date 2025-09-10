@@ -5,7 +5,7 @@ export interface Participant {
   id: string;
 }
 
-export type MessageType = 'task' | 'tool' | 'system';
+export type MessageType = 'task' | 'tool' | 'system' | 'response';
 
 export interface Message {
   chatId: string;

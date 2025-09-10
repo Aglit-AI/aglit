@@ -216,12 +216,12 @@ export function ChatMessage({
       return true;
     }
 
-    if (message.isLoading) {
-      // If we're loading but have no content yet, assume we'll be thinking
-      if (!content.trim()) {
-        return true;
-      }
+    // Only consider it thinking if we're still loading AND have no meaningful content yet
+    // This works with the improved stream state management that clears loading on first content
+    if (message.isLoading && !content.trim()) {
+      return true;
     }
+    
     return false;
   }, [message.content, message.rawContent, message.isLoading]);
 

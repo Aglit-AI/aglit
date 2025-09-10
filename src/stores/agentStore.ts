@@ -68,7 +68,7 @@ const getDefaultAgentConfig = (): Agent => ({
     'delegate'
   ],
   systemPrompt: 'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
-  model: 'qwen3:latest',
+  model: 'qwen3:4b-instruct',
   contextsByTool: {},
   autoExecuteTools: {
     google_calendar_list: true,

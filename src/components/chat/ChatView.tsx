@@ -25,7 +25,7 @@ export function ChatView({
   onSettingsClick,
 }: ChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const { setActiveChat } = useChatStateStore();
+  const { setActiveChat, showHiddenMessages } = useChatStateStore();
   const { stopStream } = useMessageStore();
   const isUserNearBottomRef = useRef(true); // Track if user is near bottom
 
@@ -40,18 +40,10 @@ export function ChatView({
     try {
       if (chatId) {
         setActiveChat(chatId);
-      } else {
       }
     } catch (error) {
     }
   }, [chatId, setActiveChat]);
-
-  // Cleanup effect only when component unmounts (not when chatId changes)
-  useEffect(() => {
-    return () => {
-      // Only cancel streams on component unmount, not on chat switching
-    };
-  }, []); // Empty dependency array means this only runs on unmount
 
   // Track scroll position to determine if user is near bottom
   const handleScroll = () => {
@@ -86,8 +78,7 @@ export function ChatView({
             Start a conversation by typing a message below.
           </div>
         ) : (
-          messages
-            .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
+          (showHiddenMessages ? messages : messages.filter(message => !message.isHiddenFromUser))
             .map((message, index) => (
               <ChatMessage
                 key={index}

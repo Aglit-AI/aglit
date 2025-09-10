@@ -72,6 +72,7 @@ interface ChatUpdateData {
   isBrowserActive?: boolean;
   browserViewId?: string;
   isStreaming?: boolean; // Temporary - should move to messageStore
+  contextVariables?: Record<string, string>;
 }
 
 interface ChatState {
@@ -81,10 +82,12 @@ interface ChatState {
   currentView: View;
   isStreamingChats: boolean;
   chatStreamEventSource: EventSource | null;
+  showHiddenMessages: boolean;
 
   // Essential actions only
   createChat: (initialMessage?: string, agentId?: string) => Promise<string>;
   setActiveChat: (chatId: string | null, view?: View) => void; // Combines setCurrentChat + setCurrentView
+  setShowHiddenMessages: (show: boolean) => void;
   updateChat: (chatId: string, updates: ChatUpdateData) => void;
   updateContext: (
     chatId: string,
@@ -123,6 +126,7 @@ export const useChatStateStore = create<ChatState>()(
       currentView: 'home',
       isStreamingChats: false,
       chatStreamEventSource: null,
+      showHiddenMessages: false,
 
       // Essential actions only
       createChat: async (initialMessage?: string, agentId?: string) => {
@@ -175,14 +179,14 @@ export const useChatStateStore = create<ChatState>()(
           title,
           messages: initialMessage
             ? [
-                {
-                  from: { name: 'User', id: 'user' as const },
-                  to: { name: 'Assistant', id: agentId as AgentId },
-                  content: initialMessage,
-                  role: 'user',
-                  chatId: chatId,
-                },
-              ]
+              {
+                from: { name: 'User', id: 'user' as const },
+                to: { name: 'Assistant', id: agentId as AgentId },
+                content: initialMessage,
+                role: 'user',
+                chatId: chatId,
+              },
+            ]
             : [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -207,6 +211,37 @@ export const useChatStateStore = create<ChatState>()(
           };
         });
 
+        // If there's an initial message, trigger AI response (fallback path)
+        if (initialMessage) {
+          console.log(`🚀 [CREATE-CHAT-FALLBACK] Triggering AI response for initial message in chat ${chatId}`);
+          setTimeout(async () => {
+            try {
+              const messageStore = await import('./messageStore');
+              // Skip if a stream already started (e.g., ChatPage auto-trigger)
+              if (messageStore.useMessageStore.getState().isStreaming(chatId)) {
+                return;
+              }
+
+              // Skip if an assistant message already exists after the user message
+              const current = get().getChat(chatId);
+              const last = current?.messages[current?.messages.length - 1];
+              if (last && (last.from?.id !== 'user')) {
+                return;
+              }
+              await messageStore.useMessageStore.getState().sendMessage({
+                chatId: chatId,
+                content: initialMessage,
+                from: { name: 'User', id: 'user' },
+                to: { name: 'Assistant', id: agentId || 'executive-assistant-default' },
+                type: 'task',
+                isHiddenFromUser: false
+              });
+            } catch (error) {
+              console.error(`❌ [CREATE-CHAT-FALLBACK] Failed to trigger AI response for chat ${chatId}:`, error);
+            }
+          }, 100); // Small delay to ensure chat is fully created
+        }
+
         return chatId;
       },
 
@@ -215,6 +250,10 @@ export const useChatStateStore = create<ChatState>()(
           currentChatId: chatId,
           currentView: view || (chatId ? 'chat' : 'home'),
         });
+      },
+
+      setShowHiddenMessages: (show: boolean) => {
+        set({ showHiddenMessages: show });
       },
 
       updateChat: (chatId: string, updates: ChatUpdateData) => {
@@ -659,7 +698,7 @@ export const useChatStateStore = create<ChatState>()(
             const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${lastMessageIndex}`), {
               method: 'DELETE',
             });
-            
+
             if (!response.ok) {
               throw new Error(`HTTP error! status: ${response.status}`);
             }
@@ -691,7 +730,7 @@ export const useChatStateStore = create<ChatState>()(
           set({
             chats: chatState.chats.map(c => c.id === chatId ? updatedChat : c),
           });
-          
+
           console.log(`⚠️ [REMOVE-MESSAGE] Removed message locally despite backend error`);
         }
       },
@@ -716,6 +755,7 @@ export const useChatStateStore = create<ChatState>()(
         chats: state.chats,
         currentChatId: state.currentChatId,
         currentView: state.currentView,
+        showHiddenMessages: state.showHiddenMessages,
         // Don't persist streaming state
       }),
       onRehydrateStorage: () => state => {

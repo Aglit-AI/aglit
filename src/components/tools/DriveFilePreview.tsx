@@ -34,7 +34,7 @@ interface DriveFilePreviewProps {
           emailAddress?: string;
         }>;
       };
-      supportsToggle: boolean;
+      supportsToggle?: boolean;
     };
   };
   className?: string;

@@ -113,9 +113,7 @@ export function useExecuteTool() {
         const result = await executeTool(
           request.toolName,
           request.arguments,
-          'default-user',
           request.agentId,
-          undefined, // provider
           request.chatId
         );
 

@@ -105,10 +105,10 @@ export function AgentTabs({
                 </label>
                 <select
                   className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                  value={agent.model || 'qwen3:latest'}
+                  value={agent.model || 'qwen3:4b-instruct'}
                   onChange={e => onModelChange(e.target.value)}
                 >
-                  <option value="qwen3:latest">Qwen 3 Latest</option>
+                  <option value="qwen3:4b-instruct">Qwen 3 4B Instruct</option>
                   <option value="qwen2.5:7b-instruct">Qwen 2.5 7B Instruct</option>
                   <option value="llama3.1:8b">LLaMA 3.1 8B</option>
                   <option value="llama3.1:8b-instruct-q5_0">LLaMA 3.1 8B Q5</option>

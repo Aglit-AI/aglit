@@ -11,7 +11,9 @@ import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import { ToolCard } from '../tools/ui';
 import { Message } from '../types';
 import { ToolOutput } from './components/ToolOutput';
-import { ToolParams } from './components/ToolParams';
+import { ParametersPreview } from './components/actionPreviews';
+import { ExtendedJSONSchema } from '../../../shared/types/api';
+import api from '../../services/api';
 
 interface ToolExecutionProps {
   messageContent?: string;
@@ -49,35 +51,36 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   const isStreamingFn = useMessageStore(state => state.isStreaming);
   const isCurrentlyStreaming = useMessageStore(state => state.isStreaming(currentChatId || ''));
 
-  // Only parse tool call when streaming is complete
+  // Parse tool call when complete tool block is available
   useEffect(() => {
-    // Don't parse if currently streaming or no content/chatId
-    if (!content || !currentChatId || isCurrentlyStreaming) {
+    // Don't parse if no content/chatId
+    if (!content || !currentChatId) {
       return;
     }
 
     try {
       const toolCallMatch = content.match(/```tool_call\s*\n([\s\S]*?)\n```/);
       if (toolCallMatch) {
+        // We have a complete tool call block - parse it regardless of streaming status
+        // This allows tool execution to start as soon as the tool call is complete
         const parsed = jsonic(toolCallMatch[1].trim());
         setToolCall(parsed);
         setStatus('pending');
-      } else {
-        // Only show error if message contains partial tool call block
-        if (content.includes('```tool_call')) {
-          return; // Still streaming, don't show error yet
-        }
-        // No tool call found and not streaming - this is normal, don't render anything
+        console.log(`🔧 [TOOL-EXECUTION] Parsed tool call: ${parsed.name} for chat ${currentChatId}`);
+      } else if (content.includes('```tool_call')) {
+        // Partial tool call block - wait for completion
         return;
       }
+      // No tool call found - this is normal for non-tool messages
     } catch (err) {
-      // Only show error if not streaming and has complete tool call block
-      if (content.includes('```tool_call') && content.includes('```\n')) {
+      // Only show error if we have what looks like a complete tool call block
+      if (content.includes('```tool_call') && content.includes('```')) {
         setError('Failed to parse tool call');
         setStatus('error');
+        console.error(`❌ [TOOL-EXECUTION] Failed to parse tool call in chat ${currentChatId}:`, err);
       }
     }
-  }, [content, currentChatId, isCurrentlyStreaming]);
+  }, [content, currentChatId]);
 
   // Auto-execute if configured, otherwise show approve/reject buttons
   useEffect(() => {
@@ -107,8 +110,88 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       setResult(response);
       setStatus('completed');
 
-      // Just complete the tool execution - don't trigger any more responses
-      console.log(`✅ Tool ${toolCall.name} completed successfully for chat ${currentChatId}`);
+      // Send tool result using replaceWithVariableValue (matching working pattern from e84576a)
+      const messageStore = useMessageStore.getState();
+      if (!messageStore.stoppedChats.has(currentChatId)) {
+        console.log(`🔄 Tool ${toolCall.name} completed, sending optimized result for chat ${currentChatId}`);
+
+        try {
+          // Get tool's output schema for optimization
+          let outputSchema: ExtendedJSONSchema | undefined;
+          if (toolCall.name) {
+            try {
+              const toolsResponse = await api.getUserTools();
+              const tool = toolsResponse.tools?.find((t: any) => t.id === toolCall.name);
+              outputSchema = tool?.outputSchema;
+            } catch (error) {
+              console.warn('Failed to get tool schema:', error);
+            }
+          }
+
+          // Process structured content and convert to variables based on schema
+          const { replaceWithVariableValue } = useMessageStore.getState();
+          let processedContent = response;
+
+          // If response has structured content, extract it (MCP format)
+          if (response && typeof response === 'object' && 'result' in response && response.result) {
+            const result = response.result;
+            if (result.structuredContent) {
+              processedContent = result.structuredContent as any;
+            } else if (result.content && Array.isArray(result.content)) {
+              // Extract text content if no structured content
+              const textContent = result.content
+                .filter(c => c.type === 'text')
+                .map(c => c.text)
+                .join('\n');
+              processedContent = textContent as any;
+            }
+          }
+
+          const optimizedStructuredContent = replaceWithVariableValue(
+            processedContent,
+            currentChatId,
+            outputSchema
+          );
+          const toolResultContent = JSON.stringify(optimizedStructuredContent, null, 2);
+
+          // Send the optimized tool result as a hidden message first (with simple de-duplication)
+          try {
+            const chatState = useChatStateStore.getState();
+            const existingChat = chatState.getChat(currentChatId);
+            const lastMsg = existingChat?.messages[existingChat.messages.length - 1];
+            const isDuplicate = lastMsg && lastMsg.type === 'tool' && lastMsg.isHiddenFromUser && lastMsg.content === toolResultContent;
+            if (!isDuplicate) {
+              await messageStore.sendMessage({
+                chatId: currentChatId,
+                from: { name: 'System', id: 'system' },
+                to: { name: 'Assistant', id: 'assistant' },
+                content: toolResultContent,
+                type: 'tool',
+                isHiddenFromUser: true
+              });
+            } else {
+              console.log('🔁 Skipping duplicate hidden tool result message');
+            }
+          } catch (e) {
+            console.warn('Hidden tool result send/dedupe encountered an issue:', e);
+          }
+          console.log(
+            `🔧 Context optimization: Processed structured content for chat ${currentChatId} with schema:`,
+            !!outputSchema
+          );
+
+          // Now auto-continue the assistant regardless of last message role
+          try {
+            await messageStore.triggerAssistantContinue(currentChatId);
+          } catch (err) {
+            console.error('Failed to trigger assistant continue:', err);
+          }
+        } catch (error) {
+          console.error('Failed to send optimized tool result:', error);
+        }
+      } else {
+        console.log(`🛑 Tool completed but chat ${currentChatId} is stopped - not sending result`);
+      }
 
       onComplete?.();
     } catch (err: any) {
@@ -164,8 +247,8 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         <StatusIcon status={status} />
       </div>
 
-      {/* Tool Arguments */}
-      <ToolParams arguments={toolCall.arguments || {}} />
+      {/* Tool Arguments (legacy style) */}
+      <ParametersPreview arguments={toolCall.arguments || {}} chat={chat || undefined} />
 
       {/* Manual Approval Buttons */}
       {status === 'pending' && !isAutoExecute && (
