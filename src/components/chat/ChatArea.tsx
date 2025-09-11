@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 
+import { Message } from '../../../shared/types/message-types';
 import { ChatInput } from './ChatInput';
 import { ChatMessage } from './ChatMessage';
-import { Message } from '../../../shared/types/message-types';
 
 interface ChatAreaProps {
   messages: Message[];
@@ -37,7 +37,7 @@ export function ChatArea({
       {/* Chat transcript */}
       <div className="mt-6 space-y-2 max-h-[40vh] overflow-auto overscroll-contain pr-2">
         {messages
-          .filter(message => !message.isHiddenFromUser) // Hide messages marked as hidden from user
+          .filter(message => !message.isHiddenFromUser && message.type !== 'tool') // Hide hidden messages and tool envelopes
           .map((message, i) => (
             <ChatMessage key={i} message={message} />
           ))}

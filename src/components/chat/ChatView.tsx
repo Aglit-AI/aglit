@@ -79,7 +79,9 @@ export function ChatView({
         ) : (
           (showHiddenMessages
             ? messages
-            : messages.filter(message => !(message.isHiddenFromUser ?? message.type === 'tool'))
+            : messages.filter(
+                message => message.isHiddenFromUser !== true && message.type !== 'tool'
+              )
           ).map((message, index) => (
             <ChatMessage
               key={index}
