@@ -143,16 +143,33 @@ function ThoughtProcess({
           )}
         </div>
 
-        {(isExpanded || isStreaming) && content.trim() && (
+        {(isExpanded || isStreaming) && (
           <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
             <div className="relative">
-              <div
-                ref={scrollRef}
-                onScroll={handleScroll}
-                className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed max-h-14 overflow-y-auto scrollbar-thin scrollbar-thumb-warm-300 dark:scrollbar-thumb-dark-surface-400 scrollbar-track-transparent"
-              >
-                {content.trim().replace(/\n+/g, ' ')}
-              </div>
+              {content.trim() ? (
+                <div
+                  ref={scrollRef}
+                  onScroll={handleScroll}
+                  className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed max-h-14 overflow-y-auto scrollbar-thin scrollbar-thumb-warm-300 dark:scrollbar-thumb-dark-surface-400 scrollbar-track-transparent"
+                >
+                  {content.trim().replace(/\n+/g, ' ')}
+                </div>
+              ) : (
+                <div className="text-xs text-warm-600 dark:text-dark-surface-600 flex items-center gap-1">
+                  <span>thinking</span>
+                  <span className="inline-flex">
+                    <span className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse"></span>
+                    <span
+                      className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse ml-0.5"
+                      style={{ animationDelay: '0.15s' }}
+                    ></span>
+                    <span
+                      className="w-1 h-1 bg-warm-400 dark:bg-dark-surface-400 rounded-full animate-pulse ml-0.5"
+                      style={{ animationDelay: '0.3s' }}
+                    ></span>
+                  </span>
+                </div>
+              )}
               {/* Fade gradient to indicate more content below - only show when scrollable and not at bottom */}
               {showScrollIndicator && (
                 <div className="absolute top-0 left-0 right-0 h-4 bg-gradient-to-b from-warm-50 dark:from-dark-surface-100 via-warm-50/50 dark:via-dark-surface-100/50 to-transparent pointer-events-none"></div>
