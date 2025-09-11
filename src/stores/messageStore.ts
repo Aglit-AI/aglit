@@ -173,8 +173,7 @@ Okay. I'll start by doing <action>.
                 contextVariables[variableName] = processedContent;
 
                 // Use summary text + variable reference
-                const summaryText = result.content?.[0]?.text || 'Tool execution completed';
-                content = `Tool ${toolResponse.toolName} responded with: ${summaryText} \${${variableName}}`;
+                content = `Tool ${toolResponse.toolName} responded with: \${${variableName}}`;
               } else {
                 // Small content, use summary text directly
                 content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
