@@ -45,29 +45,29 @@ export class SystemToolsProvider extends ToolProvider {
           required: [],
         },
       },
-      // {
-      //   id: 'delegate',
-      //   name: 'delegate',
-      //   description:
-      //     'DELEGATE ONE FILE AT A TIME - Create a focused agent to process exactly ONE file. Use this after finding files with google_drive_list to process each file individually.\n\nRULE: Each delegation = ONE file only\n\nWHEN TO DELEGATE:\n- After using google_drive_list to find files\n- When you have multiple files to process from the search results\n- Delegate each file ID individually to separate agents\n- Each agent processes exactly 1 file and returns extracted data\n\nEXAMPLE WORKFLOW:\n1. Use google_drive_list to find documents\n2. Delegate file abc123: "Process file abc123 and extract relevant information"\n3. Delegate file def456: "Process file def456 and extract relevant information"\n4. Delegate file ghi789: "Process file ghi789 and extract relevant information"\n5. Continue for each file from the search results\n6. After all delegations complete, create summary\n\nALWAYS include the specific file ID in the request.',
-      //   category: 'system',
-      //   providerId: 'system',
-      //   requiresAuth: false,
-      //   inputSchema: {
-      //     type: 'object',
-      //     properties: {
-      //       name: {
-      //         type: 'string',
-      //         description: 'A descriptive name for the delegated agent (e.g., "Document Processor for file abc123")',
-      //       },
-      //       request: {
-      //         type: 'string',
-      //         description: 'The specific, focused task with file IDs included. Example: "Read file ID abc123 and extract the key information needed"',
-      //       }
-      //     },
-      //     required: ['name', 'request'],
-      //   },
-      // },
+      {
+        id: 'delegate',
+        name: 'delegate',
+        description:
+          'Create a focused sub-task handled by a specialized agent. Use after finding candidate files with google_drive_list to process one file at a time. Always include the specific file ID(s) in the request.',
+        category: 'system',
+        providerId: 'system',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description: 'A descriptive name for the delegated agent (e.g., "Process file abc123")',
+            },
+            request: {
+              type: 'string',
+              description: 'The focused task including specific file IDs (e.g., "Read file ID abc123 and extract key info")',
+            },
+          },
+          required: ['name', 'request'],
+        },
+      },
       // {
       //   id: 'cite_document',
       //   name: 'Cite Document Content',
@@ -193,9 +193,9 @@ export class SystemToolsProvider extends ToolProvider {
         };
         return this.createSuccessResult(result, context);
       }
-      // case 'delegate': {
-      //   return await this.handleDelegate(args, context);
-      // }
+      case 'delegate': {
+        return await this.handleDelegate(args, context);
+      }
       case 'cite_document': {
         const result = {
           citation: this.formatCitation(args),

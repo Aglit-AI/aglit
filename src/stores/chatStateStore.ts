@@ -179,14 +179,14 @@ export const useChatStateStore = create<ChatState>()(
           title,
           messages: initialMessage
             ? [
-              {
-                from: { name: 'User', id: 'user' as const },
-                to: { name: 'Assistant', id: agentId as AgentId },
-                content: initialMessage,
-                role: 'user',
-                chatId: chatId,
-              },
-            ]
+                {
+                  from: { name: 'User', id: 'user' as const },
+                  to: { name: 'Assistant', id: agentId as AgentId },
+                  content: initialMessage,
+                  role: 'user',
+                  chatId: chatId,
+                },
+              ]
             : [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -213,7 +213,9 @@ export const useChatStateStore = create<ChatState>()(
 
         // If there's an initial message, trigger AI response (fallback path)
         if (initialMessage) {
-          console.log(`🚀 [CREATE-CHAT-FALLBACK] Triggering AI response for initial message in chat ${chatId}`);
+          console.log(
+            `🚀 [CREATE-CHAT-FALLBACK] Triggering AI response for initial message in chat ${chatId}`
+          );
           setTimeout(async () => {
             try {
               const messageStore = await import('./messageStore');
@@ -225,7 +227,7 @@ export const useChatStateStore = create<ChatState>()(
               // Skip if an assistant message already exists after the user message
               const current = get().getChat(chatId);
               const last = current?.messages[current?.messages.length - 1];
-              if (last && (last.from?.id !== 'user')) {
+              if (last && last.from?.id !== 'user') {
                 return;
               }
               await messageStore.useMessageStore.getState().sendMessage({
@@ -234,10 +236,13 @@ export const useChatStateStore = create<ChatState>()(
                 from: { name: 'User', id: 'user' },
                 to: { name: 'Assistant', id: agentId || 'executive-assistant-default' },
                 type: 'task',
-                isHiddenFromUser: false
+                isHiddenFromUser: false,
               });
             } catch (error) {
-              console.error(`❌ [CREATE-CHAT-FALLBACK] Failed to trigger AI response for chat ${chatId}:`, error);
+              console.error(
+                `❌ [CREATE-CHAT-FALLBACK] Failed to trigger AI response for chat ${chatId}:`,
+                error
+              );
             }
           }, 100); // Small delay to ensure chat is fully created
         }
@@ -489,6 +494,26 @@ export const useChatStateStore = create<ChatState>()(
                   console.log(`🔄 [CHAT STREAM] Added new ${eventData.type}: ${newChat.title}`);
                   return { chats: newChats };
                 });
+
+                // Auto-start delegated chat processing when created
+                if (eventData.type === 'delegated_chat_created') {
+                  // Defer import to avoid circular deps without using top-level await here
+                  (async () => {
+                    try {
+                      const messageStore = await import('./messageStore');
+                      const { triggerAIResponse, isStreaming } =
+                        messageStore.useMessageStore.getState();
+                      if (!isStreaming(newChat.id)) {
+                        console.log(`🚀 [CHAT STREAM] Auto-starting delegated chat: ${newChat.id}`);
+                        triggerAIResponse(newChat.id).catch(err =>
+                          console.warn('Failed to auto-start delegated chat processing:', err)
+                        );
+                      }
+                    } catch (e) {
+                      console.warn('Delegated chat auto-start failed:', e);
+                    }
+                  })();
+                }
               } else if (eventData.type === 'chat_updated') {
                 // Chat updated
                 const updatedChat = {
@@ -675,8 +700,20 @@ export const useChatStateStore = create<ChatState>()(
             updates: Object.keys(updates),
           });
         } catch (error) {
-          console.error('Failed to update message in backend:', error);
-          // Don't update local state if backend sync failed
+          console.warn(
+            '⚠️ Failed to update message in backend, applying local update anyway:',
+            error
+          );
+          // Apply local update to keep UI responsive even if backend rejected (e.g., ephemeral delegated chats)
+          const locallyUpdatedChat = {
+            ...chat,
+            messages: chat.messages.map((msg, idx) =>
+              idx === messageIndex ? updatedMessage : msg
+            ),
+            updatedAt: new Date(),
+          };
+          const newChats = chatState.chats.map(c => (c.id === chatId ? locallyUpdatedChat : c));
+          set({ chats: newChats });
         }
       },
 
@@ -692,12 +729,19 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // Remove from backend first
           if (window.electronAPI && 'removeMessage' in window.electronAPI) {
-            await (window.electronAPI as any).removeMessage(DEFAULT_USER_ID, chatId, lastMessageIndex);
+            await (window.electronAPI as any).removeMessage(
+              DEFAULT_USER_ID,
+              chatId,
+              lastMessageIndex
+            );
           } else {
             // Fallback to HTTP for web browsers (if backend supports it)
-            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${lastMessageIndex}`), {
-              method: 'DELETE',
-            });
+            const response = await fetch(
+              getApiUrl(`/chats/${chatId}/messages/${lastMessageIndex}`),
+              {
+                method: 'DELETE',
+              }
+            );
 
             if (!response.ok) {
               throw new Error(`HTTP error! status: ${response.status}`);
@@ -713,7 +757,7 @@ export const useChatStateStore = create<ChatState>()(
           };
 
           set({
-            chats: chatState.chats.map(c => c.id === chatId ? updatedChat : c),
+            chats: chatState.chats.map(c => (c.id === chatId ? updatedChat : c)),
           });
 
           console.log(`✅ [REMOVE-MESSAGE] Removed last message from chat ${chatId}`);
@@ -728,7 +772,7 @@ export const useChatStateStore = create<ChatState>()(
           };
 
           set({
-            chats: chatState.chats.map(c => c.id === chatId ? updatedChat : c),
+            chats: chatState.chats.map(c => (c.id === chatId ? updatedChat : c)),
           });
 
           console.log(`⚠️ [REMOVE-MESSAGE] Removed message locally despite backend error`);

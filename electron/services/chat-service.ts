@@ -83,47 +83,22 @@ export class ChatService {
   }
   
   private cleanupOrphanedDelegatedChats(): void {
-    const toDelete: string[] = [];
-    let cleanedCount = 0;
-    
-    console.log(`🗑️ [CLEANUP] Starting orphaned delegated chat cleanup...`);
-    
-    for (const [key, chat] of this.chats.entries()) {
+    console.log(`🗃️ [CLEANUP] Starting orphaned delegated chat scan (retaining for debugging)...`);
+    for (const [, chat] of this.chats.entries()) {
       if (this.isDelegatedChat(chat) && chat.parentChatId) {
         const parentKey = `${chat.userId}:${chat.parentChatId}`;
         const parentExists = this.chats.has(parentKey);
-        
         if (!parentExists) {
-          console.warn(`🗑️ [CLEANUP] Found orphaned delegated chat: ${chat.title} (${chat.id}) - parent ${chat.parentChatId} not found`);
-          toDelete.push(key);
-          
-          // Delete the orphaned chat file immediately
-          try {
-            this.deleteChatFile(chat.userId, chat.id);
-            cleanedCount++;
-            console.log(`🗑️ [CLEANUP] Deleted orphaned delegated chat file: ${chat.id}`);
-          } catch (error) {
-            console.error(`Failed to delete orphaned chat file ${chat.id}:`, error);
-          }
+          console.warn(`🗃️ [CLEANUP] Orphaned delegated chat retained: ${chat.title} (${chat.id}); parent ${chat.parentChatId} not found`);
         }
       }
     }
-    
-    // Remove from memory
-    for (const key of toDelete) {
-      this.chats.delete(key);
-    }
-    
-    console.log(`🗑️ [CLEANUP] Completed: Removed ${cleanedCount} orphaned delegated chats`);
+    console.log(`🗃️ [CLEANUP] Completed: No delegated chats deleted`);
   }
 
   private saveChat(chat: Chat): void {
     try {
-      // Skip saving delegated chats - they are temporary/in-memory only
-      if (this.isDelegatedChat(chat)) {
-        console.log(`🚫 [TEMP-CHAT] Skipping save for delegated chat: ${chat.title} (${chat.id}) - temporary in-memory only`);
-        return;
-      }
+      // Persist all chats, including delegated chats (useful for debugging)
 
       const chatToSave = {
         ...chat,
@@ -276,8 +251,10 @@ export class ChatService {
     this.chats.set(key, chat);
     this.saveChat(chat);
 
-    // Emit chat updated event (message added)
+    // Emit message_added for low-cost listeners, and also emit chat_updated so UIs that don't handle
+    // granular events still refresh their in-memory chat state immediately.
     this.emitChatUpdate(userId, 'message_added', { chatId, message: messageWithTimestamp });
+    this.emitChatUpdate(userId, 'chat_updated', chat);
 
     return messageWithTimestamp;
   }
@@ -553,14 +530,13 @@ export class ChatService {
       contextVariables: updatedContextVariables
     });
 
-    // Clean up delegated chat after successful completion
-    console.log(`🗑️ [DELEGATION-CLEANUP] Cleaning up temporary delegated chat: ${delegatedChatId}`);
-    await this.deleteChat(userId, delegatedChatId);
+    // Keep delegated chat for debugging and record-keeping
+    console.log(`🗃️ [DELEGATION-KEEP] Keeping delegated chat: ${delegatedChatId}`);
 
-    console.log(`✅ [DELEGATION-COMPLETE] Merge completed successfully:`, {
+    console.log(`✅ [DELEGATION-COMPLETE] Merge completed successfully (delegated chat retained):`, {
       parentChatId,
       variableCreated: varName,
-      delegatedChatDeleted: delegatedChatId
+      delegatedChatRetained: delegatedChatId
     });
   }
 

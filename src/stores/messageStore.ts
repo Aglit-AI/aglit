@@ -642,6 +642,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
 // Simple stream event handling setup
 if (typeof window !== 'undefined') {
+  // Track which chats have already logged the first-content event to avoid spammy logs
+  const firstContentLogged = new Set<string>();
   // Handle stream events from the unified API
   (window as any).handleStreamData = async (data: any) => {
     if (!data.chatId) return;
@@ -662,6 +664,8 @@ if (typeof window !== 'undefined') {
         activeStreams: new Set([...state.activeStreams].filter(id => id !== chatId)),
       }));
       console.log(`✅ Stream completed for chat ${chatId}`);
+      // Reset first-content log tracker for this chat
+      firstContentLogged.delete(chatId);
 
       // Check if the last message contains tool calls - if so, tool execution will handle continuation
       const currentChat = useChatStateStore.getState().chats.find(c => c.id === chatId);
@@ -712,9 +716,12 @@ if (typeof window !== 'undefined') {
           if (lastMessage.content === '' && text.trim()) {
             updateData.isHiddenFromUser = false;
             updateData.isLoading = false; // Clear loading state when content starts arriving
-            console.log(
-              `🎯 [STREAM] First content received for chat ${chatId} - clearing loading state`
-            );
+            if (!firstContentLogged.has(chatId)) {
+              firstContentLogged.add(chatId);
+              console.log(
+                `🎯 [STREAM] First content received for chat ${chatId} - clearing loading state`
+              );
+            }
           }
 
           await useChatStateStore
