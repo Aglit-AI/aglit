@@ -39,7 +39,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        fileId: { type: 'string', 'x-type': 'id' },
         fileName: { type: 'string', 'x-type': 'plaintext' },
         mimeType: { type: 'string' },
         size: { type: 'number' },
@@ -121,7 +120,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         emailAddress: owner.emailAddress || undefined,
       })) || undefined
     };
-    
+
     // Generate URLs
     const url = `https://drive.google.com/file/d/${file.id}/view`;
     const driveUrl = url; // Provide consistent field naming with list tool
@@ -257,7 +256,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
    */
   private async extractGoogleWorkspaceContent(drive: any, fileId: string, mimeType: string): Promise<string | undefined> {
     let exportMimeType = 'text/plain';
-    
+
     // Use CSV for spreadsheets to preserve structure
     if (mimeType === 'application/vnd.google-apps.spreadsheet') {
       exportMimeType = 'text/csv';
@@ -281,11 +280,11 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   private async extractOfficeDocumentContent(drive: any, fileId: string, mimeType: string, fileName: string): Promise<string | undefined> {
     try {
       console.log(`📖 Attempting text extraction for ${fileName} (${mimeType})`);
-      
+
       // Try using files.copy to convert the document to Google Docs format
       try {
         const tempFileName = `temp_conversion_${Date.now()}_${fileName}`;
-        
+
         // Use files.copy to convert to Google Docs format
         const copyResponse = await drive.files.copy({
           fileId: fileId,
@@ -309,16 +308,16 @@ export class GoogleDriveReadTool extends GoogleToolBase {
               if (textContent) {
                 console.log(`📖 Successfully extracted text from ${fileName} via copy conversion`);
                 // Clean up temp file
-                await drive.files.delete({ fileId: tempFileId }).catch(() => {});
+                await drive.files.delete({ fileId: tempFileId }).catch(() => { });
                 return textContent;
               }
             }
           } catch (exportError) {
             console.log(`📖 Export after copy conversion failed: ${exportError}`);
           }
-          
+
           // Clean up temp file
-          await drive.files.delete({ fileId: tempFileId }).catch(() => {});
+          await drive.files.delete({ fileId: tempFileId }).catch(() => { });
         }
       } catch (copyError: any) {
         console.log(`📖 Copy conversion failed: ${copyError.message}`);
@@ -330,7 +329,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
           fileId: fileId,
           mimeType: 'text/plain',
         });
-        
+
         if (response.data) {
           const textContent = String(response.data).trim();
           if (textContent) {
