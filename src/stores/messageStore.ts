@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 
+import { ExtendedJSONSchema } from '../../shared/types/api';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
 import { DEFAULT_MODEL, DEFAULT_MODEL_OPTIONS } from '../config/constants';
 import api from '../services/api';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
-import { ExtendedJSONSchema } from '../../shared/types/api';
 
 // Utility function for variable substitution
 const substituteVariables = (content: string, contextVariables: Record<string, any>): string => {
@@ -145,7 +145,10 @@ Okay. I'll start by doing <action>.
     // Process tool messages to extract MCP format and apply context optimization
     if (msg.type === 'tool') {
       try {
-        console.log('🔧 [buildModelRequest] Processing tool message:', msg.content.substring(0, 200));
+        console.log(
+          '🔧 [buildModelRequest] Processing tool message:',
+          msg.content.substring(0, 200)
+        );
         const toolResponse = JSON.parse(msg.content);
         console.log('🔧 [buildModelRequest] Tool response:', toolResponse);
 
@@ -156,11 +159,12 @@ Okay. I'll start by doing <action>.
           if (!result.isError) {
             if (result.structuredContent) {
               // Process structured content and convert to variables based on schema
-              let processedContent = result.structuredContent;
+              const processedContent = result.structuredContent;
 
               // Apply context optimization - create variable for large structured content
               const contentSize = JSON.stringify(processedContent).length;
-              if (contentSize > 500) { // Only create variables for substantial content
+              if (contentSize > 500) {
+                // Only create variables for substantial content
                 const timestamp = Date.now();
                 const random = Math.random().toString(36).substr(2, 5);
                 const variableName = `VAR_${timestamp}_${random}`;
@@ -176,7 +180,12 @@ Okay. I'll start by doing <action>.
                 content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
               }
 
-              console.log('🔧 [buildModelRequest] Processed structured content, size:', contentSize, 'optimized content length:', content.length);
+              console.log(
+                '🔧 [buildModelRequest] Processed structured content, size:',
+                contentSize,
+                'optimized content length:',
+                content.length
+              );
             } else {
               // No structured content, use text content
               content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || 'Success'}`;
@@ -271,7 +280,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     // Create initial loading AI message
     const aiMessage: Message = {
       chatId: targetChatId,
-      from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+      from: {
+        name: 'Assistant',
+        id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
+      },
       to: { name: 'User', id: 'user' },
       type: 'response',
       content: '',
@@ -300,7 +312,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           ...baseReq,
           messages: [
             ...baseReq.messages,
-            { role: 'user' as const, content: 'Continue with the next step using the latest tool results.' },
+            {
+              role: 'user' as const,
+              content: 'Continue with the next step using the latest tool results.',
+            },
           ],
         };
         await api.streamChat(
@@ -335,9 +350,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     // Immediately update local state to show stopped in UI
     set(state => ({
       activeStreams: new Set([...state.activeStreams].filter(id => id !== chatId)),
-      stoppedChats: markStopped
-        ? new Set([...state.stoppedChats, chatId])
-        : state.stoppedChats,
+      stoppedChats: markStopped ? new Set([...state.stoppedChats, chatId]) : state.stoppedChats,
     }));
 
     // Tell backend to stop the actual stream to reduce load
@@ -414,16 +427,21 @@ export const useMessageStore = create<MessageState>((set, get) => ({
       // Create initial loading AI message with better initialization
       const aiMessage: Message = {
         chatId: targetChatId,
-        from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+        from: {
+          name: 'Assistant',
+          id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
+        },
         to: { name: 'User', id: 'user' },
         type: 'response',
         content: '',
         isLoading: true,
-        isHiddenFromUser: false // Show immediately to display thinking box
+        isHiddenFromUser: false, // Show immediately to display thinking box
       };
 
       await useChatStateStore.getState().addMessageToChat(targetChatId, aiMessage);
-      console.log(`📝 [SEND-MESSAGE] Created AI message for chat ${targetChatId}, total messages now: ${currentChat.messages.length + 1}`);
+      console.log(
+        `📝 [SEND-MESSAGE] Created AI message for chat ${targetChatId}, total messages now: ${currentChat.messages.length + 1}`
+      );
 
       // Mark as streaming and clear user-stopped flag
       set(state => ({
@@ -440,7 +458,9 @@ export const useMessageStore = create<MessageState>((set, get) => ({
 
         // Use the unified API to start streaming
         const effectiveAgentId = freshChat.agentId || 'executive-assistant-default';
-        console.log(`🌐 [SEND-MESSAGE] Starting stream for chat ${targetChatId} with agent ${effectiveAgentId}`);
+        console.log(
+          `🌐 [SEND-MESSAGE] Starting stream for chat ${targetChatId} with agent ${effectiveAgentId}`
+        );
         await api.streamChat(
           targetChatId,
           {
@@ -451,14 +471,19 @@ export const useMessageStore = create<MessageState>((set, get) => ({
         );
         console.log(`✅ [SEND-MESSAGE] Stream initiated successfully for chat ${targetChatId}`);
       } catch (error) {
-        console.error(`❌ [SEND-MESSAGE] Failed to auto-trigger AI response for chat ${targetChatId}:`, error);
+        console.error(
+          `❌ [SEND-MESSAGE] Failed to auto-trigger AI response for chat ${targetChatId}:`,
+          error
+        );
         // Remove streaming status on error
         set(state => ({
           activeStreams: new Set([...state.activeStreams].filter(id => id !== targetChatId)),
         }));
 
         // Update the AI message to show error instead of staying in loading state
-        const currentChatAfterError = useChatStateStore.getState().chats.find(c => c.id === targetChatId);
+        const currentChatAfterError = useChatStateStore
+          .getState()
+          .chats.find(c => c.id === targetChatId);
         if (currentChatAfterError && currentChatAfterError.messages.length > 0) {
           const lastMessageIndex = currentChatAfterError.messages.length - 1;
           const lastMessage = currentChatAfterError.messages[lastMessageIndex];
@@ -466,7 +491,7 @@ export const useMessageStore = create<MessageState>((set, get) => ({
             await useChatStateStore.getState().updateMessageInChat(targetChatId, lastMessageIndex, {
               content: `Error: ${error.message || 'Failed to start AI response'}`,
               isLoading: false,
-              isHiddenFromUser: false
+              isHiddenFromUser: false,
             });
           }
         }
@@ -493,7 +518,10 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     // Create initial loading AI message
     const aiMessage: Message = {
       chatId: targetChatId,
-      from: { name: 'Assistant', id: (currentChat.agentId || 'executive-assistant-default') as AgentId },
+      from: {
+        name: 'Assistant',
+        id: (currentChat.agentId || 'executive-assistant-default') as AgentId,
+      },
       to: { name: 'User', id: 'user' },
       type: 'response',
       content: '',
@@ -548,7 +576,6 @@ export const useMessageStore = create<MessageState>((set, get) => ({
     }
   },
 
-
   buildModelRequestForExport: async (chatId: string, agentId: string) => {
     // First try to get the stored exact request
     const storedRequest = get().lastModelRequests[chatId];
@@ -592,8 +619,8 @@ export const useMessageStore = create<MessageState>((set, get) => ({
           // Check if this field should use variables based on x-type
           const fieldSchema = schema?.properties?.[key];
           const xType = fieldSchema?.['x-type'];
-
-          // Only create variables for fields marked as 'id' or 'url', or if no schema is provided (default behavior)
+          // Only create variables for fields explicitly marked as 'id' or 'url',
+          // or if no schema is provided (default behavior)
           if (!schema || xType === 'id' || xType === 'url') {
             const { createVariable } = useChatStateStore.getState();
             const varName = createVariable(chatId, String(value));
@@ -686,7 +713,9 @@ if (typeof window !== 'undefined') {
           if (lastMessage.content === '' && text.trim()) {
             updateData.isHiddenFromUser = false;
             updateData.isLoading = false; // Clear loading state when content starts arriving
-            console.log(`🎯 [STREAM] First content received for chat ${chatId} - clearing loading state`);
+            console.log(
+              `🎯 [STREAM] First content received for chat ${chatId} - clearing loading state`
+            );
           }
 
           await useChatStateStore
