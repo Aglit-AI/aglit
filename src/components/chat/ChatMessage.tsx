@@ -285,6 +285,12 @@ export function ChatMessage({
 
   // *** ALL HOOKS ARE NOW CALLED - CONDITIONAL RETURNS CAN START HERE ***
 
+  // Respect hidden tool messages toggle (no workarounds)
+  const { showHiddenMessages } = useChatStateStore();
+  if ((message.type === 'tool' || (message as any).role === 'tool') && message.isHiddenFromUser) {
+    if (!showHiddenMessages) return null;
+  }
+
   // Handle system notes (including tool validation)
   if (message.type === 'system' && message.isSystemValidation) {
     return <SystemNote message={message.content || ''} className={className} />;

@@ -148,11 +148,15 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
                 setResult(parsedHidden.result);
               } catch {}
               setStatus('completed');
-              console.log('🔁 [TOOL-EXECUTION] Cached result found, skipping execution and auto-continuing');
+              console.log(
+                '🔁 [TOOL-EXECUTION] Cached result found, skipping execution and auto-continuing'
+              );
               useMessageStore
                 .getState()
                 .triggerAssistantContinue(currentChatId)
-                .catch(e => console.warn('Failed to trigger assistant continue after cached result:', e));
+                .catch(e =>
+                  console.warn('Failed to trigger assistant continue after cached result:', e)
+                );
               return;
             }
           }
@@ -300,6 +304,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
             }
           }
 
+          // Variableize ids/urls per schema
           const optimizedStructuredContent = replaceWithVariableValue(
             processedContent,
             currentChatId,

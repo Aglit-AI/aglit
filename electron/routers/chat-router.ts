@@ -205,11 +205,37 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const { from, to, content, rawContent, toolExecutions } = req.body;
       const userId = 'default-user';
-      
+      // Enforce proper flags for tool envelopes
+      // If the message is declared as a tool, ensure it is hidden from user
+      let type = (req.body && (req.body as any).type) || undefined;
+      let isHiddenFromUser = (req.body && (req.body as any).isHiddenFromUser) ?? undefined;
+
+      const looksLikeToolEnvelope = (() => {
+        if (!content || typeof content !== 'string') return false;
+        const t = content.trim();
+        if (!t.startsWith('{') || t.length < 10) return false;
+        try {
+          const obj = JSON.parse(t);
+          return obj && typeof obj === 'object' && obj.toolName && (obj.result || obj.arguments);
+        } catch {
+          return false;
+        }
+      })();
+
+      if (type === 'tool') {
+        isHiddenFromUser = true;
+      } else if (looksLikeToolEnvelope) {
+        // Normalize any tool envelope to tool type and hide it from user
+        type = 'tool';
+        isHiddenFromUser = true;
+      }
+
       const message = await deps.chatService.addMessage(userId, chatId, {
         chatId,
         from,
         to,
+        type: type as any,
+        isHiddenFromUser: isHiddenFromUser as any,
         content,
         rawContent,
         toolExecutions
