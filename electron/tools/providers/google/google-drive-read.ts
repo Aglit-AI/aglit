@@ -43,6 +43,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         fileName: { type: 'string', 'x-type': 'plaintext' },
         mimeType: { type: 'string' },
         size: { type: 'number' },
+        driveUrl: { type: 'string', 'x-type': 'url' },
         url: { type: 'string', 'x-type': 'url' },
         signedUrl: { type: 'string', 'x-type': 'url' },
         signedPreviewUrl: { type: 'string', 'x-type': 'url' },
@@ -123,6 +124,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     
     // Generate URLs
     const url = `https://drive.google.com/file/d/${file.id}/view`;
+    const driveUrl = url; // Provide consistent field naming with list tool
     const signedUrl = this.generateSignedDownloadUrl(auth, file.id, file.name);
     const signedPreviewUrl = this.generateSignedPreviewUrl(auth, file.id, file.name);
 
@@ -137,6 +139,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         fileName: file.name || 'Unknown',
         mimeType: file.mimeType || 'application/octet-stream',
         size: file.size,
+        driveUrl,
         url,
         signedUrl,
         signedPreviewUrl,
@@ -198,6 +201,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       fileName: file.name || 'Unknown',
       mimeType: file.mimeType || 'application/octet-stream',
       size: file.size,
+      driveUrl,
       url,
       signedUrl,
       signedPreviewUrl,
