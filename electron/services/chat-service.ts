@@ -524,6 +524,18 @@ export class ChatService {
 
     console.log(`💬 [DELEGATION-MESSAGE] Adding completion message to parent chat`);
     await this.addMessage(userId, parentChatId, completionMessage);
+
+    // Also add the actual result content as a visible assistant message
+    const resultMessage: Message = {
+      chatId: parentChatId,
+      from: { id: 'assistant', name: 'Assistant' },
+      to: { id: 'user', name: 'User' },
+      type: 'response',
+      content: result,
+      isHiddenFromUser: false,
+    };
+    console.log(`💬 [DELEGATION-RESULT] Adding result message to parent chat`);
+    await this.addMessage(userId, parentChatId, resultMessage);
     
     console.log(`📂 [DELEGATION-CONTEXT] Updating parent context with ${Object.keys(updatedContextVariables).length} variables`);
     await this.updateChat(userId, parentChatId, {

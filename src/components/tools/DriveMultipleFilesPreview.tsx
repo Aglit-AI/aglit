@@ -4,6 +4,7 @@ import { AlertCircle, File, Files, ChevronDown, ChevronUp, FileText, Image, Eye,
 import { simplifyMimeType } from '../../utils/mimeTypes';
 
 import { ToolCard } from './ui';
+import { getApiUrl } from '../../config/api';
 import { DriveFileCard } from './DriveFileCard';
 
 interface DriveMultipleFilesPreviewProps {
@@ -43,6 +44,23 @@ export function DriveMultipleFilesPreview({ result, className = '' }: DriveMulti
   
   const totalFiles = result.files.length;
   const currentFile = result.files[currentFileIndex];
+
+  const normalizeProxyUrl = (url?: string | null): string | undefined | null => {
+    if (!url) return url;
+    try {
+      if (url.startsWith('/proxy/')) return getApiUrl(url);
+      if (url.includes('/proxy/')) {
+        const current = new URL(url);
+        const apiBase = new URL(getApiUrl(''));
+        if (current.origin !== apiBase.origin) {
+          current.host = apiBase.host;
+          current.protocol = apiBase.protocol;
+          return current.toString();
+        }
+      }
+    } catch {}
+    return url;
+  };
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
@@ -242,7 +260,7 @@ export function DriveMultipleFilesPreview({ result, className = '' }: DriveMulti
               <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1">
                 <iframe
                   ref={iframeRef}
-                  src={currentFile.signedPreviewUrl}
+                  src={normalizeProxyUrl(currentFile.signedPreviewUrl) as string}
                   className="w-full h-64 rounded"
                   onError={() => setIframeError(true)}
                   title={`Preview of ${currentFile.fileName}`}

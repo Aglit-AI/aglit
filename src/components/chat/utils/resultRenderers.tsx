@@ -11,6 +11,29 @@ import { GmailMessageList } from '../../tools/GmailMessageList';
 import { GmailSendResult } from '../../tools/GmailSendResult';
 import { getApiUrl } from '../../../config/api';
 
+// Ensure any /proxy/* URL points at the API host, not the app host
+function normalizeProxyUrl(url: string | undefined | null): string | undefined | null {
+  if (!url) return url;
+  try {
+    // If relative proxy path, prefix with API base URL
+    if (url.startsWith('/proxy/')) {
+      return getApiUrl(url);
+    }
+
+    // If absolute and contains /proxy/, but origin is the app (e.g., Vite dev), rewrite to API base
+    if (url.includes('/proxy/')) {
+      const current = new URL(url);
+      const apiBase = new URL(getApiUrl(''));
+      if (current.origin !== apiBase.origin) {
+        current.host = apiBase.host;
+        current.protocol = apiBase.protocol;
+        return current.toString();
+      }
+    }
+  } catch { }
+  return url;
+}
+
 
 /**
  * Render specialized result components for different tool types using a simple switch statement
@@ -39,18 +62,18 @@ export function renderSpecializedResult(
   // Extract the actual data from various result formats
   const extractData = (result: any) => {
     if (!result) return result;
-    
+
     // MCP format with structuredContent (preferred for tool rendering)
     if (result.structuredContent) return result.structuredContent;
-    
+
     // MCP format with _meta.toolResult
     if (result._meta?.toolResult) return result._meta.toolResult;
-    
+
     // Legacy wrapped format
     if (result.success === true && result.data) {
       return result.data.forUI || result.data;
     }
-    
+
     // Direct result
     return result;
   };
@@ -94,15 +117,10 @@ export function renderSpecializedResult(
       }
       break;
 
-    case 'google_drive_read_files':
+    case 'google_drive_read_file':
       if (data?.fileId && data?.fileName) {
         let previewUrl = data.signedPreviewUrl || (data.url ? String(data.url).replace('/view', '/preview') : `https://drive.google.com/file/d/${data.fileId}/preview`);
-        // Only rewrite if the URL is relative (starts with /proxy). For absolute URLs, keep backend-provided host.
-        try {
-          if (previewUrl && previewUrl.startsWith('/proxy/')) {
-            previewUrl = getApiUrl(previewUrl);
-          }
-        } catch {}
+        previewUrl = normalizeProxyUrl(previewUrl) as string;
 
         return <DriveFilePreview result={{
           fileId: data.fileId,

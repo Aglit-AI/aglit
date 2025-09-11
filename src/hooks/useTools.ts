@@ -143,15 +143,15 @@ function handleScopeError(error: any): JSONRPCResponse | null {
 // Utility function to handle file not found errors for Google Drive tools
 function handleFileNotFoundError(error: any, toolName: string, args: Record<string, unknown>, chatId?: string): void {
   if (!chatId) return;
-  
-  const isGoogleDriveTool = toolName === 'google_drive_read_files' || toolName === 'google_drive_write_file';
+
+  const isGoogleDriveTool = toolName === 'google_drive_read_file' || toolName === 'google_drive_write_file';
   const hasFileNotFoundError = (error instanceof Error && error.message.includes('File not found')) ||
-                              (error.message && error.message.includes('File not found'));
-  
+    (error.message && error.message.includes('File not found'));
+
   if (isGoogleDriveTool && hasFileNotFoundError) {
     // Extract file ID from error message or args
     const fileId = args.fileIds ? (Array.isArray(args.fileIds) ? args.fileIds.join(', ') : args.fileIds) : args.fileId || 'unknown';
-    
+
     // Send a hidden message to inform about the invalid file ID
     const { sendMessage } = useMessageStore.getState();
     sendMessage({
@@ -170,15 +170,15 @@ function handleFileNotFoundError(error: any, toolName: string, args: Record<stri
 // Utility function to handle chat context updates
 async function handleChatContextUpdate(updatedContext: any, chatStateStore: any): Promise<void> {
   if (!updatedContext.chatId || !updatedContext.hasContextVariables) return;
-  
+
   console.log(`🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`, {
     hasContextVariables: updatedContext.hasContextVariables,
     variableCount: updatedContext.variableNames?.length || 0,
     vectorSetCount: updatedContext.vectorSetIds?.length || 0
   });
-  
+
   console.log(`🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`);
-  
+
   // First try to get the specific chat from backend to get updated contextVariables
   try {
     const result = await api.getChat(updatedContext.chatId);
@@ -190,7 +190,7 @@ async function handleChatContextUpdate(updatedContext: any, chatStateStore: any)
   } catch (err) {
     console.warn('Failed to reload specific chat:', err);
   }
-  
+
   // Fallback to reloading all chats
   chatStateStore.getState().listChats();
 }
@@ -579,7 +579,7 @@ function findCachedToolResult(
         try {
           // Try to parse the message content as JSON
           const toolResult = jsonic(message.content);
-          
+
           // Check if this is a tool result with matching name and arguments
           if (toolResult.toolName === toolName && toolResult.arguments) {
             // Compare arguments using JSON string comparison
@@ -666,7 +666,7 @@ export function useToolExecution() {
               await handleChatContextUpdate(updatedContext, chatStateStore);
             }
           }
-          
+
           return response;
         } else if ('error' in response && response.error) {
           const errorResponse = response.error;
@@ -758,7 +758,7 @@ export function useToolExecution() {
         };
 
         const executeUrl = getApiUrl(`/agents/${agentId || 'executive-assistant-default'}/tools/execute`);
-        
+
         console.log(`🔧 [TOOL-EXECUTION] Calling tool: ${toolName}`, {
           url: executeUrl,
           body: mcpRequestBody
@@ -794,7 +794,7 @@ export function useToolExecution() {
         try {
           while (true) {
             const { done, value } = await reader.read();
-            
+
             if (done) break;
 
             const chunk = decoder.decode(value, { stream: true });
@@ -805,13 +805,13 @@ export function useToolExecution() {
 
               try {
                 const message = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
-                
+
                 // Handle our custom streaming events (from agent service)
                 if (message.type && message.data !== undefined) {
                   if (onStreamUpdate) {
                     onStreamUpdate(message.type, message.data);
                   }
-                  
+
                   // Store result when we get the 'result' event
                   if (message.type === 'result') {
                     result = message.data;
@@ -830,7 +830,7 @@ export function useToolExecution() {
                 } else if (message.jsonrpc === '2.0' && message.id !== undefined) {
                   // Final JSON-RPC response (success or error)
                   result = message;
-                  
+
                   if (onStreamUpdate) {
                     if (message.error) {
                       onStreamUpdate('error', message.error);
@@ -868,7 +868,7 @@ export function useToolExecution() {
               await handleChatContextUpdate(updatedContext, chatStateStore);
             }
           }
-          
+
           return result;
         } else if ('error' in result && result.error) {
           const errorResponse = result.error;

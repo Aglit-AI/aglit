@@ -239,11 +239,16 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
               const parsed = JSON.parse(found.content);
               setResult(parsed.result);
               setStatus('completed');
-              console.log('🔁 [TOOL-EXECUTION] Using cached result and auto-continuing');
+              console.log('🔁 [TOOL-EXECUTION] Using cached result');
               try {
-                await useMessageStore.getState().triggerAssistantContinue(currentChatId);
+                const parsed = JSON.parse(found.content);
+                if (parsed?.toolName !== 'delegate') {
+                  await useMessageStore.getState().triggerAssistantContinue(currentChatId);
+                } else {
+                  console.log('⏸️ Skipping auto-continue for delegate tool');
+                }
               } catch (e) {
-                console.warn('Failed to trigger assistant continue after cached reuse:', e);
+                console.warn('Cached reuse continuation check failed:', e);
               }
               return; // Skip executing; continuation triggered
             } catch {
@@ -255,9 +260,21 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         console.warn('Cached tool result check failed:', e);
       }
 
+      const effectiveToolName = toolCall.name;
+      const effectiveToolArgs: any = effectiveArgs;
+
+      // De-duplication guard for concurrent headless/UI execution
+      const toolKey = `${toolCall.name}:${JSON.stringify(effectiveArgs || {})}`;
+      if (useMessageStore.getState().hasInFlightTool(currentChatId, toolKey)) {
+        console.log('⏭️ Skipping tool execution; already in-flight:', toolKey);
+        setStatus('completed');
+        return;
+      }
+      useMessageStore.getState().addInFlightTool(currentChatId, toolKey);
+
       const response = await executeTool(
-        toolCall.name,
-        effectiveArgs,
+        effectiveToolName,
+        effectiveToolArgs,
         currentAgentId,
         currentChatId
       );
@@ -313,8 +330,8 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
           // Envelope the hidden tool message for caching and context
           const hiddenEnvelope = JSON.stringify(
             {
-              toolName: toolCall.name,
-              arguments: effectiveArgs || {},
+              toolName: effectiveToolName,
+              arguments: effectiveToolArgs || {},
               result: {
                 structuredContent: optimizedStructuredContent,
               },
@@ -333,8 +350,8 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
                 const parsed = JSON.parse(m.content);
                 return (
                   parsed &&
-                  parsed.toolName === toolCall.name &&
-                  JSON.stringify(parsed.arguments || {}) === JSON.stringify(effectiveArgs || {})
+                  parsed.toolName === effectiveToolName &&
+                  JSON.stringify(parsed.arguments || {}) === JSON.stringify(effectiveToolArgs || {})
                 );
               } catch {
                 return false;
@@ -360,11 +377,15 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
             !!outputSchema
           );
 
-          // Now auto-continue the assistant regardless of last message role
-          try {
-            await messageStore.triggerAssistantContinue(currentChatId);
-          } catch (err) {
-            console.error('Failed to trigger assistant continue:', err);
+          // For delegate, do not auto-continue the parent chat; let delegated chat run
+          if (effectiveToolName !== 'delegate') {
+            try {
+              await messageStore.triggerAssistantContinue(currentChatId);
+            } catch (err) {
+              console.error('Failed to trigger assistant continue:', err);
+            }
+          } else {
+            console.log('⏸️ Skipping auto-continue for delegate tool');
           }
         } catch (error) {
           console.error('Failed to send optimized tool result:', error);
@@ -377,6 +398,11 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
     } catch (err: any) {
       setError(err.message || 'Tool execution failed');
       setStatus('error');
+    } finally {
+      try {
+        const toolKey = `${toolCall.name}:${JSON.stringify(effectiveArgs || {})}`;
+        useMessageStore.getState().removeInFlightTool(currentChatId!, toolKey);
+      } catch {}
     }
   };
 

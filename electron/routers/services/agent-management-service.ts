@@ -1,12 +1,12 @@
 import { Request, Response } from 'express';
 
-import { 
+import {
   UpdatedChatContext,
-  CallToolRequest, 
-  CallToolResult, 
-  CallToolResultChunk, 
-  TextContent, 
-  JSONRPCResponse 
+  CallToolRequest,
+  CallToolResult,
+  CallToolResultChunk,
+  TextContent,
+  JSONRPCResponse
 } from '../../../shared/types/api.js';
 import { AgentConfig } from '../../../shared/types/agent-types.js';
 import { getDefaultAgents } from '../../config/default-agents.js';
@@ -18,7 +18,7 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
 };
 
 export class AgentManagementService {
-  constructor(private toolRegistry: ToolRegistry) {}
+  constructor(private toolRegistry: ToolRegistry) { }
 
   private getDefaultAgent(agentId: string) {
     const defaultAgents = getDefaultAgents();
@@ -47,7 +47,7 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args, userId, chatId } = req.body;
-      
+
       // Parameters now properly extracted
 
       if (!toolName || !userId) {
@@ -63,13 +63,13 @@ export class AgentManagementService {
       }
 
       const agenttoolIds = agentConfig.toolIds;
-      
+
       // Check if tool is in agent's static configuration
       const hasStaticAccess = agenttoolIds.includes(toolName);
-      
+
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
       const toolExists = this.toolRegistry.getTool(toolName);
-      
+
       if (!hasStaticAccess && !toolExists) {
         res.status(403).json({
           error: `Agent ${agentId} does not have access to tool: ${toolName}`,
@@ -77,7 +77,7 @@ export class AgentManagementService {
         });
         return;
       }
-      
+
       // For dynamically loaded tools, verify the agent is allowed to use them
       // This is a temporary solution - in the future we may want more granular control
       if (!hasStaticAccess && toolExists) {
@@ -104,10 +104,10 @@ export class AgentManagementService {
         'Access-Control-Allow-Headers': 'Cache-Control',
       });
 
-      try {        
+      try {
         // Execute the tool without streaming support
         const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId, undefined, undefined);
-        
+
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
         console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
@@ -117,13 +117,13 @@ export class AgentManagementService {
 
       } catch (toolError: any) {
         console.error(`Tool execution error for ${toolName}:`, toolError);
-        const event = JSON.stringify({ 
-          type: 'error', 
-          data: { 
+        const event = JSON.stringify({
+          type: 'error',
+          data: {
             error: toolError.message || 'Tool execution failed',
             stack: toolError.stack
-          }, 
-          timestamp: Date.now() 
+          },
+          timestamp: Date.now()
         });
         res.write(`data: ${event}\n\n`);
       } finally {
@@ -141,7 +141,7 @@ export class AgentManagementService {
   async executeAgentTool(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      
+
       // Parse MCP-compliant request body 
       const { params } = req.body as any; // CallToolRequest has params structure
       const { name: toolName, arguments: args = {} } = params;
@@ -180,13 +180,13 @@ export class AgentManagementService {
       }
 
       const agenttoolIds = agentConfig.toolIds;
-      
+
       // Check if tool is in agent's static configuration
       const hasStaticAccess = agenttoolIds.includes(toolName);
-      
+
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
       const toolExists = this.toolRegistry.getTool(toolName);
-      
+
       if (!hasStaticAccess && !toolExists) {
         const errorResponse = {
           jsonrpc: '2.0',
@@ -200,7 +200,7 @@ export class AgentManagementService {
         res.status(403).json(errorResponse);
         return;
       }
-      
+
       // For dynamically loaded tools, verify the agent is allowed to use them
       if (!hasStaticAccess && toolExists) {
         // Allow browser tools for browser-explorer agent
@@ -236,10 +236,10 @@ export class AgentManagementService {
         try {
           // Execute tool with streaming callback
           const result = await this.toolRegistry.executeTool(
-            toolName, 
-            args, 
-            userId, 
-            chatId, 
+            toolName,
+            args,
+            userId,
+            chatId,
             undefined, // chat object
             (type: string, data: any) => {
               // Send MCP JSON-RPC progress notifications
@@ -267,7 +267,7 @@ export class AgentManagementService {
             id: req.body.id || null,
             result: mcpResult
           };
-          
+
           // Send final JSON-RPC response in SSE format
           res.write(`data: ${JSON.stringify(finalResponse)}\n\n`);
           res.end();
@@ -288,13 +288,13 @@ export class AgentManagementService {
       } else {
         // Non-streaming execution
         const result = await this.toolRegistry.executeTool(toolName, args, userId, chatId);
-        
+
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
         console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
-        
+
         // updatedContext handling removed - no longer needed in _meta response
 
         const response: JSONRPCResponse = {
@@ -350,7 +350,7 @@ export class AgentManagementService {
       const { userId } = req.params;
       // Get all available agents from the default agents configuration
       const allAgents = await this.getAllAgents();
-      
+
       // Map to the expected format for the frontend
       const agents = allAgents.map(agent => ({
         id: agent.id,
@@ -365,41 +365,6 @@ export class AgentManagementService {
     } catch (error) {
       console.error('List agents error:', error);
       res.status(500).json({ error: 'Failed to list agents' });
-    }
-  }
-
-  async setAgentTools(req: Request, res: Response) {
-    // Agent tools are now managed via DEFAULT_AGENTS configuration
-    // This endpoint is deprecated - return success for backward compatibility
-    res.json({ success: true });
-  }
-
-  async removeAgentTools(req: Request, res: Response) {
-    // Agent tools are now managed via DEFAULT_AGENTS configuration
-    // This endpoint is deprecated - return success for backward compatibility
-    res.json({ success: true });
-  }
-
-  async getToolsForAgent(req: Request, res: Response) {
-    try {
-      const { agentId } = req.params;
-
-      // Use the getAgent method to get configuration with DEFAULT_AGENTS fallback
-      const agentConfig = await this.getAgent(agentId);
-      if (!agentConfig) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      let tools = this.toolRegistry.getAllTools();
-
-      // Apply agent filter using the agent configuration
-      const agenttoolIds = agentConfig.toolIds;
-      tools = tools.filter(tool => agenttoolIds.includes(tool.id as any));
-
-      res.json({ tools });
-    } catch (error) {
-      console.error('List tools error:', error);
-      res.status(500).json({ error: 'Failed to list tools' });
     }
   }
 }

@@ -5,6 +5,7 @@ import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'luc
 import { ToolCard } from './ui';
 import { DriveFileCard, DriveFileData } from './DriveFileCard';
 import api from '../../services/api';
+import { getApiUrl } from '../../config/api';
 
 interface DriveFilePreviewProps {
   result: {
@@ -49,6 +50,23 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const [iframeError, setIframeError] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [embedUrl, setEmbedUrl] = useState<string | null>(null);
+
+  const normalizeProxyUrl = (url?: string | null): string | undefined | null => {
+    if (!url) return url;
+    try {
+      if (url.startsWith('/proxy/')) return getApiUrl(url);
+      if (url.includes('/proxy/')) {
+        const current = new URL(url);
+        const apiBase = new URL(getApiUrl(''));
+        if (current.origin !== apiBase.origin) {
+          current.host = apiBase.host;
+          current.protocol = apiBase.protocol;
+          return current.toString();
+        }
+      }
+    } catch {}
+    return url;
+  };
 
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 16, className: 'text-warm-500 dark:text-dark-surface-400' };
@@ -132,13 +150,12 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     result.content?.includes('convert it to Google Docs format');
   
   // Check if we should show toggle functionality
-  // Show toggle if we have parsed content OR if content looks like parsed text (not JSON)
-  const supportsToggle = (result.documentPreview?.hasParsedContent) ||
-                         (result.content && 
-                          result.content.length > 50 && 
-                          !result.content.startsWith('{') &&
-                          !result.content.includes('office_document_preview') &&
-                          !isConversionFailure);
+  // Be permissive: show toggle if we have any parsed text, any inline content, or at least a document preview URL
+  const supportsToggle = Boolean(
+    result.documentPreview?.hasParsedContent ||
+    (typeof result.content === 'string' && result.content.trim().length >= 1) ||
+    (result.documentPreview?.documentMetadata)
+  );
 
   // Determine what content to show based on view mode
   const getActiveContent = () => {
@@ -146,7 +163,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     
     if (viewMode === 'parsed') {
       // If we have structured parsed content, use it, otherwise use the main content
-      return result.documentPreview?.parsedContent || result.content;
+      return result.documentPreview?.parsedContent || result.content || '(no text extracted)';
     } else {
       // For document view, if we have metadata use it, otherwise create a simple iframe view
       if (result.documentPreview?.documentMetadata) {
@@ -171,7 +188,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     result.content && !isBinaryContent && !isConversionFailure && result.content.trim().length > 0;
 
   // Determine if we can embed a viewer even without parsed content
-  const previewUrl = (result.documentPreview?.documentMetadata)
+  const previewUrl = normalizeProxyUrl(result.documentPreview?.documentMetadata as string | undefined)
     || (result.driveUrl ? result.driveUrl.replace('/view', '/preview') : '')
     || (result.fileId ? `https://drive.google.com/file/d/${result.fileId}/preview` : '');
   const canEmbedViewer = !!previewUrl;
@@ -195,10 +212,10 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
     }
 
     // If we have document metadata (iframe URL), show iframe
-    if (result.documentPreview?.hasDocumentMetadata && result.documentPreview?.documentMetadata) {
-      const handleIframeError = () => {
-        setIframeError(true);
-      };
+      if (result.documentPreview?.hasDocumentMetadata && result.documentPreview?.documentMetadata) {
+        const handleIframeError = () => {
+          setIframeError(true);
+        };
 
       if (iframeError) {
         // Show fallback with link to open in Drive
@@ -234,7 +251,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
         <div className="bg-warm-50 dark:bg-dark-surface-100 rounded-md p-1 relative">
           <iframe
             ref={iframeRef}
-            src={embedUrl || result.documentPreview.documentMetadata || ''}
+            src={embedUrl || (normalizeProxyUrl(result.documentPreview.documentMetadata) as string) || ''}
             width="100%"
             height="300"
             frameBorder="0"
@@ -258,7 +275,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
             <button
               onClick={() => {
                 setIframeError(false);
-                const next = result.documentPreview?.documentMetadata || `https://drive.google.com/file/d/${result.fileId}/preview`;
+                const next = normalizeProxyUrl(result.documentPreview?.documentMetadata || undefined) || `https://drive.google.com/file/d/${result.fileId}/preview`;
                 setEmbedUrl(next);
               }}
               className="px-2 py-1 bg-white/80 hover:bg-white text-xs text-warm-600 border border-warm-300 rounded shadow-sm"

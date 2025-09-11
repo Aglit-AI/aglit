@@ -1,6 +1,8 @@
 import { useChatStateStore } from '../chatStateStore';
 import { useMessageStore } from '../messageStore';
 import { useToolStore } from '../toolStore';
+import { useAgentStore } from '../agentStore';
+import { getApiUrl } from '../../config/api';
 import { MessageValidation } from './messageValidation';
 import { streamRouter } from './streamRouter';
 import { StreamUtils } from './streamUtils';
@@ -190,8 +192,127 @@ export class MessageStreamHandler {
   static handleStreamToolCalls(targetChatId: string, toolCalls: any[]): void {
     const actions = StreamUtils.createActionProposals(toolCalls);
 
-    // Add actions to toolStore and message
+    // Add actions to toolStore (for UI visibility when applicable)
     useToolStore.getState().proposeActions(targetChatId, actions);
+
+    // Background auto-execution for delegated chats (headless), so they can continue without being opened
+    (async () => {
+      try {
+        const chatState = useChatStateStore.getState();
+        const chat = chatState.getChat(targetChatId);
+        if (!chat) return;
+
+        // Get agent config for auto-exec flags
+        const agentId = chat.agentId || 'executive-assistant-default';
+        const agent = useAgentStore.getState().agents.find(a => a.id === agentId);
+        if (!agent) return;
+
+        for (const action of actions) {
+          // Always auto-run prompt_user to surface questions; otherwise use agent auto-exec flag
+          const shouldAuto = action.tool === 'prompt_user' || agent.autoExecuteTools?.[action.tool] === true;
+          if (!shouldAuto) continue;
+
+          // Dedupe: skip if an identical hidden tool result already exists
+          const toolKey = `${action.tool}:${JSON.stringify(action.arguments || {})}`;
+          if (useMessageStore.getState().hasInFlightTool(targetChatId, toolKey)) {
+            continue;
+          }
+          const exists = chat.messages.some(m => {
+            if (m.type !== 'tool' || !m.isHiddenFromUser) return false;
+            try {
+              const parsed = JSON.parse(m.content);
+              return (
+                parsed &&
+                parsed.toolName === action.tool &&
+                JSON.stringify(parsed.arguments || {}) === JSON.stringify(action.arguments || {})
+              );
+            } catch { return false; }
+          });
+          if (exists) continue;
+
+          // Execute via backend agent endpoint (non-streaming)
+          try {
+            useMessageStore.getState().addInFlightTool(targetChatId, toolKey);
+            const body = {
+              jsonrpc: '2.0',
+              id: Date.now(),
+              method: 'tools/call',
+              params: {
+                name: action.tool,
+                arguments: action.arguments || {},
+              },
+              userId: 'default-user',
+              chatId: targetChatId,
+              agentId,
+            };
+            const res = await fetch(getApiUrl(`/agents/${agentId}/tools/execute`), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            });
+            if (!res.ok) {
+              console.warn('Headless tool execution failed:', res.status, res.statusText);
+              useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
+              continue;
+            }
+            const data = await res.json();
+            const mcpResult = data?.result || data; // normalize
+
+            // Envelope the hidden tool message
+            const hiddenEnvelope = JSON.stringify({
+              toolName: action.tool,
+              arguments: action.arguments || {},
+              result: mcpResult?.result ? mcpResult.result : mcpResult,
+            }, null, 2);
+
+            await useMessageStore.getState().sendMessage({
+              chatId: targetChatId,
+              from: { name: 'System', id: 'system' },
+              to: { name: 'Assistant', id: 'assistant' },
+              type: 'tool',
+              isHiddenFromUser: true,
+              content: hiddenEnvelope,
+            });
+
+            // If this was a prompt_user, surface a visible question to the user
+            if (action.tool === 'prompt_user') {
+              try {
+                const res = mcpResult?.result ? mcpResult.result : mcpResult;
+                const question = res?.question || '';
+                const context = res?.context ? `\n\nContext: ${res.context}` : '';
+                const reason = res?.reason ? `\n\nReason: ${res.reason}` : '';
+                const message = question || 'Assistant needs clarification to proceed.';
+                await useMessageStore.getState().sendMessage({
+                  chatId: targetChatId,
+                  from: { name: 'Assistant', id: 'assistant' },
+                  to: { name: 'User', id: 'user' },
+                  type: 'response',
+                  isHiddenFromUser: false,
+                  content: `${message}${context}${reason}`.trim(),
+                });
+              } catch (e) {
+                console.warn('Failed to surface prompt_user question:', e);
+              }
+              useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
+              // Do not auto-continue after prompt_user
+              continue;
+            }
+
+            // Do not auto-continue after delegate; it manages child flow
+            if (action.tool === 'delegate') { useMessageStore.getState().removeInFlightTool(targetChatId, toolKey); continue; }
+
+            // Continue the chat immediately for other tools
+            await useMessageStore.getState().triggerAssistantContinue(targetChatId);
+            useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
+          } catch (e) {
+            console.warn('Headless auto-execution encountered an error:', e);
+            try { useMessageStore.getState().removeInFlightTool(targetChatId, toolKey); } catch {}
+          }
+        }
+      } catch (e) {
+        console.warn('Headless auto-execution setup failed:', e);
+      }
+    })();
 
     const currentChats = useChatStateStore.getState().chats;
     const chatForActionUpdate = currentChats.find(chat => chat.id === targetChatId);

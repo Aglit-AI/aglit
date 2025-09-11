@@ -476,10 +476,14 @@ export const useChatStateStore = create<ChatState>()(
                 eventData.type === 'delegated_chat_created'
               ) {
                 // New chat created
+                const payload = eventData.data;
+                const rawChat = eventData.type === 'delegated_chat_created' && payload?.delegatedChat
+                  ? payload.delegatedChat
+                  : payload;
                 const newChat = {
-                  ...eventData.data,
-                  createdAt: new Date(eventData.data.createdAt),
-                  updatedAt: new Date(eventData.data.updatedAt),
+                  ...rawChat,
+                  createdAt: new Date(rawChat.createdAt),
+                  updatedAt: new Date(rawChat.updatedAt),
                 };
 
                 set(state => {
