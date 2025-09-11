@@ -7,7 +7,7 @@ import { GoogleToolBase } from './shared/google-tool-base.js';
  * Google Drive Read Tool - Read content from Google Drive files
  */
 export class GoogleDriveReadTool extends GoogleToolBase {
-  protected readonly toolId = 'google_drive_read_files';
+  protected readonly toolId = 'google_drive_read_file';
   protected readonly toolName = 'Google Drive Read File';
   protected readonly toolDescription = 'Read content from a Google Drive file using Google\'s built-in text extraction';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive';
@@ -21,14 +21,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         fileId: {
           type: 'string',
           description: 'Google Drive file ID to read'
-        },
-        extractText: {
-          type: 'boolean',
-          description: 'Extract text content (slower). Defaults to false for performance.'
-        },
-        deepExtract: {
-          type: 'boolean',
-          description: 'Use slower copy-conversion for non-Google docs to improve extraction (size-limited).'
         }
       },
       required: ['fileId']
@@ -70,8 +62,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       const drive = google.drive({ version: 'v3', auth });
 
       const { fileId } = parameters;
-      const extractText: boolean = parameters?.extractText === true; // default false for speed
-      const deepExtract: boolean = parameters?.deepExtract === true; // opt-in
 
       if (!fileId || typeof fileId !== 'string') {
         throw new Error('fileId is required and must be a string');
@@ -82,7 +72,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
         throw new Error(`Invalid file ID format: "${fileId}"`);
       }
 
-      const fileResult = await this.readSingleFile(drive, auth, fileId, { extractText, deepExtract });
+      const fileResult = await this.readSingleFile(drive, auth, fileId);
 
       return this.createSuccessResult(fileResult);
 
@@ -98,7 +88,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     drive: any,
     auth: any,
     fileId: string,
-    opts: { extractText: boolean; deepExtract: boolean }
   ) {
     // Get file metadata
     const fileMetadata = await drive.files.get({
@@ -131,63 +120,31 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     const cacheKey = `${file.id}:${file.modifiedTime || ''}`;
     const cached = GoogleDriveReadTool.cache.get(cacheKey);
 
-    // Fast path: if not extracting, return metadata + preview immediately, optionally reusing cached parsedContent
-    if (!opts.extractText) {
-      const fastResult = {
-        fileId: file.id,
-        fileName: file.name || 'Unknown',
-        mimeType: file.mimeType || 'application/octet-stream',
-        size: file.size,
-        driveUrl,
-        url,
-        signedUrl,
-        signedPreviewUrl,
-        parsedContent: cached?.parsedContent, // reuse if available
-        createdTime: file.createdTime,
-        modifiedTime: file.modifiedTime,
-        owners: file.owners,
-      };
-      // Update cache base entry
-      GoogleDriveReadTool.cache.set(cacheKey, fastResult);
-      return fastResult;
-    }
-
-    // Extract text content using Google's capabilities (selectively)
+    // Attempt text extraction comprehensively (always try to return parsed text)
     let parsedContent: string | undefined = cached?.parsedContent;
     if (!parsedContent) {
       try {
         if (file.mimeType?.startsWith('application/vnd.google-apps.')) {
-          // Google Workspace docs: fast export
+          // Google Workspace docs: fast export to text/csv
           parsedContent = await this.extractGoogleWorkspaceContent(
             drive,
             fileId,
             file.mimeType || ''
           );
+        } else if (
+          ['text/plain', 'application/json', 'text/csv', 'text/html', 'text/css', 'text/javascript', 'application/javascript', 'text/markdown', 'application/xml', 'text/xml'].includes(file.mimeType || '')
+        ) {
+          // Direct text-like files: download as-is
+          const response = await drive.files.get({ fileId, alt: 'media' });
+          parsedContent = String(response.data || '').trim() || undefined;
         } else {
-          // Non-Google formats: avoid heavy conversion by default
-          const sizeLimit = 10 * 1024 * 1024; // 10MB
-          const withinSize = (file.size || 0) <= sizeLimit;
-          if (opts.deepExtract && withinSize) {
-            parsedContent = await this.extractOfficeDocumentContent(
-              drive,
-              fileId,
-              file.mimeType || '',
-              file.name || ''
-            );
-          } else {
-            // Try a lightweight direct export where possible
-            parsedContent = await (async () => {
-              try {
-                const response = await drive.files.export({
-                  fileId: fileId,
-                  mimeType: 'text/plain',
-                });
-                return String(response.data || '').trim() || undefined;
-              } catch {
-                return undefined;
-              }
-            })();
-          }
+          // Non-Google formats: perform conversion-based extraction to ensure text is returned
+          parsedContent = await this.extractOfficeDocumentContent(
+            drive,
+            fileId,
+            file.mimeType || '',
+            file.name || ''
+          );
         }
       } catch (error) {
         console.log('📖 Text extraction failed:', error);

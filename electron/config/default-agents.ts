@@ -10,7 +10,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     toolIds: [
       'google_calendar_list',
       'google_drive_list',
-      'google_drive_read_files',
+      'google_drive_read_file',
       'google_drive_write_file',
       'google_gmail_list',
       'google_gmail_send',
@@ -24,7 +24,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     autoExecuteTools: {
       google_calendar_list: true,
       google_drive_list: true,
-      google_drive_read_files: true,
+      google_drive_read_file: true,
       google_drive_write_file: false, // File writing requires approval
       google_gmail_list: true,
       google_find_contact: true,

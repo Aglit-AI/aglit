@@ -58,8 +58,8 @@ const getDefaultAgentConfig = (): Agent => ({
   description: 'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
   toolIds: [
     'google_calendar_list',
-    'google_drive_list', 
-    'google_drive_read_files',
+    'google_drive_list',
+    'google_drive_read_file',
     'google_drive_write_file',
     'google_gmail_list',
     'google_gmail_send',
@@ -73,7 +73,7 @@ const getDefaultAgentConfig = (): Agent => ({
   autoExecuteTools: {
     google_calendar_list: true,
     google_drive_list: true,
-    google_drive_read_files: true,
+    google_drive_read_file: true,
     google_drive_write_file: false,
     google_gmail_list: true,
     google_find_contact: true,
@@ -91,7 +91,11 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
     const data = await response.json();
-    return data.agents || [];
+    const agents: Agent[] = data.agents || [];
+    // Deduplicate by id to avoid duplicates after migrations
+    const seen = new Set<string>();
+    const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
+    return unique;
   } catch (error) {
     console.warn('Backend not available, using default agent configuration:', error.message);
     return [getDefaultAgentConfig()];
@@ -167,7 +171,9 @@ export const useAgentStore = create<AgentState>()(
           // Load agents from backend
           const backendAgents = await loadAgentsFromBackend();
           if (backendAgents.length > 0) {
-            state.agents = backendAgents;
+            // Replace with backend list and ensure uniqueness by id
+            const seen = new Set<string>();
+            state.agents = backendAgents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
             // Set current agent to first agent if none selected
             if (!state.currentAgentId || !state.agents.find(a => a.id === state.currentAgentId)) {
               state.currentAgentId = backendAgents[0].id;

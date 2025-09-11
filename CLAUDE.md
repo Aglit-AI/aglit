@@ -232,7 +232,7 @@ The application implements a sophisticated chat delegation system that allows th
 1. **User Request**: "Find the top resumes and make a table based on name, college, graduation date, and rank"
 2. **Tool Discovery**: AI uses `google_drive_list` to find relevant files
 3. **Delegation**: AI uses `delegate` tool to create specialized chats for each file
-4. **Processing**: Each delegated chat processes one file using `google_drive_read_files`
+4. **Processing**: Each delegated chat processes one file using `google_drive_read_file`
 5. **Completion**: Delegated chats use `conversation_complete` to finish and return results
 6. **Aggregation**: Parent chat receives all results and creates final summary table
 

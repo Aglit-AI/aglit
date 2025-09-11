@@ -1,5 +1,8 @@
 import { useChatStateStore } from '../chatStateStore';
 import { useToolStore } from '../toolStore';
+import { useAgentStore } from '../agentStore';
+import { useMessageStore } from '../messageStore';
+import { getApiUrl } from '../../config/api';
 import { StreamUtils } from './streamUtils';
 
 export class MessageValidation {
@@ -91,7 +94,8 @@ export class MessageValidation {
 
           useToolStore.getState().proposeActions(targetChatId, actions);
 
-          // Actions are now parsed dynamically from content, no need to store separately
+          // Actions are now parsed dynamically from content; background execution
+          // is handled by the stream toolCalls path to avoid duplicate runs.
         }
       }
     }

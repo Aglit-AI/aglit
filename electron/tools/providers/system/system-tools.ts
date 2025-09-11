@@ -2,18 +2,20 @@ import { CallToolResult, TextContent } from '../../../../shared/types/api.js';
 import { UserConnection } from '../../types/auth.js';
 import { ExtendedTool, ToolProvider } from '../../types/tools.js';
 import { ToolExecutionContext } from '../../tool-registry.js';
-import { ModelManagementService } from '../../../routers/services/model-management-service.js';
-import { ContextManager } from '../../../services/context-manager.js';
 import { ChatService } from '../../../services/chat-service.js';
-import { ToolRegistry } from '../../tool-registry.js';
 
 export class SystemToolsProvider extends ToolProvider {
   name = 'System';
   requiresAuth = false;
   authProviderId = '';
 
-  private modelManagementService = new ModelManagementService();
-  private contextManager = new ContextManager();
+  private chatService: ChatService;
+
+  constructor(chatService?: ChatService) {
+    super();
+    // Use the shared ChatService passed in from the app to ensure events reach SSE listeners
+    this.chatService = chatService || new ChatService();
+  }
 
   getTools(): ExtendedTool[] {
     return [
@@ -49,75 +51,21 @@ export class SystemToolsProvider extends ToolProvider {
         id: 'delegate',
         name: 'delegate',
         description:
-          'Create a focused sub-task handled by a specialized agent. Use after finding candidate files with google_drive_list to process one file at a time. Always include the specific file ID(s) in the request.',
+          'Always use delegate when the task can be broken down into smaller subtasks. Provide one instruction string for the specific subtask.',
         category: 'system',
         providerId: 'system',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
           properties: {
-            name: {
+            instruction: {
               type: 'string',
-              description: 'A descriptive name for the delegated agent (e.g., "Process file abc123")',
-            },
-            request: {
-              type: 'string',
-              description: 'The focused task including specific file IDs (e.g., "Read file ID abc123 and extract key info")',
+              description: 'The single instruction to send (i.e. extract name and email from file y)',
             },
           },
-          required: ['name', 'request'],
+          required: ['instruction'],
         },
       },
-      // {
-      //   id: 'cite_document',
-      //   name: 'Cite Document Content',
-      //   description: 'Create proper citations for specific content within a document using coordinate mapping and provenance information. Use this when you need to cite specific quotes, data, or sections from documents with verifiable source locations.',
-      //   category: 'citation',
-      //   providerId: 'system',
-      //   requiresAuth: false,
-      //   inputSchema: {
-      //     type: 'object',
-      //     properties: {
-      //       content: {
-      //         type: 'string',
-      //         description: 'The specific text content to cite from the document'
-      //       },
-      //       sourceDocument: {
-      //         type: 'string',
-      //         description: 'Name or identifier of the source document'
-      //       },
-      //       pageNumber: {
-      //         type: 'number',
-      //         description: 'Page number where the content is located (if known)'
-      //       },
-      //       coordinates: {
-      //         type: 'object',
-      //         description: 'Bounding box coordinates of the content in the original document',
-      //         properties: {
-      //           x1: { type: 'number' },
-      //           y1: { type: 'number' },
-      //           x2: { type: 'number' },
-      //           y2: { type: 'number' },
-      //           coordinate_system: { type: 'string' }
-      //         }
-      //       },
-      //       contextBefore: {
-      //         type: 'string',
-      //         description: 'Text that appears before the cited content for context'
-      //       },
-      //       contextAfter: {
-      //         type: 'string',
-      //         description: 'Text that appears after the cited content for context'
-      //       },
-      //       citationStyle: {
-      //         type: 'string',
-      //         description: 'Citation style to use (academic, legal, apa, mla, etc.)',
-      //         enum: ['academic', 'legal', 'apa', 'mla', 'chicago', 'simple']
-      //       }
-      //     },
-      //     required: ['content', 'sourceDocument']
-      //   },
-      // },
     ];
   }
 
@@ -196,108 +144,14 @@ export class SystemToolsProvider extends ToolProvider {
       case 'delegate': {
         return await this.handleDelegate(args, context);
       }
-      case 'cite_document': {
-        const result = {
-          citation: this.formatCitation(args),
-          sourceVerification: this.createSourceVerification(args),
-          formatted: this.formatCitationResponse(args)
-        };
-        return this.createSuccessResult(result, context);
-      }
+
 
       default:
         return this.createErrorResult(`Unknown tool: ${toolName}`);
     }
   }
 
-  private formatCitation(args: any): string {
-    const style = args.citationStyle || 'academic';
-    const content = args.content;
-    const source = args.sourceDocument;
-    const page = args.pageNumber;
-    const coords = args.coordinates;
-
-    switch (style) {
-      case 'legal':
-        const coordStr = coords ? ` [Coords: (${coords.x1},${coords.y1})-(${coords.x2},${coords.y2})]` : '';
-        return `"${content}" (${source}${page ? `, p. ${page}` : ''}${coordStr})`;
-
-      case 'apa':
-        return `"${content}" (${source}${page ? `, p. ${page}` : ''})`;
-
-      case 'mla':
-        return `"${content}" (${source}${page ? ` ${page}` : ''})`;
-
-      case 'academic':
-      default:
-        const location = page ? ` p.${page}` : '';
-        const coordinates = coords ? ` [${coords.x1},${coords.y1}-${coords.x2},${coords.y2}]` : '';
-        return `"${content}" (${source}${location}${coordinates})`;
-    }
-  }
-
-  private createSourceVerification(args: any): any {
-    return {
-      content: args.content,
-      source: args.sourceDocument,
-      page: args.pageNumber,
-      coordinates: args.coordinates,
-      contextBefore: args.contextBefore,
-      contextAfter: args.contextAfter,
-      verifiable: !!(args.coordinates || args.pageNumber),
-      timestamp: new Date().toISOString()
-    };
-  }
-
-  private formatCitationResponse(args: any): string {
-    let response = `# 📝 Document Citation\n\n`;
-
-    // Citation
-    response += `## Citation\n`;
-    response += `${this.formatCitation(args)}\n\n`;
-
-    // Source verification details
-    response += `## 🔍 Source Verification\n\n`;
-    response += `| Property | Value |\n`;
-    response += `|----------|-------|\n`;
-    response += `| **Document** | ${args.sourceDocument} |\n`;
-
-    if (args.pageNumber) {
-      response += `| **Page** | ${args.pageNumber} |\n`;
-    }
-
-    if (args.coordinates) {
-      response += `| **Coordinates** | (${args.coordinates.x1},${args.coordinates.y1}) to (${args.coordinates.x2},${args.coordinates.y2}) |\n`;
-      response += `| **Coordinate System** | ${args.coordinates.coordinate_system || 'top_left'} |\n`;
-    }
-
-    response += `| **Citation Style** | ${args.citationStyle || 'academic'} |\n`;
-    response += `\n`;
-
-    // Context
-    if (args.contextBefore || args.contextAfter) {
-      response += `## 📖 Context\n\n`;
-
-      if (args.contextBefore) {
-        response += `**Before:** "${args.contextBefore}"\n\n`;
-      }
-
-      response += `**Cited Content:** "${args.content}"\n\n`;
-
-      if (args.contextAfter) {
-        response += `**After:** "${args.contextAfter}"\n\n`;
-      }
-    }
-
-    // Verification status
-    const isVerifiable = !!(args.coordinates || args.pageNumber);
-    response += `## ✅ Verification Status\n\n`;
-    response += isVerifiable
-      ? `This citation is **verifiable** with ${args.coordinates ? 'coordinate mapping' : 'page reference'}.`
-      : `This citation has **limited verification** - no coordinates or page number provided.`;
-
-    return response;
-  }
+  // Removed legacy citation helpers (formatCitation, createSourceVerification, formatCitationResponse)
 
   private async handleDelegatedCompletion(args: any, context: ToolExecutionContext): Promise<CallToolResult> {
     const { summary, reason } = args;
@@ -309,9 +163,7 @@ export class SystemToolsProvider extends ToolProvider {
     });
 
     try {
-      // Import ChatService to merge results
-      const { ChatService } = await import('../../../services/chat-service.js');
-      const chatService = new ChatService();
+      const chatService = this.chatService;
 
       if (!context.chat?.parentChatId || !context.chatId) {
         return this.createErrorResult('No parent chat found for delegation completion');
@@ -372,9 +224,7 @@ ${lastAssistantMessage?.content ? `**Final Response:** ${lastAssistantMessage.co
     });
 
     try {
-      // Import ChatService to send message to parent
-      const { ChatService } = await import('../../../services/chat-service.js');
-      const chatService = new ChatService();
+      const chatService = this.chatService;
 
       if (!context.chat?.parentChatId) {
         return this.createErrorResult('No parent chat found for delegation routing');
@@ -426,9 +276,9 @@ ${reason ? `**Reason:** ${reason}` : ''}
   }
 
   private async handleDelegate(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const { name, request } = args;
+    const { instruction } = args;
 
-    console.log('🔄 [DELEGATE] Creating delegated chat:', { name, request });
+    console.log('🔄 [DELEGATE] Creating delegated chat with instruction:', { instruction });
 
     if (!context?.chat) {
       return this.createErrorResult('No chat context available for delegation');
@@ -440,49 +290,77 @@ ${reason ? `**Reason:** ${reason}` : ''}
       return this.createErrorResult('Maximum delegation level (3) reached. Cannot delegate further.');
     }
 
-    // Validate request contains specific details
-    if (!request || request.trim().length === 0) {
-      return this.createErrorResult('Request must contain specific task details and file IDs');
+    // Validate instruction
+    if (!instruction || String(instruction).trim().length === 0) {
+      return this.createErrorResult('Instruction is required');
     }
 
     try {
-      // Import required services
-      const { ChatService } = await import('../../../services/chat-service.js');
-      const { AgentChatService } = await import('../../../routers/services/agent-chat-service.js');
+      // Use shared chat service for delegated chat creation so UI receives events
+      const chatService = this.chatService;
 
-      const chatService = new ChatService();
+      // Derive a short agent name from the instruction
+      const agentName = (String(instruction).trim().split('\n')[0] || 'Delegated Task').slice(0, 60);
 
       // Create delegated chat using the proper delegation method
       const delegatedChat = await chatService.createDelegatedChat(
         context.userId || 'default-user',
         context.chatId || context.chat.id, // parent chat ID
-        name, // agent name 
-        request, // delegated request
+        agentName, // agent name
+        String(instruction), // delegated instruction (message)
         'executive-assistant-default' // agent ID
       );
 
-      console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} - processing automatically`);
+      console.log(`🔄 [DELEGATE] Created delegated chat ${delegatedChat.id} - will wait for completion or prompt_user`);
 
-      // Just return the essential message - nothing else
-      const message = `✅ Delegated task "${name}" to specialized agent - processing in background. Results will be merged back when complete.`;
+      // Wait for delegated chat to either complete (conversation_complete) or prompt_user
+      const userId = context.userId || 'default-user';
+      const parentChatId = context.chatId || context.chat.id;
 
-      // Create success result with structured content containing only the message string
-      const content: TextContent = {
-        type: 'text',
-        text: message
+      const waitForOutcome = async (): Promise<{ outcome: 'completed' | 'prompt_user'; data?: any }> => {
+        return new Promise(resolve => {
+          const listener = (event: any) => {
+            try {
+              // We only care about message additions in the delegated chat
+              if (event?.type !== 'message_added') return;
+              const msg = event?.data?.message;
+              if (!msg || msg.chatId !== delegatedChat.id) return;
+              if (msg.type !== 'tool') return;
+              try {
+                const parsed = JSON.parse(msg.content);
+                const toolName = parsed?.toolName;
+                if (toolName === 'conversation_complete') {
+                  chatService.removeChatUpdateListener(listener);
+                  return resolve({ outcome: 'completed', data: parsed?.result });
+                }
+                if (toolName === 'prompt_user') {
+                  chatService.removeChatUpdateListener(listener);
+                  return resolve({ outcome: 'prompt_user', data: parsed?.result });
+                }
+              } catch { }
+            } catch { }
+          };
+
+          chatService.addChatUpdateListener(listener);
+        });
       };
 
+      const outcome = await waitForOutcome();
+      const baseMsg = `✅ Delegated task created (chat ${delegatedChat.id}).`;
+      const textMsg = outcome.outcome === 'completed'
+        ? `${baseMsg} Delegated chat completed.`
+        : `${baseMsg} Delegated chat requested clarification from the parent.`;
+
+      const content: TextContent = { type: 'text', text: textMsg };
       return {
         content: [content],
         isError: false,
         _meta: {
           toolName: 'delegate',
-          // Store technical details in meta, not in main content
           delegatedChatId: delegatedChat.id,
           delegationLevel: currentLevel + 1,
-          parentChatId: context.chatId || context.chat.id,
-          structuredContent: message // Move structured content to meta
-          // Don't pass context variables to prevent bloating delegated chats
+          parentChatId,
+          outcome: outcome.outcome,
         }
       };
 

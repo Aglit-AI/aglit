@@ -41,6 +41,7 @@ export function ChatInput({
   const [showAgentSelector, setShowAgentSelector] = useState(false);
   const agentSelectorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Delegate tool is model-driven only; no manual UI state
 
   // Check if there's any activity for the current chat - only show stop button while actively streaming
   const currentChat = currentChatId ? chats.find(chat => chat.id === currentChatId) : undefined;
@@ -89,6 +90,19 @@ export function ChatInput({
       await stopStream(currentChatId);
     }
   };
+
+  // Close agent selector on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (agentSelectorRef.current && !agentSelectorRef.current.contains(e.target as Node)) {
+        setShowAgentSelector(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  // No manual delegate trigger
 
   const handleSendMessage = async () => {
     const content = currentInput.trim();
@@ -342,6 +356,8 @@ export function ChatInput({
             <Plus size={14} className="text-emerald-600 dark:text-emerald-400" />
             New Agency
           </button>
+
+          {/* Delegate UI removed: delegation occurs through model/tool calls only */}
         </div>
 
         <div className="flex items-center gap-2">

@@ -283,8 +283,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
       };
       toolRegistry.registerTool(driveReadTool);
 
-      // Register system tool provider
-      const systemTools = new SystemToolsProvider();
+      // Register system tool provider (pass shared ChatService so delegation events propagate)
+      const systemTools = new SystemToolsProvider(config.chatService);
       await toolRegistry.registerProvider(systemTools);
 
       // Register browser session tool provider

@@ -73,7 +73,7 @@ export class AgentChatService {
   async forceUnloadModel(): Promise<void> {
     try {
       console.log(`🔥 [EMERGENCY-UNLOAD] Force unloading Ollama model to free VRAM`);
-      
+
       // Send a minimal request with keep_alive: 0 to force unload
       await fetch('http://localhost:11434/api/chat', {
         method: 'POST',
@@ -85,7 +85,7 @@ export class AgentChatService {
           options: { keep_alive: 0 }
         })
       });
-      
+
       console.log(`✅ [EMERGENCY-UNLOAD] Model unload request sent`);
     } catch (error) {
       console.error(`❌ [EMERGENCY-UNLOAD] Failed to unload model:`, error);
@@ -162,13 +162,13 @@ export class AgentChatService {
       const totalContentLength = modelRequest.messages.reduce((total, msg) => total + msg.content.length, 0);
       const estimatedInputTokens = Math.ceil(totalContentLength / 4);
       const maxMessageLength = Math.max(...modelRequest.messages.map(msg => msg.content.length));
-      
+
       // Count context variables that may indicate expanded content
       const variableCount = modelRequest.messages.reduce((count, msg) => {
         const matches = msg.content.match(/\$\{VAR_\d+\}/g);
         return count + (matches ? matches.length : 0);
       }, 0);
-      
+
       console.log(`📤 [BACKEND] REQUEST SIZE ANALYSIS:`, {
         messageCount: modelRequest.messages.length,
         totalContentLength,
@@ -236,7 +236,7 @@ export class AgentChatService {
         body: JSON.stringify(modelRequestWithKeepAlive),
         signal: abortController.signal,
       });
-      
+
       console.log(`✅ [OLLAMA-RESPONSE] Got response from Ollama (status: ${response.status}, chatId: ${chatId})`);
 
       if (!response.ok) {
@@ -249,7 +249,7 @@ export class AgentChatService {
         console.error(`❌ [OLLAMA-ERROR] No response body from Ollama`);
         throw new Error('No response body from Ollama');
       }
-      
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let fullResponse = '';
@@ -290,7 +290,7 @@ export class AgentChatService {
         }
       } finally {
         reader.releaseLock();
-        
+
         // Clean up this stream from active streams
         if (chatId) {
           this.activeStreams.delete(chatId);
@@ -315,7 +315,7 @@ export class AgentChatService {
       // Handle AbortError (stream was cancelled/timed out)
       if (streamError.name === 'AbortError') {
         console.warn(`⏰ Stream aborted for chat ${chatId}`);
-        
+
         if (!res.writableEnded) {
           const cancelledData = JSON.stringify({
             text: '',
@@ -331,7 +331,7 @@ export class AgentChatService {
 
       const errorMessage = streamError instanceof Error ? streamError.message : 'Unknown error';
       console.error(`❌ Streaming failed:`, errorMessage);
-      
+
       if (!res.writableEnded) {
         const errorData = JSON.stringify({
           text: `Error: ${errorMessage}`,

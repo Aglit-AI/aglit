@@ -43,25 +43,31 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
       const agent = agentStore.agents.find(a => a.id === agentId);
       const agentToolIds = agent?.toolIds || [];
 
-      const relevantTools = toolsResponse.tools.filter((tool: any) =>
-        agentToolIds.includes(tool.id)
+
+      const byId: Record<string, any> = Object.fromEntries(
+        (toolsResponse.tools || []).map((t: any) => [t.id, t])
       );
+
+      const relevantTools = agentToolIds
+        .map(id => byId[id])
+        .filter(Boolean);
+
+      if (relevantTools.length === 0) return 'No tools available';
 
       return relevantTools
         .map((tool: any) => {
           let toolDesc = `${tool.id}: ${tool.description || 'No description'}`;
 
-          // Add input schema if available
           if (tool.inputSchema && tool.inputSchema.properties) {
             const params = Object.entries(tool.inputSchema.properties)
               .map(([name, schema]: [string, any]) => {
                 const required = tool.inputSchema.required?.includes(name) ? ' (required)' : '';
-                const type = schema.type || 'string';
-                const desc = schema.description || '';
+                const type = (schema as any).type || 'string';
+                const desc = (schema as any).description || '';
                 return `  - ${name}${required}: ${type} - ${desc}`;
               })
               .join('\n');
-            toolDesc += `\n${params}`;
+            if (params) toolDesc += `\n${params}`;
           }
 
           return toolDesc;
@@ -87,13 +93,15 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
     const globalSystemPrompt = `${agentDescription}
 /nothink
 
-CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message. =
+CRITICAL: Do not make up tool inputs. Use other tools to get the information you need. When calling any tool, every argument value must be copied verbatim from the most recent tool output or the user message.
 
 CRITICAL: Use as few tools as possible. If you already have the tool results, do not try to get it again.
 
 CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn't give the necessary information, try another tool WITHOUT asking the user for help.
 
 CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
+
+ 
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}
@@ -162,29 +170,7 @@ Okay. I'll start by doing <action>.
               const processedContent = result.structuredContent;
 
               // Apply context optimization - create variable for large structured content
-              const contentSize = JSON.stringify(processedContent).length;
-              if (contentSize > 500) {
-                // Only create variables for substantial content
-                const timestamp = Date.now();
-                const random = Math.random().toString(36).substr(2, 5);
-                const variableName = `VAR_${timestamp}_${random}`;
-
-                // Store in context variables
-                contextVariables[variableName] = processedContent;
-
-                // Use summary text + variable reference
-                content = `Tool ${toolResponse.toolName} responded with: \${${variableName}}`;
-              } else {
-                // Small content, use summary text directly
-                content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
-              }
-
-              console.log(
-                '🔧 [buildModelRequest] Processed structured content, size:',
-                contentSize,
-                'optimized content length:',
-                content.length
-              );
+              content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
             } else {
               // No structured content, use text content
               content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || 'Success'}`;
@@ -262,6 +248,25 @@ export const useMessageStore = create<MessageState>((set, get) => ({
   activeStreams: new Set<string>(),
   stoppedChats: new Set<string>(),
   lastModelRequests: {},
+  inFlightTools: {} as Record<string, Set<string>>,
+  hasInFlightTool: (chatId: string, key: string) => {
+    const set = get().inFlightTools[chatId];
+    return !!set && set.has(key);
+  },
+  addInFlightTool: (chatId: string, key: string) => {
+    const map = { ...get().inFlightTools };
+    const setForChat = new Set(map[chatId] || []);
+    setForChat.add(key);
+    map[chatId] = setForChat;
+    set({ inFlightTools: map });
+  },
+  removeInFlightTool: (chatId: string, key: string) => {
+    const map = { ...get().inFlightTools };
+    const setForChat = new Set(map[chatId] || []);
+    setForChat.delete(key);
+    map[chatId] = setForChat;
+    set({ inFlightTools: map });
+  },
 
   isStreaming: (chatId: string) => {
     return get().activeStreams.has(chatId);
