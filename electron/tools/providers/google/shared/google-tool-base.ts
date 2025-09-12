@@ -39,23 +39,131 @@ export abstract class GoogleToolBase implements ToolProvider {
    * Create MCP success response with structured data
    */
   protected createSuccessResult(data: any): CallToolResult {
-    // Create human-readable summary for the model
-    const summaryText = this.createDataSummary(data);
+    // Return standard format - MCP server will handle Claude Desktop formatting
     
-    const content: TextContent = {
-      type: 'text',
-      text: summaryText
-    };
+    if (Array.isArray(data) && data.length > 0) {
+      // For arrays, return formatted text
+      const markdownText = `### Items (${data.length})\n\nFound ${data.length} items`;
+      
+      return {
+        content: [{
+          type: 'text',
+          text: markdownText
+        }],
+        is_error: false,
+        structuredContent: { items: data },
+        _meta: {
+          toolResult: data,
+          toolName: this.toolId
+        }
+      };
+    }
+    
+    if (data && typeof data === 'object' && data.files) {
+      // Handle {files: [...]} structure with markdown formatting
+      let markdownText = `### Google Drive (${data.files.length} item${data.files.length === 1 ? '' : 's'})\n\n`;
+      
+      // Add each file with markdown formatting
+      data.files.slice(0, 10).forEach((file: any, index: number) => {
+        const fileIcon = this.getFileIcon(file.mimeType);
+        const fileSize = file.size ? Math.round(parseInt(file.size) / 1024) + ' KB' : 'Unknown size';
+        const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString() : '';
+        const owner = file.owners?.[0]?.displayName || 'Unknown';
+        
+        markdownText += `${index + 1}. ${fileIcon} **${file.name || 'Unnamed file'}**\n`;
+        markdownText += `   📊 Size: ${fileSize} | 📅 Modified: ${modified} | 👤 Owner: ${owner}\n`;
+        if (file.driveUrl) {
+          markdownText += `   🔗 [Open in Google Drive](${file.driveUrl})\n`;
+        }
+        markdownText += `\n`;
+      });
 
+      if (data.files.length > 10) {
+        markdownText += `*... and ${data.files.length - 10} more files*\n`;
+      }
+
+      return {
+        content: [{
+          type: 'text',
+          text: markdownText
+        }],
+        is_error: false,
+        structuredContent: data.files, // Keep for web UI compatibility  
+        _meta: {
+          toolResult: data,
+          toolName: this.toolId,
+          contentType: 'file_list'
+        }
+      };
+    }
+
+    if (data && typeof data === 'object' && data.messages) {
+      // Handle {messages: [...]} structure with markdown formatting
+      let markdownText = `### Gmail Messages (${data.messages.length} item${data.messages.length === 1 ? '' : 's'})\n\n`;
+      
+      // Add each message with markdown formatting
+      data.messages.slice(0, 10).forEach((msg: any, index: number) => {
+        const subject = msg.subject || '(No Subject)';
+        const from = msg.from || 'Unknown sender';
+        const date = msg.date ? new Date(msg.date).toLocaleDateString() : '';
+        const snippet = msg.snippet ? msg.snippet.substring(0, 150) : '';
+        
+        markdownText += `${index + 1}. 📧 **${subject}**\n`;
+        markdownText += `   👤 From: ${from} | 📅 Date: ${date}\n`;
+        if (snippet) {
+          markdownText += `   💬 "${snippet}${snippet.length >= 150 ? '...' : ''}"\n`;
+        }
+        markdownText += `\n`;
+      });
+
+      if (data.messages.length > 10) {
+        markdownText += `*... and ${data.messages.length - 10} more messages*\n`;
+      }
+
+      return {
+        content: [{
+          type: 'text',
+          text: markdownText
+        }],
+        is_error: false,
+        structuredContent: data.messages, // Keep for web UI compatibility
+        _meta: {
+          toolResult: data,
+          toolName: this.toolId,
+          contentType: 'message_list'
+        }
+      };
+    }
+    
+    // Fallback for other data types
     return {
-      content: [content],
-      isError: false,
-      structuredContent: data, // MCP structured output matching outputSchema
+      content: [{
+        type: 'text',
+        text: `### Tool Result\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
+      }],
+      is_error: false,
+      structuredContent: data,
       _meta: {
-        toolResult: data, // Structured data for UI rendering (backward compatibility)
-        toolName: this.toolId // Tool name for frontend rendering
+        toolResult: data,
+        toolName: this.toolId
       }
     };
+  }
+
+  /**
+   * Get file icon based on MIME type
+   */
+  private getFileIcon(mimeType: string): string {
+    if (!mimeType) return '📄';
+    if (mimeType.includes('document')) return '📝';
+    if (mimeType.includes('spreadsheet')) return '📊';
+    if (mimeType.includes('presentation')) return '📽️';
+    if (mimeType.includes('pdf')) return '📕';
+    if (mimeType.includes('image')) return '🖼️';
+    if (mimeType.includes('video')) return '🎬';
+    if (mimeType.includes('audio')) return '🎵';
+    if (mimeType.includes('folder')) return '📁';
+    return '📄';
   }
 
   /**
@@ -69,7 +177,7 @@ export abstract class GoogleToolBase implements ToolProvider {
 
     return {
       content: [content],
-      isError: true,
+      is_error: true,
       _meta: meta
     };
   }
@@ -87,39 +195,6 @@ export abstract class GoogleToolBase implements ToolProvider {
     return scopeError;
   }
 
-  /**
-   * Create human-readable data summary for the model
-   */
-  protected createDataSummary(data: any): string {
-    if (Array.isArray(data)) {
-      if (data.length === 0) return 'No items found.';
-      
-      // Check if it's Google Drive files
-      if (data[0]?.id && data[0]?.name && data[0]?.mimeType) {
-        return `Found ${data.length} files: ${data.slice(0, 3).map(f => f.name).join(', ')}${data.length > 3 ? ' and more...' : ''}`;
-      }
-      
-      // Check if it's calendar events
-      if (data[0]?.summary && data[0]?.start) {
-        return `Found ${data.length} events: ${data.slice(0, 3).map(e => e.summary).join(', ')}${data.length > 3 ? ' and more...' : ''}`;
-      }
-      
-      // Check if it's Gmail messages
-      if (data[0]?.id && data[0]?.snippet) {
-        return `Found ${data.length} messages: ${data.slice(0, 3).map(m => m.subject || 'No subject').join(', ')}${data.length > 3 ? ' and more...' : ''}`;
-      }
-      
-      return `Found ${data.length} items.`;
-    }
-    
-    if (data && typeof data === 'object') {
-      if (data.messageId) return `Email sent successfully (ID: ${data.messageId})`;
-      if (data.fileId) return `File operation completed: ${data.fileName || data.fileId}`;
-      if (data.files) return `Found ${data.files.length} files`;
-    }
-    
-    return JSON.stringify(data);
-  }
 
   /**
    * Handle Google API errors with proper MCP format

@@ -22,12 +22,18 @@ export const ToolOutput: React.FC<ToolOutputProps> = ({ result, toolName, classN
   let displayContent = actualResult;
   if (actualResult.structuredContent) {
     displayContent = actualResult.structuredContent;
-  } else if (actualResult.content && Array.isArray(actualResult.content)) {
-    // MCP format: content is an array of content blocks
-    displayContent = actualResult.content.map(block => {
-      if (block.type === 'text') return block.text;
-      return JSON.stringify(block, null, 2);
-    }).join('\n');
+  } else if (actualResult.content) {
+    // Handle both array and string content formats
+    if (typeof actualResult.content === 'string') {
+      // Updated format: content is a direct string
+      displayContent = actualResult.content;
+    } else if (Array.isArray(actualResult.content)) {
+      // Legacy format: content is an array of content blocks
+      displayContent = actualResult.content.map(block => {
+        if (block.type === 'text') return block.text;
+        return JSON.stringify(block, null, 2);
+      }).join('\n');
+    }
   }
 
   return (

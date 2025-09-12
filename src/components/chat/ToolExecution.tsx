@@ -279,6 +279,14 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         currentChatId
       );
 
+      // Check if the tool result indicates an error
+      console.log('🔍 [TOOL-DEBUG] Response received:', response);
+      if (response?.result?.is_error) {
+        const errorMessage = response.result.content?.[0]?.text || 'Tool execution failed';
+        console.log('🔍 [TOOL-DEBUG] Tool result has error, throwing:', errorMessage);
+        throw new Error(errorMessage);
+      }
+
       setResult(response);
       setStatus('completed');
 

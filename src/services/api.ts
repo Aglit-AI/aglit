@@ -401,6 +401,19 @@ class UnifiedAPIService {
       path: '/user/tools',
     });
   }
+
+  // Claude Desktop configuration method
+  async configureClaudeDesktop(agentId: string): Promise<{ success: boolean; message?: string; error?: string }> {
+    return this.callAPI<{ success: boolean; message?: string; error?: string }>(
+      'configureClaudeDesktop',
+      {
+        method: 'POST',
+        path: `/agents/${agentId}/configure-claude`,
+        body: {},
+      },
+      [agentId]
+    );
+  }
 }
 
 // Export singleton instance

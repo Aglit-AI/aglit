@@ -643,6 +643,11 @@ export function useToolExecution() {
         };
 
 
+        console.log('🔍 [USETOOLS-DEBUG] Making request:', {
+          url: `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
+          body: requestBody
+        });
+
         const response = (await makeRequest(
           `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
           {
@@ -650,6 +655,8 @@ export function useToolExecution() {
             body: JSON.stringify(requestBody),
           }
         )) as JSONRPCResponse;
+
+        console.log('🔍 [USETOOLS-DEBUG] Raw response:', response);
 
         console.log(`📨 [TOOL RESPONSE] Received response for ${toolName}:`, {
           hasResult: 'result' in response,

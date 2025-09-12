@@ -1,6 +1,19 @@
 import * as dotenv from 'dotenv';
-import { BrowserWindow, Menu, Notification, app } from 'electron';
-import { ipcMain } from 'electron';
+// Conditional Electron imports - only when running in Electron context
+let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any;
+
+try {
+  // Only import Electron if we're in an Electron context
+  const electron = require('electron');
+  BrowserWindow = electron.BrowserWindow;
+  Menu = electron.Menu;
+  Notification = electron.Notification;
+  app = electron.app;
+  ipcMain = electron.ipcMain;
+} catch (error) {
+  // Running as pure Node.js (Claude Desktop scenario)
+  console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
+}
 import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
@@ -21,7 +34,78 @@ dotenv.config();
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-let mainWindow: BrowserWindow | null = null;
+// Detect if we're running as MCP server for Claude Desktop
+// When Claude Desktop runs this, it expects stdio MCP only, no Express server
+const isElectronContext = !!app; // Electron app object is available
+const isMCPOnly = process.argv.includes('--mcp-only') || 
+                  process.env.MCP_MODE === 'true' ||
+                  !isElectronContext; // Running as pure Node.js (Claude Desktop scenario)
+
+// Debug logging for mode detection
+console.log('🔍 [DEBUG] Mode detection:', {
+  isDev,
+  isMCPOnly,
+  isElectronContext,
+  'process.argv': process.argv,
+  'NODE_ENV': process.env.NODE_ENV,
+  'MCP_MODE': process.env.MCP_MODE,
+  'stdout.isTTY': process.stdout.isTTY,
+});
+
+// Global EPIPE protection for console methods
+function protectConsoleFromEPIPE() {
+  const originalLog = console.log;
+  const originalError = console.error;
+  const originalWarn = console.warn;
+  const originalInfo = console.info;
+
+  console.log = (...args) => {
+    try {
+      originalLog.apply(console, args);
+    } catch (error) {
+      // Silently ignore EPIPE errors to prevent crashes
+      if ((error as any).code !== 'EPIPE') {
+        // Re-throw non-EPIPE errors
+        throw error;
+      }
+    }
+  };
+
+  console.error = (...args) => {
+    try {
+      originalError.apply(console, args);
+    } catch (error) {
+      if ((error as any).code !== 'EPIPE') {
+        throw error;
+      }
+    }
+  };
+
+  console.warn = (...args) => {
+    try {
+      originalWarn.apply(console, args);
+    } catch (error) {
+      if ((error as any).code !== 'EPIPE') {
+        throw error;
+      }
+    }
+  };
+
+  console.info = (...args) => {
+    try {
+      originalInfo.apply(console, args);
+    } catch (error) {
+      if ((error as any).code !== 'EPIPE') {
+        throw error;
+      }
+    }
+  };
+}
+
+// Apply EPIPE protection immediately
+protectConsoleFromEPIPE();
+
+let mainWindow: any = null; // BrowserWindow type only available in Electron context
 let mcpRouter: any = null;
 let expressApp: any = null;
 
@@ -41,20 +125,31 @@ async function initializeServices() {
       // Create chat service (needed by MCP router for context optimization)
       const chatService = new ChatService();
 
-      // Create and mount the MCP router with configuration
+      // Create and mount the MCP router with configuration (always enable tool execution)
       mcpRouter = createMCPRouter({
         google: {
           clientId: process.env.GOOGLE_CLIENT_ID || '',
           clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
           redirectUri:
-            process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8080/mcp/auth/google/callback',
+            process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/mcp/auth/google/callback',
         },
         chatService,
+        enableToolExecution: true, // Always enable tool execution
       });
 
-      // Start the MCP server immediately
+      // Start the MCP server immediately with stdio transport
       await mcpRouter.startMCPServer();
       console.log('✅ MCP Server started successfully');
+
+      // If running in MCP-only mode (Claude Desktop), skip Express server
+      if (isMCPOnly) {
+        console.log('🔧 Running in MCP-only mode for Claude Desktop');
+        console.log('✅ MCP Service and Express Server started successfully');
+        console.log('Available integrations:');
+        console.log('  ✅ Google Workspace');
+        console.log('✅ All services initialized successfully');
+        return; // Exit early, don't start Express server or Electron UI
+      }
 
       // chatService already created above
 
@@ -137,6 +232,24 @@ async function initializeServices() {
 
 
       // Mount routers
+      // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
+      
+      // Mount MCP router with new URL structure: /agent-id/mcp/* (FIRST!)
+      // Simple parameterized route - will match any path segment that isn't handled by static routes below
+      expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
+        // Skip if agentId matches reserved static route names
+        const agentId = req.params.agentId;
+        const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
+        
+        if (reservedNames.includes(agentId)) {
+          return next('route'); // Skip this handler and try the next route
+        }
+        
+        console.log(`🔍 [MCP Route] Matched agent route with agentId: ${agentId}`);
+        next();
+      }, mcpRouter);
+      
+      // Mount static routes AFTER parameterized routes
       expressApp.use('/mcp', mcpRouter);
       expressApp.use('/agents', agentRouter);
       expressApp.use('/user', userRouter);
@@ -165,12 +278,12 @@ async function initializeServices() {
           console.log('✅ IPC handlers available via BaseRouter');
 
           // Add a simple test IPC handler to verify basic functionality
-          ipcMain.handle('testIPC', async (event, args) => {
+          ipcMain.handle('testIPC', async (event: any, args: any) => {
             return { success: true, message: 'IPC is working!', args };
           });
 
           // Add notification handler
-          ipcMain.handle('showNotification', async (event, args) => {
+          ipcMain.handle('showNotification', async (event: any, args: any) => {
             try {
               const { title, body, silent = false } = args;
 
@@ -207,7 +320,7 @@ async function initializeServices() {
           });
 
           // Add openExternal handler for opening URLs in browser
-          ipcMain.handle('openExternal', async (event, url) => {
+          ipcMain.handle('openExternal', async (event: any, url: any) => {
             try {
               console.log('📖 Main process: openExternal called with URL:', url);
               const { shell } = require('electron');
@@ -420,7 +533,7 @@ async function createWindow() {
   setTimeout(hideTrafficLights, 100);
   
   // Show/hide based on mouse position
-  ipcMain.on('traffic-lights-hover', (event, isHovering) => {
+  ipcMain.on('traffic-lights-hover', (event: any, isHovering: any) => {
     if (isHovering) {
       showTrafficLights();
     } else {
@@ -437,25 +550,58 @@ async function createWindow() {
   });
 }
 
-app.whenReady().then(async () => {
-  try {
-    await initializeServices();
-    await createWindow();
-  } catch (error) {
-    console.error('❌ Failed to initialize application:', error);
-    app.quit();
-  }
-});
+// Startup logic - different for Electron vs Pure Node.js
+if (isElectronContext) {
+  // Electron application startup
+  app.whenReady().then(async () => {
+    try {
+      await initializeServices();
+      
+      // Only create Electron window if not running in MCP-only mode
+      if (!isMCPOnly) {
+        await createWindow();
+      } else {
+        // In MCP-only mode, just keep the process running for Claude Desktop
+        console.log('🔧 Running in MCP-only mode - no Electron window created');
+      }
+    } catch (error) {
+      console.error('❌ Failed to initialize application:', error);
+      if (!isMCPOnly) {
+        app.quit();
+      } else {
+        // In MCP mode, exit with error code for Claude Desktop
+        process.exit(1);
+      }
+    }
+  });
+} else {
+  // Pure Node.js startup for Claude Desktop
+  console.log('🚀 Starting MCP Server in Node.js mode...');
+  
+  initializeServices()
+    .then(() => {
+      console.log('✅ MCP Server started successfully in Node.js mode');
+      // Keep process running for Claude Desktop stdio communication
+    })
+    .catch((error) => {
+      console.error('❌ Failed to initialize MCP server:', error);
+      process.exit(1);
+    });
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+// Electron-specific event handlers (only when running in Electron context)
+if (isElectronContext) {
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
-});
+  app.on('activate', () => {
+    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
 
-app.on('before-quit', async () => {
+  app.on('before-quit', async () => {
   try {
     if (mcpRouter) {
       await mcpRouter.stopMCPServer();
@@ -471,3 +617,5 @@ app.on('before-quit', async () => {
     console.warn('Cleanup error:', error);
   }
 });
+
+} // End of isElectronContext conditional block

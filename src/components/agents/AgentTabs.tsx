@@ -8,6 +8,7 @@ import { getApiUrl } from '../../config/api';
 import { GradientButton } from '../universal/GradientButton';
 import { TabNavigation } from '../universal/TabNavigation';
 import { ScalableToolSelection } from './ScalableToolSelection';
+import api from '../../services/api';
 
 interface AgentTabsProps {
   agent: Agent;
@@ -62,10 +63,33 @@ export function AgentTabs({
   onDescriptionChange,
   isDevMode,
 }: AgentTabsProps) {
+  const [claudeConfigStatus, setClaudeConfigStatus] = React.useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
+
+  const handleConfigureClaude = async () => {
+    try {
+      setClaudeConfigStatus('configuring');
+      const result = await api.configureClaudeDesktop(agent.id);
+      if (result.success) {
+        setClaudeConfigStatus('success');
+        // Show success message longer if there were cleanups
+        const timeout = (result as any).cleanedUpServers?.length > 0 ? 5000 : 3000;
+        setTimeout(() => setClaudeConfigStatus('idle'), timeout);
+      } else {
+        console.error('Configure Claude failed:', result.error || 'Unknown error');
+        setClaudeConfigStatus('error');
+        setTimeout(() => setClaudeConfigStatus('idle'), 5000);
+      }
+    } catch (error) {
+      console.error('Failed to configure Claude Desktop:', error);
+      setClaudeConfigStatus('error');
+      setTimeout(() => setClaudeConfigStatus('idle'), 5000);
+    }
+  };
+
   const tabs = [
     { id: 'configuration', name: 'Configuration', icon: <Settings size={14} /> },
     { id: 'tools', name: 'Tools', icon: <Wrench size={14} /> },
-    { id: 'publishing', name: 'Publishing', icon: <Upload size={14} /> },
+    { id: 'publishing', name: 'Test', icon: <Upload size={14} /> },
   ];
 
   return (
@@ -207,13 +231,13 @@ export function AgentTabs({
                   <div className="flex items-center gap-3 mb-4">
                     <input
                       readOnly
-                      value={getApiUrl(`/mcp/agents/${agent.id}`)}
+                      value={getApiUrl(`/mcp/tools/${agent.id}`)}
                       className="flex-1 px-3 py-2 bg-white dark:bg-neutral-700 border border-neutral-300 dark:border-neutral-600 rounded-lg font-mono text-xs text-neutral-700 dark:text-neutral-300"
                     />
                     <button
                       onClick={() =>
                         navigator.clipboard.writeText(
-                          getApiUrl(`/mcp/agents/${agent.id}`)
+                          getApiUrl(`/mcp/tools/${agent.id}`)
                         )
                       }
                       className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors"
@@ -240,8 +264,17 @@ export function AgentTabs({
                         </p>
                       </div>
                     </div>
-                    <GradientButton variant="subtle" className="w-full" size="sm">
-                      Configure Claude
+                    <GradientButton 
+                      variant="subtle" 
+                      className="w-full" 
+                      size="sm"
+                      onClick={handleConfigureClaude}
+                      disabled={claudeConfigStatus === 'configuring'}
+                    >
+                      {claudeConfigStatus === 'configuring' && 'Configuring...'}
+                      {claudeConfigStatus === 'success' && '✅ Configured! Restart Claude'}
+                      {claudeConfigStatus === 'error' && '❌ Failed - Try Again'}
+                      {claudeConfigStatus === 'idle' && 'Configure Claude'}
                     </GradientButton>
                   </div>
 
