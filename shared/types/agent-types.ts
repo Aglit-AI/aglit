@@ -6,22 +6,43 @@ export type ToolName =
   | 'gmail_list_messages'
   | 'gmail_send_message'
   // System tools
+  | 'get_system_prompt'
   | 'conversation_complete'
+  | 'conversation_failed'
   | 'prompt_user'
   | 'cite_document'
+  // Agent Builder tools
+  | 'list_tool_names'
+  | 'get_tool_details'
+  | 'execute_tool'
+  | 'create_agent'
+  | 'update_agent'
+  | 'create_tool'
   | 'search_conversation'
   | 'delegate'
-  // Browser control tools
+  // Browser control tools (legacy)
   | 'navigate_to_url'
   | 'click_element'
   | 'fill_input'
-  | 'wait_for_selector'
   | 'get_text_content'
-  | 'get_element_attribute'
   | 'get_page_title'
   | 'get_page_url'
   | 'take_screenshot'
-  | 'execute_javascript';
+  | 'close_browser_session'
+  // BrowserMCP tools
+  | 'browse_website'
+  | 'browser_action'
+  | 'close_browser_mcp'
+  // Enhanced Browser tools
+  | 'get_interactable_elements'
+  | 'get_page_structure'
+  | 'click_element'
+  | 'type_text'
+  | 'wait_for_element'
+  | 'screenshot'
+  | 'get_network_logs'
+  | 'get_console_logs'
+  | 'get_network_log_details';
 
 export interface AgentConfig {
   id: string;
@@ -149,4 +170,62 @@ export interface ProvidersResponse {
 
 export interface RevokeConnectionResponse {
   success: boolean;
+}
+
+// Agent Versioning Types
+export interface AgentVersion extends AgentConfig {
+  version: string;
+  createdAt: string;
+  createdBy: string;
+  changelog?: string;
+  parentVersion?: string;
+}
+
+export interface AgentVersionHistory {
+  agentId: string;
+  versions: AgentVersion[];
+  currentVersion: string;
+}
+
+// Agent Evaluations Types
+export interface EvaluationPrompt {
+  id: string;
+  prompt: string;
+  expectedBehavior: string;
+  tags: string[];
+}
+
+export interface AgentEvaluation {
+  id: string;
+  name: string;
+  description: string;
+  prompts: EvaluationPrompt[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EvaluationResult {
+  id: string;
+  evaluationId: string;
+  agentVersion: string;
+  promptId: string;
+  chatId: string;
+  status: 'success' | 'failure' | 'pending' | 'timeout';
+  executedAt: string;
+  completionType?: 'conversation_complete' | 'conversation_failed';
+  executionTimeMs?: number;
+  failureReason?: string;
+}
+
+export interface EvaluationSummary {
+  evaluationId: string;
+  agentVersion: string;
+  totalPrompts: number;
+  successCount: number;
+  failureCount: number;
+  pendingCount: number;
+  timeoutCount: number;
+  successRate: number;
+  averageExecutionTimeMs: number;
+  executedAt: string;
 }

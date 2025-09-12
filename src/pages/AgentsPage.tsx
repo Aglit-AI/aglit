@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import ReactDOM from 'react-dom';
 
-import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Settings, Upload } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
@@ -11,6 +12,7 @@ import { useGetAgent } from '../hooks/useAgents';
 import { useTools } from '../hooks/useChat';
 import { MCPTool, useAgentTools } from '../hooks/useTools';
 import { useAgentStore } from '../stores/agentStore';
+import api from '../services/api';
 
 export function AgentsPage() {
   const {
@@ -31,12 +33,38 @@ export function AgentsPage() {
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'publishing'>(
-    'configuration'
-  );
+  const [activeTab, setActiveTab] = useState<'configuration' | 'tools'>('configuration');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
   const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
+
+  // Publish modal state
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [claudeConfigStatus, setClaudeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
+
+  const handlePublishToClaude = async () => {
+    if (!current) return;
+    try {
+      setClaudeConfigStatus('configuring');
+      const result = await api.configureClaudeDesktop(current.id, { autoRestart: true });
+      if (result.success) {
+        setClaudeConfigStatus('success');
+        let timeout = 3000;
+        if (result.cleanedUpServers && result.cleanedUpServers.length > 0) timeout = 5000;
+        if (result.restartAttempted && result.restartSucceeded) timeout = 4000;
+        else if (result.restartAttempted && !result.restartSucceeded) timeout = 6000;
+        setTimeout(() => setClaudeConfigStatus('idle'), timeout);
+      } else {
+        console.error('Configure Claude failed:', result.error || 'Unknown error');
+        setClaudeConfigStatus('error');
+        setTimeout(() => setClaudeConfigStatus('idle'), 5000);
+      }
+    } catch (error) {
+      console.error('Failed to configure Claude Desktop:', error);
+      setClaudeConfigStatus('error');
+      setTimeout(() => setClaudeConfigStatus('idle'), 5000);
+    }
+  };
 
   // Use the useTools hook with React Query - this automatically fetches tools
   // Don't pass agentId - we want to see ALL available tools for configuration
@@ -214,6 +242,15 @@ export function AgentsPage() {
               </div>
 
               <div className="flex items-center gap-2">
+                <GradientButton
+                  onClick={() => setShowPublishModal(true)}
+                  variant="light"
+                  size="lg"
+                  className="shine-button"
+                >
+                  <Upload size={18} />
+                  Publish
+                </GradientButton>
                 <button
                   onClick={() => {
                     if (
@@ -259,6 +296,63 @@ export function AgentsPage() {
               onDescriptionChange={description => setAgentDescription(current.id, description)}
               isDevMode={isDevMode}
             />
+            {showPublishModal &&
+              ReactDOM.createPortal(
+                <div
+                  className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+                  onClick={() => setShowPublishModal(false)}
+                >
+                  <div
+                    className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    {/* Modal Header with X close */}
+                    <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
+                      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Publish</h2>
+                      <button
+                        onClick={() => setShowPublishModal(false)}
+                        className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+                        aria-label="Close"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                          <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                    </div>
+
+                    {/* Single tab selector with Claude icon */}
+                    <div className="px-6 pt-4 border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
+                      <div className="flex items-center gap-4">
+                        <button className="inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium border-b-2 border-emerald-500 text-emerald-600 dark:text-emerald-400">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">C</span>
+                          Claude Desktop (Local)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Content */}
+                    <div className="p-6 space-y-4">
+                      <p className="text-xs text-neutral-700 dark:text-neutral-300">
+                        Publishing will restart Claude Desktop. After it restarts, manually enable this agent in Claude Desktop’s Tools section.
+                      </p>
+
+                      <GradientButton
+                        variant="light"
+                        className="w-full shine-button"
+                        size="md"
+                        onClick={handlePublishToClaude}
+                        disabled={claudeConfigStatus === 'configuring'}
+                      >
+                        {claudeConfigStatus === 'configuring' && 'Publishing & Restarting...'}
+                        {claudeConfigStatus === 'success' && '✅ Published to Claude Desktop'}
+                        {claudeConfigStatus === 'error' && '❌ Publish Failed - Try Again'}
+                        {claudeConfigStatus === 'idle' && 'Publish to Claude Desktop'}
+                      </GradientButton>
+                    </div>
+                  </div>
+                </div>,
+                document.body
+              )}
           </>
         ) : null}
       </div>

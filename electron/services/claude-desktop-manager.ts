@@ -1,6 +1,10 @@
-import { exec, spawn } from 'child_process';
+import { exec, spawn, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { platform } from 'os';
+import * as path from 'path';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import { AgentManagementService } from '../routers/services/agent-management-service.js';
 
 const execAsync = promisify(exec);
 
@@ -11,9 +15,39 @@ export interface RestartResult {
   error?: string;
 }
 
+interface MCPServerProcess {
+  agentId: string;
+  port: number;
+  process: ChildProcess | null;
+  name: string;
+}
+
 export class ClaudeDesktopManager {
   private readonly CLAUDE_APP_PATH = '/Applications/Claude.app';
   private readonly CLAUDE_BUNDLE_ID = 'com.anthropic.Claude';
+  private mcpServers: Map<string, MCPServerProcess> = new Map();
+  private basePort = 8081;
+  private projectRoot: string;
+
+  constructor(private agentService: AgentManagementService) {
+    this.projectRoot = process.cwd();
+    this.initializeMCPServers();
+  }
+
+  private async initializeMCPServers() {
+    const agents = await this.agentService.getAllAgents();
+    
+    agents.forEach((agent, index) => {
+      const serverInfo: MCPServerProcess = {
+        agentId: agent.id,
+        port: this.basePort, // All agents use the same backend port
+        process: null,
+        name: agent.name || agent.id
+      };
+      
+      this.mcpServers.set(agent.id, serverInfo);
+    });
+  }
   
   /**
    * Attempts to restart Claude Desktop using multiple fallback methods
@@ -209,7 +243,57 @@ export class ClaudeDesktopManager {
   private sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
+
+  async generateClaudeDesktopConfig(): Promise<any> {
+    const config = {
+      mcpServers: {} as any
+    };
+
+    for (const [agentId, serverInfo] of this.mcpServers) {
+      config.mcpServers[serverInfo.name] = {
+        command: "node",
+        args: [
+          path.join(this.projectRoot, "dist-electron/electron/mcp-server/standalone.js"),
+          "--agent-id",
+          agentId
+        ],
+        env: {}
+      };
+    }
+
+    return config;
+  }
+
+  async writeClaudeDesktopConfig(): Promise<string> {
+    const config = await this.generateClaudeDesktopConfig();
+    const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+    
+    try {
+      // Ensure directory exists
+      await fs.mkdir(path.dirname(configPath), { recursive: true });
+      
+      // Write config
+      await fs.writeFile(configPath, JSON.stringify(config, null, 2));
+      
+      console.log('✅ Claude Desktop configuration written to:', configPath);
+      return configPath;
+      
+    } catch (error) {
+      console.error('Failed to write Claude Desktop config:', error);
+      throw error;
+    }
+  }
+
+  getMCPServerStatus(): Array<{agentId: string, name: string, port: number, running: boolean}> {
+    return Array.from(this.mcpServers.entries()).map(([agentId, info]) => ({
+      agentId,
+      name: info.name,
+      port: info.port,
+      running: !!info.process
+    }));
+  }
 }
 
-// Export singleton instance
-export const claudeDesktopManager = new ClaudeDesktopManager();
+// Export singleton instance - disabled for now due to circular dependency with AgentManagementService
+// TODO: Implement proper dependency injection for ClaudeDesktopManager
+// export const claudeDesktopManager = new ClaudeDesktopManager();

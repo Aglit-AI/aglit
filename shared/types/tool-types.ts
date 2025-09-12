@@ -85,7 +85,6 @@ export interface ContactSearchResult {
 // System tools that represent completion/final actions (should not auto-continue)
 export const SYSTEM_TOOLS = [
   'conversation_complete',
-  'prompt_user',
 ] as const;
 
 export type SystemTool = typeof SYSTEM_TOOLS[number];

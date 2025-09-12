@@ -19,7 +19,18 @@ export interface ToolExecutionContext {
   userId: string;
   chatId?: string;
   chat?: any; // The actual chat object with contextVariables and contextVectorSets
+  agentId?: string; // The agent ID for context-specific tool execution
+  streamUpdate?: (type: string, data: any) => void;
 }
+
+export interface ToolExecutionParams {
+  name: string;
+  arguments: Record<string, any>;
+  context: ToolExecutionContext;
+}
+
+// Import CallToolResult from the shared API types (which re-exports from MCP SDK)
+import { CallToolResult } from '../../shared/types/api.js';
 
 export interface ToolProvider {
   name: string;
@@ -130,7 +141,21 @@ export class ToolRegistry {
 
 
 
-  async executeTool(name: string, parameters: any, userId: string, chatId?: string, chat?: any, streamUpdate?: (type: string, data: any) => void): Promise<any> {
+  // New type-safe method that accepts a JSON object
+  async executeToolTyped(params: ToolExecutionParams): Promise<CallToolResult> {
+    return this.executeTool(
+      params.name,
+      params.arguments,
+      params.context.userId,
+      params.context.chatId,
+      params.context.chat,
+      params.context.streamUpdate,
+      params.context.agentId
+    );
+  }
+
+  // Keep legacy method for backward compatibility
+  async executeTool(name: string, parameters: any, userId: string, chatId?: string, chat?: any, streamUpdate?: (type: string, data: any) => void, agentId?: string): Promise<any> {
     const tool = this.getTool(name);
     if (!tool) {
       return {
@@ -169,12 +194,13 @@ export class ToolRegistry {
     }
 
     try {
-      // Execute tool with simple context
+      // Execute tool with typed context
       const result = await tool.execute(parameters, { 
         userId, 
         chatId, 
         chat: chatContext,
-        streamUpdate 
+        agentId,
+        streamUpdate
       });
       
       // Include updated chat context in the result if it was modified

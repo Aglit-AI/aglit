@@ -300,6 +300,117 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
     }
   };
 
+  // Import chat from Claude Desktop handler
+  const importChatHandler = async (req: Request, res: Response) => {
+    try {
+      const { chatHistory, title, summary, reason, metadata } = req.body;
+      const userId = 'default-user';
+
+      // Validate required fields
+      if (!chatHistory || !Array.isArray(chatHistory) || chatHistory.length === 0) {
+        res.status(400).json({ 
+          success: false, 
+          error: 'chatHistory is required and must be a non-empty array' 
+        });
+        return;
+      }
+
+      console.log('📥 [CHAT_IMPORT_API] Starting chat import:', {
+        historyLength: chatHistory.length,
+        title,
+        hasMetadata: !!metadata
+      });
+
+      // Convert Claude Desktop format to internal message format
+      const convertedMessages = chatHistory.map((historyItem: any, index: number) => {
+        try {
+          if (!historyItem.role || !historyItem.content) {
+            console.warn(`⚠️ [CHAT_IMPORT_API] Invalid message at index ${index}: missing role or content`);
+            return null;
+          }
+          
+          return {
+            from: historyItem.role === 'user' 
+              ? { id: 'user', name: 'User' }
+              : { id: 'assistant', name: 'Claude' },
+            to: historyItem.role === 'user'
+              ? { id: 'assistant', name: 'Claude' }
+              : { id: 'user', name: 'User' },
+            type: 'response' as const,
+            content: historyItem.content || '',
+            isHiddenFromUser: false,
+            createdAt: historyItem.timestamp ? new Date(historyItem.timestamp) : new Date()
+          };
+        } catch (error) {
+          console.warn(`⚠️ [CHAT_IMPORT_API] Failed to convert message at index ${index}:`, error);
+          return null;
+        }
+      }).filter((msg): msg is NonNullable<typeof msg> => msg !== null);
+
+      // Generate title from first user message if not provided
+      const chatTitle = title || (() => {
+        const firstUserMessage = convertedMessages.find((msg: any) => 
+          msg.from?.id === 'user' && msg.content && msg.content.trim().length > 0
+        );
+        
+        if (!firstUserMessage) return 'Imported Conversation';
+        
+        const words = firstUserMessage.content.split(' ').slice(0, 6);
+        const generatedTitle = words.join(' ');
+        return generatedTitle.length > 50 ? generatedTitle.substring(0, 50) + '...' : generatedTitle;
+      })();
+
+      // Create the chat
+      const chat = await deps.chatService.createChat(userId, chatTitle);
+
+      console.log('📝 [CHAT_IMPORT_API] Created new chat:', {
+        chatId: chat.id,
+        title: chat.title,
+        messageCount: convertedMessages.length
+      });
+
+      // Add all converted messages to the chat
+      for (const message of convertedMessages) {
+        await deps.chatService.addMessage(userId, chat.id, {
+          ...message,
+          chatId: chat.id
+        });
+      }
+
+      // Add import metadata if provided
+      if (metadata || summary || reason) {
+        await deps.chatService.updateChat(userId, chat.id, {
+          contextVariables: {
+            ...chat.contextVariables,
+            ...(metadata && { 'IMPORT_METADATA': JSON.stringify(metadata) }),
+            'IMPORT_SOURCE': 'Claude Desktop',
+            'IMPORT_TIMESTAMP': new Date().toISOString(),
+            ...(summary && { 'IMPORT_SUMMARY': summary }),
+            ...(reason && { 'IMPORT_REASON': reason })
+          }
+        });
+      }
+
+      const result = {
+        success: true,
+        importedChatId: chat.id,
+        importedChatTitle: chat.title,
+        importedMessageCount: convertedMessages.length,
+        message: `Chat imported successfully from Claude Desktop`
+      };
+
+      console.log('✅ [CHAT_IMPORT_API] Chat import completed successfully:', result);
+      res.json(result);
+
+    } catch (error) {
+      console.error('❌ [CHAT_IMPORT_API] Chat import failed:', error);
+      res.status(500).json({ 
+        success: false, 
+        error: `Failed to import chat: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      });
+    }
+  };
+
   // Stop stream for a chat handler
   const stopStreamHandler = async (req: Request, res: Response) => {
     try {
@@ -370,6 +481,13 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       method: 'DELETE',
       handler: clearChatsHandler,
       ipcChannel: 'clearChats'
+    },
+    // Import chat from Claude Desktop
+    {
+      path: '/import',
+      method: 'POST',
+      handler: importChatHandler,
+      ipcChannel: 'importChat'
     },
     // Add message to chat
     {

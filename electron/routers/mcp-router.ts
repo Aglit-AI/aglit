@@ -8,15 +8,16 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { Request, Response, Router } from 'express';
 
-import { getDefaultAgents } from '../config/default-agents.js';
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
+import { AgentManagementService } from './services/agent-management-service.js';
 import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
 import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
 import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
 import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
 import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
-import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
+import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
+import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -212,6 +213,9 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Initialize OAuth manager and tool registry
   const oauthManager = new OAuthManager();
   const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
+  
+  // Initialize AgentManagementService for dependency injection
+  const agentManagementService = new AgentManagementService(toolRegistry);
 
   // Initialize MCP server
   const mcpServer = new Server(
@@ -343,18 +347,34 @@ export function createMCPRouter(config: MCPRouterConfig) {
       };
       toolRegistry.registerTool(gmailSendToolDefinition);
 
-      // Register system tool provider (pass shared ChatService so delegation events propagate)
-      const systemTools = new SystemToolsProvider(config.chatService);
-      await toolRegistry.registerProvider(systemTools);
-
-      // Register browser session tool provider
+      // Register System tools provider
       try {
-        const { BrowserSessionTools } = await import('../tools/providers/browser/browser-session-tools.js');
-        const browserTools = new BrowserSessionTools();
-        await toolRegistry.registerProvider(browserTools);
-        console.log('✅ Browser session tools provider registered');
+        const systemToolsProvider = new SystemToolsProvider3P(agentManagementService, toolRegistry);
+        await toolRegistry.registerProvider(systemToolsProvider);
+        console.log('✅ System tools provider registered');
       } catch (error) {
-        console.warn('⚠️ Failed to register browser session tools provider:', error);
+        console.warn('⚠️ Failed to register System tools provider:', error);
+        // Continue without system tools if initialization fails
+      }
+
+      // Register Agent Builder tools provider
+      try {
+        const agentBuilderToolsProvider = new AgentBuilderToolsProvider(toolRegistry);
+        await toolRegistry.registerProvider(agentBuilderToolsProvider);
+        console.log('✅ Agent Builder tools provider registered');
+      } catch (error) {
+        console.warn('⚠️ Failed to register Agent Builder tools provider:', error);
+        // Continue without agent builder tools if initialization fails
+      }
+
+      // Register Playwright browser provider (replaces BrowserMCP with actual browser automation)
+      try {
+        const { PlaywrightBrowserProvider } = await import('../tools/providers/browser/playwright-browser-provider.js');
+        const playwrightBrowserProvider = new PlaywrightBrowserProvider();
+        await toolRegistry.registerProvider(playwrightBrowserProvider);
+        console.log('✅ Playwright browser provider registered');
+      } catch (error) {
+        console.warn('⚠️ Failed to register Playwright browser provider:', error);
         // Continue without browser tools if initialization fails
       }
 
@@ -475,8 +495,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const allTools = toolRegistry.getAllTools();
 
       // Get agent configuration to filter tools
-      const defaultAgents = getDefaultAgents();
-      const agent = defaultAgents.find(a => a.id === agentId);
+      const agent = await agentManagementService.getAgent(agentId);
       
       if (!agent) {
         return res.status(404).json({ error: 'Agent not found' });
@@ -485,12 +504,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Filter tools based on agent configuration
       const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
       
-      // Define system tools that should NOT be exposed to Claude Desktop MCP
-      const systemTools = [
-        'conversation_complete',
-        'prompt_user',
-        'delegate', // Also exclude delegate as it's internal workflow tool
-      ];
+      // System tools have been moved to frontend - no backend tools to exclude
+      const systemTools: string[] = [];
       
       // Filter out system tools from MCP exposure (keep them internal only)
       const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
@@ -518,8 +533,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       const allTools = toolRegistry.getAllTools();
 
       // Get agent configuration to filter tools
-      const defaultAgents = getDefaultAgents();
-      const agent = defaultAgents.find(a => a.id === agentId);
+      const agent = await agentManagementService.getAgent(agentId);
       
       if (!agent) {
         return res.status(404).json({ error: 'Agent not found' });
@@ -528,12 +542,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Filter tools based on agent configuration
       const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
       
-      // Define system tools that should NOT be exposed to Claude Desktop MCP
-      const systemTools = [
-        'conversation_complete',
-        'prompt_user',
-        'delegate', // Also exclude delegate as it's internal workflow tool
-      ];
+      // System tools have been moved to frontend - no backend tools to exclude
+      const systemTools: string[] = [];
       
       // Filter out system tools from MCP exposure (keep them internal only)
       const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
@@ -586,8 +596,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   const startMCPServerForAgent = async (agentId: string): Promise<void> => {
     try {
       // Filter tools for the specific agent
-      const defaultAgents = getDefaultAgents();
-      const agent = defaultAgents.find(a => a.id === agentId);
+      const agent = await agentManagementService.getAgent(agentId);
       
       if (!agent) {
         throw new Error(`Agent not found: ${agentId}`);
@@ -600,8 +609,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
         // Filter tools based on agent configuration
         const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
         
-        // Exclude system tools for Claude Desktop
-        const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
+        // System tools have been moved to frontend - no backend tools to exclude
+        const systemTools: string[] = [];
         const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
 
         // Convert to MCP format

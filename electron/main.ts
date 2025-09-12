@@ -16,6 +16,7 @@ try {
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
 import * as path from 'path';
+import * as os from 'os';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
@@ -308,6 +309,36 @@ async function initializeServices() {
         });
       });
 
+      // Add Claude Desktop configuration endpoint
+      expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
+        try {
+          const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager.js');
+          // Create a dummy AgentManagementService for now - TODO: Fix dependency injection
+          const { ToolRegistry } = await import('./tools/tool-registry.js');
+          const { AgentManagementService } = await import('./routers/services/agent-management-service.js');
+          
+          const dummyToolRegistry = new ToolRegistry({} as any);
+          const agentService = new AgentManagementService(dummyToolRegistry);
+          const claudeDesktopManager = new ClaudeDesktopManager(agentService);
+          
+          const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
+          
+          res.json({
+            success: true,
+            configPath,
+            message: 'Claude Desktop configuration updated successfully',
+            mcpServers: claudeDesktopManager.getMCPServerStatus()
+          });
+        } catch (error: any) {
+          console.error('Failed to configure Claude Desktop:', error);
+          res.status(500).json({
+            success: false,
+            message: 'Failed to configure Claude Desktop',
+            error: error.message
+          });
+        }
+      });
+
 
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
@@ -334,10 +365,21 @@ async function initializeServices() {
       expressApp.use('/chats', chatRouter);
       expressApp.use('/models', modelRouter);
       expressApp.use('/proxy', proxyRouter);
+      
+      // Serve screenshots statically
+      const screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');
+      expressApp.use('/screenshots', express.static(screenshotDir, {
+        maxAge: '1h', // Cache for 1 hour
+        setHeaders: (res: any) => {
+          res.set('Access-Control-Allow-Origin', '*');
+          res.set('Access-Control-Allow-Methods', 'GET');
+          res.set('Access-Control-Allow-Headers', 'Content-Type');
+        }
+      }));
 
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '8081');
-      const host = process.env.SERVER_HOST || 'localhost';
+      const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility
 
       await new Promise<void>((resolve, reject) => {
         const server = expressApp.listen(port, host, () => {

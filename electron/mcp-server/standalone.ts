@@ -20,7 +20,7 @@ import * as http from 'http';
 import { URL } from 'url';
 
 // Configuration
-const SERVER_HOST = process.env.SERVER_HOST || '127.0.0.1';
+const SERVER_HOST = process.env.SERVER_HOST || '127.0.0.1'; // Use IPv4 explicitly
 const SERVER_PORT = process.env.SERVER_PORT || '8081';
 const DEFAULT_AGENT_ID = 'executive-assistant-default';
 

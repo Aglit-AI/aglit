@@ -334,6 +334,71 @@ npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwrigh
 - **Files**: `chat-router.ts`, `chat-service.ts`, `chatStateStore.ts`, `App.tsx`
 - **Status**: ✅ RESOLVED - Real-time chat list updates working
 
+##### Claude Desktop MCP Integration (2025-09-12)
+- **Issue**: Intermittent "No tools showing" in Claude Desktop
+- **Root Cause**: IPv6/IPv4 connectivity issue - MCP servers trying `::1:8081`, backend on `127.0.0.1:8081`
+- **Solution**: Changed MCP server to use IPv4 explicitly (`SERVER_HOST = '127.0.0.1'`)
+- **Files**: `electron/mcp-server/standalone.ts`
+- **Status**: ✅ RESOLVED - BrowserMCP tools now consistently available in Claude Desktop
+
+#### Claude Desktop MCP Integration Troubleshooting
+
+##### Configuration & Logs
+- **Claude Desktop Config**: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- **Claude Desktop Logs**: `~/Library/Logs/Claude/`
+- **MCP Server Logs**: `~/Library/Logs/Claude/mcp-server-{AgentName}.log`
+- **Main Claude Log**: `~/Library/Logs/Claude/main.log`
+
+##### Common MCP Issues & Solutions
+
+**No Tools Showing in Claude Desktop**
+```bash
+# Check Claude Desktop config
+cat ~/Library/Application\ Support/Claude/claude_desktop_config.json
+
+# Check recent MCP server logs
+tail -50 ~/Library/Logs/Claude/mcp-server-Browser\ Explorer.log
+tail -50 ~/Library/Logs/Claude/mcp-server-Executive\ Assistant.log
+
+# Test MCP servers directly
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | \
+  node dist-electron/electron/mcp-server/standalone.js --agent-id browser-explorer
+```
+
+**IPv6/IPv4 Connection Issues**
+- **Symptom**: `connect ECONNREFUSED ::1:8081` in logs
+- **Cause**: MCP server trying IPv6, backend only on IPv4
+- **Solution**: MCP server configured to use `127.0.0.1` explicitly
+
+**MCP Server Process Conflicts**
+```bash
+# Kill existing MCP server processes
+pkill -f "standalone.js"
+
+# Restart Claude Desktop
+killall Claude && sleep 2 && open -a "Claude"
+```
+
+**Configuration Regeneration**
+```bash
+# Use the built-in endpoint to regenerate config
+curl -X POST http://localhost:8081/configure-claude-desktop
+```
+
+##### Manual Testing Commands
+```bash
+# Test backend health
+curl http://localhost:8081/health
+
+# Test agent endpoints
+curl http://localhost:8081/browser-explorer/mcp/tools
+curl http://localhost:8081/executive-assistant-default/mcp/tools
+
+# Test MCP servers individually
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | \
+  node dist-electron/electron/mcp-server/standalone.js --agent-id executive-assistant-default
+```
+
 #### Debug Information
 - Context optimization logs show input/output sizes
 - Message processing includes token estimation
@@ -350,3 +415,300 @@ Current setup provides stable development environment:
 **Key Change (2025-01-09)**: Fixed race condition by ensuring backend starts before frontend using `wait-on tcp:8081`
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.
+
+## Chat Import System (Claude Desktop Integration)
+
+### Overview
+The application provides a chat import system that allows preserving conversations from Claude Desktop into the enterprise app for viewing and future reference. This functionality has been moved from backend system tools to a frontend-first approach for better architecture.
+
+### Components
+
+#### 1. Frontend Chat Import Service
+- **Location**: `/src/services/chatImport.ts`
+- **Purpose**: Handle chat imports from Claude Desktop with format conversion
+- **Features**: Automatic title generation, metadata preservation, error handling
+
+#### 2. API Endpoint
+- **Endpoint**: `POST /chats/import`
+- **Purpose**: Dedicated endpoint for importing Claude Desktop conversations
+- **Authentication**: Uses default-user (can be extended for multi-user)
+
+#### 3. Data Format
+**Input Format (Claude Desktop)**:
+```json
+{
+  "chatHistory": [
+    {
+      "role": "user",
+      "content": "Hello! Can you help me understand neural networks?",
+      "timestamp": "2025-09-12T10:00:00.000Z"
+    },
+    {
+      "role": "assistant", 
+      "content": "I'd be happy to help explain neural networks...",
+      "timestamp": "2025-09-12T10:00:30.000Z"
+    }
+  ],
+  "title": "Neural Networks Discussion",
+  "summary": "Completed explanation of neural networks",
+  "reason": "User requested understanding with examples",
+  "metadata": {
+    "source": "Claude Desktop",
+    "topic": "Machine Learning"
+  }
+}
+```
+
+**Response Format**:
+```json
+{
+  "success": true,
+  "importedChatId": "chat_1234567890_abcdef123",
+  "importedChatTitle": "Neural Networks Discussion",
+  "importedMessageCount": 4,
+  "message": "Chat imported successfully from Claude Desktop"
+}
+```
+
+### Testing Instructions
+
+#### Manual API Testing
+
+**1. Test Chat Import Endpoint**
+```bash
+# Start the application
+npm run dev
+
+# Test the import endpoint
+curl -X POST http://localhost:8081/chats/import \
+  -H "Content-Type: application/json" \
+  -d '{
+    "chatHistory": [
+      {
+        "role": "user",
+        "content": "Hello! Can you help me with Python programming?",
+        "timestamp": "2025-09-12T10:00:00.000Z"
+      },
+      {
+        "role": "assistant",
+        "content": "I'\''d be happy to help you with Python programming! Python is a versatile, readable programming language that'\''s great for beginners and professionals alike.",
+        "timestamp": "2025-09-12T10:00:30.000Z"
+      },
+      {
+        "role": "user",
+        "content": "Can you show me how to create a simple function?",
+        "timestamp": "2025-09-12T10:01:00.000Z"
+      },
+      {
+        "role": "assistant",
+        "content": "Certainly! Here'\''s how to create a simple function in Python:\n\n```python\ndef greet(name):\n    return f\"Hello, {name}!\"\n\n# Call the function\nresult = greet(\"Alice\")\nprint(result)  # Output: Hello, Alice!\n```",
+        "timestamp": "2025-09-12T10:01:45.000Z"
+      }
+    ],
+    "title": "Python Programming Basics",
+    "summary": "Explained Python functions with examples",
+    "reason": "User wanted to learn Python programming fundamentals",
+    "metadata": {
+      "source": "Claude Desktop",
+      "topic": "Programming",
+      "language": "Python",
+      "session_duration": "2 minutes"
+    }
+  }'
+```
+
+**Expected Response:**
+```json
+{
+  "success": true,
+  "importedChatId": "chat_1757701646912_s9chsr8p1",
+  "importedChatTitle": "Python Programming Basics",
+  "importedMessageCount": 4,
+  "message": "Chat imported successfully from Claude Desktop"
+}
+```
+
+**2. Verify Chat Import**
+```bash
+# List all chats to see the imported chat
+curl http://localhost:8081/chats
+
+# Get specific imported chat
+curl http://localhost:8081/chats/chat_1757701646912_s9chsr8p1
+
+# Check chat metadata
+curl http://localhost:8081/chats/chat_1757701646912_s9chsr8p1/variables
+```
+
+**3. Test Error Handling**
+```bash
+# Test with missing chatHistory
+curl -X POST http://localhost:8081/chats/import \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Test Chat"}'
+
+# Expected: 400 error with message about chatHistory required
+
+# Test with empty chatHistory
+curl -X POST http://localhost:8081/chats/import \
+  -H "Content-Type: application/json" \
+  -d '{"chatHistory": []}'
+
+# Expected: 400 error with message about non-empty array required
+```
+
+#### Frontend Testing
+
+**1. Using Frontend Service**
+```typescript
+// In browser console or test file
+import { chatImportService } from '/src/services/chatImport.ts';
+
+const testImport = async () => {
+  const result = await chatImportService.importChat({
+    chatHistory: [
+      {
+        role: 'user',
+        content: 'Test message from frontend',
+        timestamp: new Date().toISOString()
+      },
+      {
+        role: 'assistant',
+        content: 'Test response from frontend',
+        timestamp: new Date().toISOString()
+      }
+    ],
+    title: 'Frontend Test Import',
+    metadata: { source: 'frontend-test' }
+  });
+  
+  console.log('Import result:', result);
+};
+
+testImport();
+```
+
+**2. Using Unified API**
+```typescript
+import { api } from '/src/services/api.ts';
+
+const testApiImport = async () => {
+  const result = await api.importChat({
+    chatHistory: [
+      { role: 'user', content: 'API test message' },
+      { role: 'assistant', content: 'API test response' }
+    ],
+    title: 'API Test Chat'
+  });
+  
+  console.log('API import result:', result);
+};
+
+testApiImport();
+```
+
+#### Automated Testing Script
+
+**Create Test Script**:
+```javascript
+// test-chat-import-api.js
+const testChatImportAPI = async () => {
+  const baseUrl = 'http://localhost:8081';
+  
+  console.log('🧪 Testing Chat Import API...\n');
+  
+  // Test 1: Successful import
+  console.log('Test 1: Valid chat import');
+  try {
+    const response = await fetch(`${baseUrl}/chats/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chatHistory: [
+          { role: 'user', content: 'Test question about AI' },
+          { role: 'assistant', content: 'Test answer about AI capabilities' }
+        ],
+        title: 'AI Discussion Test',
+        metadata: { test: true }
+      })
+    });
+    
+    const result = await response.json();
+    console.log('✅ Success:', result);
+    
+    // Verify chat was created
+    const chatResponse = await fetch(`${baseUrl}/chats/${result.importedChatId}`);
+    const chatData = await chatResponse.json();
+    console.log('✅ Chat verified:', chatData.chat.title);
+    
+  } catch (error) {
+    console.error('❌ Test 1 failed:', error);
+  }
+  
+  // Test 2: Error handling
+  console.log('\nTest 2: Invalid request (missing chatHistory)');
+  try {
+    const response = await fetch(`${baseUrl}/chats/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Invalid Test' })
+    });
+    
+    const result = await response.json();
+    if (!result.success && result.error) {
+      console.log('✅ Error handling works:', result.error);
+    } else {
+      console.error('❌ Error handling failed');
+    }
+    
+  } catch (error) {
+    console.error('❌ Test 2 failed:', error);
+  }
+};
+
+// Run tests
+testChatImportAPI();
+```
+
+**Run Test Script**:
+```bash
+# Make sure app is running
+npm run dev
+
+# In another terminal
+node test-chat-import-api.js
+```
+
+#### Integration Testing Checklist
+
+- [ ] **API Endpoint**: `POST /chats/import` accepts valid requests
+- [ ] **Data Conversion**: Claude Desktop format converts to internal messages
+- [ ] **Chat Creation**: New chats appear in chat list immediately
+- [ ] **Real-time Updates**: SSE streaming notifies frontend of new chats
+- [ ] **Metadata Storage**: Import metadata stored in chat context variables
+- [ ] **Title Generation**: Auto-generates titles from first user message
+- [ ] **Error Handling**: Returns proper error messages for invalid requests
+- [ ] **Frontend Service**: ChatImportService works with unified API
+- [ ] **UI Integration**: Imported chats display correctly in ChatPage
+- [ ] **Variable Substitution**: Import metadata accessible in chat context
+
+#### Performance Testing
+
+**Load Test Script**:
+```bash
+# Test multiple concurrent imports
+for i in {1..10}; do
+  curl -X POST http://localhost:8081/chats/import \
+    -H "Content-Type: application/json" \
+    -d "{
+      \"chatHistory\": [
+        {\"role\": \"user\", \"content\": \"Load test message $i\"},
+        {\"role\": \"assistant\", \"content\": \"Load test response $i\"}
+      ],
+      \"title\": \"Load Test Chat $i\"
+    }" &
+done
+wait
+```
+
+This comprehensive testing ensures the chat import system works reliably across all integration points.

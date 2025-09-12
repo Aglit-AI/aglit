@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, Download } from 'lucide-react';
 import { ToolStatusMessage } from './ui';
 
 interface ConversationCompleteProps {
@@ -9,13 +9,29 @@ interface ConversationCompleteProps {
     summary?: string;
     reason?: string;
     conversationComplete?: boolean;
+    chatImported?: boolean;
+    importedChatId?: string;
+    importedChatTitle?: string;
+    importedMessageCount?: number;
   };
 }
 
 export function ConversationComplete({ result }: ConversationCompleteProps) {
   let message = 'Conversation Complete';
+  let icon = MessageSquare;
   
-  if (result.summary) {
+  if (result.chatImported) {
+    message = `Conversation imported successfully`;
+    icon = Download;
+    
+    if (result.importedChatTitle) {
+      message += ` - "${result.importedChatTitle}"`;
+    }
+    
+    if (result.importedMessageCount) {
+      message += ` (${result.importedMessageCount} messages)`;
+    }
+  } else if (result.summary) {
     message += ` - ${result.summary}`;
   }
   
@@ -23,7 +39,7 @@ export function ConversationComplete({ result }: ConversationCompleteProps) {
     <ToolStatusMessage
       type="success"
       message={message}
-      icon={MessageSquare}
+      icon={icon}
     />
   );
 }
