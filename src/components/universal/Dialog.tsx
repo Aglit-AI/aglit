@@ -120,17 +120,11 @@ export function ConfirmDialog({
     : 'px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md transition';
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title={title} showCloseButton={false}>
+    <Dialog isOpen={isOpen} onClose={onClose} title={title} showCloseButton={true}>
       <p className="text-sm text-warm-700 dark:text-dark-surface-300 mb-4 leading-relaxed">
         {message}
       </p>
       <div className="flex gap-3 justify-end">
-        <button
-          onClick={onClose}
-          className="px-4 py-2 text-sm text-warm-700 dark:text-dark-surface-300 hover:bg-warm-100 dark:hover:bg-dark-surface-300 rounded-md transition"
-        >
-          {cancelText}
-        </button>
         <button
           onClick={handleConfirm}
           className={confirmButtonClass}

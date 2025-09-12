@@ -167,11 +167,11 @@ export function Sidebar({
         {onToggleCollapse && (
           <button
             onClick={onToggleCollapse}
-            className={`${collapsed ? 'mx-auto p-1.5' : 'self-end p-1'} rounded-md hover:bg-white/10 text-white/60 hover:text-white transition-colors`}
+            className={`${collapsed ? 'mx-auto p-1.5' : 'self-end p-1.5'} rounded-md hover:bg-white/10 text-white/60 hover:text-white transition-colors`}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {collapsed ? <ChevronRight size={12} /> : <ChevronLeft size={14} />}
+            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={16} />}
           </button>
         )}
 
@@ -182,26 +182,26 @@ export function Sidebar({
         >
           <button
             onClick={() => onNavigate?.('home')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Home' : undefined}
           >
-            <Home size={12} />
+            <Home size={14} />
             {!collapsed && 'Home'}
           </button>
           <button
             onClick={() => onNavigate?.('agents')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Agents' : undefined}
           >
-            <Bot size={12} />
+            <Bot size={14} />
             {!collapsed && 'Agents'}
           </button>
           <button
             onClick={() => onNavigate?.('tools')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1' : 'gap-1.5 px-2'} py-1.5 rounded-md text-xs font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Tools' : undefined}
           >
-            <Wrench size={12} />
+            <Wrench size={14} />
             {!collapsed && 'Tools'}
           </button>
         </nav>
@@ -223,7 +223,7 @@ export function Sidebar({
                 className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
                 title="New conversation"
               >
-                <Plus size={14} />
+                <Plus size={16} />
               </button>
               <button
                 onClick={async () => {
@@ -232,7 +232,7 @@ export function Sidebar({
                 className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
                 title="Refresh conversations"
               >
-                <RefreshCw size={14} />
+                <RefreshCw size={16} />
               </button>
             </div>
             <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
@@ -247,7 +247,7 @@ export function Sidebar({
                   return (
                     <div
                       key={c.id}
-                      className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-lg text-xs transition-all duration-300 text-left group relative ${
+                      className={`w-full flex items-start gap-2 px-2 py-1.5 rounded-lg text-sm transition-all duration-300 text-left group relative ${
                         isSelected
                           ? 'sidebar-selected text-white shadow-lg'
                           : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-md'
@@ -262,20 +262,20 @@ export function Sidebar({
                             console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
                           }
                         }}
-                        className="flex-1 flex items-start gap-1.5 min-w-0"
+                        className="flex-1 flex items-start gap-2 min-w-0"
                         title={c.title}
                         disabled={editingChatId === c.id}
                       >
                         <div className="relative">
                           {isStreaming(c.id) ? (
                             <span
-                              className={`mt-0.5 flex-shrink-0 text-xs animate-pulse ${isSelected ? 'text-white/70' : 'text-neutral-400 dark:text-neutral-500'}`}
+                              className={`mt-0.5 flex-shrink-0 text-sm animate-pulse ${isSelected ? 'text-white/70' : 'text-neutral-400 dark:text-neutral-500'}`}
                             >
                               •••
                             </span>
                           ) : (
                             <MessageSquare
-                              size={14}
+                              size={16}
                               className={`mt-0.5 flex-shrink-0 ${isSelected ? 'text-white/80' : 'text-white/60'}`}
                             />
                           )}
@@ -302,17 +302,17 @@ export function Sidebar({
                             </div>
                           )}
                           <div
-                            className={`flex items-center gap-1 mt-0.5 text-[10px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
+                            className={`flex items-center gap-1 mt-0.5 text-[11px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
                           >
-                            <Clock size={10} className="flex-shrink-0" />
+                            <Clock size={12} className="flex-shrink-0" />
                             <span className="flex-shrink-0">{formatRelativeTime(updatedAt)}</span>
                             {messageCount > 0 && (
                               <>
                                 <span className="flex-shrink-0">•</span>
-                                <Mail size={8} className="flex-shrink-0" />
+                                <Mail size={10} className="flex-shrink-0" />
                                 <span className="flex-shrink-0">{messageCount}</span>
                                 <span className="flex-shrink-0">•</span>
-                                <Building size={8} className="flex-shrink-0" />
+                                <Building size={10} className="flex-shrink-0" />
                                 <span className="flex-shrink-0">agency</span>
                               </>
                             )}
@@ -324,17 +324,17 @@ export function Sidebar({
                       <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
                         <button
                           onClick={e => handleEditClick(e, c.id, c.title)}
-                          className={`p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-white/20 text-white/60 hover:text-white'}`}
+                          className={`p-1.5 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-white/20 text-white/60 hover:text-white'}`}
                           title="Rename conversation"
                         >
-                          <Edit2 size={10} />
+                          <Edit2 size={12} />
                         </button>
                         <button
                           onClick={e => handleDeleteClick(e, c.id)}
-                          className={`p-1 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-red-500/20 text-white/60 hover:text-red-300'}`}
+                          className={`p-1.5 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-red-500/20 text-white/60 hover:text-red-300'}`}
                           title="Delete conversation"
                         >
-                          <X size={10} />
+                          <X size={12} />
                         </button>
                       </div>
                     </div>
@@ -404,7 +404,16 @@ export function Sidebar({
             className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-96 max-w-[90vw] max-h-[90vh] overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
-            <div className="p-6 border-b border-neutral-200 dark:border-neutral-700">
+            <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
+              <button
+                onClick={() => setShowUserModal(false)}
+                className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+                aria-label="Close"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-lg">
                   G
@@ -457,15 +466,7 @@ export function Sidebar({
                 </div>
               </button>
             </div>
-
-            <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900">
-              <button
-                onClick={() => setShowUserModal(false)}
-                className="w-full px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
-              >
-                Close
-              </button>
-            </div>
+            
           </div>
         </div>,
         document.body

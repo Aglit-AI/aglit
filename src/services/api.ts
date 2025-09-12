@@ -148,6 +148,38 @@ class UnifiedAPIService {
     );
   }
 
+  async importChat(importData: {
+    chatHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp?: string }>;
+    title?: string;
+    summary?: string;
+    reason?: string;
+    metadata?: Record<string, any>;
+  }): Promise<{
+    success: boolean;
+    importedChatId?: string;
+    importedChatTitle?: string;
+    importedMessageCount?: number;
+    message?: string;
+    error?: string;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      importedChatId?: string;
+      importedChatTitle?: string;
+      importedMessageCount?: number;
+      message?: string;
+      error?: string;
+    }>(
+      'importChat',
+      {
+        method: 'POST',
+        path: '/chats/import',
+        body: importData,
+      },
+      [importData]
+    );
+  }
+
   async updateMessage(
     chatId: string,
     messageIndex: number,

@@ -7,7 +7,7 @@ import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { AgentChatService } from './services/agent-chat-service.js';
 import { AgentManagementService } from './services/agent-management-service.js';
-import { claudeDesktopManager } from '../services/claude-desktop-manager.js';
+import { ClaudeDesktopManager } from '../services/claude-desktop-manager.js';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
@@ -174,19 +174,14 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Write the updated config
       fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
       
-      let restartResult = null;
+      let restartResult: any = null;
       let message = `Claude Desktop has been configured with MCP server '${serverName}'.`;
       
-      // Attempt auto-restart if requested
+      // TODO: Implement auto-restart after fixing ClaudeDesktopManager dependency injection
+      // Auto-restart disabled temporarily
       if (autoRestart) {
-        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
-        restartResult = await claudeDesktopManager.restartClaudeDesktop();
-        
-        if (restartResult.success) {
-          message += ` Claude Desktop has been restarted automatically.`;
-        } else {
-          message += ` Please restart Claude Desktop manually to see the changes.`;
-        }
+        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName} (temporarily disabled)`);
+        message += ` Please restart Claude Desktop manually to see the changes (auto-restart temporarily disabled).`;
       } else {
         message += ` Please restart Claude Desktop to see the changes.`;
       }

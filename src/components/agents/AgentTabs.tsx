@@ -1,19 +1,17 @@
 import React from 'react';
 
-import { Save, Settings, Upload, Wrench } from 'lucide-react';
+import { Save, Settings, Wrench } from 'lucide-react';
 
 import { MCPTool } from '../../hooks/useTools';
 import { Agent } from '../../stores/agentStore';
-import { getApiUrl } from '../../config/api';
 import { GradientButton } from '../universal/GradientButton';
 import { TabNavigation } from '../universal/TabNavigation';
 import { ScalableToolSelection } from './ScalableToolSelection';
-import api from '../../services/api';
 
 interface AgentTabsProps {
   agent: Agent;
-  activeTab: 'configuration' | 'tools' | 'publishing';
-  setActiveTab: (tab: 'configuration' | 'tools' | 'publishing') => void;
+  activeTab: 'configuration' | 'tools';
+  setActiveTab: (tab: 'configuration' | 'tools') => void;
 
   // Tools tab props
   allTools: MCPTool[];
@@ -63,43 +61,9 @@ export function AgentTabs({
   onDescriptionChange,
   isDevMode,
 }: AgentTabsProps) {
-  const [claudeConfigStatus, setClaudeConfigStatus] = React.useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
-
-  const handleConfigureClaude = async () => {
-    try {
-      setClaudeConfigStatus('configuring');
-      const result = await api.configureClaudeDesktop(agent.id, { autoRestart: true });
-      if (result.success) {
-        setClaudeConfigStatus('success');
-        
-        // Show success message with different timeouts based on result
-        let timeout = 3000;
-        if (result.cleanedUpServers && result.cleanedUpServers.length > 0) {
-          timeout = 5000; // Longer for cleanup messages
-        }
-        if (result.restartAttempted && result.restartSucceeded) {
-          timeout = 4000; // Medium timeout for successful restart
-        } else if (result.restartAttempted && !result.restartSucceeded) {
-          timeout = 6000; // Longer for failed restart (user needs to see manual restart message)
-        }
-        
-        setTimeout(() => setClaudeConfigStatus('idle'), timeout);
-      } else {
-        console.error('Configure Claude failed:', result.error || 'Unknown error');
-        setClaudeConfigStatus('error');
-        setTimeout(() => setClaudeConfigStatus('idle'), 5000);
-      }
-    } catch (error) {
-      console.error('Failed to configure Claude Desktop:', error);
-      setClaudeConfigStatus('error');
-      setTimeout(() => setClaudeConfigStatus('idle'), 5000);
-    }
-  };
-
   const tabs = [
     { id: 'configuration', name: 'Configuration', icon: <Settings size={14} /> },
     { id: 'tools', name: 'Tools', icon: <Wrench size={14} /> },
-    { id: 'publishing', name: 'Test', icon: <Upload size={14} /> },
   ];
 
   return (
@@ -226,122 +190,7 @@ export function AgentTabs({
           </div>
         )}
 
-        {activeTab === 'publishing' && (
-          <div className="p-8 pb-0 space-y-8">
-            <div className="max-w-4xl">
-              <div className="mb-6">
-                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                  MCP Connection
-                </h3>
-                <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-4">
-                  Connect this agent to your favorite applications
-                </p>
-
-                <div className="bg-neutral-50 dark:bg-neutral-800 rounded-xl p-6 mb-6">
-                  <div className="flex items-center gap-3 mb-4">
-                    <input
-                      readOnly
-                      value={getApiUrl(`/mcp/tools/${agent.id}`)}
-                      className="flex-1 px-3 py-2 bg-white dark:bg-neutral-700 border border-neutral-300 dark:border-neutral-600 rounded-lg font-mono text-xs text-neutral-700 dark:text-neutral-300"
-                    />
-                    <button
-                      onClick={() =>
-                        navigator.clipboard.writeText(
-                          getApiUrl(`/mcp/tools/${agent.id}`)
-                        )
-                      }
-                      className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-colors"
-                    >
-                      Copy URL
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-10 h-10 bg-orange-100 dark:bg-orange-900/20 rounded-lg flex items-center justify-center">
-                        <span className="text-orange-600 dark:text-orange-400 font-bold text-lg">
-                          C
-                        </span>
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                          Claude Desktop
-                        </h4>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Anthropic's desktop app
-                        </p>
-                      </div>
-                    </div>
-                    <GradientButton 
-                      variant="subtle" 
-                      className="w-full" 
-                      size="sm"
-                      onClick={handleConfigureClaude}
-                      disabled={claudeConfigStatus === 'configuring'}
-                    >
-                      {claudeConfigStatus === 'configuring' && 'Configuring & Restarting...'}
-                      {claudeConfigStatus === 'success' && '✅ Configured & Restarted!'}
-                      {claudeConfigStatus === 'error' && '❌ Failed - Try Again'}
-                      {claudeConfigStatus === 'idle' && 'Configure & Restart Claude'}
-                    </GradientButton>
-                  </div>
-
-                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/20 rounded-lg flex items-center justify-center">
-                        <span className="text-blue-600 dark:text-blue-400 font-bold text-lg">
-                          ⚡
-                        </span>
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                          Cursor
-                        </h4>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                          AI code editor
-                        </p>
-                      </div>
-                    </div>
-                    <GradientButton variant="subtle" className="w-full" size="sm">
-                      Configure Cursor
-                    </GradientButton>
-                  </div>
-
-                  <div className="border border-neutral-300 dark:border-neutral-600 rounded-xl p-4 hover:shadow-md transition-all">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-10 h-10 bg-green-100 dark:bg-green-900/20 rounded-lg flex items-center justify-center">
-                        <span className="text-green-600 dark:text-green-400 font-bold text-lg">
-                          ◯
-                        </span>
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                          Other
-                        </h4>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Manual configuration
-                        </p>
-                      </div>
-                    </div>
-                    <GradientButton variant="subtle" className="w-full" size="sm">
-                      Setup Guide
-                    </GradientButton>
-                  </div>
-                </div>
-
-                <div className="mt-6 p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-lg">
-                  <p className="text-xs text-emerald-800 dark:text-emerald-200">
-                    <strong>Note:</strong> Your MCP server must be running for these connections to
-                    work. Each application will need to be configured to connect to the endpoint
-                    above.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* No publishing tab in this component. Publishing is handled via modal in AgentsPage. */}
       </div>
     </>
   );
