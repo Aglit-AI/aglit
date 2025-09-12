@@ -1,5 +1,7 @@
 import React from 'react';
 import { Settings, User, Bell, Shield, Palette, Database } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 export function SettingsPage() {
   return (
@@ -147,6 +149,77 @@ export function SettingsPage() {
               <button className="w-full px-4 py-2 text-sm border border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-md transition-colors">
                 Clear All Data
               </button>
+            </div>
+          </section>
+
+          {/* Markdown Test Section */}
+          <section>
+            <div className="flex items-center gap-2 mb-4">
+              <Settings size={20} className="text-neutral-700 dark:text-neutral-300" />
+              <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+                Markdown Rendering Test
+              </h2>
+            </div>
+            <div className="glass-light p-4 rounded-lg border border-primary-200/30 dark:border-primary-700/30">
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                    Test Table (Basic ReactMarkdown with remarkGfm):
+                  </h3>
+                  <div className="markdown-content text-sm text-neutral-800 dark:text-neutral-200">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {`| Name           | School                          | Year Graduated | Email                   | Current Company           | Rank |
+|----------------|----------------------------------|----------------|-------------------------|----------------------------|------|
+| Matthew Cha    | University of California, Riverside | June 2018     | allen@aglit.ai  | Alpine IT                  | 1    |
+| Brian Laus     | University of California, Berkeley | May 2018      | allen@aglit.ai      | Nom Group                 | 2    |`}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                    Test Table (With Custom Components like ChatMessage):
+                  </h3>
+                  <div className="markdown-content text-sm text-neutral-800 dark:text-neutral-200">
+                    <ReactMarkdown 
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ children }) => (
+                          <div className="overflow-x-auto mb-4">
+                            <table className="min-w-full border-collapse border border-gray-300 dark:border-gray-600 rounded-lg">
+                              {children}
+                            </table>
+                          </div>
+                        ),
+                        thead: ({ children }) => (
+                          <thead className="bg-gray-100 dark:bg-gray-800">{children}</thead>
+                        ),
+                        tbody: ({ children }) => <tbody className="bg-white dark:bg-gray-900">{children}</tbody>,
+                        tr: ({ children }) => (
+                          <tr className="border-b border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800">
+                            {children}
+                          </tr>
+                        ),
+                        th: ({ children }) => (
+                          <th className="px-4 py-3 text-left font-semibold text-gray-900 dark:text-gray-100 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
+                            {children}
+                          </th>
+                        ),
+                        td: ({ children }) => (
+                          <td className="px-4 py-3 text-gray-800 dark:text-gray-200 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
+                            {children}
+                          </td>
+                        ),
+                      }}
+                    >
+                      {`| Name           | School                          | Year Graduated | Email                   | Current Company           | Rank |
+|----------------|----------------------------------|----------------|-------------------------|----------------------------|------|
+| Matthew Cha    | University of California, Riverside | June 2018     | allen@aglit.ai  | Alpine IT                  | 1    |
+| Brian Laus     | University of California, Berkeley | May 2018      | allen@aglit.ai      | Nom Group                 | 2    |`}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 

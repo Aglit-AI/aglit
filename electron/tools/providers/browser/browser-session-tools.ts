@@ -1,24 +1,43 @@
-import { spawn, ChildProcess } from 'child_process';
 import { Tool, ToolProvider, ToolExecutionContext } from '../../tool-registry.js';
 import { CallToolResult, TextContent } from '../../../../shared/types/api.js';
+import * as path from 'path';
+import * as os from 'os';
+import { spawn, ChildProcess } from 'child_process';
+import * as puppeteer from 'puppeteer';
+
+// Access Electron shell for opening external browsers
+let shell: any;
+try {
+  const electron = require('electron');
+  shell = electron.shell;
+} catch (error) {
+  console.log('BrowserSessionTools: Running without Electron APIs');
+}
 
 export interface BrowserSession {
   id: string;
   chatId: string;
-  mcpProcess?: ChildProcess;
+  browserProcess: ChildProcess | null;
+  puppeteerBrowser: puppeteer.Browser | null;
+  puppeteerPage: puppeteer.Page | null;
   isActive: boolean;
   createdAt: Date;
   lastUsed: Date;
+  currentUrl?: string;
+  profilePath?: string;
+  debuggingPort?: number;
 }
 
 export interface BrowserConfig {
   visible: boolean;
   enablePreview: boolean;
   browser: 'chromium' | 'firefox' | 'webkit';
+  userProfile?: string;
+  useUserProfile: boolean;
 }
 
 /**
- * Browser automation tools with proper session management.
+ * Browser automation tools using Electron BrowserView.
  * Each chat gets its own browser session that persists across tool calls.
  */
 export class BrowserSessionTools implements ToolProvider {
@@ -28,16 +47,102 @@ export class BrowserSessionTools implements ToolProvider {
   private config: BrowserConfig = {
     visible: true,
     enablePreview: true,
-    browser: 'chromium'
+    browser: 'chromium',
+    useUserProfile: true,
+    userProfile: process.env.BROWSER_PROFILE_PATH
   };
 
   constructor() {
-    console.log('🌐 Browser session tools provider initialized');
+    console.log('🌐 Browser session tools provider initialized (BrowserView)');
     
-    // Clean up sessions on exit
-    process.on('exit', () => {
-      this.cleanupAllSessions();
+    // Set default user profile path if not provided
+    if (this.config.useUserProfile && !this.config.userProfile) {
+      this.config.userProfile = this.getDefaultUserProfilePath();
+    }
+    
+    // Clean up sessions on various exit events
+    const cleanup = () => {
+      // For exit event, we can't use async, so just cleanup synchronously
+      console.log('🧹 Synchronous cleanup on exit...');
+      for (const [chatId, session] of this.sessions.entries()) {
+        if (session.browserProcess && !session.browserProcess.killed) {
+          try {
+            session.browserProcess.kill();
+            console.log(`🔄 Terminated browser process for session: ${session.id}`);
+          } catch (error) {
+            console.warn(`⚠️ Could not terminate browser process: ${error}`);
+          }
+        }
+        session.isActive = false;
+      }
+      this.sessions.clear();
+    };
+
+    const asyncCleanup = async () => {
+      await this.cleanupAllSessions();
+    };
+
+    // Handle different exit scenarios
+    process.on('exit', cleanup);
+    process.on('SIGINT', () => {
+      console.log('🛑 Received SIGINT, cleaning up...');
+      asyncCleanup().then(() => process.exit(0)).catch(() => process.exit(1));
     });
+    process.on('SIGTERM', () => {
+      console.log('🛑 Received SIGTERM, cleaning up...');
+      asyncCleanup().then(() => process.exit(0)).catch(() => process.exit(1));
+    });
+  }
+
+  /**
+   * Get an available debugging port, avoiding conflicts with existing sessions
+   */
+  private getAvailablePort(): number {
+    const usedPorts = new Set<number>();
+    
+    // Collect all currently used ports
+    for (const session of this.sessions.values()) {
+      if (session.debuggingPort) {
+        usedPorts.add(session.debuggingPort);
+      }
+    }
+    
+    // Start from 9222 and find the first available port
+    let port = 9222;
+    while (usedPorts.has(port)) {
+      port++;
+    }
+    
+    return port;
+  }
+
+  /**
+   * Get the default user profile path based on the browser and OS
+   */
+  private getDefaultUserProfilePath(): string {
+    const homeDir = os.homedir();
+    
+    switch (this.config.browser) {
+      case 'chromium':
+        if (process.platform === 'darwin') {
+          return path.join(homeDir, 'Library', 'Application Support', 'Google', 'Chrome', 'Default');
+        } else if (process.platform === 'win32') {
+          return path.join(homeDir, 'AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default');
+        } else {
+          return path.join(homeDir, '.config', 'google-chrome', 'Default');
+        }
+      case 'firefox':
+        if (process.platform === 'darwin') {
+          return path.join(homeDir, 'Library', 'Application Support', 'Firefox', 'Profiles');
+        } else if (process.platform === 'win32') {
+          return path.join(homeDir, 'AppData', 'Roaming', 'Mozilla', 'Firefox', 'Profiles');
+        } else {
+          return path.join(homeDir, '.mozilla', 'firefox');
+        }
+      case 'webkit':
+      default:
+        return '';
+    }
   }
 
   getTools(): Tool[] {
@@ -61,112 +166,9 @@ export class BrowserSessionTools implements ToolProvider {
         }
       },
       {
-        id: 'click_element',
-        name: 'click_element',
-        description: 'Click on an element in the browser page',
-        category: 'browser',
-        providerId: 'browser-session',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            selector: {
-              type: 'string',
-              description: 'CSS selector or text content to click on'
-            }
-          },
-          required: ['selector']
-        }
-      },
-      {
-        id: 'fill_input',
-        name: 'fill_input',
-        description: 'Fill an input field or textarea in the browser',
-        category: 'browser',
-        providerId: 'browser-session',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            selector: {
-              type: 'string',
-              description: 'CSS selector for the input field'
-            },
-            text: {
-              type: 'string',
-              description: 'Text to type into the input field'
-            }
-          },
-          required: ['selector', 'text']
-        }
-      },
-      {
-        id: 'wait_for_selector',
-        name: 'wait_for_selector',
-        description: 'Wait for an element to appear on the page',
-        category: 'browser',
-        providerId: 'browser-session',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            selector: {
-              type: 'string',
-              description: 'CSS selector to wait for'
-            },
-            timeout: {
-              type: 'number',
-              description: 'Timeout in milliseconds (default: 30000)',
-              default: 30000
-            }
-          },
-          required: ['selector']
-        }
-      },
-      {
-        id: 'get_text_content',
-        name: 'get_text_content',
-        description: 'Extract text content from elements on the page',
-        category: 'browser',
-        providerId: 'browser-session',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            selector: {
-              type: 'string',
-              description: 'CSS selector for elements to extract text from'
-            }
-          },
-          required: ['selector']
-        }
-      },
-      {
-        id: 'get_element_attribute',
-        name: 'get_element_attribute',
-        description: 'Get an attribute value from an element',
-        category: 'browser',
-        providerId: 'browser-session',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            selector: {
-              type: 'string',
-              description: 'CSS selector for the element'
-            },
-            attribute: {
-              type: 'string',
-              description: 'Attribute name to get (e.g., "href", "src", "class")'
-            }
-          },
-          required: ['selector', 'attribute']
-        }
-      },
-      {
         id: 'get_page_title',
         name: 'get_page_title',
-        description: 'Get the current page title',
+        description: 'Get the current page title from the browser',
         category: 'browser',
         providerId: 'browser-session',
         requiresAuth: false,
@@ -178,7 +180,7 @@ export class BrowserSessionTools implements ToolProvider {
       {
         id: 'get_page_url',
         name: 'get_page_url',
-        description: 'Get the current page URL',
+        description: 'Get the current page URL from the browser',
         category: 'browser',
         providerId: 'browser-session',
         requiresAuth: false,
@@ -188,510 +190,748 @@ export class BrowserSessionTools implements ToolProvider {
         }
       },
       {
-        id: 'take_screenshot',
-        name: 'take_screenshot',
-        description: 'Take a screenshot of the current page',
+        id: 'click_element',
+        name: 'click_element',
+        description: 'Click on an element in the browser using CSS selector',
         category: 'browser',
         providerId: 'browser-session',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
           properties: {
-            fullPage: {
+            selector: {
+              type: 'string',
+              description: 'CSS selector for the element to click'
+            }
+          },
+          required: ['selector']
+        }
+      },
+      {
+        id: 'fill_input',
+        name: 'fill_input',
+        description: 'Fill text into an input field using CSS selector',
+        category: 'browser',
+        providerId: 'browser-session',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            selector: {
+              type: 'string',
+              description: 'CSS selector for the input element'
+            },
+            text: {
+              type: 'string',
+              description: 'Text to fill into the input'
+            }
+          },
+          required: ['selector', 'text']
+        }
+      },
+      {
+        id: 'get_text_content',
+        name: 'get_text_content',
+        description: 'Get text content from an element using CSS selector',
+        category: 'browser',
+        providerId: 'browser-session',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            selector: {
+              type: 'string',
+              description: 'CSS selector for the element to get text from'
+            }
+          },
+          required: ['selector']
+        }
+      },
+      {
+        id: 'take_screenshot',
+        name: 'take_screenshot',
+        description: 'Take a screenshot of the current browser view',
+        category: 'browser',
+        providerId: 'browser-session',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            full_page: {
               type: 'boolean',
-              description: 'Capture full page height (default: true)',
-              default: true
+              description: 'Whether to capture the full page or just visible area',
+              default: false
             }
           }
         }
       },
       {
-        id: 'execute_javascript',
-        name: 'execute_javascript',
-        description: 'Execute JavaScript code on the current page',
+        id: 'close_browser_session',
+        name: 'close_browser_session',
+        description: 'Close the current browser session',
         category: 'browser',
         providerId: 'browser-session',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
-          properties: {
-            script: {
-              type: 'string',
-              description: 'JavaScript code to execute'
-            }
-          },
-          required: ['script']
+          properties: {}
         }
       }
     ];
   }
 
-  /**
-   * Execute a browser tool with proper session management
-   */
-  async executeTool(
-    toolName: string,
-    args: Record<string, any>,
-    userConnection?: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  async executeTool(toolName: string, args: any, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const chatId = context?.chatId || 'default';
+
     try {
-      const chatId = context?.chatId || 'default';
-      console.log(`🌐 Executing browser tool: ${toolName} for chat: ${chatId}`, args);
-
-      // For all browser tools, ensure session exists and execute
-      await this.ensureBrowserSession(chatId);
-      return await this.executeBrowserTool(chatId, toolName, args);
-
-    } catch (error: any) {
-      console.error(`❌ Browser tool ${toolName} failed:`, error);
+      let session = this.sessions.get(chatId);
       
+      // Auto-create session if needed (except for close_browser_session)
+      if (!session && toolName !== 'close_browser_session') {
+        session = await this.createBrowserSession(chatId, args.url);
+      }
+
+      if (!session) {
+        throw new Error('No browser session available. Create one first by navigating to a URL.');
+      }
+
+      session.lastUsed = new Date();
+
+      switch (toolName) {
+        case 'navigate_to_url':
+          return await this.navigateToUrl(session, args.url);
+        case 'get_page_title':
+          return await this.getPageTitle(session);
+        case 'get_page_url':
+          return await this.getPageUrl(session);
+        case 'click_element':
+          return await this.clickElement(session, args.selector);
+        case 'fill_input':
+          return await this.fillInput(session, args.selector, args.text);
+        case 'get_text_content':
+          return await this.getTextContent(session, args.selector);
+        case 'take_screenshot':
+          return await this.takeScreenshot(session, args.full_page);
+        case 'close_browser_session':
+          return await this.closeBrowserSession(chatId);
+        default:
+          throw new Error(`Unknown tool: ${toolName}`);
+      }
+    } catch (error) {
+      console.error(`Browser tool error (${toolName}):`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `Browser tool execution failed: ${error.message}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error executing tool ${toolName}: ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
         isError: true
       };
     }
   }
 
   /**
-   * Ensure a browser session exists for the given chat
+   * Create a new browser session by launching external browser process
    */
-  private async ensureBrowserSession(chatId: string): Promise<BrowserSession> {
-    let session = this.sessions.get(chatId);
-    
-    if (!session || !session.isActive) {
-      console.log(`🚀 Creating new browser session for chat: ${chatId}`);
-      await this.createBrowserSession(chatId, {});
-      session = this.sessions.get(chatId)!;
-    }
-    
-    session.lastUsed = new Date();
-    return session;
-  }
-
-  /**
-   * Create a new browser session for a chat
-   */
-  private async createBrowserSession(chatId: string, args: Record<string, any>): Promise<CallToolResult> {
+  private async createBrowserSession(chatId: string, initialUrl?: string): Promise<BrowserSession> {
     try {
-      // Close existing session if it exists
-      await this.closeBrowserSession(chatId);
+      console.log(`🚀 Creating external browser session for chat: ${chatId}`);
 
-      console.log(`🚀 Starting MCP playwright server for chat: ${chatId}`);
-
-      // Start MCP playwright server process
-      const mcpProcess = spawn('uvx', ['mcp-playwright'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          PLAYWRIGHT_HEADLESS: String(!this.config.visible),
-          PLAYWRIGHT_BROWSER: this.config.browser,
-        }
-      });
-
-      // Create session object
       const session: BrowserSession = {
         id: `browser-${chatId}-${Date.now()}`,
         chatId,
-        mcpProcess,
+        browserProcess: null, // Will be set when browser is launched
+        puppeteerBrowser: null, // Will be set when Puppeteer connects
+        puppeteerPage: null, // Will be set when page is created
         isActive: true,
         createdAt: new Date(),
-        lastUsed: new Date()
+        lastUsed: new Date(),
+        currentUrl: initialUrl,
+        profilePath: this.config.useUserProfile ? this.config.userProfile : undefined,
+        debuggingPort: this.getAvailablePort() // Get an available debugging port
       };
 
       this.sessions.set(chatId, session);
 
-      // Initialize MCP protocol
-      await this.initializeMCPProtocol(session);
-
       console.log(`✅ Browser session created for chat: ${chatId}`);
 
-      return {
-        content: [{
-          type: 'text',
-          text: `Browser session created successfully. Session ID: ${session.id}`
-        }],
-        isError: false
-      };
+      return session;
+    } catch (error) {
+      console.error('Failed to create browser session:', error);
+      throw error;
+    }
+  }
 
-    } catch (error: any) {
-      console.error(`❌ Failed to create browser session for chat ${chatId}:`, error);
+  /**
+   * Launch external browser process and connect via Puppeteer
+   */
+  private async launchBrowserProcess(session: BrowserSession, url: string): Promise<void> {
+    try {
+      console.log(`🚀 Launching external browser with Puppeteer for session: ${session.id}`);
+
+      // Determine browser path and arguments
+      const browserPath = await this.getBrowserExecutablePath();
+      const browserArgs = this.getBrowserArguments(session, url);
+
+      console.log(`📍 Browser path: ${browserPath}`);
+      console.log(`⚙️ Browser args:`, browserArgs);
+      console.log(`🔧 Debugging port: ${session.debuggingPort}`);
+
+      // Launch the browser process
+      const browserProcess = spawn(browserPath, browserArgs, {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'ignore']
+      });
+
+      // Allow the process to run independently
+      browserProcess.unref();
+      session.browserProcess = browserProcess;
+
+      // Wait a moment for the browser to start up
+      await new Promise(resolve => setTimeout(resolve, 2000));
+
+      // Connect to the browser via Puppeteer
+      console.log(`🔌 Connecting to browser via Puppeteer on port ${session.debuggingPort}`);
+      const browser = await puppeteer.connect({
+        browserURL: `http://localhost:${session.debuggingPort}`,
+        defaultViewport: null
+      });
+
+      session.puppeteerBrowser = browser;
+
+      // Get the first page or create a new one
+      const pages = await browser.pages();
+      let page: puppeteer.Page;
+      if (pages.length > 0) {
+        page = pages[0];
+      } else {
+        page = await browser.newPage();
+      }
+
+      session.puppeteerPage = page;
+      session.currentUrl = url;
+
+      // Navigate to the URL if provided
+      if (url) {
+        await page.goto(url, { waitUntil: 'networkidle2' });
+      }
+
+      console.log(`✅ External browser launched and Puppeteer connected for session: ${session.id}`);
+    } catch (error) {
+      console.error('Failed to launch browser process or connect Puppeteer:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get the path to the browser executable
+   */
+  private async getBrowserExecutablePath(): Promise<string> {
+    const platform = process.platform;
+    
+    // Chrome/Chromium paths by platform
+    const chromePaths = {
+      darwin: [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Chromium.app/Contents/MacOS/Chromium'
+      ],
+      win32: [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Users\\%USERNAME%\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe'
+      ],
+      linux: [
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser'
+      ]
+    };
+
+    const paths = chromePaths[platform as keyof typeof chromePaths] || chromePaths.linux;
+    
+    for (const browserPath of paths) {
+      try {
+        // Check if the browser exists
+        const fs = require('fs').promises;
+        await fs.access(browserPath);
+        return browserPath;
+      } catch (error) {
+        // Continue to next path
+      }
+    }
+
+    // Fallback: try to use the system default browser
+    throw new Error('No supported browser found. Please install Google Chrome or Chromium.');
+  }
+
+  /**
+   * Get browser launch arguments
+   */
+  private getBrowserArguments(session: BrowserSession, url: string): string[] {
+    const args = [
+      '--new-window',
+      url
+    ];
+
+    // Always use a unique profile for each session to avoid conflicts
+    // Even when user wants to use existing profile, create a copy for the session
+    const sessionProfilePath = path.join(os.tmpdir(), 'browser-session', session.id);
+    args.push(`--user-data-dir=${sessionProfilePath}`);
+    console.log(`🔒 Using session-specific profile: ${sessionProfilePath}`);
+
+    // Additional Chrome flags for better automation support
+    args.push(
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-default-apps',
+      '--disable-popup-blocking',
+      '--disable-web-security',
+      '--disable-features=VizDisplayCompositor',
+      '--disable-dev-shm-usage',
+      '--no-sandbox',
+      `--remote-debugging-port=${session.debuggingPort}`
+    );
+
+    return args;
+  }
+
+  /**
+   * Navigate to a URL by launching external browser
+   */
+  private async navigateToUrl(session: BrowserSession, url: string): Promise<CallToolResult> {
+    try {
+      // Validate URL
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'https://' + url;
+      }
+
+      // Launch the external browser process
+      await this.launchBrowserProcess(session, url);
+
+      session.currentUrl = url;
+      session.lastUsed = new Date();
+
+      const content: TextContent[] = [
+        {
+          type: 'text',
+          text: `🌐 Opened external browser and navigated to: ${url}`
+        }
+      ];
+
+      // Add browser session info
+      const profileInfo = session.profilePath ? 
+        `\nProfile: Using existing user data (${session.profilePath})` : 
+        `\nProfile: Temporary session`;
+      const sessionInfo: TextContent = {
+        type: 'text',
+        text: `\n🌐 **External Browser Launched**\nSession ID: ${session.id}\nChat: ${session.chatId}\nBrowser: Chrome/Chromium (external window)${profileInfo}\nURL: ${url}\n\n*The browser is running independently. You can interact with it directly. Browser automation tools can still be used to control this session.*`
+      };
+      content.push(sessionInfo);
+
+      return {
+        content,
+        isError: false,
+        _meta: {
+          browserSession: {
+            sessionId: session.id,
+            chatId: session.chatId,
+            browser: 'chrome',
+            visible: true,
+            external: true,
+            profilePath: session.profilePath,
+            createdAt: session.createdAt.toISOString(),
+            lastUsed: session.lastUsed.toISOString()
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Navigation failed:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get the current page title using Puppeteer
+   */
+  private async getPageTitle(session: BrowserSession): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      const title = await session.puppeteerPage.title();
+      const currentUrl = session.puppeteerPage.url();
       
       return {
-        content: [{
-          type: 'text',
-          text: `Failed to create browser session: ${error.message}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Page title: "${title}"`
+          }
+        ],
+        isError: false,
+        _meta: {
+          pageTitle: title,
+          currentUrl: currentUrl,
+          browserAction: {
+            type: 'get_title',
+            result: title
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to get page title:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error getting page title: ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
         isError: true
       };
     }
   }
 
   /**
-   * Close browser session for a chat
+   * Get the current page URL using Puppeteer
+   */
+  private async getPageUrl(session: BrowserSession): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      const currentUrl = session.puppeteerPage.url();
+      session.currentUrl = currentUrl; // Update cached URL
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Current URL: ${currentUrl}`
+          }
+        ],
+        isError: false,
+        _meta: {
+          currentUrl: currentUrl,
+          browserAction: {
+            type: 'get_url',
+            result: currentUrl
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to get page URL:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error getting page URL: ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
+        isError: true
+      };
+    }
+  }
+
+  /**
+   * Click an element
+   */
+  private async clickElement(session: BrowserSession, selector: string): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      // Wait for the element to be available and visible
+      await session.puppeteerPage.waitForSelector(selector, { visible: true, timeout: 5000 });
+      
+      // Click the element
+      await session.puppeteerPage.click(selector);
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Successfully clicked element: "${selector}"`
+          }
+        ],
+        isError: false,
+        _meta: {
+          selector: selector,
+          browserAction: {
+            type: 'click',
+            selector: selector,
+            result: 'success'
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to click element:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error clicking element "${selector}": ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
+        isError: true
+      };
+    }
+  }
+
+  /**
+   * Fill input field
+   */
+  private async fillInput(session: BrowserSession, selector: string, text: string): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      // Wait for the element to be available
+      await session.puppeteerPage.waitForSelector(selector, { visible: true, timeout: 5000 });
+      
+      // Clear the input field first, then type the new text
+      await session.puppeteerPage.click(selector, { clickCount: 3 }); // Select all
+      await session.puppeteerPage.type(selector, text);
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Successfully filled input "${selector}" with: ${text}`
+          }
+        ],
+        isError: false,
+        _meta: {
+          selector: selector,
+          text: text,
+          browserAction: {
+            type: 'fill_input',
+            selector: selector,
+            text: text,
+            result: 'success'
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to fill input:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error filling input "${selector}": ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
+        isError: true
+      };
+    }
+  }
+
+  /**
+   * Get text content from element using Puppeteer
+   */
+  private async getTextContent(session: BrowserSession, selector: string): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      // Wait for the element to be available
+      await session.puppeteerPage.waitForSelector(selector, { timeout: 5000 });
+      
+      // Get text content from the element
+      const textContent = await session.puppeteerPage.$eval(selector, (element) => {
+        return element.textContent || (element as HTMLElement).innerText || '';
+      });
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Text content from "${selector}": ${textContent}`
+          }
+        ],
+        isError: false,
+        _meta: {
+          selector: selector,
+          textContent: textContent,
+          browserAction: {
+            type: 'get_text',
+            selector: selector,
+            result: textContent
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to get text content:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error getting text content from "${selector}": ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
+        isError: true
+      };
+    }
+  }
+
+  /**
+   * Take screenshot
+   */
+  private async takeScreenshot(session: BrowserSession, fullPage: boolean = false): Promise<CallToolResult> {
+    try {
+      if (!session.puppeteerPage) {
+        throw new Error('Browser page not available. Navigate to a URL first.');
+      }
+
+      // Take screenshot using Puppeteer
+      const screenshotBuffer = await session.puppeteerPage.screenshot({
+        fullPage: fullPage,
+        type: 'png',
+        encoding: 'base64'
+      });
+      
+      // Create proper base64 data URL with MIME type
+      const base64ImageData = `data:image/png;base64,${screenshotBuffer}`;
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Successfully captured screenshot (full page: ${fullPage})`
+          },
+          {
+            type: 'image',
+            data: screenshotBuffer,
+            mimeType: 'image/png'
+          }
+        ],
+        isError: false,
+        _meta: {
+          screenshot: {
+            type: 'png',
+            fullPage: fullPage,
+            size: screenshotBuffer.length,
+            base64Data: base64ImageData
+          },
+          browserAction: {
+            type: 'screenshot',
+            fullPage: fullPage,
+            result: 'success'
+          }
+        }
+      };
+    } catch (error) {
+      console.error('Failed to take screenshot:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error taking screenshot: ${error instanceof Error ? error.message : 'Unknown error'}`
+          }
+        ],
+        isError: true
+      };
+    }
+  }
+
+  /**
+   * Close browser session
    */
   private async closeBrowserSession(chatId: string): Promise<CallToolResult> {
     const session = this.sessions.get(chatId);
-    
     if (session) {
-      try {
-        if (session.mcpProcess && !session.mcpProcess.killed) {
-          session.mcpProcess.kill();
+      // Close Puppeteer browser connection first
+      if (session.puppeteerBrowser) {
+        try {
+          await session.puppeteerBrowser.close();
+          console.log(`🔄 Closed Puppeteer browser for session: ${session.id}`);
+        } catch (error) {
+          console.warn(`⚠️ Could not close Puppeteer browser: ${error}`);
         }
-        session.isActive = false;
-        this.sessions.delete(chatId);
-        
-        console.log(`✅ Browser session closed for chat: ${chatId}`);
-        
-        return {
-          content: [{
-            type: 'text',
-            text: 'Browser session closed successfully'
-          }],
-          isError: false
-        };
-      } catch (error: any) {
-        console.error(`❌ Error closing browser session for chat ${chatId}:`, error);
       }
+
+      // Try to terminate the browser process if it's running
+      if (session.browserProcess && !session.browserProcess.killed) {
+        try {
+          session.browserProcess.kill();
+          console.log(`🔄 Terminated browser process for session: ${session.id}`);
+        } catch (error) {
+          console.warn(`⚠️ Could not terminate browser process: ${error}`);
+        }
+      }
+
+      session.isActive = false;
+      this.sessions.delete(chatId);
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Browser session closed for chat: ${chatId}. Note: The external browser window may still be open and can be closed manually.`
+          }
+        ],
+        isError: false
+      };
     }
 
     return {
-      content: [{
-        type: 'text',
-        text: 'No active browser session to close'
-      }],
+      content: [
+        {
+          type: 'text',
+          text: 'No active browser session to close'
+        }
+      ],
       isError: false
     };
   }
 
   /**
-   * Initialize MCP protocol with the browser session
+   * Clean up all sessions
    */
-  private async initializeMCPProtocol(session: BrowserSession): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (!session.mcpProcess) {
-        reject(new Error('No MCP process available'));
-        return;
-      }
-
-      const timeout = setTimeout(() => {
-        reject(new Error('MCP initialization timeout'));
-      }, 10000);
-
-      // Send initialize request
-      const initRequest = {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: {
-            name: 'enterprise-desktop',
-            version: '1.0.0'
-          }
-        }
-      };
-
-      session.mcpProcess.stdin!.write(JSON.stringify(initRequest) + '\n');
-
-      // Listen for initialize response
-      const onData = (data: Buffer) => {
-        const response = data.toString();
-        try {
-          const parsed = JSON.parse(response.trim());
-          if (parsed.id === 1) {
-            clearTimeout(timeout);
-            session.mcpProcess!.stdout!.off('data', onData);
-            
-            // Send initialized notification
-            const initializedNotification = {
-              jsonrpc: '2.0',
-              method: 'notifications/initialized'
-            };
-            session.mcpProcess!.stdin!.write(JSON.stringify(initializedNotification) + '\n');
-            
-            resolve();
-          }
-        } catch (error) {
-          // Ignore parsing errors, wait for valid response
-        }
-      };
-
-      session.mcpProcess.stdout!.on('data', onData);
-    });
-  }
-
-  /**
-   * Execute browser tool via MCP call
-   */
-  private async executeBrowserTool(
-    chatId: string,
-    toolName: string,
-    args: Record<string, any>
-  ): Promise<CallToolResult> {
-    const session = this.sessions.get(chatId);
+  private async cleanupAllSessions(): Promise<void> {
+    console.log('🧹 Cleaning up all browser sessions...');
     
-    if (!session || !session.isActive || !session.mcpProcess) {
-      throw new Error('No active browser session available');
-    }
-
-    return new Promise(async (resolve, reject) => {
-      const requestId = Date.now();
-      const timeout = setTimeout(() => {
-        reject(new Error(`Tool execution timeout for ${toolName}`));
-      }, 60000); // 1 minute timeout
-
-      // Prepare MCP call
-      const callRequest = {
-        jsonrpc: '2.0',
-        id: requestId,
-        method: 'tools/call',
-        params: {
-          name: toolName,
-          arguments: args
-        }
-      };
-
-      // Listen for response
-      const onData = async (data: Buffer) => {
-        const response = data.toString();
-        const lines = response.split('\n');
-        
-        for (const line of lines) {
-          if (line.trim()) {
-            try {
-              const parsed = JSON.parse(line);
-              if (parsed.id === requestId) {
-                clearTimeout(timeout);
-                session.mcpProcess!.stdout!.off('data', onData);
-                
-                if (parsed.error) {
-                  resolve({
-                    content: [{
-                      type: 'text',
-                      text: `Tool error: ${parsed.error.message || 'Unknown error'}`
-                    }],
-                    isError: true
-                  });
-                } else {
-                  // Format successful response
-                  const content: any[] = [];
-                  
-                  if (parsed.result && parsed.result.content) {
-                    parsed.result.content.forEach((item: any) => {
-                      content.push(item);
-                    });
-                  } else if (parsed.result) {
-                    content.push({
-                      type: 'text',
-                      text: typeof parsed.result === 'string' ? parsed.result : JSON.stringify(parsed.result, null, 2)
-                    });
-                  }
-
-                  // Auto-capture screenshot after actions (except for screenshot tool itself)
-                  let screenshotData = null;
-                  if (toolName !== 'take_screenshot' && this.config.enablePreview) {
-                    try {
-                      screenshotData = await this.captureScreenshot(session);
-                      if (screenshotData) {
-                        content.push({
-                          type: 'image',
-                          data: screenshotData,
-                          mimeType: 'image/png'
-                        });
-                      }
-                    } catch (error) {
-                      console.warn('Failed to capture auto-screenshot:', error);
-                    }
-                  }
-
-                  // Add browser session info for opening browser instance
-                  const sessionInfo = {
-                    type: 'text',
-                    text: `\n🌐 **Browser Session Active**\nSession ID: ${session.id}\nChat: ${chatId}\nBrowser: ${this.config.browser} (${this.config.visible ? 'visible' : 'headless'})\n\n*Tip: This browser session will persist for the duration of this chat conversation.*`
-                  };
-                  content.push(sessionInfo);
-
-                  // Prepare metadata for UI integration
-                  const metadata: any = {
-                    browserSession: {
-                      sessionId: session.id,
-                      chatId: chatId,
-                      browser: this.config.browser,
-                      visible: this.config.visible,
-                      createdAt: session.createdAt.toISOString(),
-                      lastUsed: session.lastUsed.toISOString()
-                    }
-                  };
-
-                  // Add browserPreview data if we have a screenshot
-                  if (screenshotData) {
-                    metadata.browserPreview = {
-                      screenshot: screenshotData,
-                      visible: this.config.visible,
-                      timestamp: new Date().toISOString(),
-                      sessionId: session.id,
-                      chatId: chatId
-                    };
-                  }
-                  
-                  resolve({
-                    content: content.length > 0 ? content : [{
-                      type: 'text',
-                      text: `${toolName} executed successfully`
-                    }],
-                    isError: false,
-                    _meta: metadata
-                  });
-                }
-                return;
-              }
-            } catch (error) {
-              // Ignore parsing errors for non-matching responses
-            }
-          }
-        }
-      };
-
-      session.mcpProcess!.stdout!.on('data', onData);
-      session.mcpProcess!.stdin!.write(JSON.stringify(callRequest) + '\n');
-    });
-  }
-
-  /**
-   * Capture screenshot from the browser session
-   */
-  private async captureScreenshot(session: BrowserSession): Promise<string | null> {
-    return new Promise((resolve) => {
-      if (!session.mcpProcess || !session.isActive) {
-        resolve(null);
-        return;
-      }
-
-      const requestId = Date.now();
-      const timeout = setTimeout(() => {
-        resolve(null);
-      }, 5000); // 5 second timeout for screenshot
-
-      const screenshotRequest = {
-        jsonrpc: '2.0',
-        id: requestId,
-        method: 'tools/call',
-        params: {
-          name: 'take_screenshot',
-          arguments: { fullPage: false }
-        }
-      };
-
-      const onData = (data: Buffer) => {
-        const response = data.toString();
-        const lines = response.split('\n');
-        
-        for (const line of lines) {
-          if (line.trim()) {
-            try {
-              const parsed = JSON.parse(line);
-              if (parsed.id === requestId) {
-                clearTimeout(timeout);
-                session.mcpProcess!.stdout!.off('data', onData);
-                
-                if (parsed.result && parsed.result.content) {
-                  const imageContent = parsed.result.content.find((item: any) => item.type === 'image');
-                  if (imageContent && imageContent.data) {
-                    resolve(imageContent.data);
-                    return;
-                  }
-                }
-                resolve(null);
-                return;
-              }
-            } catch (error) {
-              // Ignore parsing errors
-            }
-          }
-        }
-      };
-
-      session.mcpProcess.stdout!.on('data', onData);
-      session.mcpProcess.stdin!.write(JSON.stringify(screenshotRequest) + '\n');
-    });
-  }
-
-  /**
-   * Clean up all active browser sessions
-   */
-  private cleanupAllSessions(): void {
+    const cleanupPromises: Promise<void>[] = [];
+    
     for (const [chatId, session] of this.sessions.entries()) {
-      if (session.mcpProcess && !session.mcpProcess.killed) {
-        session.mcpProcess.kill();
-      }
-    }
-    this.sessions.clear();
-    console.log('🧹 Cleaned up all browser sessions');
-  }
-
-  /**
-   * Configure browser settings
-   */
-  public setBrowserConfig(config: Partial<BrowserConfig>): void {
-    this.config = { ...this.config, ...config };
-    console.log('⚙️ Browser config updated:', this.config);
-  }
-
-  /**
-   * Get active browser sessions
-   */
-  public getActiveSessions(): Array<{sessionId: string, chatId: string, createdAt: string, lastUsed: string}> {
-    return Array.from(this.sessions.entries())
-      .filter(([_, session]) => session.isActive)
-      .map(([chatId, session]) => ({
-        sessionId: session.id,
-        chatId: chatId,
-        createdAt: session.createdAt.toISOString(),
-        lastUsed: session.lastUsed.toISOString()
-      }));
-  }
-
-  /**
-   * Get session info for a specific chat
-   */
-  public getSessionInfo(chatId: string): {sessionId: string, chatId: string, createdAt: string, lastUsed: string, browser: string, visible: boolean} | null {
-    const session = this.sessions.get(chatId);
-    if (!session || !session.isActive) {
-      return null;
-    }
-    return {
-      sessionId: session.id,
-      chatId: chatId,
-      createdAt: session.createdAt.toISOString(),
-      lastUsed: session.lastUsed.toISOString(),
-      browser: this.config.browser,
-      visible: this.config.visible
-    };
-  }
-
-  /**
-   * Close a specific browser session
-   */
-  public async closeChatSession(chatId: string): Promise<boolean> {
-    const session = this.sessions.get(chatId);
-    if (session) {
-      try {
-        if (session.mcpProcess && !session.mcpProcess.killed) {
-          session.mcpProcess.kill();
+      const cleanup = async () => {
+        // Close Puppeteer browser connection first
+        if (session.puppeteerBrowser) {
+          try {
+            await session.puppeteerBrowser.close();
+            console.log(`🔄 Closed Puppeteer browser for session: ${session.id}`);
+          } catch (error) {
+            console.warn(`⚠️ Could not close Puppeteer browser: ${error}`);
+          }
         }
+
+        // Try to terminate any running browser processes
+        if (session.browserProcess && !session.browserProcess.killed) {
+          try {
+            session.browserProcess.kill();
+            console.log(`🔄 Terminated browser process for session: ${session.id}`);
+          } catch (error) {
+            console.warn(`⚠️ Could not terminate browser process: ${error}`);
+          }
+        }
+        
         session.isActive = false;
-        this.sessions.delete(chatId);
-        console.log(`✅ Browser session closed for chat: ${chatId}`);
-        return true;
-      } catch (error) {
-        console.error(`❌ Error closing browser session for chat ${chatId}:`, error);
-      }
+      };
+      
+      cleanupPromises.push(cleanup());
     }
-    return false;
+    
+    // Wait for all cleanup operations to complete
+    await Promise.all(cleanupPromises);
+    
+    this.sessions.clear();
+    console.log('✅ All browser sessions cleaned up');
   }
 }

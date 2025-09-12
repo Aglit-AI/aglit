@@ -403,15 +403,38 @@ class UnifiedAPIService {
   }
 
   // Claude Desktop configuration method
-  async configureClaudeDesktop(agentId: string): Promise<{ success: boolean; message?: string; error?: string }> {
-    return this.callAPI<{ success: boolean; message?: string; error?: string }>(
+  async configureClaudeDesktop(
+    agentId: string, 
+    options: { autoRestart?: boolean } = {}
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    error?: string;
+    serverName?: string;
+    cleanedUpServers?: string[];
+    restartAttempted?: boolean;
+    restartSucceeded?: boolean;
+    restartMethod?: 'applescript' | 'process' | 'shell';
+    restartError?: string;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      message?: string;
+      error?: string;
+      serverName?: string;
+      cleanedUpServers?: string[];
+      restartAttempted?: boolean;
+      restartSucceeded?: boolean;
+      restartMethod?: 'applescript' | 'process' | 'shell';
+      restartError?: string;
+    }>(
       'configureClaudeDesktop',
       {
         method: 'POST',
         path: `/agents/${agentId}/configure-claude`,
-        body: {},
+        body: { autoRestart: options.autoRestart || false },
       },
-      [agentId]
+      [agentId, options]
     );
   }
 }

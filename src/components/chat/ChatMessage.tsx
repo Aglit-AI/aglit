@@ -449,27 +449,31 @@ export function ChatMessage({
               ),
               em: ({ children }) => <em className="italic">{children}</em>,
               table: ({ children }) => (
-                <div className="overflow-x-auto mb-2">
-                  <table className="min-w-full border border-warm-300 dark:border-dark-surface-400 rounded-lg">
+                <div className="overflow-x-auto mb-4">
+                  <table className="min-w-full border-collapse border border-gray-300 dark:border-gray-600 rounded-lg">
                     {children}
                   </table>
                 </div>
               ),
               thead: ({ children }) => (
-                <thead className="bg-warm-200 dark:bg-dark-surface-200">{children}</thead>
+                <thead className="bg-gray-100 dark:bg-gray-800">{children}</thead>
               ),
-              tbody: ({ children }) => <tbody>{children}</tbody>,
+              tbody: ({ children }) => <tbody className="bg-white dark:bg-gray-900">{children}</tbody>,
               tr: ({ children }) => (
-                <tr className="border-b border-warm-300 dark:border-dark-surface-400">
+                <tr className="border-b border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800">
                   {children}
                 </tr>
               ),
               th: ({ children }) => (
-                <th className="px-3 py-2 text-left font-medium text-warm-900 dark:text-dark-bg-800">
+                <th className="px-4 py-3 text-left font-semibold text-gray-900 dark:text-gray-100 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
                   {children}
                 </th>
               ),
-              td: ({ children }) => <td className="px-3 py-2">{children}</td>,
+              td: ({ children }) => (
+                <td className="px-4 py-3 text-gray-800 dark:text-gray-200 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
+                  {children}
+                </td>
+              ),
               hr: () => <hr className="border-warm-300 dark:border-dark-surface-400 my-4" />,
             };
 

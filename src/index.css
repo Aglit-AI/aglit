@@ -56,24 +56,49 @@
   margin-bottom: 0.25rem;
 }
 
-/* Table styling */
+/* Table styling - Enhanced with better defaults */
 .markdown-content table {
   border-collapse: collapse;
   width: 100%;
   margin: 1rem 0;
+  border: 1px solid #d1d5db;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.dark .markdown-content table {
+  border-color: #4b5563;
 }
 
 .markdown-content th,
 .markdown-content td {
-  border: 1px solid #dee2e6;
-  padding: 0.5rem;
+  border: 1px solid #d1d5db;
+  padding: 0.75rem 1rem;
   text-align: left;
 }
 
+.dark .markdown-content th,
+.dark .markdown-content td {
+  border-color: #4b5563;
+}
+
 .markdown-content th {
-  background-color: #f8f9fa;
-  color: #495057;
+  background-color: #f3f4f6;
+  color: #111827;
   font-weight: 600;
+}
+
+.dark .markdown-content th {
+  background-color: #1f2937;
+  color: #f9fafb;
+}
+
+.markdown-content tbody tr:hover {
+  background-color: #f9fafb;
+}
+
+.dark .markdown-content tbody tr:hover {
+  background-color: #1f2937;
 }
 
 /* Blockquote styling */
