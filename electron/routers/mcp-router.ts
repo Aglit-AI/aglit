@@ -196,7 +196,18 @@ export interface MCPRouterDependencies {
 }
 
 export function createMCPRouter(config: MCPRouterConfig) {
-  const router = Router();
+  const router = Router({ mergeParams: true });
+
+  // Router-level middleware to capture agentId from parent route
+  router.use((req: any, res: any, next: any) => {
+    // The agentId should be available in the original URL
+    const urlPath = req.originalUrl || req.url;
+    const matches = urlPath.match(/\/([^\/]+)\/mcp/);
+    if (matches) {
+      req.agentId = matches[1];
+    }
+    next();
+  });
 
   // Initialize OAuth manager and tool registry
   const oauthManager = new OAuthManager();
@@ -501,9 +512,9 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // New route for the desired URL structure: /agent-id/mcp/tools
   router.get('/tools', async (req: Request, res: Response) => {
     try {
-      // AgentId comes from the parent route parameter
-      const agentId = req.params.agentId || 'executive-assistant-default';
-      console.log('🔍 [MCP] Agent ID from params:', agentId, 'All params:', req.params);
+      // AgentId comes from router middleware that parses the URL
+      const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+      console.log('🔍 [MCP] Agent ID from middleware:', agentId, 'Params:', req.params);
       const allTools = toolRegistry.getAllTools();
 
       // Get agent configuration to filter tools

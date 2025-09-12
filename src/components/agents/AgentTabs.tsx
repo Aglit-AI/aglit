@@ -68,11 +68,21 @@ export function AgentTabs({
   const handleConfigureClaude = async () => {
     try {
       setClaudeConfigStatus('configuring');
-      const result = await api.configureClaudeDesktop(agent.id);
+      const result = await api.configureClaudeDesktop(agent.id, { autoRestart: true });
       if (result.success) {
         setClaudeConfigStatus('success');
-        // Show success message longer if there were cleanups
-        const timeout = (result as any).cleanedUpServers?.length > 0 ? 5000 : 3000;
+        
+        // Show success message with different timeouts based on result
+        let timeout = 3000;
+        if (result.cleanedUpServers && result.cleanedUpServers.length > 0) {
+          timeout = 5000; // Longer for cleanup messages
+        }
+        if (result.restartAttempted && result.restartSucceeded) {
+          timeout = 4000; // Medium timeout for successful restart
+        } else if (result.restartAttempted && !result.restartSucceeded) {
+          timeout = 6000; // Longer for failed restart (user needs to see manual restart message)
+        }
+        
         setTimeout(() => setClaudeConfigStatus('idle'), timeout);
       } else {
         console.error('Configure Claude failed:', result.error || 'Unknown error');
@@ -271,10 +281,10 @@ export function AgentTabs({
                       onClick={handleConfigureClaude}
                       disabled={claudeConfigStatus === 'configuring'}
                     >
-                      {claudeConfigStatus === 'configuring' && 'Configuring...'}
-                      {claudeConfigStatus === 'success' && '✅ Configured! Restart Claude'}
+                      {claudeConfigStatus === 'configuring' && 'Configuring & Restarting...'}
+                      {claudeConfigStatus === 'success' && '✅ Configured & Restarted!'}
                       {claudeConfigStatus === 'error' && '❌ Failed - Try Again'}
-                      {claudeConfigStatus === 'idle' && 'Configure Claude'}
+                      {claudeConfigStatus === 'idle' && 'Configure & Restart Claude'}
                     </GradientButton>
                   </div>
 

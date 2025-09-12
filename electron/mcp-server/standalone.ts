@@ -20,7 +20,7 @@ import * as http from 'http';
 import { URL } from 'url';
 
 // Configuration
-const SERVER_HOST = process.env.SERVER_HOST || 'localhost';
+const SERVER_HOST = process.env.SERVER_HOST || '127.0.0.1';
 const SERVER_PORT = process.env.SERVER_PORT || '8081';
 const DEFAULT_AGENT_ID = 'executive-assistant-default';
 
@@ -155,14 +155,31 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
       
       // Return the response in MCP format
+      // Extract just the formatted text content, not the entire JSON structure
+      let textContent = '';
+      
+      if (response.result && response.result.content && Array.isArray(response.result.content)) {
+        // Extract text from the content array
+        textContent = response.result.content
+          .filter((item: any) => item.type === 'text')
+          .map((item: any) => item.text)
+          .join('\n');
+      } else if (typeof response.result === 'string') {
+        textContent = response.result;
+      } else {
+        // Fallback to JSON string if we can't extract text
+        textContent = JSON.stringify(response.result, null, 2);
+      }
+      
       return {
         content: [
           {
             type: 'text',
-            text: typeof response.result === 'string' ? response.result : JSON.stringify(response.result, null, 2),
+            text: textContent,
+            mimeType: 'text/markdown',
           },
         ],
-        isError: false,
+        isError: response.result?.is_error || false,
       };
       
     } catch (error) {

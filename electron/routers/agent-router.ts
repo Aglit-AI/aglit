@@ -7,6 +7,7 @@ import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { AgentChatService } from './services/agent-chat-service.js';
 import { AgentManagementService } from './services/agent-management-service.js';
+import { claudeDesktopManager } from '../services/claude-desktop-manager.js';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
@@ -59,6 +60,43 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     res.status(501).json({ error: 'Not implemented yet' });
   });
 
+  // Get agent tools
+  router.get('/:agentId/tools', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const agent = await agentManagementService.getAgent(agentId);
+
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Get all tools from the registry
+      const allTools = deps.toolRegistry.getAllTools();
+      
+      // Filter tools that are available to this agent
+      const agentTools = allTools.filter(tool => 
+        agent.toolIds.includes(tool.id as any)
+      ).map(tool => ({
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        providerId: tool.providerId,
+        category: tool.category
+      }));
+
+      // Return in expected format matching AgentToolsResponse
+      res.json({
+        tools: agentTools,
+        contexts: agent.contextsByTool || {},
+        autoExecuteTools: agent.autoExecuteTools || {},
+        total: agentTools.length,
+        agentId
+      });
+    } catch (error) {
+      console.error('Get agent tools error:', error);
+      res.status(500).json({ error: 'Failed to get agent tools' });
+    }
+  });
 
   // MCP-compliant tools execution endpoint with optional streaming
   router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
@@ -70,6 +108,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.post('/:agentId/configure-claude', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
+      const { autoRestart = false } = req.body;
       
       // Get agent details to create a proper name
       const agent = await agentManagementService.getAgent(agentId);
@@ -118,11 +157,12 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Add or update the MCP server for this agent
       const serverName = agent.name || 'Unnamed Agent';
       const projectRoot = process.cwd();
-      const backendMain = path.join(projectRoot, 'dist-electron', 'electron', 'main.js');
+      const standaloneMcp = path.join(projectRoot, 'dist-electron', 'electron', 'mcp-server', 'standalone.js');
       
       config.mcpServers[serverName] = {
         command: "node",
-        args: [backendMain]
+        args: [standaloneMcp, "--agent-id", agentId],
+        env: {}
       };
 
       // Ensure the directory exists
@@ -134,8 +174,23 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Write the updated config
       fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
       
-      // Build response message
-      let message = `Claude Desktop has been configured with MCP server '${serverName}'. Please restart Claude Desktop to see the changes.`;
+      let restartResult = null;
+      let message = `Claude Desktop has been configured with MCP server '${serverName}'.`;
+      
+      // Attempt auto-restart if requested
+      if (autoRestart) {
+        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
+        restartResult = await claudeDesktopManager.restartClaudeDesktop();
+        
+        if (restartResult.success) {
+          message += ` Claude Desktop has been restarted automatically.`;
+        } else {
+          message += ` Please restart Claude Desktop manually to see the changes.`;
+        }
+      } else {
+        message += ` Please restart Claude Desktop to see the changes.`;
+      }
+      
       if (removedServers.length > 0) {
         message += ` Cleaned up ${removedServers.length} legacy server(s).`;
       }
@@ -144,7 +199,11 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         success: true, 
         message,
         serverName,
-        cleanedUpServers: removedServers
+        cleanedUpServers: removedServers,
+        restartAttempted: autoRestart,
+        restartSucceeded: restartResult?.success || false,
+        restartMethod: restartResult?.method,
+        restartError: restartResult?.error
       });
       
     } catch (error) {

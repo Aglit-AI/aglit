@@ -1,6 +1,6 @@
 import * as dotenv from 'dotenv';
 // Conditional Electron imports - only when running in Electron context
-let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any;
+let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -10,6 +10,7 @@ try {
   Notification = electron.Notification;
   app = electron.app;
   ipcMain = electron.ipcMain;
+  BrowserView = electron.BrowserView;
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
@@ -33,6 +34,83 @@ import { ProxyService } from './services/proxy-service.js';
 dotenv.config();
 
 const isDev = process.env.NODE_ENV !== 'production';
+
+// Global variables
+let mainWindow: any = null;
+const browserViews = new Map<string, any>();
+
+// Global function to create browser views from tools (no longer needed for external browser approach)
+/*
+global.createBrowserViewFromTool = async function(url: string, userProfilePath?: string): Promise<string> {
+  const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  
+  try {
+    console.log(`🚀 Creating browser view from tool for URL: ${url}`);
+    
+    // Configure browser view with optional user profile support
+    const webPreferences: any = {
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    };
+
+    // Add user profile support if specified
+    const profilePath = userProfilePath || process.env.BROWSER_PROFILE_PATH;
+    if (profilePath) {
+      // Use persistent session with user profile
+      const { session } = require('electron');
+      const userSession = session.fromPartition(`persist:user-profile`, {
+        cache: true
+      });
+      
+      // Configure the session to use user profile data
+      webPreferences.session = userSession;
+      console.log(`🔐 Using user profile path: ${profilePath}`);
+    }
+
+    const browserView = new BrowserView({
+      webPreferences
+    });
+
+    // Set the bounds to cover most of the main window
+    const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
+    const viewBounds = {
+      x: 50,
+      y: 100, // Leave space for title bar
+      width: Math.max(800, windowBounds.width - 100),
+      height: Math.max(600, windowBounds.height - 150)
+    };
+    browserView.setBounds(viewBounds);
+    
+    // Store the browser view
+    browserViews.set(viewId, browserView);
+    
+    // Add the browser view to the main window and make it visible
+    if (mainWindow) {
+      mainWindow.addBrowserView(browserView);
+      
+      // Bring the main window to front
+      if (!mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+      mainWindow.focus();
+      
+      console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
+    }
+    
+    // Load the URL after adding to window
+    await browserView.webContents.loadURL(url);
+    console.log(`🌐 Loaded URL: ${url}`);
+    
+    console.log(`✅ Browser view created with ID: ${viewId}`);
+    return viewId;
+  } catch (error) {
+    console.error('❌ Failed to create browser view from tool:', error);
+    throw error;
+  }
+};
+*/
 
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
@@ -105,7 +183,7 @@ function protectConsoleFromEPIPE() {
 // Apply EPIPE protection immediately
 protectConsoleFromEPIPE();
 
-let mainWindow: any = null; // BrowserWindow type only available in Electron context
+// mainWindow variable now declared at top of file
 let mcpRouter: any = null;
 let expressApp: any = null;
 
@@ -335,6 +413,9 @@ async function initializeServices() {
               };
             }
           });
+
+          // Initialize BrowserView handlers
+          setupBrowserViewHandlers();
 
           // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
           console.log(
@@ -619,3 +700,232 @@ if (isElectronContext) {
 });
 
 } // End of isElectronContext conditional block
+
+/**
+ * Setup BrowserView IPC handlers for browser automation
+ */
+function setupBrowserViewHandlers() {
+  console.log('🌐 Setting up BrowserView IPC handlers...');
+  
+  // Create a new browser view
+  ipcMain.handle('browser-view:create', async (event: any, options: { url: string, bounds: { x: number, y: number, width: number, height: number }, userProfilePath?: string }) => {
+    try {
+      const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      // Configure browser view with optional user profile support
+      const webPreferences: any = {
+        nodeIntegration: false,
+        contextIsolation: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+      };
+
+      // Add user profile support if specified
+      const userProfilePath = options.userProfilePath || process.env.BROWSER_PROFILE_PATH;
+      if (userProfilePath) {
+        // Use persistent session with user profile
+        const { session } = require('electron');
+        const userSession = session.fromPartition(`persist:user-profile`, {
+          cache: true
+        });
+        
+        // Configure the session to use user profile data
+        webPreferences.session = userSession;
+        console.log(`🔐 Using user profile path: ${userProfilePath}`);
+      }
+
+      const browserView = new BrowserView({
+        webPreferences
+      });
+
+      // Set the bounds to cover most of the main window
+      const windowBounds = mainWindow ? mainWindow.getBounds() : { width: 1200, height: 800 };
+      const viewBounds = {
+        x: 50,
+        y: 100, // Leave space for title bar
+        width: Math.max(800, windowBounds.width - 100),
+        height: Math.max(600, windowBounds.height - 150)
+      };
+      browserView.setBounds(viewBounds);
+      
+      // Store the browser view
+      browserViews.set(viewId, browserView);
+      
+      // Add the browser view to the main window and make it visible
+      if (mainWindow) {
+        mainWindow.addBrowserView(browserView);
+        
+        // Bring the main window to front
+        if (!mainWindow.isVisible()) {
+          mainWindow.show();
+        }
+        mainWindow.focus();
+        
+        console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
+      }
+      
+      // Load the URL after adding to window
+      await browserView.webContents.loadURL(options.url);
+      console.log(`🌐 Loaded URL: ${options.url}`);
+      
+      console.log(`🌐 Browser view created with ID: ${viewId}`);
+      return viewId;
+    } catch (error) {
+      console.error('❌ Failed to create browser view:', error);
+      throw error;
+    }
+  });
+
+  // Destroy a browser view
+  ipcMain.handle('browser-view:destroy', async (event: any, viewId: string) => {
+    try {
+      const browserView = browserViews.get(viewId);
+      if (browserView && mainWindow) {
+        mainWindow.removeBrowserView(browserView);
+        browserViews.delete(viewId);
+        console.log(`🌐 Browser view destroyed: ${viewId}`);
+      }
+    } catch (error) {
+      console.error('❌ Failed to destroy browser view:', error);
+      throw error;
+    }
+  });
+
+  // Set browser view bounds
+  ipcMain.handle('browser-view:set-bounds', async (event: any, viewId: string, bounds: { x: number, y: number, width: number, height: number }) => {
+    try {
+      const browserView = browserViews.get(viewId);
+      if (browserView) {
+        browserView.setBounds(bounds);
+      }
+    } catch (error) {
+      console.error('❌ Failed to set browser view bounds:', error);
+      throw error;
+    }
+  });
+
+  // Load URL in browser view
+  ipcMain.handle('browser-view:load-url', async (event: any, viewId: string, url: string) => {
+    try {
+      const browserView = browserViews.get(viewId);
+      if (browserView) {
+        await browserView.webContents.loadURL(url);
+      }
+    } catch (error) {
+      console.error('❌ Failed to load URL in browser view:', error);
+      throw error;
+    }
+  });
+
+  // Start text selection mode
+  ipcMain.handle('browser-view:start-selection', async (event: any, viewId: string) => {
+    try {
+      const browserView = browserViews.get(viewId);
+      if (browserView) {
+        // Inject JavaScript to listen for text selection
+        const injectionScript = `
+          (function() {
+            // Remove any existing listeners
+            if (window.__selectionListener) {
+              document.removeEventListener('mouseup', window.__selectionListener);
+              document.removeEventListener('keyup', window.__selectionListener);
+            }
+            
+            // Create new selection listener
+            window.__selectionListener = function() {
+              const selection = window.getSelection();
+              if (selection && selection.toString().trim()) {
+                const selectedText = selection.toString().trim();
+                console.log('TEXT_SELECTED:', selectedText);
+              }
+            };
+            
+            // Add event listeners
+            document.addEventListener('mouseup', window.__selectionListener);
+            document.addEventListener('keyup', window.__selectionListener);
+            console.log('Text selection mode activated');
+          })();
+        `;
+        
+        await browserView.webContents.executeJavaScript(injectionScript);
+        
+        // Listen for console messages from the injected script
+        const messageHandler = (event: any, level: number, message: string, line: number, sourceId: string) => {
+          if (message.startsWith('TEXT_SELECTED:')) {
+            const selectedText = message.substring('TEXT_SELECTED:'.length).trim();
+            // Forward the selected text to the renderer process
+            if (mainWindow) {
+              mainWindow.webContents.send('browser-view:text-selected', {
+                viewId,
+                text: selectedText
+              });
+            }
+          }
+        };
+        
+        // Clean up any existing listeners and add new one
+        browserView.webContents.removeAllListeners('console-message');
+        browserView.webContents.on('console-message', messageHandler);
+        
+        return { success: true };
+      }
+      return { success: false, error: 'Browser view not found' };
+    } catch (error) {
+      console.error('❌ Failed to start selection mode:', error);
+      throw error;
+    }
+  });
+
+  // Stop text selection mode
+  ipcMain.handle('browser-view:stop-selection', async (event: any, viewId: string) => {
+    try {
+      const browserView = browserViews.get(viewId);
+      if (browserView) {
+        // Remove the selection listeners
+        const cleanupScript = `
+          (function() {
+            if (window.__selectionListener) {
+              document.removeEventListener('mouseup', window.__selectionListener);
+              document.removeEventListener('keyup', window.__selectionListener);
+              window.__selectionListener = null;
+              console.log('Text selection mode deactivated');
+            }
+          })();
+        `;
+        
+        await browserView.webContents.executeJavaScript(cleanupScript);
+        browserView.webContents.removeAllListeners('console-message');
+        
+        return { success: true };
+      }
+      return { success: false, error: 'Browser view not found' };
+    } catch (error) {
+      console.error('❌ Failed to stop selection mode:', error);
+      throw error;
+    }
+  });
+
+  // Destroy all browser views
+  ipcMain.handle('browser-view:destroy-all', async () => {
+    try {
+      console.log('🧹 Destroying all browser views...');
+      for (const [viewId, browserView] of browserViews.entries()) {
+        try {
+          if (mainWindow) {
+            mainWindow.removeBrowserView(browserView);
+          }
+          console.log(`🌐 Browser view destroyed: ${viewId}`);
+        } catch (error) {
+          console.error(`❌ Failed to destroy browser view ${viewId}:`, error);
+        }
+      }
+      browserViews.clear();
+      console.log('✅ All browser views destroyed');
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Failed to destroy all browser views:', error);
+      throw error;
+    }
+  });
+
+  console.log('✅ BrowserView IPC handlers setup complete');
+}

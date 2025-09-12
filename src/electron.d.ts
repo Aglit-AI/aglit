@@ -34,7 +34,7 @@ interface ElectronAPI {
   downloadOllamaModels: (priorityModels: string[]) => Promise<any>;
   getOllamaStatus: () => Promise<any>;
   getBestOllamaModel: () => Promise<any>;
-  createBrowserView: (options: { url: string; bounds: { x: number; y: number; width: number; height: number } }) => Promise<any>;
+  createBrowserView: (options: { url: string; bounds: { x: number; y: number; width: number; height: number }; userProfilePath?: string }) => Promise<any>;
   destroyBrowserView: (viewId: string) => Promise<any>;
   setBrowserViewBounds: (viewId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<any>;
   loadURL: (viewId: string, url: string) => Promise<any>;
