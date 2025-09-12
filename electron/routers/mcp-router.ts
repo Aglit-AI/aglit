@@ -8,10 +8,13 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { Request, Response, Router } from 'express';
 
+import { getDefaultAgents } from '../config/default-agents.js';
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
 import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
 import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
+import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
+import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
 import { SystemToolsProvider } from '../tools/providers/system/system-tools.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 
@@ -183,6 +186,7 @@ export interface MCPRouterConfig {
     redirectUri: string;
   };
   chatService?: any; // TODO: Import proper ChatService type
+  enableToolExecution?: boolean; // Enable tool execution for MCP mode
 }
 
 export interface MCPRouterDependencies {
@@ -227,10 +231,33 @@ export function createMCPRouter(config: MCPRouterConfig) {
       };
     });
 
-    // MCP tool execution - DISABLED for manual approval only
+    // MCP tool execution - conditional based on mode
     mcpServer.setRequestHandler(CallToolRequestSchema, async request => {
-      // NEVER auto-execute tools - all tools require manual approval
-      throw new Error(`Tool execution blocked: ${request.params.name} requires manual approval`);
+      if (!config.enableToolExecution) {
+        // HTTP mode: require manual approval
+        throw new Error(`Tool execution blocked: ${request.params.name} requires manual approval`);
+      }
+      
+      // MCP mode: execute tools directly
+      try {
+        const toolName = request.params.name;
+        const args = request.params.arguments || {};
+        
+        // Find the tool in our registry
+        const tool = toolRegistry.getTool(toolName);
+        if (!tool || !tool.execute) {
+          throw new Error(`Tool not found or not executable: ${toolName}`);
+        }
+
+        // Execute the tool with default user context
+        const context = { userId: 'default-user' };
+        const result = await tool.execute(args, context);
+
+        return result;
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        throw new Error(`Tool execution failed: ${errorMessage}`);
+      }
     });
 
     // MCP resource listing
@@ -282,6 +309,28 @@ export function createMCPRouter(config: MCPRouterConfig) {
         return await googleDriveReadTool.execute(parameters, userConnection);
       };
       toolRegistry.registerTool(driveReadTool);
+
+      const gmailListToolDefinition = gmailListTool.getToolDefinition();
+      gmailListToolDefinition.execute = async (parameters: any, context?: any) => {
+        const userId = context?.userId;
+        if (!userId) {
+          throw new Error('User ID is required for tool execution');
+        }
+        const userConnection = oauthManager?.getConnection(userId, 'google');
+        return await gmailListTool.execute(parameters, userConnection);
+      };
+      toolRegistry.registerTool(gmailListToolDefinition);
+
+      const gmailSendToolDefinition = gmailSendTool.getToolDefinition();
+      gmailSendToolDefinition.execute = async (parameters: any, context?: any) => {
+        const userId = context?.userId;
+        if (!userId) {
+          throw new Error('User ID is required for tool execution');
+        }
+        const userConnection = oauthManager?.getConnection(userId, 'google');
+        return await gmailSendTool.execute(parameters, userConnection);
+      };
+      toolRegistry.registerTool(gmailSendToolDefinition);
 
       // Register system tool provider (pass shared ChatService so delegation events propagate)
       const systemTools = new SystemToolsProvider(config.chatService);
@@ -409,22 +458,90 @@ export function createMCPRouter(config: MCPRouterConfig) {
   });
 
   // MCP specification routes
-  router.get('/mcp/tools/:agentId', async (req: Request, res: Response) => {
+  router.get('/tools/:agentId', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const tools = toolRegistry.getAllTools();
+      const allTools = toolRegistry.getAllTools();
 
-      // Apply agent filter if needed
-      // This could be enhanced with agent-specific tool filtering
+      // Get agent configuration to filter tools
+      const defaultAgents = getDefaultAgents();
+      const agent = defaultAgents.find(a => a.id === agentId);
+      
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
 
-      res.json({ tools });
+      // Filter tools based on agent configuration
+      const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+      
+      // Define system tools that should NOT be exposed to Claude Desktop MCP
+      const systemTools = [
+        'conversation_complete',
+        'prompt_user',
+        'delegate', // Also exclude delegate as it's internal workflow tool
+      ];
+      
+      // Filter out system tools from MCP exposure (keep them internal only)
+      const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+      // Convert to MCP format
+      const mcpTools = externalTools.map(tool => ({
+        name: tool.id,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }));
+
+      res.json({ tools: mcpTools });
     } catch (error) {
       console.error('List tools error:', error);
       res.status(500).json({ error: 'Failed to list tools' });
     }
   });
 
-  router.post('/mcp/tools/execute', async (req: Request, res: Response) => {
+  // New route for the desired URL structure: /agent-id/mcp/tools
+  router.get('/tools', async (req: Request, res: Response) => {
+    try {
+      // AgentId comes from the parent route parameter
+      const agentId = req.params.agentId || 'executive-assistant-default';
+      console.log('🔍 [MCP] Agent ID from params:', agentId, 'All params:', req.params);
+      const allTools = toolRegistry.getAllTools();
+
+      // Get agent configuration to filter tools
+      const defaultAgents = getDefaultAgents();
+      const agent = defaultAgents.find(a => a.id === agentId);
+      
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Filter tools based on agent configuration
+      const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+      
+      // Define system tools that should NOT be exposed to Claude Desktop MCP
+      const systemTools = [
+        'conversation_complete',
+        'prompt_user',
+        'delegate', // Also exclude delegate as it's internal workflow tool
+      ];
+      
+      // Filter out system tools from MCP exposure (keep them internal only)
+      const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+      // Convert to MCP format
+      const mcpTools = externalTools.map(tool => ({
+        name: tool.id,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      }));
+
+      res.json({ tools: mcpTools });
+    } catch (error) {
+      console.error('List tools error:', error);
+      res.status(500).json({ error: 'Failed to list tools' });
+    }
+  });
+
+  router.post('/tools/execute', async (req: Request, res: Response) => {
     // NEVER auto-execute tools - all tools require manual approval
     res.status(403).json({
       success: false,
@@ -454,11 +571,56 @@ export function createMCPRouter(config: MCPRouterConfig) {
     }
   });
 
+  // Start MCP server for a specific agent (stdio mode)
+  const startMCPServerForAgent = async (agentId: string): Promise<void> => {
+    try {
+      // Filter tools for the specific agent
+      const defaultAgents = getDefaultAgents();
+      const agent = defaultAgents.find(a => a.id === agentId);
+      
+      if (!agent) {
+        throw new Error(`Agent not found: ${agentId}`);
+      }
+
+      // Override the tool list handler to filter for this agent only
+      mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+        const allTools = toolRegistry.getAllTools();
+        
+        // Filter tools based on agent configuration
+        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+        
+        // Exclude system tools for Claude Desktop
+        const systemTools = ['conversation_complete', 'prompt_user', 'delegate'];
+        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+        // Convert to MCP format
+        const mcpTools = externalTools.map(tool => ({
+          name: tool.id,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        }));
+
+        return { tools: mcpTools };
+      });
+
+      // Start with stdio transport
+      const transport = new StdioServerTransport();
+      await mcpServer.connect(transport);
+      
+      process.stderr.write(`✅ MCP server connected via stdio for agent: ${agent.name}\n`);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      process.stderr.write(`❌ Failed to start MCP server for agent: ${errorMessage}\n`);
+      throw error;
+    }
+  };
+
   // Expose MCP service methods
   (router as any).getOAuthManager = () => oauthManager;
   (router as any).getToolRegistry = () => toolRegistry;
   (router as any).getMCPServer = () => mcpServer;
   (router as any).startMCPServer = startMCPServer;
+  (router as any).startMCPServerForAgent = startMCPServerForAgent;
   (router as any).stopMCPServer = stopMCPServer;
   (router as any).isServiceInitialized = () => true; // Router is always initialized
 

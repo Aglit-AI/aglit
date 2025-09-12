@@ -150,7 +150,7 @@ export function useAvailableTools(agentId?: string) {
     queryFn: async (): Promise<Tool[]> => {
       try {
         // Fetch all available tools for the user
-        const response = await fetch(getApiUrl('/users/tools'));
+        const response = await fetch(getApiUrl('/user/tools'));
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
