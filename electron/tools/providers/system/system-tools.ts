@@ -47,25 +47,25 @@ export class SystemToolsProvider extends ToolProvider {
           required: [],
         },
       },
-      {
-        id: 'delegate',
-        name: 'delegate',
-        description:
-          'Always use delegate when the task can be broken down into smaller subtasks. Provide one instruction string for the specific subtask.',
-        category: 'system',
-        providerId: 'system',
-        requiresAuth: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            instruction: {
-              type: 'string',
-              description: 'The single instruction to send (i.e. extract name and email from file y)',
-            },
-          },
-          required: ['instruction'],
-        },
-      },
+      // {
+      //   id: 'delegate',
+      //   name: 'delegate',
+      //   description:
+      //     'Always use delegate when the task can be broken down into smaller subtasks. Provide one instruction string for the specific subtask.',
+      //   category: 'system',
+      //   providerId: 'system',
+      //   requiresAuth: false,
+      //   inputSchema: {
+      //     type: 'object',
+      //     properties: {
+      //       instruction: {
+      //         type: 'string',
+      //         description: 'The single instruction to send (i.e. extract name and email from file y)',
+      //       },
+      //     },
+      //     required: ['instruction'],
+      //   },
+      // },
     ];
   }
 
@@ -112,8 +112,21 @@ export class SystemToolsProvider extends ToolProvider {
   ): Promise<CallToolResult> {
     switch (toolName) {
       case 'conversation_complete': {
+        // Debug logging for delegation detection
+        console.log('🔍 [CONVERSATION_COMPLETE] Debug context:', {
+          hasContext: !!context,
+          hasChat: !!context?.chat,
+          chatId: context?.chatId,
+          delegationLevel: context?.chat?.delegationLevel,
+          parentChatId: context?.chat?.parentChatId,
+          chatTitle: context?.chat?.title,
+          contextKeys: context ? Object.keys(context) : [],
+          chatKeys: context?.chat ? Object.keys(context.chat) : []
+        });
+
         // Handle delegation completion - merge results back to parent
         if (context?.chat?.delegationLevel && context.chat.delegationLevel > 0 && context.chat.parentChatId) {
+          console.log('✅ [CONVERSATION_COMPLETE] Detected delegated chat - routing to handleDelegatedCompletion');
           return await this.handleDelegatedCompletion(args, context);
         }
 

@@ -5,7 +5,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     id: 'executive-assistant-default',
     name: 'Executive Assistant (Google)',
     description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
+      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
     model: 'qwen3:4b-instruct',
     toolIds: [
       'google_calendar_list',

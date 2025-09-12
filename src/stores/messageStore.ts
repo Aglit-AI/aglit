@@ -43,14 +43,11 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
       const agent = agentStore.agents.find(a => a.id === agentId);
       const agentToolIds = agent?.toolIds || [];
 
-
       const byId: Record<string, any> = Object.fromEntries(
         (toolsResponse.tools || []).map((t: any) => [t.id, t])
       );
 
-      const relevantTools = agentToolIds
-        .map(id => byId[id])
-        .filter(Boolean);
+      const relevantTools = agentToolIds.map(id => byId[id]).filter(Boolean);
 
       if (relevantTools.length === 0) return 'No tools available';
 
@@ -113,14 +110,29 @@ Okay. I'll start by doing <action>.
 \`\`\`
 `;
 
-    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}`;
+    // Add most recent user request to keep the model focused on the original task
+    const mostRecentUserMessage = userMessages[userMessages.length - 1];
+    const userRequestSection = mostRecentUserMessage
+      ? `
+
+CURRENT USER REQUEST:
+"${mostRecentUserMessage.content}"
+
+Remember: Always work towards completing this specific user request. In delegation workflows, ensure all subtasks contribute to fulfilling this original request.`
+      : '';
+
+    const systemPrompt = `${globalSystemPrompt}\n\n${contextString}${userRequestSection}`;
 
     return systemPrompt;
   };
 
-  // Get filtered messages - exclude loading messages; include hidden tool results for model context
+  // Get filtered messages - exclude loading messages, empty messages; include hidden tool results for model context
   const filteredMessages = chat.messages.filter(
-    m => !m.isLoading && (!m.isHiddenFromUser || m.type === 'tool')
+    m =>
+      !m.isLoading &&
+      (!m.isHiddenFromUser || m.type === 'tool') &&
+      m.content &&
+      m.content.trim().length > 0 // Filter out empty messages
   );
   const userMessages = filteredMessages.filter(msg => msg.from?.id === 'user');
 
@@ -166,14 +178,44 @@ Okay. I'll start by doing <action>.
 
           if (!result.isError) {
             if (result.structuredContent) {
-              // Process structured content and convert to variables based on schema
-              const processedContent = result.structuredContent;
+              const fullContent = JSON.stringify(result.structuredContent);
 
-              // Apply context optimization - create variable for large structured content
-              content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || JSON.stringify(processedContent)}`;
+              // Check if content already contains variable references (from ToolExecution)
+              const hasVariableRefs = fullContent.includes('${VAR_');
+
+              if (hasVariableRefs) {
+                // Content already has field-level variables, use it directly
+                console.log(
+                  `🔧 [buildModelRequest] Using pre-variablized structured content (${fullContent.length} chars)`
+                );
+                content = `Tool ${toolResponse.toolName} responded with: ${fullContent}`;
+              } else {
+                // Create variable for the entire structured content to save tokens
+                const { createVariable } = useChatStateStore.getState();
+                const varName = createVariable(chat.id, fullContent);
+
+                console.log(
+                  `🔧 [buildModelRequest] Created variable ${varName} for structured content (${fullContent.length} chars)`
+                );
+
+                // Use the variable reference instead of full content
+                content = `Tool ${toolResponse.toolName} responded with: \${${varName}}`;
+              }
             } else {
-              // No structured content, use text content
-              content = `Tool ${toolResponse.toolName} responded with: ${result.content?.[0]?.text || 'Success'}`;
+              // No structured content, check if text content is large enough for variable
+              const textContent = result.content?.[0]?.text || 'Success';
+              if (textContent.length > 500) {
+                // Create variable for large text responses
+                const { createVariable } = useChatStateStore.getState();
+                const varName = createVariable(chat.id, textContent);
+                console.log(
+                  `🔧 [buildModelRequest] Created variable ${varName} for large text content (${textContent.length} chars)`
+                );
+                content = `Tool ${toolResponse.toolName} responded with: \${${varName}}`;
+              } else {
+                // Keep small text responses as-is
+                content = `Tool ${toolResponse.toolName} responded with: ${textContent}`;
+              }
             }
           } else {
             // Error response
@@ -191,8 +233,8 @@ Okay. I'll start by doing <action>.
       }
     }
 
-    // Apply variable substitution to all content
-    content = substituteVariables(content, contextVariables);
+    // For model context, keep variable references as-is to save tokens
+    // Variable substitution only happens in UI rendering via useVariableSubstitution hook
 
     ollamaMessages.push({
       role,

@@ -477,9 +477,10 @@ export const useChatStateStore = create<ChatState>()(
               ) {
                 // New chat created
                 const payload = eventData.data;
-                const rawChat = eventData.type === 'delegated_chat_created' && payload?.delegatedChat
-                  ? payload.delegatedChat
-                  : payload;
+                const rawChat =
+                  eventData.type === 'delegated_chat_created' && payload?.delegatedChat
+                    ? payload.delegatedChat
+                    : payload;
                 const newChat = {
                   ...rawChat,
                   createdAt: new Date(rawChat.createdAt),
@@ -533,6 +534,43 @@ export const useChatStateStore = create<ChatState>()(
                   const newChats = [...state.chats];
                   newChats[chatIndex] = updatedChat;
 
+                  return { chats: newChats };
+                });
+              } else if (eventData.type === 'message_added') {
+                // New message added to a chat
+                const { chatId, message } = eventData.data;
+                set(state => {
+                  const chatIndex = state.chats.findIndex(chat => chat.id === chatId);
+                  if (chatIndex === -1) return state; // Chat not found
+
+                  const targetChat = state.chats[chatIndex];
+                  const messageWithTimestamp = {
+                    ...message,
+                    createdAt: message.createdAt ? new Date(message.createdAt) : new Date(),
+                    updatedAt: message.updatedAt ? new Date(message.updatedAt) : new Date(),
+                  };
+
+                  // Check if message already exists to avoid duplicates
+                  const messageExists = targetChat.messages.some(
+                    m =>
+                      m.id === message.id ||
+                      (m.content === message.content &&
+                        m.from?.id === message.from?.id &&
+                        m.type === message.type)
+                  );
+
+                  if (messageExists) return state;
+
+                  const newChats = [...state.chats];
+                  newChats[chatIndex] = {
+                    ...targetChat,
+                    messages: [...targetChat.messages, messageWithTimestamp],
+                    updatedAt: new Date(),
+                  };
+
+                  console.log(
+                    `🔄 [CHAT STREAM] Added message to chat ${chatId}: ${message.type} from ${message.from?.name}`
+                  );
                   return { chats: newChats };
                 });
               } else if (eventData.type === 'chat_deleted') {

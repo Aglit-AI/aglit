@@ -82,15 +82,19 @@ export function ChatView({
             : messages.filter(
                 message => message.isHiddenFromUser !== true && message.type !== 'tool'
               )
-          ).map((message, index) => (
-            <ChatMessage
-              key={index}
-              message={message}
-              chatId={chatId}
-              messageIndex={index}
-              isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
-            />
-          ))
+          )
+            .filter(
+              message => message.content && message.content.trim().length > 0 // Filter empty messages
+            )
+            .map((message, index) => (
+              <ChatMessage
+                key={index}
+                message={message}
+                chatId={chatId}
+                messageIndex={index}
+                isBrowserActive={isBrowserActive && index === messages.length - 1} // Only show browser for last assistant message
+              />
+            ))
         )}
 
         {/* sentinel removed; we programmatically scroll the container */}
