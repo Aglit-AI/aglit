@@ -103,14 +103,17 @@ export class ClaudeCodeToolProvider implements ToolProvider {
       // Get additional argument flags from agent configuration if available
       const additionalFlags = await this.getAdditionalFlags(context);
 
-      // Build Claude CLI command
+      // Build Claude CLI command with stdin pipe to avoid hanging
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
-      let command = claudeCliName;
+      let command = `echo "" | ${claudeCliName}`;
 
       // Add additional flags from agent configuration
       if (additionalFlags.length > 0) {
         command += ` ${additionalFlags.join(' ')}`;
       }
+
+      // Add print flag for non-interactive mode
+      command += ` --print`;
 
       // Add tools specification if provided
       if (tools.length > 0) {
@@ -123,14 +126,13 @@ export class ClaudeCodeToolProvider implements ToolProvider {
 
       console.log(`🤖 [CLAUDE-CODE] Executing Claude CLI in ${workingDirectory}: "${prompt.substring(0, 100)}${prompt.length > 100 ? '...' : ''}"`);
 
-      // Execute Claude CLI using the execute_command tool
+      // Execute Claude CLI using the execute_command tool with streaming enabled (no timeout)
       const executeResult = await this.toolRegistry.executeTool(
         'execute_command',
         {
           command,
           workingDirectory,
-          timeout: 300000, // 5 minutes for complex tasks
-          streaming: false
+          streaming: true // Enable streaming for real-time debugging
         },
         context?.userId || 'system',
         context?.chatId,
