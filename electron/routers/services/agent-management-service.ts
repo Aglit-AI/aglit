@@ -56,33 +56,31 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
     model: 'qwen3:4b-instruct',
     toolIds: [
+      // Comprehensive Browser Automation Tools (ModularBrowserProvider)
       'browse_website',
-      'find_element_by_description',
+      'get_page_elements',
       'click_element',
-      'type_text',
-      'wait_for_element',
-      'screenshot',
-      'execute_javascript',
-      'get_console_logs',
+      'input_text',
+      'scroll_page',
+      'extract_page_content',
       'search_network_logs',
-      'get_network_log_details',
-      'get_accessibility_tree',
-      'close_browser_mcp',
+      'close_browser_session',
+      // Agent Builder Tools
+      'execute_javascript',
     ],
     contextsByTool: {},
     autoExecuteTools: {
+      // Comprehensive Browser Automation Tools
       browse_website: true, // Auto-execute website browsing
-      find_element_by_description: true, // Auto-execute smart element finding
+      get_page_elements: true, // Auto-execute page element discovery
       click_element: true, // Auto-execute element clicking
-      type_text: true, // Auto-execute text input
-      wait_for_element: true, // Auto-execute element waiting
-      screenshot: true, // Auto-execute screenshot capture
-      execute_javascript: true, // Auto-execute JavaScript with network search
-      get_console_logs: true, // Auto-execute console logging
+      input_text: true, // Auto-execute text input
+      scroll_page: true, // Auto-execute page scrolling
+      extract_page_content: true, // Auto-execute content extraction
       search_network_logs: true, // Auto-execute network log search
-      get_network_log_details: true, // Auto-execute network log analysis
-      get_accessibility_tree: true, // Auto-execute accessibility tree analysis
-      close_browser_mcp: true, // Auto-execute session closing
+      close_browser_session: true, // Auto-execute session closing
+      // Agent Builder Tools
+      execute_javascript: true, // Auto-execute JavaScript with network search
     },
   },
   {
@@ -107,19 +105,16 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'update_agent',
       // Custom tool generation
       'create_tool',
-      // Browser automation tools for learning workflows
+      // Comprehensive Browser Automation Tools (superset of Browser Explorer)
       'browse_website',
-      'find_element_by_description',
+      'get_page_elements',
       'click_element',
-      'type_text',
-      'wait_for_element',
-      'screenshot',
-      'execute_javascript',
-      'get_console_logs',
+      'input_text',
+      'scroll_page',
+      'extract_page_content',
       'search_network_logs',
-      'get_network_log_details',
-      'get_accessibility_tree',
-      'close_browser_mcp',
+      'close_browser_session',
+      'execute_javascript',
     ],
     contextsByTool: {},
     autoExecuteTools: {
@@ -133,19 +128,16 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       create_agent: true,
       update_agent: true,
       create_tool: true,
-      // Browser tools for active workflow learning
+      // Comprehensive Browser Automation Tools (superset of Browser Explorer)
       browse_website: true,
-      find_element_by_description: true,
+      get_page_elements: true,
       click_element: true,
-      type_text: true,
-      wait_for_element: true,
-      screenshot: true,
-      execute_javascript: true,
-      get_console_logs: true,
+      input_text: true,
+      scroll_page: true,
+      extract_page_content: true,
       search_network_logs: true,
-      get_network_log_details: true,
-      get_accessibility_tree: true,
-      close_browser_mcp: true,
+      close_browser_session: true,
+      execute_javascript: true,
     },
   },
 ];

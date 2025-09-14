@@ -2,15 +2,19 @@ import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types.js';
 
+const execAsync = promisify(exec);
+
 export class BrowserSessionManager {
-  private sessions: Map<string, BrowserSession> = new Map();
+  public sessions: Map<string, BrowserSession> = new Map();
   private defaultSessionId = 'default';
-  
+
   // Network logging constants - preserve logs like Chrome DevTools "Preserve log" option
-  private static readonly MAX_NETWORK_LOGS = 2000; // Chrome DevTools typically shows ~1000-2000
-  private static readonly MAX_CONSOLE_LOGS = 1000;
+  private static readonly MAX_NETWORK_LOGS = 50000; // Chrome DevTools typically shows ~1000-2000
+  private static readonly MAX_CONSOLE_LOGS = 50000;
 
   constructor() {
     console.log('🔧 [BrowserSessionManager] Initialized with persistent logging enabled');
@@ -22,12 +26,12 @@ export class BrowserSessionManager {
    */
   addNetworkLog(session: BrowserSession, logEntry: NetworkLogEntry): void {
     session.networkLogs.push(logEntry);
-    
+
     // Implement circular buffer - remove oldest entries if we exceed the limit
     if (session.networkLogs.length > BrowserSessionManager.MAX_NETWORK_LOGS) {
       const overflow = session.networkLogs.length - BrowserSessionManager.MAX_NETWORK_LOGS;
       session.networkLogs.splice(0, overflow);
-      
+
       // Log when we start discarding old logs (for debugging)
       if (overflow === 1) {
         console.log(`📝 [BrowserSessionManager] Network log buffer reached limit (${BrowserSessionManager.MAX_NETWORK_LOGS}), starting to discard oldest entries`);
@@ -40,7 +44,7 @@ export class BrowserSessionManager {
    */
   addConsoleLog(session: BrowserSession, logEntry: ConsoleLogEntry): void {
     session.consoleLogs.push(logEntry);
-    
+
     // Implement circular buffer for console logs too
     if (session.consoleLogs.length > BrowserSessionManager.MAX_CONSOLE_LOGS) {
       const overflow = session.consoleLogs.length - BrowserSessionManager.MAX_CONSOLE_LOGS;
@@ -49,13 +53,24 @@ export class BrowserSessionManager {
   }
 
   private getChromeProfilePath(): string {
-    // Default Chrome profile path on macOS (nested Default directory)
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Default', 'Default');
+    // Default Chrome profile path on macOS
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Default');
   }
 
   private getAutomationProfilePath(): string {
     // Dedicated automation profile path
     return path.join(os.homedir(), 'Library', 'Application Support', 'PlaywrightAutomation');
+  }
+
+  private getChromePath(): string {
+    // Standard Chrome installation path on macOS
+    const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+    if (!fs.existsSync(chromePath)) {
+      throw new Error(`Chrome not found at ${chromePath}. Please install Google Chrome to use browser automation.`);
+    }
+
+    return chromePath;
   }
 
   private async createAutomationProfile(): Promise<string> {
@@ -67,6 +82,19 @@ export class BrowserSessionManager {
     return automationPath;
   }
 
+  generateUniqueSessionId(): string {
+    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  private async isChromeRunning(): Promise<boolean> {
+    try {
+      const { stdout } = await execAsync('pgrep -f "Google Chrome"');
+      return stdout.trim().length > 0;
+    } catch (error) {
+      return false; // pgrep returns non-zero exit code when no processes found
+    }
+  }
+
   async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing'): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
@@ -74,6 +102,15 @@ export class BrowserSessionManager {
     }
 
     console.log(`🚀 [BrowserSessionManager] Creating new session: ${sessionId} with profile: ${profileMode}`);
+
+    // Validate Chrome installation early for all profile modes
+    try {
+      const chromePath = this.getChromePath();
+      console.log(`🔗 [BrowserSessionManager] Using Chrome at: ${chromePath}`);
+    } catch (error) {
+      console.error(`❌ [BrowserSessionManager] Chrome validation failed: ${error}`);
+      throw error;
+    }
 
     let browser: Browser | undefined;
     let context: BrowserContext;
@@ -83,11 +120,17 @@ export class BrowserSessionManager {
       if (profileMode === 'existing') {
         // Use existing Chrome profile
         const chromeProfilePath = this.getChromeProfilePath();
-        
+
         if (!fs.existsSync(chromeProfilePath)) {
           console.warn(`⚠️ [BrowserSessionManager] Chrome profile not found at ${chromeProfilePath}, falling back to isolated mode`);
           profileMode = 'isolated';
         } else {
+          // Check if Chrome is running (profile conflict warning)
+          const chromeRunning = await this.isChromeRunning();
+          if (chromeRunning) {
+            console.warn(`⚠️ [BrowserSessionManager] Chrome is currently running. Profile sharing may cause conflicts. Consider closing Chrome or using 'dedicated' profile mode.`);
+          }
+          
           console.log(`🔗 [BrowserSessionManager] Using existing Chrome profile: ${chromeProfilePath}`);
           context = await chromium.launchPersistentContext(chromeProfilePath, {
             headless: false,
@@ -106,17 +149,21 @@ export class BrowserSessionManager {
       }
 
       if (profileMode === 'dedicated') {
-        // Create dedicated automation profile
+        // Create dedicated automation profile using actual Chrome
         const automationPath = await this.createAutomationProfile();
+        const chromePath = this.getChromePath();
         context = await chromium.launchPersistentContext(automationPath, {
+          executablePath: chromePath,
           headless: false,
           args: ['--no-first-run', '--no-default-browser-check'],
           viewport: { width: 1280, height: 720 }
         });
         page = context.pages()[0] || await context.newPage();
       } else if (profileMode === 'isolated') {
-        // Create isolated browser instance
+        // Create isolated browser instance using actual Chrome
+        const chromePath = this.getChromePath();
         browser = await chromium.launch({
+          executablePath: chromePath,
           headless: false,
           args: ['--no-first-run', '--no-default-browser-check'],
         });
@@ -142,7 +189,7 @@ export class BrowserSessionManager {
 
       // Set up network logging - capture ALL requests like Chrome DevTools
       await this.setupNetworkLogging(session);
-      
+
       // Set up console logging
       await this.setupConsoleLogging(session);
 
@@ -157,7 +204,7 @@ export class BrowserSessionManager {
 
   private async setupNetworkLogging(session: BrowserSession): Promise<void> {
     const { page, sessionId } = session;
-    
+
     page.on('request', async (request) => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;
@@ -195,7 +242,7 @@ export class BrowserSessionManager {
 
       // Store request ID on the request for response matching
       (request as any).__logId = requestId;
-      
+
       // Add to network logs with circular buffer management (preserve logs like Chrome DevTools)
       this.addNetworkLog(currentSession, logEntry);
     });
@@ -214,24 +261,24 @@ export class BrowserSessionManager {
         const contentType = response.headers()['content-type'] || '';
         const contentLength = parseInt(response.headers()['content-length'] || '0');
         const contentEncoding = response.headers()['content-encoding'] || '';
-        
+
         // Skip binary content types that are unlikely to contain searchable text
-        const isBinary = contentType.includes('image/') || 
-                        contentType.includes('video/') || 
-                        contentType.includes('audio/') || 
-                        contentType.includes('application/pdf') ||
-                        contentType.includes('application/zip') ||
-                        contentType.includes('application/octet-stream');
-        
+        const isBinary = contentType.includes('image/') ||
+          contentType.includes('video/') ||
+          contentType.includes('audio/') ||
+          contentType.includes('application/pdf') ||
+          contentType.includes('application/zip') ||
+          contentType.includes('application/octet-stream');
+
         // Also skip very large responses to avoid memory issues
         const isTooBig = contentLength > 100 * 1024 * 1024; // 100MB limit
-        
+
         if (!isBinary && !isTooBig) {
           try {
             // Try to get body as buffer first for better encoding handling
             try {
               const body = (await response.body()).toString('utf-8');
-              
+
               // Keep more content for GraphQL responses since they often contain search terms
               const maxLength = (response.url().includes('graphql') ||
                 (request.postData() && request.postData()!.includes('query'))) ? 50000 : 15000;
@@ -261,33 +308,40 @@ export class BrowserSessionManager {
         }
 
         // Find the corresponding request log entry using the unique request ID
+        let matchedRequest = false;
         if (requestId) {
           const requestIndex = currentSession.networkLogs.findIndex(log => log.id === requestId);
           if (requestIndex !== -1) {
+            // Successfully found the matching request - update it with response data
             currentSession.networkLogs[requestIndex].status = response.status();
             currentSession.networkLogs[requestIndex].responseHeaders = response.headers();
             currentSession.networkLogs[requestIndex].responseBody = responseBody;
             currentSession.networkLogs[requestIndex].size = response.headers()['content-length']
               ? parseInt(response.headers()['content-length']) : (responseBody ? responseBody.length : undefined);
-            return; // Successfully matched request and response
+            matchedRequest = true;
+          } else {
+            console.warn(`⚠️ [BrowserSessionManager] No matching request found for response ID: ${requestId} ${response.request().method()} ${response.url()}`);
           }
         }
 
-        // Fallback: Create a standalone response entry if no matching request found
-        const logEntry: NetworkLogEntry = {
-          id: `resp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          timestamp: Date.now(),
-          url: response.url(),
-          method: response.request().method() || 'GET',
-          status: response.status(),
-          responseHeaders: response.headers(),
-          resourceType: response.request().resourceType(),
-          responseBody,
-          requestBody: response.request().postData() || undefined, // Include request data for fallback entries
-          size: response.headers()['content-length']
-            ? parseInt(response.headers()['content-length']) : (responseBody ? responseBody.length : undefined),
-        };
-        this.addNetworkLog(currentSession, logEntry);
+        // Only create fallback entry if we couldn't match to existing request
+        if (!matchedRequest) {
+          const logEntry: NetworkLogEntry = {
+            id: `resp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            timestamp: Date.now(),
+            url: response.url(),
+            method: response.request().method() || 'GET',
+            status: response.status(),
+            responseHeaders: response.headers(),
+            resourceType: response.request().resourceType(),
+            responseBody,
+            requestBody: response.request().postData() || undefined, // Include request data for fallback entries
+            requestHeaders: response.request().headers(), // Preserve request headers for searchability
+            size: response.headers()['content-length']
+              ? parseInt(response.headers()['content-length']) : (responseBody ? responseBody.length : undefined),
+          };
+          this.addNetworkLog(currentSession, logEntry);
+        }
       } catch (error) {
         console.error(`❌ [BrowserSessionManager] Error processing response: ${error}`);
       }
@@ -296,7 +350,7 @@ export class BrowserSessionManager {
 
   private async setupConsoleLogging(session: BrowserSession): Promise<void> {
     const { page, sessionId } = session;
-    
+
     page.on('console', (msg) => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;

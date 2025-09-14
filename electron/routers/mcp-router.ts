@@ -20,7 +20,7 @@ import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p
 import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
 import { ChatService } from '../services/chat-service.js';
 import { UserToolsService } from './services/user-tools-service.js';
-import { ModularBrowserProvider as BrowserProvider } from '../tools/providers/browser/modular-browser-provider.js';
+import { ModularBrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -124,15 +124,14 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
                     <button onclick="window.close()" class="w-full ${buttonColor} text-white px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-opacity-50">
                         Close Window
                     </button>
-                    ${
-                      !success
-                        ? `
+                    ${!success
+      ? `
                     <button onclick="window.history.back()" class="w-full bg-warm-100 hover:bg-warm-200 text-warm-800 px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-warm-500 focus:ring-offset-2 focus:ring-opacity-50">
                         Try Again
                     </button>
                     `
-                        : ''
-                    }
+      : ''
+    }
                 </div>
             </div>
             
@@ -147,9 +146,8 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
     
     <script>
         // Auto-close after 5 seconds on success
-        ${
-          success
-            ? `
+        ${success
+      ? `
         let countdown = 5;
         const button = document.querySelector('button');
         const originalText = button.textContent;
@@ -169,8 +167,8 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
             updateCountdown();
         }, 2000);
         `
-            : ''
-        }
+      : ''
+    }
         
         // Handle keyboard shortcuts
         document.addEventListener('keydown', function(e) {
@@ -216,7 +214,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Initialize OAuth manager and tool registry
   const oauthManager = new OAuthManager();
   const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
-  
+
   // Initialize AgentManagementService for dependency injection
   const agentManagementService = new AgentManagementService(toolRegistry);
 
@@ -255,12 +253,12 @@ export function createMCPRouter(config: MCPRouterConfig) {
         // HTTP mode: require manual approval
         throw new Error(`Tool execution blocked: ${request.params.name} requires manual approval`);
       }
-      
+
       // MCP mode: execute tools directly
       try {
         const toolName = request.params.name;
         const args = request.params.arguments || {};
-        
+
         // Find the tool in our registry
         const tool = toolRegistry.getTool(toolName);
         if (!tool || !tool.execute) {
@@ -500,17 +498,17 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
       // Get agent configuration to filter tools
       const agent = await agentManagementService.getAgent(agentId);
-      
+
       if (!agent) {
         return res.status(404).json({ error: 'Agent not found' });
       }
 
       // Filter tools based on agent configuration
       const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-      
+
       // System tools have been moved to frontend - no backend tools to exclude
       const systemTools: string[] = [];
-      
+
       // Filter out system tools from MCP exposure (keep them internal only)
       const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
 
@@ -538,17 +536,17 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
       // Get agent configuration to filter tools
       const agent = await agentManagementService.getAgent(agentId);
-      
+
       if (!agent) {
         return res.status(404).json({ error: 'Agent not found' });
       }
 
       // Filter tools based on agent configuration
       const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-      
+
       // System tools have been moved to frontend - no backend tools to exclude
       const systemTools: string[] = [];
-      
+
       // Filter out system tools from MCP exposure (keep them internal only)
       const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
 
@@ -601,7 +599,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
     try {
       // Filter tools for the specific agent
       const agent = await agentManagementService.getAgent(agentId);
-      
+
       if (!agent) {
         throw new Error(`Agent not found: ${agentId}`);
       }
@@ -609,10 +607,10 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Override the tool list handler to filter for this agent only
       mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
         const allTools = toolRegistry.getAllTools();
-        
+
         // Filter tools based on agent configuration
         const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-        
+
         // System tools have been moved to frontend - no backend tools to exclude
         const systemTools: string[] = [];
         const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
@@ -630,7 +628,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Start with stdio transport
       const transport = new StdioServerTransport();
       await mcpServer.connect(transport);
-      
+
       process.stderr.write(`✅ MCP server connected via stdio for agent: ${agent.name}\n`);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
