@@ -118,8 +118,9 @@ export class BrowserSessionManager {
 
     try {
       if (profileMode === 'existing') {
-        // Use existing Chrome profile
+        // Use existing Chrome profile with actual Chrome executable
         const chromeProfilePath = this.getChromeProfilePath();
+        const chromePath = this.getChromePath();
 
         if (!fs.existsSync(chromeProfilePath)) {
           console.warn(`⚠️ [BrowserSessionManager] Chrome profile not found at ${chromeProfilePath}, falling back to isolated mode`);
@@ -128,11 +129,14 @@ export class BrowserSessionManager {
           // Check if Chrome is running (profile conflict warning)
           const chromeRunning = await this.isChromeRunning();
           if (chromeRunning) {
-            console.warn(`⚠️ [BrowserSessionManager] Chrome is currently running. Profile sharing may cause conflicts. Consider closing Chrome or using 'dedicated' profile mode.`);
+            console.warn(`⚠️ [BrowserSessionManager] Chrome is currently running. This may cause profile conflicts.`);
+            console.warn(`⚠️ [BrowserSessionManager] For best results, close Chrome first or the automation may not have access to your profile data.`);
           }
-          
+
           console.log(`🔗 [BrowserSessionManager] Using existing Chrome profile: ${chromeProfilePath}`);
+          console.log(`🔗 [BrowserSessionManager] Using Chrome executable: ${chromePath}`);
           context = await chromium.launchPersistentContext(chromeProfilePath, {
+            executablePath: chromePath, // Use actual Chrome instead of Chromium
             headless: false,
             args: [
               '--no-first-run',
