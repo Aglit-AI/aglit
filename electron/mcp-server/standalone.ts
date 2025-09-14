@@ -97,10 +97,6 @@ async function getAgentConfig() {
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
   } catch (error) {
     process.stderr.write(`⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`);
-    // Default to Executive Assistant for executive-assistant-default
-    if (agentId === 'executive-assistant-default') {
-      agentName = 'Executive Assistant';
-    }
   }
 }
 
@@ -112,13 +108,13 @@ function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     try {
       process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}\n`);
-      
+
       // Make request to our HTTP endpoint
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/${agentId}/mcp/tools`;
       const response = await makeHttpRequest(url);
-      
+
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools\n`);
-      
+
       return {
         tools: response.tools || [],
       };
@@ -132,9 +128,9 @@ function setupMCPHandlers(server: Server) {
     try {
       const toolName = request.params.name;
       const args = request.params.arguments || {};
-      
+
       process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolName} with args: ${JSON.stringify(args)}\n`);
-      
+
       // Call the agent tool execution endpoint
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/tools/execute`;
       const response = await makeHttpRequest(url, {
@@ -147,30 +143,33 @@ function setupMCPHandlers(server: Server) {
             arguments: args,
           },
           _meta: {
-            userId: 'claude-desktop-user', // Default user for Claude Desktop
+            userId: '3p-integration', // Default user for Claude Desktop
           }
         },
       });
-      
+
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
-      
-      // Return the response in MCP format
-      // Extract just the formatted text content, not the entire JSON structure
-      let textContent = '';
-      
+
+      // The backend now returns properly formatted MCP responses via ToolRegistry
+      // We can use the response directly
       if (response.result && response.result.content && Array.isArray(response.result.content)) {
-        // Extract text from the content array
-        textContent = response.result.content
-          .filter((item: any) => item.type === 'text')
-          .map((item: any) => item.text)
-          .join('\n');
-      } else if (typeof response.result === 'string') {
-        textContent = response.result;
-      } else {
-        // Fallback to JSON string if we can't extract text
-        textContent = JSON.stringify(response.result, null, 2);
+        // Backend returned properly formatted MCP response
+        return {
+          content: response.result.content,
+          isError: response.result.isError || false,
+        };
       }
-      
+
+      // Fallback for any legacy responses that aren't properly formatted
+      let textContent = '';
+      if (typeof response.result === 'string') {
+        textContent = response.result;
+      } else if (response.result && typeof response.result === 'object') {
+        textContent = JSON.stringify(response.result, null, 2);
+      } else {
+        textContent = String(response.result || 'No content');
+      }
+
       return {
         content: [
           {
@@ -179,12 +178,12 @@ function setupMCPHandlers(server: Server) {
             mimeType: 'text/markdown',
           },
         ],
-        isError: response.result?.is_error || false,
+        isError: response.result?.isError || false,
       };
-      
+
     } catch (error) {
       process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${error}\n`);
-      
+
       // Return error in MCP format
       return {
         content: [
@@ -212,7 +211,7 @@ async function main() {
   try {
     process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}\n`);
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
-    
+
     // Test connection to backend
     try {
       const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
@@ -221,10 +220,10 @@ async function main() {
     } catch (error) {
       process.stderr.write(`⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`);
     }
-    
+
     // Load agent configuration
     await getAgentConfig();
-    
+
     // Create server with proper agent name
     const serverName = agentName.toLowerCase().replace(/\s+/g, '-');
     server = new Server(
@@ -240,17 +239,17 @@ async function main() {
         },
       }
     );
-    
+
     // Setup handlers
     setupMCPHandlers(server);
-    
+
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    
+
     process.stderr.write(`✅ [MCP Stdio] MCP server connected via stdio\n`);
     process.stderr.write(`📋 [MCP Stdio] Agent: ${agentName} (${agentId})\n`);
     process.stderr.write(`🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`);
-    
+
   } catch (error) {
     process.stderr.write(`❌ [MCP Stdio] Failed to start server: ${error}\n`);
     process.exit(1);

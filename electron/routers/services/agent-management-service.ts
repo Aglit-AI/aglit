@@ -1,4 +1,7 @@
 import { Request, Response } from 'express';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 
 import {
   UpdatedChatContext,
@@ -8,7 +11,16 @@ import {
   TextContent,
   JSONRPCResponse
 } from '../../../shared/types/api.js';
-import { AgentConfig, ToolName } from '../../../shared/types/agent-types.js';
+import {
+  AgentConfig,
+  ToolName,
+  AgentVersion,
+  AgentVersionHistory,
+  AgentVersionDelta,
+  VersionChange,
+  CompareVersionsRequest,
+  CompareVersionsResponse
+} from '../../../shared/types/agent-types.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 
 // Helper function to get tool context with fallback to default
@@ -16,135 +28,367 @@ const getToolContext = (toolName: string, agentContexts?: Record<string, string>
   return agentContexts?.[toolName] || `Use the ${toolName} tool`;
 };
 
-export class AgentManagementService {
-  private defaultAgents: AgentConfig[] = [
-    {
-      id: 'executive-assistant-default',
-      name: 'Executive Assistant',
-      description:
-        'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
-      model: 'qwen3:4b-instruct',
-      toolIds: [
-        'google_drive_list',
-        'google_drive_read_file',
-        'gmail_list_messages',
-        'gmail_send_message',
-      ],
-      contextsByTool: {},
-      autoExecuteTools: {
-        google_drive_list: true,
-        google_drive_read_file: true,
-        gmail_list_messages: true,
-        gmail_send_message: false, // Email sending requires approval
-      },
+const DEFAULT_AGENTS: AgentConfig[] = [
+  {
+    id: 'executive-assistant-default',
+    name: 'Executive Assistant',
+    description:
+      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
+    model: 'qwen3:4b-instruct',
+    toolIds: [
+      'google_drive_list',
+      'google_drive_read_file',
+      'gmail_list_messages',
+      'gmail_send_message',
+    ],
+    contextsByTool: {},
+    autoExecuteTools: {
+      google_drive_list: true,
+      google_drive_read_file: true,
+      gmail_list_messages: true,
+      gmail_send_message: false, // Email sending requires approval
     },
-    {
-      id: 'browser-explorer',
-      name: 'Browser Explorer',
-      description:
-        'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
-      model: 'qwen3:4b-instruct',
-      toolIds: [
-        'browse_website',
-        'get_interactable_elements',
-        'get_page_structure',
-        'click_element',
-        'type_text',
-        'wait_for_element',
-        'screenshot',
-        'get_network_logs',
-        'get_console_logs',
-        'get_network_log_details',
-        'close_browser_mcp',
-      ],
-      contextsByTool: {},
-      autoExecuteTools: {
-        browse_website: true, // Auto-execute website browsing
-        get_interactable_elements: true, // Auto-execute element discovery
-        get_page_structure: true, // Auto-execute page analysis
-        click_element: true, // Auto-execute element clicking
-        type_text: true, // Auto-execute text input
-        wait_for_element: true, // Auto-execute element waiting
-        screenshot: true, // Auto-execute screenshot capture
-        get_network_logs: true, // Auto-execute network logging
-        get_console_logs: true, // Auto-execute console logging
-        get_network_log_details: true, // Auto-execute network log analysis
-        close_browser_mcp: true, // Auto-execute session closing
-      },
+  },
+  {
+    id: 'browser-explorer',
+    name: 'Browser Explorer',
+    description:
+      'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
+    model: 'qwen3:4b-instruct',
+    toolIds: [
+      'browse_website',
+      'find_element_by_description',
+      'click_element',
+      'type_text',
+      'wait_for_element',
+      'screenshot',
+      'execute_javascript',
+      'get_console_logs',
+      'search_network_logs',
+      'get_network_log_details',
+      'get_accessibility_tree',
+      'close_browser_mcp',
+    ],
+    contextsByTool: {},
+    autoExecuteTools: {
+      browse_website: true, // Auto-execute website browsing
+      find_element_by_description: true, // Auto-execute smart element finding
+      click_element: true, // Auto-execute element clicking
+      type_text: true, // Auto-execute text input
+      wait_for_element: true, // Auto-execute element waiting
+      screenshot: true, // Auto-execute screenshot capture
+      execute_javascript: true, // Auto-execute JavaScript with network search
+      get_console_logs: true, // Auto-execute console logging
+      search_network_logs: true, // Auto-execute network log search
+      get_network_log_details: true, // Auto-execute network log analysis
+      get_accessibility_tree: true, // Auto-execute accessibility tree analysis
+      close_browser_mcp: true, // Auto-execute session closing
     },
-    {
-      id: 'agent-builder',
-      name: 'Agent Builder',
-      description:
-        'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them by using execute_tool to validate that tools work correctly with real parameters. You can discover tools using list_tool_names, get detailed schemas with get_tool_details, create new agents with create_agent, update existing agents with update_agent, and generate custom MCP tools with create_tool. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. Always validate your recommendations through active testing rather than theoretical analysis.',
-      model: 'qwen3:4b-instruct',
-      toolIds: [
-        // Core system tools
-        'get_system_prompt',
-        'conversation_complete',
-        'conversation_failed',
-        'prompt_user',
-        // Tool discovery and analysis tools
-        'list_tool_names',
-        'get_tool_details',
-        // Meta tool for active testing
-        'execute_tool',
-        // Agent management tools
-        'create_agent',
-        'update_agent',
-        // Custom tool generation
-        'create_tool',
-        // Browser automation tools for learning workflows
-        'browse_website',
-        'get_interactable_elements',
-        'get_page_structure',
-        'click_element',
-        'type_text',
-        'wait_for_element',
-        'screenshot',
-        'get_network_logs',
-        'get_console_logs',
-        'get_network_log_details',
-        'close_browser_mcp',
-      ],
-      contextsByTool: {},
-      autoExecuteTools: {
-        get_system_prompt: true,
-        conversation_complete: true,
-        conversation_failed: true,
-        prompt_user: true,
-        list_tool_names: true,
-        get_tool_details: true,
-        execute_tool: true,
-        create_agent: true,
-        update_agent: true,
-        create_tool: true,
-        // Browser tools for active workflow learning
-        browse_website: true,
-        get_interactable_elements: true,
-        get_page_structure: true,
-        click_element: true,
-        type_text: true,
-        wait_for_element: true,
-        screenshot: true,
-        get_network_logs: true,
-        get_console_logs: true,
-        get_network_log_details: true,
-        close_browser_mcp: true,
-      },
+  },
+  {
+    id: 'agent-builder',
+    name: 'Agent Builder',
+    description:
+      'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
+    model: 'qwen3:4b-instruct',
+    toolIds: [
+      // Core system tools
+      'get_system_prompt',
+      'conversation_complete',
+      'conversation_failed',
+      'prompt_user',
+      // Tool discovery and analysis tools
+      'list_tool_names',
+      'get_tool_details',
+      // Meta tool for active testing
+      'execute_tool',
+      // Agent management tools
+      'create_agent',
+      'update_agent',
+      // Custom tool generation
+      'create_tool',
+      // Browser automation tools for learning workflows
+      'browse_website',
+      'find_element_by_description',
+      'click_element',
+      'type_text',
+      'wait_for_element',
+      'screenshot',
+      'execute_javascript',
+      'get_console_logs',
+      'search_network_logs',
+      'get_network_log_details',
+      'get_accessibility_tree',
+      'close_browser_mcp',
+    ],
+    contextsByTool: {},
+    autoExecuteTools: {
+      get_system_prompt: true,
+      conversation_complete: true,
+      conversation_failed: true,
+      prompt_user: true,
+      list_tool_names: true,
+      get_tool_details: true,
+      execute_tool: true,
+      create_agent: true,
+      update_agent: true,
+      create_tool: true,
+      // Browser tools for active workflow learning
+      browse_website: true,
+      find_element_by_description: true,
+      click_element: true,
+      type_text: true,
+      wait_for_element: true,
+      screenshot: true,
+      execute_javascript: true,
+      get_console_logs: true,
+      search_network_logs: true,
+      get_network_log_details: true,
+      get_accessibility_tree: true,
+      close_browser_mcp: true,
     },
-  ];
+  },
+];
 
-  constructor(private toolRegistry: ToolRegistry) { }
+export class AgentManagementService {
+
+  private userCreatedAgents: Map<string, AgentConfig> = new Map();
+  private agentsStoragePath: string;
+  private agentVersions: Map<string, AgentVersionHistory> = new Map();
+  private versionsStoragePath: string;
+
+  constructor(private toolRegistry: ToolRegistry) {
+    // Set up persistent storage paths
+    this.agentsStoragePath = path.join(os.homedir(), '.enterprise-desktop', 'agents.json');
+    this.versionsStoragePath = path.join(os.homedir(), '.enterprise-desktop', 'agent-versions.json');
+
+    // Load existing data from disk
+    this.loadAgentsFromDisk();
+    this.loadVersionsFromDisk();
+  }
+
+  private loadAgentsFromDisk(): void {
+    try {
+      // Ensure the directory exists
+      const storageDir = path.dirname(this.agentsStoragePath);
+      if (!fs.existsSync(storageDir)) {
+        fs.mkdirSync(storageDir, { recursive: true });
+      }
+
+      // Load agents if file exists
+      if (fs.existsSync(this.agentsStoragePath)) {
+        const agentsData = fs.readFileSync(this.agentsStoragePath, 'utf8');
+        const agentsArray: AgentConfig[] = JSON.parse(agentsData);
+
+        // Clear existing and load from file
+        this.userCreatedAgents.clear();
+        agentsArray.forEach(agent => {
+          this.userCreatedAgents.set(agent.id, agent);
+        });
+
+        console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from disk`);
+      } else {
+        console.log(`📋 [AgentManagement] No existing agents file found, starting fresh`);
+      }
+    } catch (error) {
+      console.error('⚠️ [AgentManagement] Failed to load agents from disk:', error);
+    }
+  }
+
+  private saveAgentsToDisk(): void {
+    try {
+      // Convert Map to array for storage
+      const agentsArray = Array.from(this.userCreatedAgents.values());
+
+      // Ensure directory exists
+      const storageDir = path.dirname(this.agentsStoragePath);
+      if (!fs.existsSync(storageDir)) {
+        fs.mkdirSync(storageDir, { recursive: true });
+      }
+
+      // Save to file
+      fs.writeFileSync(this.agentsStoragePath, JSON.stringify(agentsArray, null, 2));
+      console.log(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to disk`);
+    } catch (error) {
+      console.error('⚠️ [AgentManagement] Failed to save agents to disk:', error);
+    }
+  }
+
+  private loadVersionsFromDisk(): void {
+    try {
+      if (fs.existsSync(this.versionsStoragePath)) {
+        const versionsData = fs.readFileSync(this.versionsStoragePath, 'utf8');
+        const versionsArray: AgentVersionHistory[] = JSON.parse(versionsData);
+
+        this.agentVersions.clear();
+        versionsArray.forEach(versionHistory => {
+          this.agentVersions.set(versionHistory.agentId, versionHistory);
+        });
+
+        console.log(`✅ [AgentManagement] Loaded ${versionsArray.length} agent version histories from disk`);
+      }
+    } catch (error) {
+      console.error('⚠️ [AgentManagement] Failed to load versions from disk:', error);
+    }
+  }
+
+  private saveVersionsToDisk(): void {
+    try {
+      const versionsArray = Array.from(this.agentVersions.values());
+
+      // Ensure directory exists
+      const storageDir = path.dirname(this.versionsStoragePath);
+      if (!fs.existsSync(storageDir)) {
+        fs.mkdirSync(storageDir, { recursive: true });
+      }
+
+      fs.writeFileSync(this.versionsStoragePath, JSON.stringify(versionsArray, null, 2));
+      console.log(`💾 [AgentManagement] Saved ${versionsArray.length} agent version histories to disk`);
+    } catch (error) {
+      console.error('⚠️ [AgentManagement] Failed to save versions to disk:', error);
+    }
+  }
+
+  private generateVersion(): string {
+    return `v${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  private createVersionFromAgent(agent: AgentConfig, changelog?: string, parentVersion?: string): AgentVersion {
+    const now = new Date().toISOString();
+    return {
+      ...agent,
+      version: agent.version || this.generateVersion(),
+      createdAt: agent.createdAt || now,
+      changelog: changelog || 'Agent created',
+      parentVersion: parentVersion,
+      createdBy: 'system' // TODO: Replace with actual user ID when auth context available
+    };
+  }
+
+  private addAgentVersion(agentId: string, version: AgentVersion): void {
+    let versionHistory = this.agentVersions.get(agentId);
+
+    if (!versionHistory) {
+      versionHistory = {
+        agentId: agentId,
+        versions: [],
+        currentVersion: version.version || 'v1'
+      };
+    }
+
+    versionHistory.versions.push(version);
+    versionHistory.currentVersion = version.version || 'v1';
+
+    // Keep only the last 10 versions to prevent unlimited growth
+    if (versionHistory.versions.length > 10) {
+      versionHistory.versions = versionHistory.versions.slice(-10);
+    }
+
+    this.agentVersions.set(agentId, versionHistory);
+    this.saveVersionsToDisk();
+  }
+
+  compareAgentVersions(agentId: string, fromVersion: string, toVersion: string): AgentVersionDelta | null {
+    const versionHistory = this.agentVersions.get(agentId);
+    if (!versionHistory) return null;
+
+    const fromVersionAgent = versionHistory.versions.find(v => v.version === fromVersion);
+    const toVersionAgent = versionHistory.versions.find(v => v.version === toVersion);
+
+    if (!fromVersionAgent || !toVersionAgent) return null;
+
+    const changes: VersionChange[] = [];
+    let added = 0, removed = 0, modified = 0, unchanged = 0;
+
+    // Compare each field
+    const fieldsToCompare: (keyof AgentConfig)[] = [
+      'name', 'description', 'model', 'toolIds', 'contextsByTool', 'autoExecuteTools'
+    ];
+
+    fieldsToCompare.forEach(field => {
+      const oldValue = fromVersionAgent[field];
+      const newValue = toVersionAgent[field];
+
+      if (field === 'toolIds') {
+        // Special handling for toolIds array comparison
+        const oldTools = (oldValue as ToolName[]) || [];
+        const newTools = (newValue as ToolName[]) || [];
+
+        const addedTools = newTools.filter(tool => !oldTools.includes(tool));
+        const removedTools = oldTools.filter(tool => !newTools.includes(tool));
+
+        if (addedTools.length > 0) {
+          changes.push({
+            field,
+            type: 'added',
+            newValue: addedTools,
+            description: `Added tools: ${addedTools.join(', ')}`
+          });
+          added += addedTools.length;
+        }
+
+        if (removedTools.length > 0) {
+          changes.push({
+            field,
+            type: 'removed',
+            oldValue: removedTools,
+            description: `Removed tools: ${removedTools.join(', ')}`
+          });
+          removed += removedTools.length;
+        }
+
+        if (addedTools.length === 0 && removedTools.length === 0) {
+          unchanged++;
+        }
+      } else {
+        // Standard field comparison
+        if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
+          const changeType = !oldValue ? 'added' : !newValue ? 'removed' : 'modified';
+          changes.push({
+            field,
+            type: changeType,
+            oldValue,
+            newValue,
+            description: `${field} ${changeType}: ${oldValue || 'none'} → ${newValue || 'none'}`
+          });
+
+          if (changeType === 'added') added++;
+          else if (changeType === 'removed') removed++;
+          else modified++;
+        } else {
+          unchanged++;
+        }
+      }
+    });
+
+    return {
+      fromVersion,
+      toVersion,
+      changes,
+      summary: { added, removed, modified, unchanged }
+    };
+  }
+
+  getAgentVersionHistory(agentId: string): AgentVersionHistory | null {
+    return this.agentVersions.get(agentId) || null;
+  }
+
+  getAgentVersion(agentId: string, version: string): AgentVersion | null {
+    const versionHistory = this.agentVersions.get(agentId);
+    if (!versionHistory) return null;
+
+    return versionHistory.versions.find(v => v.version === version) || null;
+  }
 
   private getDefaultAgent(agentId: string) {
-    return this.defaultAgents.find(agent => agent.id === agentId);
+    return DEFAULT_AGENTS.find(agent => agent.id === agentId);
   }
 
   // Get all agents
   async getAllAgents(): Promise<AgentConfig[]> {
-    // TODO: Also load user-created agents from database
-    return this.defaultAgents;
+    // Combine default agents with user-created agents
+    const userAgents = Array.from(this.userCreatedAgents.values());
+    return [...DEFAULT_AGENTS, ...userAgents];
   }
 
   // Get agent data
@@ -153,19 +397,24 @@ export class AgentManagementService {
     if (defaultAgent) {
       return defaultAgent;
     }
-    // TODO: Fallback to local database lookup
-    return null;
+    // Check user-created agents
+    return this.userCreatedAgents.get(agentId) || null;
   }
 
   // Create a new agent configuration
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
     const agentId = agentConfig.id || `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    
+    const now = new Date().toISOString();
+    const version = this.generateVersion();
+
     const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
       contextsByTool: agentConfig.contextsByTool || {},
-      autoExecuteTools: agentConfig.autoExecuteTools || {}
+      autoExecuteTools: agentConfig.autoExecuteTools || {},
+      version: version,
+      createdAt: now,
+      updatedAt: now
     };
 
     // Validate the agent configuration
@@ -174,10 +423,17 @@ export class AgentManagementService {
       throw new Error(`Agent validation failed: ${validationResult.errors.join(', ')}`);
     }
 
-    // TODO: Save to persistent storage (database/file system)
-    // For now, we'll just return the validated configuration
-    console.log('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name });
-    
+    // Save to user-created agents map
+    this.userCreatedAgents.set(agentId, newAgent);
+    console.log('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name, version });
+
+    // Create first version
+    const agentVersion = this.createVersionFromAgent(newAgent, 'Initial agent creation');
+    this.addAgentVersion(agentId, agentVersion);
+
+    // Persist to disk
+    this.saveAgentsToDisk();
+
     return newAgent;
   }
 
@@ -188,11 +444,17 @@ export class AgentManagementService {
       throw new Error(`Agent not found: ${agentId}`);
     }
 
-    // Apply updates while preserving the ID
+    const previousVersion = existingAgent.version;
+    const newVersion = this.generateVersion();
+    const now = new Date().toISOString();
+
+    // Apply updates while preserving the ID and updating version info
     const updatedAgent: AgentConfig = {
       ...existingAgent,
       ...updates,
-      id: agentId // Always preserve the original ID
+      id: agentId, // Always preserve the original ID
+      version: newVersion,
+      updatedAt: now
     };
 
     // Validate the updated configuration
@@ -201,9 +463,20 @@ export class AgentManagementService {
       throw new Error(`Agent update validation failed: ${validationResult.errors.join(', ')}`);
     }
 
-    // TODO: Save to persistent storage (database/file system)
-    console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', { agentId, updates: Object.keys(updates) });
-    
+    // Save to user-created agents map if it's a user-created agent
+    if (this.userCreatedAgents.has(agentId)) {
+      this.userCreatedAgents.set(agentId, updatedAgent);
+
+      // Create a new version
+      const changelog = `Updated ${Object.keys(updates).join(', ')}`;
+      const agentVersion = this.createVersionFromAgent(updatedAgent, changelog, previousVersion);
+      this.addAgentVersion(agentId, agentVersion);
+
+      // Persist to disk
+      this.saveAgentsToDisk();
+    }
+    console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', { agentId, updates: Object.keys(updates), newVersion });
+
     return updatedAgent;
   }
 
@@ -215,10 +488,16 @@ export class AgentManagementService {
       throw new Error(`Cannot delete default agent: ${agentId}`);
     }
 
-    // TODO: Remove from persistent storage (database/file system)
-    console.log('🔧 [AGENT-MANAGEMENT] Deleted agent:', { agentId });
-    
-    return true;
+    // Remove from user-created agents map
+    const wasDeleted = this.userCreatedAgents.delete(agentId);
+    if (wasDeleted) {
+      console.log('🔧 [AGENT-MANAGEMENT] Deleted agent:', { agentId });
+      // Persist to disk
+      this.saveAgentsToDisk();
+      return true;
+    }
+
+    throw new Error(`Cannot delete agent: ${agentId} not found or is a default agent`);
   }
 
   // Validate agent configuration
@@ -253,7 +532,7 @@ export class AgentManagementService {
     if (Array.isArray(agentConfig.toolIds)) {
       const invalidToolIds: string[] = [];
       for (const toolId of agentConfig.toolIds) {
-        const tool = this.toolRegistry.getTool(toolId);
+        const tool = this.toolRegistry.getTool(toolId as any); // Cast to bypass type check for dynamic tools
         if (!tool) {
           invalidToolIds.push(toolId);
         }
@@ -271,7 +550,7 @@ export class AgentManagementService {
     // Validate autoExecuteTools configuration
     if (agentConfig.autoExecuteTools) {
       for (const [toolId, autoExecute] of Object.entries(agentConfig.autoExecuteTools)) {
-        if (!agentConfig.toolIds.includes(toolId)) {
+        if (!agentConfig.toolIds.includes(toolId as any)) {
           warnings.push(`autoExecuteTools contains tool '${toolId}' not in toolIds`);
         }
         if (typeof autoExecute !== 'boolean') {
@@ -283,7 +562,7 @@ export class AgentManagementService {
     // Validate contextsByTool configuration
     if (agentConfig.contextsByTool) {
       for (const [toolId, context] of Object.entries(agentConfig.contextsByTool)) {
-        if (!agentConfig.toolIds.includes(toolId)) {
+        if (!agentConfig.toolIds.includes(toolId as any)) {
           warnings.push(`contextsByTool contains tool '${toolId}' not in toolIds`);
         }
         if (typeof context !== 'string') {
@@ -292,7 +571,7 @@ export class AgentManagementService {
       }
     }
 
-    console.log('🔧 [AGENT-MANAGEMENT] Validated agent config:', { 
+    console.log('🔧 [AGENT-MANAGEMENT] Validated agent config:', {
       agentId: agentConfig.id,
       isValid: errors.length === 0,
       errorCount: errors.length,
@@ -335,10 +614,10 @@ export class AgentManagementService {
       autoExecuteTools: { ...sourceAgent.autoExecuteTools } // Create a copy of the object
     });
 
-    console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', { 
-      sourceAgentId, 
-      newAgentId: clonedAgent.id, 
-      newName 
+    console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {
+      sourceAgentId,
+      newAgentId: clonedAgent.id,
+      newName
     });
 
     return clonedAgent;
@@ -384,7 +663,7 @@ export class AgentManagementService {
       if (!hasStaticAccess && toolExists) {
         // Define agents that have dynamic tool access
         const agentsWithDynamicAccess = ['browser-explorer'];
-        
+
         if (!agentsWithDynamicAccess.includes(agentId)) {
           res.status(403).json({
             error: `Agent ${agentId} does not have access to tool: ${toolName}`,
@@ -392,7 +671,7 @@ export class AgentManagementService {
           });
           return;
         }
-        
+
         // Browser Explorer has access to dynamically loaded tools that match its purpose
       }
 
@@ -455,7 +734,7 @@ export class AgentManagementService {
       const { params } = req.body as any; // CallToolRequest has params structure
       const { name: toolName, arguments: args = {} } = params;
       const { _meta = {} } = req.body as any;
-      const userId = 'default-user'; // TODO: Extract from auth
+      const userId = 'default-user'; // TODO: Replace with actual user ID from auth context
       const chatId = args.chatId || _meta.chatId;
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
@@ -514,7 +793,7 @@ export class AgentManagementService {
       if (!hasStaticAccess && toolExists) {
         // Define agents that have dynamic tool access
         const agentsWithDynamicAccess = ['browser-explorer'];
-        
+
         if (!agentsWithDynamicAccess.includes(agentId)) {
           const errorResponse = {
             jsonrpc: '2.0',
@@ -528,7 +807,7 @@ export class AgentManagementService {
           res.status(403).json(errorResponse);
           return;
         }
-        
+
         // Browser Explorer has access to dynamically loaded tools that match its purpose
       }
 

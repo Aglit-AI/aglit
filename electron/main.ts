@@ -237,6 +237,7 @@ async function initializeServices() {
         oauthManager: mcpRouter.getOAuthManager(),
         toolRegistry: mcpRouter.getToolRegistry(),
         chatService,
+        agentManagementService: mcpRouter.getAgentManagementService(), // Share the same instance
       }) as any; // Type as any to access the exposed methods
 
       const userRouter = createUserRouter({
@@ -313,13 +314,8 @@ async function initializeServices() {
       expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
         try {
           const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager.js');
-          // Create a dummy AgentManagementService for now - TODO: Fix dependency injection
-          const { ToolRegistry } = await import('./tools/tool-registry.js');
-          const { AgentManagementService } = await import('./routers/services/agent-management-service.js');
-          
-          const dummyToolRegistry = new ToolRegistry({} as any);
-          const agentService = new AgentManagementService(dummyToolRegistry);
-          const claudeDesktopManager = new ClaudeDesktopManager(agentService);
+          // Use the shared AgentManagementService from MCP router
+          const claudeDesktopManager = new ClaudeDesktopManager(mcpRouter.getAgentManagementService());
           
           const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
           
@@ -343,8 +339,23 @@ async function initializeServices() {
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
       
-      // Mount MCP router with new URL structure: /agent-id/mcp/* (FIRST!)
-      // Simple parameterized route - will match any path segment that isn't handled by static routes below
+      // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/* (NEW!)
+      expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
+        // Skip if agentId matches reserved static route names
+        const { agentId, versionId } = req.params;
+        const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
+        
+        if (reservedNames.includes(agentId)) {
+          return next('route');
+        }
+        
+        // Add version info to request for MCP router to use
+        req.agentVersion = versionId;
+        console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
+        next();
+      }, mcpRouter);
+      
+      // Mount MCP router with legacy URL structure: /agent-id/mcp/* (LEGACY - backwards compatibility)
       expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
         // Skip if agentId matches reserved static route names
         const agentId = req.params.agentId;
@@ -354,7 +365,9 @@ async function initializeServices() {
           return next('route'); // Skip this handler and try the next route
         }
         
-        console.log(`🔍 [MCP Route] Matched agent route with agentId: ${agentId}`);
+        // Use current version for legacy routes
+        req.agentVersion = 'current';
+        console.log(`🔍 [MCP Route] Matched legacy agent route with agentId: ${agentId} (using current version)`);
         next();
       }, mcpRouter);
       
@@ -598,7 +611,7 @@ async function createWindow() {
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
 
-  if (isDev) {
+  if (isDev && !process.env.SKIP_FRONTEND) {
     const devURL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
     
     // Wait for frontend server to be available
@@ -622,6 +635,10 @@ async function createWindow() {
 
     await waitForFrontend(devURL);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else if (isDev && process.env.SKIP_FRONTEND) {
+    // Skip frontend connection for backend-only testing
+    console.log('⚡ Skipping frontend connection (SKIP_FRONTEND=true)');
+    await mainWindow!.loadURL('data:text/html,<h1>Backend Testing Mode</h1><p>Backend services are running on port 8081</p>');
 
     // Enable HMR for development
     mainWindow.webContents.on('did-finish-load', () => {

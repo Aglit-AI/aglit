@@ -197,6 +197,8 @@ export function createCommonIPCHandlers(router: Router, baseURL: string = 'http:
     { ipc: 'updateMessage', method: 'PUT', path: '/chats/:chatId/messages/:messageIndex' },
     { ipc: 'deleteChat', method: 'DELETE', path: '/chats/:chatId' },
     { ipc: 'clearChats', method: 'DELETE', path: '/chats' },
+    // Agent management
+    { ipc: 'deleteAgent', method: 'DELETE', path: '/agents/:agentId' },
     // Model management endpoints
     { ipc: 'getModels', method: 'GET', path: '/models' },
     { ipc: 'pullModel', method: 'POST', path: '/models/pull' },

@@ -18,6 +18,9 @@ import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
 import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
+import { ChatService } from '../services/chat-service.js';
+import { UserToolsService } from './services/user-tools-service.js';
+import { ModularBrowserProvider as BrowserProvider } from '../tools/providers/browser/modular-browser-provider.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -186,7 +189,7 @@ export interface MCPRouterConfig {
     clientSecret: string;
     redirectUri: string;
   };
-  chatService?: any; // TODO: Import proper ChatService type
+  chatService?: ChatService;
   enableToolExecution?: boolean; // Enable tool execution for MCP mode
 }
 
@@ -359,22 +362,23 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
       // Register Agent Builder tools provider
       try {
-        const agentBuilderToolsProvider = new AgentBuilderToolsProvider(toolRegistry);
+        // Create UserToolsService for custom tool storage
+        const userToolsService = new UserToolsService(oauthManager, toolRegistry);
+        const agentBuilderToolsProvider = new AgentBuilderToolsProvider(toolRegistry, agentManagementService, userToolsService);
         await toolRegistry.registerProvider(agentBuilderToolsProvider);
-        console.log('✅ Agent Builder tools provider registered');
+        console.log('✅ Agent Builder tools provider registered with custom tool storage');
       } catch (error) {
         console.warn('⚠️ Failed to register Agent Builder tools provider:', error);
         // Continue without agent builder tools if initialization fails
       }
 
-      // Register Playwright browser provider (replaces BrowserMCP with actual browser automation)
+      // Register Browser provider (modular architecture with enhanced network logging)
       try {
-        const { PlaywrightBrowserProvider } = await import('../tools/providers/browser/playwright-browser-provider.js');
-        const playwrightBrowserProvider = new PlaywrightBrowserProvider();
-        await toolRegistry.registerProvider(playwrightBrowserProvider);
-        console.log('✅ Playwright browser provider registered');
+        const browserProvider = new BrowserProvider();
+        await toolRegistry.registerProvider(browserProvider);
+        console.log('✅ Browser provider registered');
       } catch (error) {
-        console.warn('⚠️ Failed to register Playwright browser provider:', error);
+        console.warn('⚠️ Failed to register Browser provider:', error);
         // Continue without browser tools if initialization fails
       }
 
@@ -638,6 +642,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Expose MCP service methods
   (router as any).getOAuthManager = () => oauthManager;
   (router as any).getToolRegistry = () => toolRegistry;
+  (router as any).getAgentManagementService = () => agentManagementService;
   (router as any).getMCPServer = () => mcpServer;
   (router as any).startMCPServer = startMCPServer;
   (router as any).startMCPServerForAgent = startMCPServerForAgent;

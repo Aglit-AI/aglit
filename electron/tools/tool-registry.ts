@@ -12,6 +12,8 @@ export interface Tool {
   outputSchema?: ExtendedJSONSchema;
   providerId?: string;
   requiresAuth?: boolean;
+  maxTimeout?: number; // Maximum execution timeout in milliseconds
+  defaultTimeout?: number; // Default execution timeout in milliseconds (fallback if maxTimeout not set)
   execute?: (parameters: any, context?: any) => Promise<any>;
 }
 
@@ -139,11 +141,62 @@ export class ToolRegistry {
     return { variables: 0, vectorSets: 0, totalCharsSaved: 0 };
   }
 
+  /**
+   * Format tool response for consistent MCP format
+   * Ensures both frontend and Claude Desktop get the same structured response
+   */
+  private formatMCPResponse(result: any): CallToolResult {
+    // If the result is already in proper MCP format, return as-is
+    if (result && result.content && Array.isArray(result.content)) {
+      return result;
+    }
+
+    // Convert various response formats to MCP format
+    let textContent = '';
+    let isError = false;
+
+    if (typeof result === 'string') {
+      textContent = result;
+    } else if (result && typeof result === 'object') {
+      if (result.isError) {
+        isError = true;
+      }
+      
+      // Extract text from various possible formats
+      if (result.text) {
+        textContent = result.text;
+      } else if (result.message) {
+        textContent = result.message;
+      } else if (result.result) {
+        textContent = typeof result.result === 'string' ? result.result : JSON.stringify(result.result, null, 2);
+      } else {
+        // Fallback to JSON representation
+        textContent = JSON.stringify(result, null, 2);
+      }
+    } else {
+      textContent = String(result || 'No content');
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: textContent,
+          mimeType: 'text/markdown'
+        }
+      ],
+      isError,
+      // Preserve any existing metadata
+      ...(result && typeof result === 'object' && result._meta ? { _meta: result._meta } : {}),
+      ...(result && typeof result === 'object' && result.updatedContext ? { updatedContext: result.updatedContext } : {})
+    };
+  }
+
 
 
   // New type-safe method that accepts a JSON object
   async executeToolTyped(params: ToolExecutionParams): Promise<CallToolResult> {
-    return this.executeTool(
+    const result = await this.executeTool(
       params.name,
       params.arguments,
       params.context.userId,
@@ -152,6 +205,9 @@ export class ToolRegistry {
       params.context.streamUpdate,
       params.context.agentId
     );
+    
+    // Format the response consistently for both frontend and Claude Desktop
+    return this.formatMCPResponse(result);
   }
 
   // Keep legacy method for backward compatibility
@@ -159,14 +215,14 @@ export class ToolRegistry {
     const tool = this.getTool(name);
     if (!tool) {
       return {
-        content: [{ type: 'text', text: `Tool '${name}' not found` }],
+        content: [{ type: 'text', text: `Tool '${name}' not found`, mimeType: 'text/markdown' }],
         isError: true
       };
     }
 
     if (!tool.execute) {
       return {
-        content: [{ type: 'text', text: `Tool '${name}' does not have an execute method` }],
+        content: [{ type: 'text', text: `Tool '${name}' does not have an execute method`, mimeType: 'text/markdown' }],
         isError: true
       };
     }
@@ -224,7 +280,7 @@ export class ToolRegistry {
       // Handle OAuth/scope errors specially
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
         return {
-          content: [{ type: 'text', text: `Authentication required: ${error.scopeError.message}` }],
+          content: [{ type: 'text', text: `Authentication required: ${error.scopeError.message}`, mimeType: 'text/markdown' }],
           isError: true,
           _meta: {
             error: 'SCOPE_REQUIRED',
@@ -241,7 +297,7 @@ export class ToolRegistry {
       }
 
       return {
-        content: [{ type: 'text', text: `Tool execution failed: ${String(error)}` }],
+        content: [{ type: 'text', text: `Tool execution failed: ${String(error)}`, mimeType: 'text/markdown' }],
         isError: true
       };
     }

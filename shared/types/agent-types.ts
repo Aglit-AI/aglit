@@ -17,6 +17,8 @@ export type ToolName =
   | 'execute_tool'
   | 'create_agent'
   | 'update_agent'
+  | 'list_agents'
+  | 'get_agent'
   | 'create_tool'
   | 'search_conversation'
   | 'delegate'
@@ -31,18 +33,18 @@ export type ToolName =
   | 'close_browser_session'
   // BrowserMCP tools
   | 'browse_website'
-  | 'browser_action'
   | 'close_browser_mcp'
   // Enhanced Browser tools
-  | 'get_interactable_elements'
-  | 'get_page_structure'
+  | 'find_element_by_description'
   | 'click_element'
   | 'type_text'
   | 'wait_for_element'
   | 'screenshot'
-  | 'get_network_logs'
+  | 'execute_javascript'
   | 'get_console_logs'
-  | 'get_network_log_details';
+  | 'search_network_logs'
+  | 'get_network_log_details'
+  | 'get_accessibility_tree';
 
 export interface AgentConfig {
   id: string;
@@ -53,6 +55,10 @@ export interface AgentConfig {
   name?: string;
   description?: string;
   model?: string;
+  // Versioning metadata
+  version?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface AgentMetadata {
@@ -185,6 +191,39 @@ export interface AgentVersionHistory {
   agentId: string;
   versions: AgentVersion[];
   currentVersion: string;
+}
+
+// Version comparison and delta types
+export interface AgentVersionDelta {
+  fromVersion: string;
+  toVersion: string;
+  changes: VersionChange[];
+  summary: {
+    added: number;
+    removed: number;
+    modified: number;
+    unchanged: number;
+  };
+}
+
+export interface VersionChange {
+  field: keyof AgentConfig;
+  type: 'added' | 'removed' | 'modified';
+  oldValue?: any;
+  newValue?: any;
+  description: string;
+}
+
+// Version comparison API types
+export interface CompareVersionsRequest {
+  agentId: string;
+  fromVersion: string;
+  toVersion: string;
+}
+
+export interface CompareVersionsResponse {
+  agentId: string;
+  delta: AgentVersionDelta;
 }
 
 // Agent Evaluations Types
