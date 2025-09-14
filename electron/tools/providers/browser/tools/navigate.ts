@@ -1,20 +1,53 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
 import { BrowserSession } from '../types.js';
+import { BaseBrowserTool } from '../base-browser-tool.js';
 import * as path from 'path';
 import * as os from 'os';
 import sharp from 'sharp';
 
-export class NavigateTool {
+export class NavigateTool extends BaseBrowserTool {
+  get name(): string {
+    return 'browse_website';
+  }
+
+  get description(): string {
+    return 'Navigate to a website and capture a screenshot. Entry point that creates a browser session and returns session ID for use with other browser tools.';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        url: {
+          type: 'string',
+          description: 'The URL to navigate to'
+        },
+        sessionId: {
+          type: 'string',
+          description: 'Optional session ID to reuse existing session. If not provided, generates unique session ID.'
+        },
+        profileMode: {
+          type: 'string',
+          enum: ['existing', 'dedicated', 'isolated'],
+          description: 'Profile mode: "existing" uses your Chrome profile (cookies, logins), "dedicated" creates persistent automation profile, "isolated" creates temporary session',
+          default: 'existing'
+        }
+      },
+      required: ['url']
+    };
+  }
+
   private screenshotDir: string;
 
   constructor() {
+    super();
     // Create screenshots directory
     this.screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');
   }
 
-  async execute(session: BrowserSession, url: string): Promise<CallToolResult> {
-    console.log(`🌐 [Navigate] Navigating to: ${url}`);
-    await session.page.goto(url, { waitUntil: 'domcontentloaded' });
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
+    await session.page.goto(args.url, { waitUntil: 'domcontentloaded' });
 
     const title = await session.page.title();
     const currentUrl = session.page.url();
@@ -27,7 +60,7 @@ export class NavigateTool {
     return {
       content: [{
         type: 'text',
-        text: `🌐 Successfully navigated to ${url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.`
+        text: `🌐 Successfully navigated to ${args.url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.`
       }],
       isError: false,
       _meta: {

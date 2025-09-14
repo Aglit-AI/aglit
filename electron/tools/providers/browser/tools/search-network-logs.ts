@@ -1,15 +1,53 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
 import { BrowserSession } from '../types.js';
+import { BaseBrowserTool } from '../base-browser-tool.js';
 
-export class SearchNetworkLogsTool {
-  
+export class SearchNetworkLogsTool extends BaseBrowserTool {
+  get name(): string {
+    return 'search_network_logs';
+  }
+
+  get description(): string {
+    return 'Search through captured network requests and responses for specific content. Supports regex patterns (e.g., use * for wildcards).';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        query: {
+          type: 'string',
+          description: 'Search query to find in network logs (supports regex patterns)'
+        },
+        limit: {
+          type: 'number',
+          description: 'Maximum number of results to return',
+          default: 50
+        }
+      },
+      required: ['query']
+    };
+  }
+
   /**
    * Search network logs with filtering (supports regex patterns)
    */
-  async execute(session: BrowserSession, filter?: string, limit: number = 50): Promise<CallToolResult> {
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    const filter = args.query;
+    const limit = args.limit || 50;
+
     console.log(`📊 [SearchNetworkLogs] Searching network logs: "${filter}" in session: ${session.sessionId}`);
 
     let logs = session.networkLogs;
+    for (const log of logs) {
+      if (log.url.includes("graphql")) {
+        console.log(`🔍 [SearchNetworkLogs] GraphQL request found: ${log.url}`);
+        if (log.responseBody) {
+          console.log(`📄 [SearchNetworkLogs] Response body preview: ${log.responseBody.substring(0, 200)}...`);
+        }
+      }
+    }
 
     let searchResults: Array<{
       log: any;
@@ -91,7 +129,7 @@ export class SearchNetworkLogsTool {
       return {
         content: [{
           type: 'text',
-          text: filter ? 
+          text: filter ?
             `❌ No network requests found matching "${filter}"\n\nTotal network logs: ${logs.length}\n\nTry a broader search term or check if the content was loaded.` :
             `📊 No network logs available\n\nSession: ${session.sessionId}\nNetwork logs captured: ${logs.length}`
         }],
@@ -318,7 +356,7 @@ export class SearchNetworkLogsTool {
         });
 
         matchCount++;
-        
+
         // Prevent infinite loop with global regex
         if (pattern.regex.global && pattern.regex.lastIndex <= match.index) {
           break;
@@ -335,7 +373,7 @@ export class SearchNetworkLogsTool {
   private cleanContextForDisplay(context: string, matchText: string): string {
     // Remove excessive whitespace and newlines
     context = context.replace(/\s+/g, ' ').trim();
-    
+
     // If it looks like JSON, try to format it better
     if (context.includes('{') || context.includes('[')) {
       try {
@@ -348,7 +386,7 @@ export class SearchNetworkLogsTool {
           context.indexOf('}', context.indexOf(matchText) + matchText.length) + 1,
           context.indexOf(']', context.indexOf(matchText) + matchText.length) + 1
         );
-        
+
         if (jsonStart >= 0 && jsonEnd > jsonStart) {
           const jsonSnippet = context.substring(jsonStart, jsonEnd);
           // Try to parse and format
@@ -363,7 +401,7 @@ export class SearchNetworkLogsTool {
         // Fall through to return cleaned context
       }
     }
-    
+
     return context;
   }
 }

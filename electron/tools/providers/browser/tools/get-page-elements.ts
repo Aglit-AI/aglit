@@ -18,28 +18,40 @@ interface PageElement {
   isVisible: boolean;
   isClickable: boolean;
   selector: string;
-  confidence: number;
   category: 'Button' | 'Link' | 'Form Control' | 'Navigation' | 'Container' | 'Other';
   isTrulyClickable?: boolean;
 }
 
 export class GetPageElementsTool extends BaseBrowserTool {
-  async execute(
-    session: BrowserSession, 
-    options: {
-      includeHidden?: boolean;
-      elementTypes?: string[];
-      maxResults?: number;
-      includeScreenshot?: boolean;
-    } = {}
-  ): Promise<CallToolResult> {
+  get name(): string {
+    return 'get_page_elements';
+  }
+
+  get description(): string {
+    return 'Find all interactable elements on the current page (buttons, links, inputs, etc.). Each element gets an ID number that can be used with click_element.';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        includeHidden: { type: 'boolean', description: 'Include hidden elements', default: false },
+        maxResults: { type: 'number', description: 'Maximum number of elements to return', default: 50 },
+        includeScreenshot: { type: 'boolean', description: 'Include page screenshot', default: true }
+      }
+    };
+  }
+
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
     try {
       const {
         includeHidden = false,
-        elementTypes = ['button', 'a', 'input', 'select', 'textarea', 'form', '[onclick]', '[role="button"]'],
         maxResults = 50,
         includeScreenshot = true
-      } = options;
+      } = args;
+
+      const elementTypes = ['button', 'a', 'input', 'select', 'textarea', 'form', '[onclick]', '[role="button"]'];
 
       console.log(`🔍 [GetPageElements] Finding interactable elements on page`);
 
@@ -65,7 +77,6 @@ export class GetPageElementsTool extends BaseBrowserTool {
         isVisible: el.isVisible,
         isClickable: el.isClickable,
         selector: el.selector,
-        confidence: el.confidence,
         category: el.category,
         isTrulyClickable: el.isTrulyClickable
       }));
@@ -73,8 +84,8 @@ export class GetPageElementsTool extends BaseBrowserTool {
       // Take screenshot if requested
       let screenshot = null;
       if (includeScreenshot) {
-        const screenshotBuffer = await session.page.screenshot({ 
-          type: 'png', 
+        const screenshotBuffer = await session.page.screenshot({
+          type: 'png',
           fullPage: false,
           clip: undefined // Show current viewport
         });
@@ -87,9 +98,8 @@ export class GetPageElementsTool extends BaseBrowserTool {
         totalElements: elements.length,
         clickableElements: elements.filter(el => el.isClickable).length,
         visibleElements: elements.filter(el => el.isVisible).length,
-        highConfidenceElements: elements.filter(el => el.confidence >= 80).length,
-        mediumConfidenceElements: elements.filter(el => el.confidence >= 60 && el.confidence < 80).length,
-        lowConfidenceElements: elements.filter(el => el.confidence < 60).length,
+        trulyClickableElements: elements.filter(el => el.isTrulyClickable === true).length,
+        obstructedElements: elements.filter(el => el.isTrulyClickable === false).length,
         elementTypes: [...new Set(elements.map(el => el.tag))],
         categories: [...new Set(elements.map(el => el.category))],
         pageTitle: await session.page.title(),
@@ -100,9 +110,10 @@ export class GetPageElementsTool extends BaseBrowserTool {
       let resultText = `🔍 **Found ${elements.length} interactable elements on page**\n\n`;
       resultText += `📊 **Summary:**\n`;
       resultText += `- Total elements: ${summary.totalElements}\n`;
-      resultText += `- High confidence (≥80%): ${summary.highConfidenceElements} 🟢\n`;
-      resultText += `- Medium confidence (60-79%): ${summary.mediumConfidenceElements} 🟡\n`;
-      resultText += `- Low confidence (<60%): ${summary.lowConfidenceElements} 🟠\n`;
+      resultText += `- Clickable elements: ${summary.clickableElements}\n`;
+      resultText += `- Visible elements: ${summary.visibleElements}\n`;
+      resultText += `- Truly clickable: ${summary.trulyClickableElements} ✅\n`;
+      resultText += `- Obstructed: ${summary.obstructedElements} ⚠️\n`;
       resultText += `- Categories: ${summary.categories.join(', ')}\n`;
       resultText += `- Page: ${summary.pageTitle} (${summary.pageUrl})\n\n`;
 
@@ -114,17 +125,12 @@ export class GetPageElementsTool extends BaseBrowserTool {
           const clickable = element.isClickable ? '🖱️' : '📄';
           const type = element.type ? `[${element.type}]` : '';
 
-          // Confidence indicator
-          let confidenceEmoji = '🟠'; // Low confidence
-          if (element.confidence >= 80) confidenceEmoji = '🟢'; // High confidence
-          else if (element.confidence >= 60) confidenceEmoji = '🟡'; // Medium confidence
-
           // Truly clickable indicator
           const trulyClickable = element.isTrulyClickable === true ? '✅' :
-                                element.isTrulyClickable === false ? '⚠️' : '';
+            element.isTrulyClickable === false ? '⚠️' : '';
 
-          resultText += `**ID: ${element.index}** ${visibility}${clickable} ${confidenceEmoji} \`<${element.tag}${type}>\` ${trulyClickable}\n`;
-          resultText += `   ${element.category} (${element.confidence}% confidence)\n`;
+          resultText += `**ID: ${element.index}** ${visibility}${clickable} \`<${element.tag}${type}>\` ${trulyClickable}\n`;
+          resultText += `   ${element.category}\n`;
           if (element.text) {
             resultText += `   Text: "${element.text}"\n`;
           }

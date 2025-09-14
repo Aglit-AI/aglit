@@ -4,22 +4,35 @@ import { BaseBrowserTool } from '../base-browser-tool.js';
 import sharp from 'sharp';
 
 export class ClickElementTool extends BaseBrowserTool {
-  async execute(
-    session: BrowserSession,
-    params: {
-      index: number;
-      waitForNavigation?: boolean;
-      button?: 'left' | 'right' | 'middle';
-      modifiers?: ('Alt' | 'Control' | 'Meta' | 'Shift')[];
-    }
-  ): Promise<CallToolResult> {
+  get name(): string {
+    return 'click_element';
+  }
+
+  get description(): string {
+    return 'Click on an element by ID number from get_page_elements';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        index: { type: 'number', description: 'Element ID number from get_page_elements (e.g., 1, 2, 3)' },
+        waitForNavigation: { type: 'boolean', description: 'Wait for page navigation', default: true },
+        button: { type: 'string', enum: ['left', 'right', 'middle'], default: 'left' }
+      },
+      required: ['index']
+    };
+  }
+
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
     try {
       const {
         index,
         waitForNavigation = true,
         button = 'left',
         modifiers = []
-      } = params;
+      } = args;
 
       console.log(`🖱️ [ClickElement] Clicking element with index: ${index}`);
 
@@ -37,22 +50,18 @@ export class ClickElementTool extends BaseBrowserTool {
         throw new Error(`Element with ID ${index} not found. Use get_page_elements to see available elements.`);
       }
 
-      // Pre-click validation based on confidence and truly clickable status
+      // Pre-click validation
       const warnings: string[] = [];
 
-      if (element.confidence < 50) {
-        throw new Error(`Element ${index} has very low confidence (${element.confidence}%). This element is likely not interactive. Please verify with get_page_elements.`);
-      }
-
-      if (element.confidence < 70) {
-        warnings.push(`Low confidence element (${element.confidence}%) - click may not behave as expected`);
+      if (!element.isClickable) {
+        throw new Error(`Element ${index} is not marked as clickable. This element may not be interactive. Please verify with get_page_elements.`);
       }
 
       if (element.isTrulyClickable === false) {
         warnings.push(`Element appears to be obstructed or not truly clickable - another element may be on top`);
       }
 
-      if (element.category === 'Container' && element.confidence < 80) {
+      if (element.category === 'Container') {
         warnings.push(`Clicking a container element - this may trigger unexpected behavior`);
       }
 
@@ -68,8 +77,8 @@ export class ClickElementTool extends BaseBrowserTool {
         button,
         clickCount: 1
       });
-      
-      const elementInfo = `Element [${index}] <${element.tag}> "${element.text.substring(0, 50)}..." (${element.category}, ${element.confidence}% confidence)`;
+
+      const elementInfo = `Element [${index}] <${element.tag}> "${element.text.substring(0, 50)}..." (${element.category})`;
 
       // Wait for potential navigation if requested
       let navigationResult = '';
@@ -96,9 +105,9 @@ export class ClickElementTool extends BaseBrowserTool {
       const currentTitle = await session.page.title();
 
       const resultText = `🖱️ **Successfully clicked:** ${elementInfo}${navigationResult}\n\n` +
-                        `📄 **Current Page:** ${currentTitle}\n` +
-                        `🌐 **URL:** ${currentUrl}\n\n` +
-                        `✅ Click completed and screenshot captured.`;
+        `📄 **Current Page:** ${currentTitle}\n` +
+        `🌐 **URL:** ${currentUrl}\n\n` +
+        `✅ Click completed and screenshot captured.`;
 
       return {
         content: [{
@@ -120,7 +129,7 @@ export class ClickElementTool extends BaseBrowserTool {
 
     } catch (error) {
       console.error(`❌ [ClickElement] Error:`, error);
-      
+
       // Still try to take a screenshot for debugging
       let screenshot = null;
       try {
@@ -135,7 +144,7 @@ export class ClickElementTool extends BaseBrowserTool {
         content: [{
           type: 'text',
           text: `❌ **Click failed:** ${error instanceof Error ? error.message : error}\n\n` +
-                `Please verify the element exists and is clickable. You can use the "get_page_elements" tool to find available elements.`
+            `Please verify the element exists and is clickable. You can use the "get_page_elements" tool to find available elements.`
         }],
         isError: true,
         _meta: {

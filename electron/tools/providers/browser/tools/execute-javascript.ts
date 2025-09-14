@@ -3,14 +3,33 @@ import { BrowserSession } from '../types.js';
 import { BaseBrowserTool } from '../base-browser-tool.js';
 
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
-  async execute(
-    session: BrowserSession,
-    params: {
-      code: string;
-      context?: Record<string, any>;
-      timeout?: number;
-    }
-  ): Promise<CallToolResult> {
+  get name(): string {
+    return 'execute_javascript';
+  }
+
+  get description(): string {
+    return 'Execute JavaScript code in the browser context and return results';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        code: { type: 'string', description: 'JavaScript code to execute in browser context' },
+        context: { type: 'object', description: 'Optional context variables to make available in the execution environment' },
+        timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 30000, minimum: 1000, maximum: 60000 }
+      },
+      required: ['code']
+    };
+  }
+
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    const params = {
+      code: args.code,
+      context: args.context,
+      timeout: args.timeout
+    };
     try {
       const { code, context: userContext = {}, timeout = 30000 } = params;
 

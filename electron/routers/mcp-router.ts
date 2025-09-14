@@ -10,7 +10,7 @@ import { Request, Response, Router } from 'express';
 
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { AgentManagementService } from './services/agent-management-service.js';
-import { GoogleAuthProvider } from '../tools/providers/google-auth.js';
+import { GoogleAuthProvider } from '../tools/providers/google/google-auth.js';
 import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
 import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
 import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
@@ -20,7 +20,7 @@ import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p
 import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
 import { ChatService } from '../services/chat-service.js';
 import { UserToolsService } from './services/user-tools-service.js';
-import { ModularBrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
+import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {

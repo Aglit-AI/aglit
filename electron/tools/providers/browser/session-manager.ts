@@ -224,10 +224,7 @@ export class BrowserSessionManager {
         if (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD', 'CONNECT', 'TRACE'].includes(method)) {
           const postData = request.postData();
           if (postData) {
-            // Truncate large request bodies but keep GraphQL queries readable
-            requestBody = postData.length > 10000 ?
-              `${postData.substring(0, 10000)}... [truncated, total: ${postData.length} chars]` :
-              postData;
+            requestBody = postData;
           }
         }
       } catch (error) {
@@ -283,21 +280,15 @@ export class BrowserSessionManager {
             try {
               const body = (await response.body()).toString('utf-8');
 
-              // Keep more content for GraphQL responses since they often contain search terms
-              const maxLength = (response.url().includes('graphql') ||
-                (request.postData() && request.postData()!.includes('query'))) ? 50000 : 15000;
-
               if (body && body.length > 0) {
-                responseBody = body.length > maxLength ?
-                  `${body.substring(0, maxLength)}... [truncated, total: ${body.length} chars]` : body;
+                responseBody = body;
               }
             } catch (bodyError) {
               // Fallback to text() method
               try {
                 const body = await response.text();
                 if (body && body.length > 0) {
-                  responseBody = body.length > 15000 ?
-                    `${body.substring(0, 15000)}... [truncated, total: ${body.length} chars]` : body;
+                  responseBody = body;
                 }
               } catch (textError) {
                 responseBody = `[Unable to read response - ${contentType}, encoding: ${contentEncoding}, ${contentLength} bytes]`;

@@ -1,16 +1,34 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
 import { BrowserSession } from '../types.js';
+import { BaseBrowserTool } from '../base-browser-tool.js';
 import sharp from 'sharp';
 
-export class ExtractPageContentTool {
-  async execute(
-    session: BrowserSession,
-    options: {
-      selector?: string;
-      maxTextLength?: number;
-      includeScreenshot?: boolean;
-    } = {}
-  ): Promise<CallToolResult> {
+export class ExtractPageContentTool extends BaseBrowserTool {
+  get name(): string {
+    return 'extract_page_content';
+  }
+
+  get description(): string {
+    return 'Extract text content from the current page or a specific element';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        selector: { type: 'string', description: 'CSS selector to extract text from specific element (optional - extracts from entire page if not provided)' },
+        maxTextLength: { type: 'number', description: 'Maximum text length', default: 50000 },
+        includeScreenshot: { type: 'boolean', description: 'Include screenshot', default: true }
+      }
+    };
+  }
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    const options = {
+      selector: args.selector,
+      maxTextLength: args.maxTextLength ?? 50000,
+      includeScreenshot: args.includeScreenshot ?? true
+    };
     try {
       const {
         selector,
@@ -53,9 +71,9 @@ export class ExtractPageContentTool {
       // Take screenshot if requested
       let screenshot = null;
       if (includeScreenshot) {
-        const screenshotBuffer = await session.page.screenshot({ 
-          type: 'png', 
-          fullPage: false 
+        const screenshotBuffer = await session.page.screenshot({
+          type: 'png',
+          fullPage: false
         });
         const compressedBuffer = await sharp(screenshotBuffer).jpeg({ quality: 70 }).toBuffer();
         screenshot = compressedBuffer.toString('base64');
@@ -66,11 +84,11 @@ export class ExtractPageContentTool {
       const currentTitle = await session.page.title();
 
       const resultText = `📄 **Page Content Extracted** ${elementInfo}\n\n` +
-                        `**Title:** ${currentTitle}\n` +
-                        `**URL:** ${currentUrl}\n\n` +
-                        `**Extracted Text:**\n${extractedText}\n\n` +
-                        `**Content Length:** ${extractedText.length} characters\n\n` +
-                        `✅ Content extraction completed and screenshot captured.`;
+        `**Title:** ${currentTitle}\n` +
+        `**URL:** ${currentUrl}\n\n` +
+        `**Extracted Text:**\n${extractedText}\n\n` +
+        `**Content Length:** ${extractedText.length} characters\n\n` +
+        `✅ Content extraction completed and screenshot captured.`;
 
       return {
         content: [{
@@ -93,7 +111,7 @@ export class ExtractPageContentTool {
 
     } catch (error) {
       console.error(`❌ [ExtractPageContent] Error:`, error);
-      
+
       // Still try to take a screenshot for debugging
       let screenshot = null;
       try {
@@ -108,7 +126,7 @@ export class ExtractPageContentTool {
         content: [{
           type: 'text',
           text: `❌ **Page content extraction failed:** ${error instanceof Error ? error.message : error}\n\n` +
-                `Please verify the page has loaded completely and try again.`
+            `Please verify the page has loaded completely and try again.`
         }],
         isError: true,
         _meta: {
