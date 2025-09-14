@@ -21,6 +21,7 @@ export class AgentBuilderToolsProvider implements ToolProvider {
     this.userToolsService = userToolsService;
   }
 
+
   getTools(): Tool[] {
     return [
       {
@@ -402,44 +403,6 @@ export class AgentBuilderToolsProvider implements ToolProvider {
             testCases: { type: 'array', description: 'Generated test cases for the tool' }
           }
         }
-      },
-      {
-        id: 'execute_javascript',
-        name: 'execute_javascript',
-        description: 'Execute JavaScript code in the current browser session. Maintains access to the same DOM, network logs, and page context. You should make sure the output and error results are as concise as possible to reduce token usage.',
-        category: 'agent-builder',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            code: {
-              type: 'string',
-              description: 'JavaScript code to execute in current browser session (maintains page context and network logs)'
-            },
-            context: {
-              type: 'object',
-              description: 'Additional context data to make available in browser session (accessible as "context" variable)',
-              additionalProperties: true
-            },
-            timeout: {
-              type: 'number',
-              description: 'Execution timeout in milliseconds (default: 30000, max: 60000)',
-              default: 30000,
-              minimum: 1000,
-              maximum: 60000
-            }
-          },
-          required: ['code']
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean', description: 'Whether code executed successfully' },
-            result: { description: 'Result returned by the JavaScript code' },
-            logs: { type: 'array', items: { type: 'string' }, description: 'Console logs captured during execution' },
-            error: { type: 'string', description: 'Error message if execution failed' },
-            executionTime: { type: 'number', description: 'Execution time in milliseconds' }
-          }
-        }
       }
     ];
   }
@@ -474,9 +437,6 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       case 'create_tool':
         return this.createTool(args, context);
-
-      case 'execute_javascript':
-        return this.executeJavaScript(args, context);
 
       default:
         throw new Error(`Unknown agent builder tool: ${toolName}`);
@@ -1454,7 +1414,11 @@ export class ${this.toPascalCase(name)}Provider implements ToolProvider {
   }
 
   private async initBrowser(): Promise<void> {
-    this.browser = await chromium.launch({ headless: false });
+    const chromePath = this.getChromePath();
+    this.browser = await chromium.launch({
+      executablePath: chromePath,
+      headless: false
+    });
     this.context = await this.browser.newContext();
     this.page = await this.context.newPage();
   }
@@ -1652,219 +1616,6 @@ Replay Modes:
     ];
   }
 
-  private async executeJavaScript(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      const { code, context: userContext = {}, timeout = 30000 } = args;
-
-      if (!code || typeof code !== 'string') {
-        return {
-          content: [{
-            type: 'text',
-            text: 'Code parameter is required and must be a string'
-          }],
-          isError: true
-        };
-      }
-
-      // Validate timeout
-      const executionTimeout = Math.min(Math.max(timeout, 1000), 60000);
-
-      const startTime = Date.now();
-      let result: any;
-      let success = false;
-      let error: string | undefined;
-      let logs: string[] = [];
-
-      try {
-        console.log('🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in current browser session');
-
-        // Get browser provider from tool registry
-        if (!this.toolRegistry) {
-          throw new Error('Tool registry not available');
-        }
-
-        // Execute JavaScript directly in current browser session using page.evaluate
-        const browserTool = this.toolRegistry.getTool('browse_website');
-        if (!browserTool) {
-          throw new Error('Browser tool not available');
-        }
-
-        // Create the JavaScript wrapper function that sets up execution environment and captures results
-        const wrappedCode = `
-          (function executeUserCode() {
-            // Set up console capture
-            const logs = [];
-            const originalConsole = {
-              log: console.log,
-              error: console.error,
-              warn: console.warn,
-              info: console.info
-            };
-
-            console.log = (...args) => {
-              logs.push('[LOG] ' + args.map(arg =>
-                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-              ).join(' '));
-              originalConsole.log(...args);
-            };
-
-            console.error = (...args) => {
-              logs.push('[ERROR] ' + args.map(arg =>
-                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-              ).join(' '));
-              originalConsole.error(...args);
-            };
-
-            console.warn = (...args) => {
-              logs.push('[WARN] ' + args.map(arg =>
-                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-              ).join(' '));
-              originalConsole.warn(...args);
-            };
-
-            console.info = (...args) => {
-              logs.push('[INFO] ' + args.map(arg =>
-                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-              ).join(' '));
-              originalConsole.info(...args);
-            };
-
-            // Make user context available
-            const context = ${JSON.stringify(userContext)};
-
-            // Provide utility functions for browser and network analysis
-            const utils = {
-              // Network log analysis helpers (using Performance API)
-              filterByStatus: (logs, status) => logs.filter(log => log.status === status),
-              filterByUrl: (logs, pattern) => logs.filter(log => log.url && log.url.includes(pattern)),
-              extractHeaders: (logs, headerName) => logs.map(log => log.headers && log.headers[headerName]).filter(Boolean),
-              // Data processing helpers
-              groupBy: (array, key) => {
-                return array.reduce((groups, item) => {
-                  const group = item[key] || 'undefined';
-                  groups[group] = groups[group] || [];
-                  groups[group].push(item);
-                  return groups;
-                }, {});
-              },
-              unique: (array) => [...new Set(array)],
-              flatten: (array) => array.flat(),
-              // Time helpers
-              parseTimestamp: (timestamp) => new Date(timestamp),
-              timeDiff: (start, end) => new Date(end).getTime() - new Date(start).getTime(),
-              // Browser specific helpers
-              getCurrentUrl: () => window.location.href,
-              getTitle: () => document.title,
-              getConsoleHistory: () => logs.slice()
-            };
-
-            let executionResult;
-            let executionError;
-
-            try {
-              // Execute user code
-              executionResult = (function() {
-                ${code}
-              })();
-            } catch (err) {
-              executionError = err.message || String(err);
-              console.error('Execution error:', err);
-            }
-
-            // Restore console
-            console.log = originalConsole.log;
-            console.error = originalConsole.error;
-            console.warn = originalConsole.warn;
-            console.info = originalConsole.info;
-
-            // Return results directly
-            return {
-              success: !executionError,
-              result: executionResult,
-              logs: logs,
-              error: executionError,
-              pageInfo: {
-                url: window.location.href,
-                title: document.title
-              }
-            };
-          })();
-        `;
-
-        // Get the browser provider instance to access its browser session
-        const providers = this.toolRegistry.getProviders();
-        const browserProvider = providers.find(p => p.name === 'browser-provider' || p.name === 'Browser');
-        if (!browserProvider) {
-          throw new Error('Browser provider not found');
-        }
-
-        // Cast to access the internal session manager
-        const browserProviderInternal = browserProvider as any;
-
-        // Get or create a browser session
-        let session;
-        if (browserProviderInternal.sessionManager) {
-          session = await browserProviderInternal.sessionManager.getOrCreateSession();
-        } else {
-          throw new Error('Browser session manager not available');
-        }
-
-        // Execute the wrapped JavaScript code in the current browser context
-        const executionResult = await session.page.evaluate(wrappedCode);
-
-        result = executionResult.result;
-        success = executionResult.success;
-        error = executionResult.error;
-        logs = executionResult.logs || [];
-
-      } catch (executionError: any) {
-        error = executionError.message || 'JavaScript execution failed';
-        success = false;
-        console.error('🔧 [EXECUTE-JAVASCRIPT] Execution error:', executionError);
-      }
-
-      const executionTime = Date.now() - startTime;
-
-      const finalResult = {
-        success,
-        result,
-        logs,
-        error,
-        executionTime
-      };
-
-      console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
-        success,
-        executionTime,
-        logCount: logs.length
-      });
-
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify(finalResult, null, 2)
-        }],
-        isError: !success,
-        _meta: {
-          toolName: 'execute_javascript',
-          result: finalResult
-        }
-      };
-
-    } catch (error: any) {
-      console.error('🔧 [EXECUTE-JAVASCRIPT] Tool error:', error);
-      return {
-        content: [{
-          type: 'text',
-          text: `JavaScript execution tool error: ${error.message || error}`
-        }],
-        isError: true
-      };
-    }
-  }
 
   private toPascalCase(str: string): string {
     return str.replace(/(?:^|_)([a-z])/g, (_, char) => char.toUpperCase()).replace(/_/g, '');

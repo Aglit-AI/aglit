@@ -9,6 +9,7 @@ import { ClickElementTool } from './tools/click-element.js';
 import { InputTextTool } from './tools/input-text.js';
 import { ScrollActionsTool } from './tools/scroll-actions.js';
 import { ExtractPageContentTool } from './tools/extract-page-content.js';
+import { ExecuteJavaScriptTool } from './tools/execute-javascript.js';
 
 export class ModularBrowserProvider implements ToolProvider {
   name = 'browser-provider';
@@ -21,6 +22,7 @@ export class ModularBrowserProvider implements ToolProvider {
   private inputTextTool: InputTextTool;
   private scrollActionsTool: ScrollActionsTool;
   private extractPageContentTool: ExtractPageContentTool;
+  private executeJavaScriptTool: ExecuteJavaScriptTool;
 
   constructor() {
     this.sessionManager = new BrowserSessionManager();
@@ -31,6 +33,7 @@ export class ModularBrowserProvider implements ToolProvider {
     this.inputTextTool = new InputTextTool();
     this.scrollActionsTool = new ScrollActionsTool();
     this.extractPageContentTool = new ExtractPageContentTool();
+    this.executeJavaScriptTool = new ExecuteJavaScriptTool();
     console.log('🔧 [ModularBrowserProvider] Initialized with enhanced browser automation tools');
   }
 
@@ -90,6 +93,12 @@ export class ModularBrowserProvider implements ToolProvider {
 
             case 'extract_page_content':
               return await this.extractPageContentTool.execute(browserSession, args || {});
+
+            case 'execute_javascript':
+              if (!args.code) {
+                throw new Error('Code parameter is required');
+              }
+              return await this.executeJavaScriptTool.execute(browserSession, args);
 
             case 'close_browser_session':
               const closeSessionId = args.sessionId || browserSession.sessionId;
@@ -246,6 +255,20 @@ export class ModularBrowserProvider implements ToolProvider {
             }
           },
           required: ['query']
+        }
+      },
+      {
+        name: 'execute_javascript',
+        description: 'Execute JavaScript code in the browser page context with access to user cookies and login sessions',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+            code: { type: 'string', description: 'JavaScript code to execute in the browser page' },
+            context: { type: 'object', description: 'Context variables to make available in the code' },
+            timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 30000 }
+          },
+          required: ['code']
         }
       },
       {

@@ -1,5 +1,10 @@
 import { BrowserSession } from './types.js';
-import { INTERACTIVE_ELEMENT_SELECTORS } from './constants.js';
+import {
+  INTERACTIVE_ELEMENT_SELECTORS,
+  HIGH_CONFIDENCE_SELECTORS,
+  MEDIUM_CONFIDENCE_SELECTORS,
+  LOW_CONFIDENCE_SELECTORS
+} from './constants.js';
 
 /**
  * Filtered element data that matches the get-page-elements processing
@@ -16,6 +21,9 @@ export interface FilteredElement {
   type?: string;
   isClickable: boolean;
   selector: string;
+  confidence: number;
+  category: 'Button' | 'Link' | 'Form Control' | 'Navigation' | 'Container' | 'Other';
+  isTrulyClickable?: boolean;
 }
 
 /**
@@ -46,12 +54,155 @@ export abstract class BaseBrowserTool {
     } = options;
 
     return await session.page.evaluate((params) => {
-      const { includeHidden, maxResults, selectors } = params;
+      const { includeHidden, maxResults, selectors, highConfidenceSelectors, mediumConfidenceSelectors, lowConfidenceSelectors } = params;
 
       // Use shared selectors for consistency
       const allSelectors = selectors;
       const selector = allSelectors.join(', ');
       const foundElements = document.querySelectorAll(selector);
+
+      // Helper function to calculate confidence score
+      const calculateConfidence = (element: Element): { confidence: number; category: string } => {
+        const tag = element.tagName.toLowerCase();
+        const role = element.getAttribute('role');
+        const type = element.getAttribute('type');
+        const hasOnClick = element.hasAttribute('onclick');
+        const classes = element.className.toLowerCase();
+        const rect = element.getBoundingClientRect();
+
+        // Check which selector category this element matches
+        const matchesHighConfidence = highConfidenceSelectors.some(sel => {
+          if (sel === 'button') return tag === 'button';
+          if (sel === 'a[href]') return tag === 'a' && element.hasAttribute('href');
+          if (sel.startsWith('input[type=')) {
+            const inputType = sel.match(/input\[type="([^"]+)"\]/)?.[1];
+            return tag === 'input' && type === inputType;
+          }
+          if (sel === 'select') return tag === 'select';
+          if (sel === 'summary') return tag === 'summary';
+          return false;
+        });
+
+        const matchesMediumConfidence = mediumConfidenceSelectors.some(sel => {
+          if (sel.startsWith('[role=')) {
+            const expectedRole = sel.match(/\[role="([^"]+)"\]/)?.[1];
+            return role === expectedRole;
+          }
+          if (sel.startsWith('input[type=')) {
+            const inputType = sel.match(/input\[type="([^"]+)"\]/)?.[1];
+            return tag === 'input' && type === inputType;
+          }
+          if (sel === 'textarea') return tag === 'textarea';
+          if (sel === '[contenteditable="true"]') return element.getAttribute('contenteditable') === 'true';
+          return false;
+        });
+
+        // Determine base confidence and category
+        let baseConfidence = 50;
+        let category = 'Other';
+
+        if (matchesHighConfidence) {
+          baseConfidence = 95;
+          if (tag === 'button' || (tag === 'input' && ['button', 'submit', 'reset'].includes(type || ''))) {
+            category = 'Button';
+          } else if (tag === 'a') {
+            category = 'Link';
+          } else if (['select', 'textarea'].includes(tag)) {
+            category = 'Form Control';
+          }
+        } else if (matchesMediumConfidence) {
+          baseConfidence = 80;
+          if (role === 'button') {
+            category = 'Button';
+          } else if (role === 'link') {
+            category = 'Link';
+          } else if (['tab', 'menuitem'].includes(role || '')) {
+            category = 'Navigation';
+          } else if (['checkbox', 'radio'].includes(role || '') || ['checkbox', 'radio', 'file'].includes(type || '')) {
+            category = 'Form Control';
+          } else if (tag === 'textarea' || element.getAttribute('contenteditable') === 'true') {
+            category = 'Form Control';
+          }
+        } else {
+          // Low confidence elements
+          baseConfidence = 65;
+          if (tag === 'form') {
+            category = 'Container';
+            baseConfidence = 40; // Forms are usually containers
+          } else if (tag === 'input') {
+            category = 'Form Control';
+          } else if (hasOnClick) {
+            category = 'Container'; // Likely a container with click handler
+          }
+        }
+
+        // Apply size-based adjustments
+        const area = rect.width * rect.height;
+        const isLarge = rect.width > 300 || rect.height > 100;
+        const isTiny = rect.width < 20 || rect.height < 20;
+
+        if (isLarge && category === 'Container') {
+          baseConfidence -= 20; // Large containers are less likely to be truly clickable
+        }
+        if (isTiny && !['checkbox', 'radio'].includes(type || '')) {
+          baseConfidence -= 15; // Tiny elements are harder to click intentionally
+        }
+
+        // Adjust based on text content
+        const text = element.textContent?.trim().toLowerCase() || '';
+        const actionWords = ['click', 'submit', 'send', 'save', 'delete', 'edit', 'add', 'remove', 'login', 'signup', 'register', 'buy', 'purchase', 'download', 'upload'];
+        const statusWords = ['status', 'offline', 'online', 'loading', 'error', 'success', 'warning'];
+
+        if (actionWords.some(word => text.includes(word))) {
+          baseConfidence += 5;
+        }
+        if (statusWords.some(word => text.includes(word))) {
+          baseConfidence -= 10; // Status text is less likely to be clickable
+        }
+
+        // Adjust based on CSS
+        const computedStyle = window.getComputedStyle(element);
+        if (computedStyle.cursor === 'pointer') {
+          baseConfidence += 5;
+        }
+        if (computedStyle.cursor === 'default') {
+          baseConfidence -= 5;
+        }
+
+        return {
+          confidence: Math.max(0, Math.min(100, baseConfidence)),
+          category
+        };
+      };
+
+      // Helper function to check if element is truly clickable using elementFromPoint
+      const isTrulyClickable = (element: Element): boolean => {
+        try {
+          const rect = element.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return false;
+
+          // Check center point
+          const centerX = rect.left + rect.width / 2;
+          const centerY = rect.top + rect.height / 2;
+
+          // Make sure point is within viewport
+          if (centerX < 0 || centerY < 0 || centerX > window.innerWidth || centerY > window.innerHeight) {
+            return false;
+          }
+
+          const elementAtPoint = document.elementFromPoint(centerX, centerY);
+
+          // Element is truly clickable if:
+          // 1. The element at the point is the element itself, OR
+          // 2. The element at the point is a child of our element, OR
+          // 3. Our element is a child of the element at the point (for nested clickable areas)
+          return elementAtPoint === element ||
+                 element.contains(elementAtPoint) ||
+                 (elementAtPoint && elementAtPoint.contains(element));
+        } catch (error) {
+          return false; // If any error occurs, assume not clickable
+        }
+      };
 
       // Helper function to detect element context
       const getElementContext = (el: Element): string => {
@@ -169,17 +320,22 @@ export abstract class BaseBrowserTool {
       for (let i = 0; i < elementData.length; i++) {
         const { element, rect, computedStyle, isVisible, text, attributes } = elementData[i];
 
-        // Determine if element is clickable
-        const isClickable = element.tagName.toLowerCase() === 'button' ||
-                           element.tagName.toLowerCase() === 'a' ||
-                           element.hasAttribute('onclick') ||
-                           element.hasAttribute('role') &&
-                             ['button', 'link', 'tab', 'menuitem'].includes(element.getAttribute('role')!) ||
-                           (element.tagName.toLowerCase() === 'input' &&
-                             ['button', 'submit', 'reset', 'checkbox', 'radio'].includes((element as HTMLInputElement).type)) ||
-                           element.tagName.toLowerCase() === 'select' ||
-                           element.tagName.toLowerCase() === 'summary' ||
-                           computedStyle.cursor === 'pointer';
+        // Calculate confidence and category for this element
+        const { confidence, category } = calculateConfidence(element);
+
+        // Determine if element is clickable (confidence > 50)
+        const isClickable = confidence > 50;
+
+        // Check if element is truly clickable (only for elements with confidence > 60)
+        let trulyClickable = undefined;
+        if (confidence > 60) {
+          trulyClickable = isTrulyClickable(element);
+          // If element is not truly clickable, reduce confidence significantly
+          if (trulyClickable === false && confidence > 70) {
+            // Don't modify the original confidence, but store the adjusted value
+            const adjustedConfidence = Math.max(40, confidence - 30);
+          }
+        }
 
         // Find duplicates for numbering
         let duplicateInfo = '';
@@ -217,13 +373,23 @@ export abstract class BaseBrowserTool {
           },
           isVisible,
           isClickable,
+          confidence,
+          category,
+          isTrulyClickable: trulyClickable,
           selector: generateSelector(element)
         });
         index++;
       }
 
       return results;
-    }, { includeHidden, maxResults, selectors: INTERACTIVE_ELEMENT_SELECTORS });
+    }, {
+      includeHidden,
+      maxResults,
+      selectors: INTERACTIVE_ELEMENT_SELECTORS,
+      highConfidenceSelectors: HIGH_CONFIDENCE_SELECTORS,
+      mediumConfidenceSelectors: MEDIUM_CONFIDENCE_SELECTORS,
+      lowConfidenceSelectors: LOW_CONFIDENCE_SELECTORS
+    });
   }
 
   /**

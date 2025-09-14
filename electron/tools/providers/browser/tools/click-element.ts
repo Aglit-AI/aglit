@@ -37,6 +37,29 @@ export class ClickElementTool extends BaseBrowserTool {
         throw new Error(`Element with ID ${index} not found. Use get_page_elements to see available elements.`);
       }
 
+      // Pre-click validation based on confidence and truly clickable status
+      const warnings: string[] = [];
+
+      if (element.confidence < 50) {
+        throw new Error(`Element ${index} has very low confidence (${element.confidence}%). This element is likely not interactive. Please verify with get_page_elements.`);
+      }
+
+      if (element.confidence < 70) {
+        warnings.push(`Low confidence element (${element.confidence}%) - click may not behave as expected`);
+      }
+
+      if (element.isTrulyClickable === false) {
+        warnings.push(`Element appears to be obstructed or not truly clickable - another element may be on top`);
+      }
+
+      if (element.category === 'Container' && element.confidence < 80) {
+        warnings.push(`Clicking a container element - this may trigger unexpected behavior`);
+      }
+
+      if (!element.isVisible) {
+        throw new Error(`Element ${index} is not visible. Cannot click invisible elements.`);
+      }
+
       // Calculate click position (center of element)
       const clickX = element.rect.x + element.rect.width / 2;
       const clickY = element.rect.y + element.rect.height / 2;
@@ -46,7 +69,7 @@ export class ClickElementTool extends BaseBrowserTool {
         clickCount: 1
       });
       
-      const elementInfo = `Element [${index}] <${element.tag}> "${element.text.substring(0, 50)}..."`;
+      const elementInfo = `Element [${index}] <${element.tag}> "${element.text.substring(0, 50)}..." (${element.category}, ${element.confidence}% confidence)`;
 
       // Wait for potential navigation if requested
       let navigationResult = '';
