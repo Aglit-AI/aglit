@@ -4,20 +4,12 @@ import { BrowserSession } from '../types.js';
 export class SearchNetworkLogsTool {
   
   /**
-   * Search network logs with advanced filtering and smart synonym expansion
+   * Search network logs with filtering (supports regex patterns)
    */
   async execute(session: BrowserSession, filter?: string, limit: number = 50): Promise<CallToolResult> {
     console.log(`📊 [SearchNetworkLogs] Searching network logs: "${filter}" in session: ${session.sessionId}`);
 
     let logs = session.networkLogs;
-    for (const log of logs) {
-      if (log.url.includes("graphql")) {
-        console.log(`🔍 [SearchNetworkLogs] GraphQL request found: ${log.url}`);
-        if (log.responseBody) {
-          console.log(`📄 [SearchNetworkLogs] Response body preview: ${log.responseBody.substring(0, 200)}...`);
-        }
-      }
-    }
 
     let searchResults: Array<{
       log: any;
@@ -30,7 +22,7 @@ export class SearchNetworkLogsTool {
     }> = [];
 
     if (filter) {
-      // Generate search patterns with smart synonym expansion
+      // Generate search patterns with regex support
       const patterns = this.generateSearchPatterns(filter);
       console.log(`🔍 [SearchNetworkLogs] Generated ${patterns.length} search patterns for: "${filter}"`);
 
@@ -108,7 +100,7 @@ export class SearchNetworkLogsTool {
     }
 
     // Format results
-    const summary = filter ? 
+    const summary = filter ?
       `🔍 **Network Search Results for "${filter}"**\n\n` +
       `Found **${limitedResults.length}** requests with **${limitedResults.reduce((sum, r) => sum + r.matches.length, 0)}** matches ` +
       `(searched ${logs.length} total requests)\n\n` :
@@ -134,17 +126,25 @@ export class SearchNetworkLogsTool {
       return entry;
     }).join('\n');
 
+    let finalText = summary + results;
+
     return {
       content: [{
         type: 'text',
-        text: summary + results
+        text: finalText
       }],
-      isError: false
+      isError: false,
+      _meta: {
+        totalLogs: logs.length,
+        matchingLogs: searchResults.length,
+        resultCount: limitedResults.length,
+        sessionId: session.sessionId
+      }
     };
   }
 
   /**
-   * Generate search patterns with smart synonym expansion
+   * Generate search patterns with regex support
    */
   private generateSearchPatterns(query: string): Array<{ regex: RegExp; weight: number; description: string }> {
     const patterns: Array<{ regex: RegExp; weight: number; description: string }> = [];
@@ -158,7 +158,7 @@ export class SearchNetworkLogsTool {
         const regexQuery = query
           .replace(/\*/g, '.*')  // Convert * to .*
           .replace(/\?/g, '.');   // Convert ? to .
-        
+
         patterns.push({
           regex: new RegExp(regexQuery, 'gi'),
           weight: 2,
@@ -173,18 +173,6 @@ export class SearchNetworkLogsTool {
         });
       }
     } else {
-      // Smart synonym expansion for common terms
-      const synonymGroups = this.getSynonymGroups(query);
-
-      for (const group of synonymGroups) {
-        const synonymPattern = group.terms.join('|');
-        patterns.push({
-          regex: new RegExp(`\\b(${synonymPattern})\\b`, 'gi'),
-          weight: group.weight,
-          description: group.description
-        });
-      }
-
       // Add exact phrase search (highest priority for literal matches)
       patterns.push({
         regex: new RegExp(`\\b${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
@@ -210,69 +198,6 @@ export class SearchNetworkLogsTool {
     return patterns;
   }
 
-  /**
-   * Get synonym groups for smart matching
-   */
-  private getSynonymGroups(query: string): Array<{ terms: string[], weight: number, description: string }> {
-    const groups: Array<{ terms: string[], weight: number, description: string }> = [];
-    const lowerQuery = query.toLowerCase();
-
-    // Resume/CV synonyms - be more selective about "profile" 
-    if (/\b(resume|cv|curriculum vitae)\b/i.test(query)) {
-      groups.push({
-        terms: ['resume', 'cv', 'curriculum.?vitae'],
-        weight: 2,
-        description: 'Resume/CV synonyms'
-      });
-    }
-
-    // Portfolio only if specifically mentioned
-    if (/\bportfolio\b/i.test(query)) {
-      groups.push({
-        terms: ['portfolio'],
-        weight: 1.5,
-        description: 'Portfolio'
-      });
-    }
-
-    // Job/Career synonyms  
-    if (/\b(job|work|career|position|role|employment)\b/i.test(query)) {
-      groups.push({
-        terms: ['job', 'work', 'career', 'position', 'role', 'employment', 'occupation'],
-        weight: 1.8,
-        description: 'Job/Career synonyms'
-      });
-    }
-
-    // Experience synonyms
-    if (/\b(experience|background|history|track.record)\b/i.test(query)) {
-      groups.push({
-        terms: ['experience', 'background', 'history', 'track.record', 'expertise'],
-        weight: 1.6,
-        description: 'Experience synonyms'
-      });
-    }
-
-    // Education synonyms
-    if (/\b(education|degree|diploma|certification|qualification)\b/i.test(query)) {
-      groups.push({
-        terms: ['education', 'degree', 'diploma', 'certification', 'qualification', 'academic'],
-        weight: 1.7,
-        description: 'Education synonyms'
-      });
-    }
-
-    // Skills synonyms
-    if (/\b(skills|abilities|competenc|talent|expertise)\b/i.test(query)) {
-      groups.push({
-        terms: ['skills', 'abilities', 'competenc\\w*', 'talent', 'expertise', 'capabilities'],
-        weight: 1.5,
-        description: 'Skills synonyms'
-      });
-    }
-
-    return groups;
-  }
 
   /**
    * Find matches with context in text using optimized search algorithms

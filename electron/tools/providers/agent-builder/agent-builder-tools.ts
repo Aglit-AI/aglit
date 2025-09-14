@@ -406,18 +406,18 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       {
         id: 'execute_javascript',
         name: 'execute_javascript',
-        description: 'Execute JavaScript code in a browser environment. You should make sure the output and error results are as concise as possible to reduce token usage.',
+        description: 'Execute JavaScript code in the current browser session. Maintains access to the same DOM, network logs, and page context. You should make sure the output and error results are as concise as possible to reduce token usage.',
         category: 'agent-builder',
         inputSchema: {
           type: 'object',
           properties: {
             code: {
               type: 'string',
-              description: 'JavaScript code to execute in sandbox'
+              description: 'JavaScript code to execute in current browser session (maintains page context and network logs)'
             },
             context: {
               type: 'object',
-              description: 'Additional context data to make available in sandbox (accessible as "context" variable)',
+              description: 'Additional context data to make available in browser session (accessible as "context" variable)',
               additionalProperties: true
             },
             timeout: {
@@ -1679,366 +1679,146 @@ Replay Modes:
       let logs: string[] = [];
 
       try {
-        console.log('🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in current browser tab');
+        console.log('🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in current browser session');
 
         // Get browser provider from tool registry
         if (!this.toolRegistry) {
           throw new Error('Tool registry not available');
         }
 
-        // Create a data URL with HTML that executes the JavaScript and returns results
-        const jsExecutionHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <title>JavaScript Execution Environment</title>
-</head>
-<body>
-  <div id="results" style="white-space: pre-wrap; font-family: monospace; display: none;"></div>
-  <script>
-    (function() {
-      // Set up console capture
-      const logs = [];
-      const originalConsole = {
-        log: console.log,
-        error: console.error,
-        warn: console.warn,
-        info: console.info
-      };
-      
-      console.log = (...args) => {
-        logs.push('[LOG] ' + args.map(arg => 
-          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' '));
-        originalConsole.log(...args);
-      };
-      
-      console.error = (...args) => {
-        logs.push('[ERROR] ' + args.map(arg => 
-          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' '));
-        originalConsole.error(...args);
-      };
-      
-      console.warn = (...args) => {
-        logs.push('[WARN] ' + args.map(arg => 
-          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' '));
-        originalConsole.warn(...args);
-      };
-      
-      console.info = (...args) => {
-        logs.push('[INFO] ' + args.map(arg => 
-          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
-        ).join(' '));
-        originalConsole.info(...args);
-      };
+        // Execute JavaScript directly in current browser session using page.evaluate
+        const browserTool = this.toolRegistry.getTool('browse_website');
+        if (!browserTool) {
+          throw new Error('Browser tool not available');
+        }
 
-      // Make user context available
-      const context = ${JSON.stringify(userContext)};
-      
-      // Provide utility functions for network log analysis
-      const utils = {
-        // Network log analysis helpers
-        filterByStatus: (logs, status) => logs.filter(log => log.status === status),
-        filterByUrl: (logs, pattern) => logs.filter(log => log.url && log.url.includes(pattern)),
-        extractHeaders: (logs, headerName) => logs.map(log => log.headers && log.headers[headerName]).filter(Boolean),
-        // Data processing helpers
-        groupBy: (array, key) => {
-          return array.reduce((groups, item) => {
-            const group = item[key] || 'undefined';
-            groups[group] = groups[group] || [];
-            groups[group].push(item);
-            return groups;
-          }, {});
-        },
-        unique: (array) => [...new Set(array)],
-        flatten: (array) => array.flat(),
-        // Time helpers
-        parseTimestamp: (timestamp) => new Date(timestamp),
-        timeDiff: (start, end) => new Date(end).getTime() - new Date(start).getTime(),
-        // Browser specific helpers
-        getCurrentUrl: () => window.location.href,
-        getTitle: () => document.title,
-        // Enhanced network log search capabilities
-        searchNetworkLogs: (searchTerm, options = {}) => {
-          const entries = performance.getEntriesByType('resource');
-          const searchResults = [];
-          
-          for (const entry of entries) {
-            const url = entry.name.toLowerCase();
-            const term = searchTerm.toLowerCase();
-            
-            // Search in URL
-            if (url.includes(term)) {
-              searchResults.push({
-                url: entry.name,
-                type: entry.initiatorType,
-                duration: entry.duration,
-                transferSize: entry.transferSize || 0,
-                matchType: 'url',
-                matchContext: entry.name
-              });
-            }
-            
-            // Search for API patterns
-            if (options.findAPIs) {
-              const apiPatterns = ['/api/', '/v1/', '/v2/', '/graphql', '/rest/', '.json', 'api.', '/endpoints/'];
-              const hasAPIPattern = apiPatterns.some(pattern => url.includes(pattern));
-              
-              if (hasAPIPattern && (url.includes(term) || !term)) {
-                searchResults.push({
-                  url: entry.name,
-                  type: entry.initiatorType,
-                  duration: entry.duration,
-                  transferSize: entry.transferSize || 0,
-                  matchType: 'api_endpoint',
-                  matchContext: entry.name,
-                  potentialAPI: true
-                });
-              }
-            }
-          }
-          
-          // Remove duplicates and sort by relevance
-          const unique = Array.from(new Map(searchResults.map(item => [item.url, item])).values());
-          return unique.sort((a, b) => {
-            // Prioritize API endpoints
-            if (a.potentialAPI && !b.potentialAPI) return -1;
-            if (!a.potentialAPI && b.potentialAPI) return 1;
-            // Then by transfer size (larger first)
-            return (b.transferSize || 0) - (a.transferSize || 0);
-          });
-        },
-        findAPIEndpoints: (filter = '') => {
-          const entries = performance.getEntriesByType('resource');
-          const apiEndpoints = [];
-          
-          for (const entry of entries) {
-            const url = entry.name.toLowerCase();
-            const originalUrl = entry.name;
-            
-            // Common API patterns
-            const apiPatterns = [
-              { pattern: '/api/', type: 'REST API' },
-              { pattern: '/v1/', type: 'Versioned API v1' },
-              { pattern: '/v2/', type: 'Versioned API v2' },
-              { pattern: '/v3/', type: 'Versioned API v3' },
-              { pattern: '/graphql', type: 'GraphQL API' },
-              { pattern: '/rest/', type: 'REST API' },
-              { pattern: '.json', type: 'JSON Endpoint' },
-              { pattern: '/endpoints/', type: 'API Endpoint' },
-              { pattern: 'api.', type: 'API Subdomain' },
-              { pattern: '/query', type: 'Query Endpoint' },
-              { pattern: '/search', type: 'Search API' },
-              { pattern: '/users', type: 'User API' },
-              { pattern: '/auth', type: 'Authentication API' },
-              { pattern: '/login', type: 'Login API' },
-              { pattern: '/data', type: 'Data API' }
-            ];
-            
-            const matchedPatterns = apiPatterns.filter(p => url.includes(p.pattern));
-            
-            if (matchedPatterns.length > 0 && (!filter || url.includes(filter.toLowerCase()))) {
-              // Extract potential parameters from URL
-              const urlObj = new URL(originalUrl);
-              const params = {};
-              urlObj.searchParams.forEach((value, key) => {
-                params[key] = value;
-              });
-              
-              // Try to determine HTTP method from context
-              let method = 'GET'; // Default assumption
-              if (url.includes('/create') || url.includes('/post') || url.includes('/add')) method = 'POST';
-              if (url.includes('/update') || url.includes('/edit') || url.includes('/put')) method = 'PUT';
-              if (url.includes('/delete') || url.includes('/remove')) method = 'DELETE';
-              
-              apiEndpoints.push({
-                url: originalUrl,
-                baseUrl: urlObj.origin,
-                path: urlObj.pathname,
-                method: method,
-                parameters: params,
-                queryString: urlObj.search,
-                apiTypes: matchedPatterns.map(p => p.type),
-                transferSize: entry.transferSize || 0,
-                duration: entry.duration,
-                timestamp: entry.startTime,
-                // Generate potential script template
-                scriptTemplate: {
-                  name: \`call_\${urlObj.pathname.split('/').filter(Boolean).join('_')}_api\`,
-                  description: \`Call \${matchedPatterns[0]?.type || 'API'} endpoint: \${urlObj.pathname}\`,
-                  method: method,
-                  endpoint: originalUrl,
-                  parameters: Object.keys(params)
-                }
-              });
-            }
-          }
-          
-          // Sort by relevance and remove duplicates
-          const unique = Array.from(new Map(apiEndpoints.map(item => [item.url, item])).values());
-          return unique.sort((a, b) => {
-            // Sort by transfer size (more data likely means more important API)
-            return (b.transferSize || 0) - (a.transferSize || 0);
-          });
-        },
-        analyzeNetworkPatterns: () => {
-          const entries = performance.getEntriesByType('resource');
-          const analysis = {
-            totalRequests: entries.length,
-            apiEndpoints: 0,
-            staticAssets: 0,
-            domains: new Set(),
-            methods: { GET: 0, POST: 0, PUT: 0, DELETE: 0, OTHER: 0 },
-            contentTypes: {},
-            avgDuration: 0,
-            totalTransfer: 0
-          };
-          
-          let totalDuration = 0;
-          
-          for (const entry of entries) {
+        // Create the JavaScript wrapper function that sets up execution environment and captures results
+        const wrappedCode = `
+          (function executeUserCode() {
+            // Set up console capture
+            const logs = [];
+            const originalConsole = {
+              log: console.log,
+              error: console.error,
+              warn: console.warn,
+              info: console.info
+            };
+
+            console.log = (...args) => {
+              logs.push('[LOG] ' + args.map(arg =>
+                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+              ).join(' '));
+              originalConsole.log(...args);
+            };
+
+            console.error = (...args) => {
+              logs.push('[ERROR] ' + args.map(arg =>
+                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+              ).join(' '));
+              originalConsole.error(...args);
+            };
+
+            console.warn = (...args) => {
+              logs.push('[WARN] ' + args.map(arg =>
+                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+              ).join(' '));
+              originalConsole.warn(...args);
+            };
+
+            console.info = (...args) => {
+              logs.push('[INFO] ' + args.map(arg =>
+                typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+              ).join(' '));
+              originalConsole.info(...args);
+            };
+
+            // Make user context available
+            const context = ${JSON.stringify(userContext)};
+
+            // Provide utility functions for browser and network analysis
+            const utils = {
+              // Network log analysis helpers (using Performance API)
+              filterByStatus: (logs, status) => logs.filter(log => log.status === status),
+              filterByUrl: (logs, pattern) => logs.filter(log => log.url && log.url.includes(pattern)),
+              extractHeaders: (logs, headerName) => logs.map(log => log.headers && log.headers[headerName]).filter(Boolean),
+              // Data processing helpers
+              groupBy: (array, key) => {
+                return array.reduce((groups, item) => {
+                  const group = item[key] || 'undefined';
+                  groups[group] = groups[group] || [];
+                  groups[group].push(item);
+                  return groups;
+                }, {});
+              },
+              unique: (array) => [...new Set(array)],
+              flatten: (array) => array.flat(),
+              // Time helpers
+              parseTimestamp: (timestamp) => new Date(timestamp),
+              timeDiff: (start, end) => new Date(end).getTime() - new Date(start).getTime(),
+              // Browser specific helpers
+              getCurrentUrl: () => window.location.href,
+              getTitle: () => document.title,
+              getConsoleHistory: () => logs.slice()
+            };
+
+            let executionResult;
+            let executionError;
+
             try {
-              const url = new URL(entry.name);
-              analysis.domains.add(url.hostname);
-              
-              // Categorize request type
-              const path = url.pathname.toLowerCase();
-              const isAPI = ['/api/', '/v1/', '/v2/', '/graphql', '/rest/', '.json'].some(pattern => 
-                path.includes(pattern) || url.hostname.includes('api')
-              );
-              
-              if (isAPI) {
-                analysis.apiEndpoints++;
-              } else {
-                analysis.staticAssets++;
+              // Execute user code
+              executionResult = (function() {
+                ${code}
+              })();
+            } catch (err) {
+              executionError = err.message || String(err);
+              console.error('Execution error:', err);
+            }
+
+            // Restore console
+            console.log = originalConsole.log;
+            console.error = originalConsole.error;
+            console.warn = originalConsole.warn;
+            console.info = originalConsole.info;
+
+            // Return results directly
+            return {
+              success: !executionError,
+              result: executionResult,
+              logs: logs,
+              error: executionError,
+              pageInfo: {
+                url: window.location.href,
+                title: document.title
               }
-              
-              // Track performance
-              totalDuration += entry.duration || 0;
-              analysis.totalTransfer += entry.transferSize || 0;
-              
-            } catch (e) {
-              // Skip invalid URLs
-            }
-          }
-          
-          analysis.avgDuration = entries.length > 0 ? totalDuration / entries.length : 0;
-          analysis.domains = Array.from(analysis.domains);
-          
-          return analysis;
-        },
-        getConsoleHistory: () => logs.slice()
-      };
-      
-      let executionResult;
-      let executionError;
-      
-      try {
-        // Execute user code
-        executionResult = (function() {
-          ${code}
-        })();
-      } catch (err) {
-        executionError = err.message || String(err);
-        console.error('Execution error:', err);
-      }
-      
-      // Restore console
-      console.log = originalConsole.log;
-      console.error = originalConsole.error;
-      console.warn = originalConsole.warn;
-      console.info = originalConsole.info;
-      
-      // Set results in DOM element for extraction
-      const results = {
-        success: !executionError,
-        result: executionResult,
-        logs: logs,
-        error: executionError,
-        networkLogs: utils.getNetworkLogs(),
-        pageInfo: {
-          url: utils.getCurrentUrl(),
-          title: utils.getTitle()
-        }
-      };
-      
-      document.getElementById('results').textContent = JSON.stringify(results, null, 2);
-      document.getElementById('results').style.display = 'block';
-    })();
-  </script>
-</body>
-</html>`;
+            };
+          })();
+        `;
 
-        const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(jsExecutionHtml);
-
-        // Navigate to our JavaScript execution environment
-        await this.toolRegistry.executeToolTyped({
-          name: 'browse_website',
-          arguments: {
-            url: dataUrl,
-            sessionId: 'js-execution',
-            profileMode: 'isolated'
-          },
-          context: {
-            ...context,
-            userId: context?.userId || 'agent-builder-test',
-            chatId: context?.chatId || 'test-execution',
-            agentId: 'agent-builder'
-          }
-        });
-
-        // Wait a moment for the JavaScript to execute
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-        // Extract the results from the DOM
-        const browserResult = await this.toolRegistry.executeToolTyped({
-          name: 'browser_action',
-          arguments: {
-            action: 'extract_text',
-            sessionId: 'js-execution',
-            target: '#results'
-          },
-          context: {
-            ...context,
-            userId: context?.userId || 'agent-builder-test',
-            chatId: context?.chatId || 'test-execution',
-            agentId: 'agent-builder'
-          }
-        });
-
-        if (browserResult.isError) {
-          throw new Error('Browser execution failed');
+        // Get the browser provider instance to access its browser session
+        const providers = this.toolRegistry.getProviders();
+        const browserProvider = providers.find(p => p.name === 'browser-provider' || p.name === 'Browser');
+        if (!browserProvider) {
+          throw new Error('Browser provider not found');
         }
 
-        // Extract results from the DOM text content
-        const extractedText = browserResult.content?.[0]?.text;
-        if (extractedText && typeof extractedText === 'string') {
-          try {
-            const parsed = JSON.parse(extractedText);
-            result = parsed.result;
-            success = parsed.success;
-            error = parsed.error;
-            logs = parsed.logs || [];
+        // Cast to access the internal session manager
+        const browserProviderInternal = browserProvider as any;
 
-            // Include additional browser-specific data
-            if (parsed.networkLogs) {
-              result = {
-                result: result,
-                networkLogs: parsed.networkLogs,
-                pageInfo: parsed.pageInfo
-              };
-            }
-          } catch (parseError) {
-            // If parsing fails, treat the extracted text as the result
-            result = extractedText;
-            success = true;
-            console.warn('Failed to parse JavaScript execution results:', parseError);
-          }
+        // Get or create a browser session
+        let session;
+        if (browserProviderInternal.sessionManager) {
+          session = await browserProviderInternal.sessionManager.getOrCreateSession();
         } else {
-          throw new Error('No results extracted from browser execution');
+          throw new Error('Browser session manager not available');
         }
+
+        // Execute the wrapped JavaScript code in the current browser context
+        const executionResult = await session.page.evaluate(wrappedCode);
+
+        result = executionResult.result;
+        success = executionResult.success;
+        error = executionResult.error;
+        logs = executionResult.logs || [];
 
       } catch (executionError: any) {
         error = executionError.message || 'JavaScript execution failed';

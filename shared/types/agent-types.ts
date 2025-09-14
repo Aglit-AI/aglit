@@ -44,7 +44,12 @@ export type ToolName =
   | 'get_console_logs'
   | 'search_network_logs'
   | 'get_network_log_details'
-  | 'get_accessibility_tree';
+  | 'get_accessibility_tree'
+  // New Comprehensive Browser Automation tools
+  | 'get_page_elements'
+  | 'input_text'
+  | 'scroll_page'
+  | 'extract_page_content';
 
 export interface AgentConfig {
   id: string;

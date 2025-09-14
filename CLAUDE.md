@@ -324,7 +324,6 @@ npx playwright test tests/e2e/resume-table-validation.spec.ts --config=playwrigh
 
 #### Common Issues
 1. **TypeScript Errors**: Run `npm run build:electron` to check compilation
-2. **Context Not Optimizing**: Check tool response structure uses `data.forModel/forUI`
 3. **Export Missing Data**: Verify `getRawModelRequest()` uses shared `buildModelRequest()`
 4. **Variable Substitution**: Ensure context middleware is properly initialized
 5. **Chat Persistence**: Ensure backend server is running on port 8080
