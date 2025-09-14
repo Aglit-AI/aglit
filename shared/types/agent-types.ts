@@ -51,7 +51,13 @@ export type ToolName =
   | 'scroll_page'
   | 'extract_page_content'
   // Anthropic tools
-  | 'claude_code';
+  | 'claude_code'
+  // Terminal tools
+  | 'execute_command'
+  | 'read_file'
+  | 'write_file'
+  | 'search_files'
+  | 'list_directory';
 
 export interface AgentConfig {
   id: string;

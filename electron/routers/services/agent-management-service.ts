@@ -154,6 +154,12 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'prompt_user',
       // Claude Code tool
       'claude_code',
+      // Terminal tools for command execution and file operations
+      'execute_command',
+      'read_file',
+      'write_file',
+      'search_files',
+      'list_directory',
       // Browser automation tools for testing
       'browse_website',
       'get_page_elements',
@@ -172,6 +178,12 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       conversation_failed: true,
       prompt_user: true,
       claude_code: false, // Require approval for code execution
+      // Terminal tools
+      execute_command: false, // Require approval for command execution
+      read_file: true, // Auto-execute file reads
+      write_file: false, // Require approval for file writes
+      search_files: true, // Auto-execute searches
+      list_directory: true, // Auto-execute directory listings
       // Browser automation tools
       browse_website: true,
       get_page_elements: true,
