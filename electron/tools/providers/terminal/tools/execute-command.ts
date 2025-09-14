@@ -43,9 +43,8 @@ export class ExecuteCommandTool {
           },
           timeout: {
             type: 'number',
-            description: 'Command timeout in milliseconds (default: 30000, max: 300000)',
-            default: 30000,
-            maximum: 300000
+            description: 'Command timeout in milliseconds (optional, 0 = no timeout)',
+            default: 0
           },
           streaming: {
             type: 'boolean',
@@ -80,7 +79,7 @@ export class ExecuteCommandTool {
     const {
       command,
       workingDirectory,
-      timeout = 30000,
+      timeout = 0,
       streaming = false,
       environment = {}
     } = args;
@@ -97,7 +96,6 @@ export class ExecuteCommandTool {
     }
 
     const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
-    const validTimeout = TerminalUtils.validateTimeout(timeout);
     const commandName = TerminalUtils.extractCommandName(command);
     const isLongRunning = TerminalUtils.isLongRunningCommand(command);
 
@@ -133,24 +131,25 @@ export class ExecuteCommandTool {
 
       let stdout = '';
       let stderr = '';
-      let isTimeout = false;
       const startTime = Date.now();
 
-      // Set up timeout
-      const timeoutId = setTimeout(() => {
-        isTimeout = true;
-        console.log(`⏱️ [TERMINAL] Command timeout after ${TerminalUtils.formatDuration(validTimeout)}: ${commandName}`);
+      // Optional timeout setup (only if timeout > 0)
+      let timeoutId: NodeJS.Timeout | null = null;
+      if (timeout > 0) {
+        timeoutId = setTimeout(() => {
+          console.log(`⏱️ [TERMINAL] Command timeout after ${TerminalUtils.formatDuration(timeout)}: ${commandName}`);
 
-        // Graceful termination first
-        childProcess.kill('SIGTERM');
+          // Graceful termination first
+          childProcess.kill('SIGTERM');
 
-        // Force kill after 5 seconds
-        setTimeout(() => {
-          if (!childProcess.killed) {
-            childProcess.kill('SIGKILL');
-          }
-        }, 5000);
-      }, validTimeout);
+          // Force kill after 5 seconds
+          setTimeout(() => {
+            if (!childProcess.killed) {
+              childProcess.kill('SIGKILL');
+            }
+          }, 5000);
+        }, timeout);
+      }
 
       childProcess.stdout?.on('data', (data) => {
         const output = data.toString();
@@ -179,16 +178,18 @@ export class ExecuteCommandTool {
       });
 
       childProcess.on('close', (code) => {
-        clearTimeout(timeoutId);
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
         if (childProcess.pid) {
           this.runningProcesses.delete(childProcess.pid);
         }
 
         const executionTime = Date.now() - startTime;
         const exitCode = code !== null ? code : -1;
-        const success = exitCode === 0 && !isTimeout;
+        const success = exitCode === 0;
 
-        console.log(`🖥️  [TERMINAL] Command "${commandName}" completed: code=${code}, time=${TerminalUtils.formatDuration(executionTime)}, timeout=${isTimeout}`);
+        console.log(`🖥️  [TERMINAL] Command "${commandName}" completed: code=${code}, time=${TerminalUtils.formatDuration(executionTime)}`);
 
         // Sanitize outputs
         const sanitizedStdout = TerminalUtils.sanitizeOutput(stdout);
@@ -202,7 +203,6 @@ export class ExecuteCommandTool {
               workingDirectory: safeWorkingDir,
               exitCode,
               success,
-              isTimeout,
               executionTime,
               stdout: sanitizedStdout,
               stderr: sanitizedStderr,
@@ -217,7 +217,6 @@ export class ExecuteCommandTool {
             exitCode,
             success,
             pid: childProcess.pid || 0,
-            timeout: isTimeout,
             executionTime,
             outputLength: stdout.length,
             errorLength: stderr.length,
@@ -229,7 +228,9 @@ export class ExecuteCommandTool {
       });
 
       childProcess.on('error', (error) => {
-        clearTimeout(timeoutId);
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
         if (childProcess.pid) {
           this.runningProcesses.delete(childProcess.pid);
         }
@@ -272,14 +273,12 @@ export class ExecuteCommandTool {
     workingDirectory: string;
     exitCode: number;
     success: boolean;
-    isTimeout: boolean;
     executionTime: number;
     stdout: string;
     stderr: string;
     isLongRunning: boolean;
   }): string {
     const statusIcon = result.success ? '✅' : '❌';
-    const timeoutWarning = result.isTimeout ? '⏱️ **Timeout:** Command exceeded time limit\n' : '';
     const longRunningNote = result.isLongRunning && result.success
       ? '📍 **Note:** This appears to be a long-running command. It may continue in the background.\n'
       : '';
@@ -291,7 +290,7 @@ export class ExecuteCommandTool {
 **Exit Code:** ${result.exitCode}
 **Execution Time:** ${TerminalUtils.formatDuration(result.executionTime)}
 **Status:** ${statusIcon} ${result.success ? 'Success' : 'Failed'}
-${timeoutWarning}${longRunningNote}
+${longRunningNote}
 ${result.stdout ? `**Output:**\n\`\`\`\n${result.stdout.trim()}\n\`\`\`` : ''}
 ${result.stderr ? `\n**Error Output:**\n\`\`\`\n${result.stderr.trim()}\n\`\`\`` : ''}`;
   }
