@@ -3,7 +3,9 @@ import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
+import { injectable } from 'tsyringe';
 
+@injectable()
 export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();

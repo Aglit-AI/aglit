@@ -5,9 +5,11 @@
 
 import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { injectable } from 'tsyringe';
 import { ExecuteCommandTool } from './tools/execute-command.js';
 import { ReadFileTool, WriteFileTool, SearchFilesTool, ListDirectoryTool } from './tools/file-operations.js';
 
+@injectable()
 export class TerminalProvider implements ToolProvider {
   name = 'Terminal';
   requiresAuth = false;

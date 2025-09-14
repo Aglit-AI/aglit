@@ -1,5 +1,6 @@
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { ToolProvider, Tool } from '../../tool-registry.js';
+import { injectable } from 'tsyringe';
 import { BrowserSessionManager } from './session-manager.js';
 import { BrowserSession } from './types.js';
 import { BrowserTool } from './base-browser-tool.js';
@@ -13,6 +14,7 @@ import { ExtractPageContentTool } from './tools/extract-page-content.js';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript.js';
 import { GetConsoleLogsTool } from './tools/get-console-logs.js';
 
+@injectable()
 export class BrowserProvider implements ToolProvider {
   name = 'browser-provider';
   requiresAuth = false;
