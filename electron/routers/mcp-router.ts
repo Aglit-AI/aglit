@@ -7,6 +7,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { Request, Response, Router } from 'express';
+import { container } from 'tsyringe';
 
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { AgentManagementService } from './services/agent-management-service.js';
@@ -220,6 +221,10 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Initialize AgentManagementService for dependency injection
   const agentManagementService = new AgentManagementService(toolRegistry);
 
+  // Register services in DI container for injectable providers
+  container.registerInstance('ToolRegistry', toolRegistry);
+  container.registerInstance('AgentManagementService', agentManagementService);
+
   // Initialize MCP server
   const mcpServer = new Server(
     {
@@ -384,7 +389,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
       // Register Anthropic Claude Code tools provider
       try {
-        const claudeCodeToolProvider = new ClaudeCodeToolProvider();
+        const claudeCodeToolProvider = container.resolve(ClaudeCodeToolProvider);
         await toolRegistry.registerProvider(claudeCodeToolProvider);
         console.log('✅ Anthropic Claude Code tools provider registered');
       } catch (error) {

@@ -1,26 +1,29 @@
 /**
  * Claude Code Tool Provider
- * Provides access to Claude Code CLI functionality through the claude-code-mcp interface
+ * Provides access to Claude Code CLI functionality through the execute_command tool
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
+import { injectable, inject } from 'tsyringe';
+import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
-import { spawn } from 'child_process';
-import * as path from 'path';
-import * as os from 'os';
+import { AgentManagementService } from '../../../routers/services/agent-management-service.js';
 
+@injectable()
 export class ClaudeCodeToolProvider implements ToolProvider {
   name = 'Anthropic';
   requiresAuth = false;
 
-  constructor() {}
+  constructor(
+    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
+    @inject('AgentManagementService') private agentManagementService: AgentManagementService
+  ) {}
 
   getTools(): Tool[] {
     return [
       {
         id: 'claude_code',
         name: 'claude_code',
-        description: 'Execute complex coding tasks using Claude Code CLI with automated permissions. This tool can perform file operations, git commands, code generation, refactoring, and multi-step development workflows in one-shot mode.',
+        description: 'Execute complex coding tasks using Claude CLI through secure terminal execution. This tool can perform file operations, git commands, code generation, refactoring, and multi-step development workflows. Supports MCP server integration with --scope local flag.',
         category: 'anthropic',
         inputSchema: {
           type: 'object',
@@ -87,13 +90,58 @@ export class ClaudeCodeToolProvider implements ToolProvider {
         };
       }
 
-      // Check if claude CLI is available
+      if (!this.toolRegistry) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'Error: ToolRegistry not available for claude_code tool'
+          }],
+          isError: true
+        };
+      }
+
+      // Get additional argument flags from agent configuration if available
+      const additionalFlags = await this.getAdditionalFlags(context);
+
+      // Build Claude CLI command
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
+      let command = claudeCliName;
 
-      console.log(`🤖 [CLAUDE-CODE] Executing prompt in ${workingDirectory}: "${prompt.substring(0, 100)}${prompt.length > 100 ? '...' : ''}"`);
+      // Add additional flags from agent configuration
+      if (additionalFlags.length > 0) {
+        command += ` ${additionalFlags.join(' ')}`;
+      }
 
-      // Execute Claude Code with automated permissions
-      const result = await this.runClaudeCode(claudeCliName, prompt, workingDirectory, tools);
+      // Add tools specification if provided
+      if (tools.length > 0) {
+        command += ` --tools ${tools.join(',')}`;
+      }
+
+      // Add the prompt (escape quotes)
+      const escapedPrompt = prompt.replace(/"/g, '\\"');
+      command += ` "${escapedPrompt}"`;
+
+      console.log(`🤖 [CLAUDE-CODE] Executing Claude CLI in ${workingDirectory}: "${prompt.substring(0, 100)}${prompt.length > 100 ? '...' : ''}"`);
+
+      // Execute Claude CLI using the execute_command tool
+      const executeResult = await this.toolRegistry.executeTool(
+        'execute_command',
+        {
+          command,
+          workingDirectory,
+          timeout: 300000, // 5 minutes for complex tasks
+          streaming: false
+        },
+        context?.userId || 'system',
+        context?.chatId,
+        undefined, // chat object
+        context?.streamUpdate,
+        context?.agentId
+      );
+
+      // Check if execution was successful
+      const success = executeResult && !executeResult.isError;
+      const output = this.extractOutputFromExecuteResult(executeResult);
 
       return {
         content: [{
@@ -102,22 +150,25 @@ export class ClaudeCodeToolProvider implements ToolProvider {
 
 **Working Directory:** ${workingDirectory}
 
+**Command:** \`${command}\`
+
 **Prompt:** ${prompt}
 
 **Output:**
 \`\`\`
-${result.output}
+${output}
 \`\`\`
 
-**Status:** ${result.success ? '✅ Success' : '❌ Failed'}
-${result.error ? `\n**Error:** ${result.error}` : ''}`
+**Status:** ${success ? '✅ Success' : '❌ Failed'}`
         }],
-        isError: !result.success,
+        isError: !success,
         _meta: {
           toolName: 'claude_code',
           workingDirectory,
-          success: result.success,
-          outputLength: result.output.length
+          success,
+          command,
+          outputLength: output.length,
+          additionalFlags
         }
       };
 
@@ -134,71 +185,54 @@ ${result.error ? `\n**Error:** ${result.error}` : ''}`
     }
   }
 
-  private async runClaudeCode(
-    claudeCliName: string,
-    prompt: string,
-    workingDirectory: string,
-    tools: string[] = []
-  ): Promise<{ output: string; success: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      const args = ['--dangerously-skip-permissions'];
+  /**
+   * Get additional argument flags from agent configuration
+   */
+  private async getAdditionalFlags(context?: ToolExecutionContext): Promise<string[]> {
+    if (!context?.agentId) {
+      return [];
+    }
 
-      // Add tools specification if provided
-      if (tools.length > 0) {
-        args.push('--tools', tools.join(','));
+    try {
+      const agentConfig = await this.agentManagementService.getAgent(context.agentId);
+      return agentConfig?.argumentFlagsByTool?.['claude_code'] || [];
+    } catch (error) {
+      console.warn(`⚠️ [CLAUDE-CODE] Failed to get agent config for ${context.agentId}:`, error);
+      return [];
+    }
+  }
+
+  /**
+   * Extract output from execute_command tool result
+   */
+  private extractOutputFromExecuteResult(executeResult: any): string {
+    if (!executeResult) {
+      return 'No output generated';
+    }
+
+    // If executeResult has content array (CallToolResult format)
+    if (executeResult.content && Array.isArray(executeResult.content) && executeResult.content.length > 0) {
+      const textContent = executeResult.content.find((c: any) => c.type === 'text');
+      if (textContent) {
+        // Extract the actual command output from the formatted terminal result
+        const text = textContent.text;
+
+        // Look for output section in the terminal tool response
+        const outputMatch = text.match(/\*\*Output:\*\*\s*```\s*([\s\S]*?)\s*```/);
+        if (outputMatch) {
+          return outputMatch[1].trim();
+        }
+
+        // Fallback to the full text if no output section found
+        return text;
       }
+    }
 
-      // Add the prompt
-      args.push(prompt);
+    // If executeResult is a direct string
+    if (typeof executeResult === 'string') {
+      return executeResult;
+    }
 
-      const child = spawn(claudeCliName, args, {
-        cwd: workingDirectory,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          MCP_CLAUDE_DEBUG: process.env.MCP_CLAUDE_DEBUG || 'false'
-        }
-      });
-
-      let output = '';
-      let error = '';
-
-      child.stdout?.on('data', (data) => {
-        output += data.toString();
-      });
-
-      child.stderr?.on('data', (data) => {
-        error += data.toString();
-      });
-
-      child.on('close', (code) => {
-        const success = code === 0;
-
-        console.log(`🤖 [CLAUDE-CODE] Process completed with exit code ${code}`);
-        console.log(`🤖 [CLAUDE-CODE] Output length: ${output.length} chars`);
-
-        if (error && !success) {
-          console.error(`🤖 [CLAUDE-CODE] Error output:`, error);
-        }
-
-        resolve({
-          output: output || (error && !success ? error : 'No output generated'),
-          success,
-          error: !success ? error : undefined
-        });
-      });
-
-      child.on('error', (err) => {
-        console.error(`🤖 [CLAUDE-CODE] Failed to start process:`, err);
-        resolve({
-          output: '',
-          success: false,
-          error: `Failed to start Claude Code CLI: ${err.message}. Make sure 'claude' CLI is installed and in PATH.`
-        });
-      });
-
-      // Close stdin to indicate end of input
-      child.stdin?.end();
-    });
+    return 'No output generated';
   }
 }
