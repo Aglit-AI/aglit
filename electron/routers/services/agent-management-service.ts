@@ -140,6 +140,50 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       execute_javascript: true,
     },
   },
+  {
+    id: 'web-development-agent-claude',
+    name: 'Web Development Agent (Claude)',
+    description:
+      'You are a sophisticated web development specialist powered by Claude Code CLI and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, plus browser automation for testing your creations.',
+    model: 'qwen3:4b-instruct',
+    toolIds: [
+      // Core system tools
+      'get_system_prompt',
+      'conversation_complete',
+      'conversation_failed',
+      'prompt_user',
+      // Claude Code tool
+      'claude_code',
+      // Browser automation tools for testing
+      'browse_website',
+      'get_page_elements',
+      'click_element',
+      'input_text',
+      'scroll_page',
+      'extract_page_content',
+      'search_network_logs',
+      'close_browser_session',
+      'execute_javascript',
+    ],
+    contextsByTool: {},
+    autoExecuteTools: {
+      get_system_prompt: true,
+      conversation_complete: true,
+      conversation_failed: true,
+      prompt_user: true,
+      claude_code: false, // Require approval for code execution
+      // Browser automation tools
+      browse_website: true,
+      get_page_elements: true,
+      click_element: true,
+      input_text: true,
+      scroll_page: true,
+      extract_page_content: true,
+      search_network_logs: true,
+      close_browser_session: true,
+      execute_javascript: true,
+    },
+  },
 ];
 
 export class AgentManagementService {

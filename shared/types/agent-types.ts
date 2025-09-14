@@ -49,7 +49,9 @@ export type ToolName =
   | 'get_page_elements'
   | 'input_text'
   | 'scroll_page'
-  | 'extract_page_content';
+  | 'extract_page_content'
+  // Anthropic tools
+  | 'claude_code';
 
 export interface AgentConfig {
   id: string;
