@@ -22,6 +22,7 @@ import { ChatService } from '../services/chat-service.js';
 import { UserToolsService } from './services/user-tools-service.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -389,6 +390,16 @@ export function createMCPRouter(config: MCPRouterConfig) {
       } catch (error) {
         console.warn('⚠️ Failed to register Anthropic Claude Code tools provider:', error);
         // Continue without Claude Code tools if initialization fails
+      }
+
+      // Register Terminal tools provider
+      try {
+        const terminalProvider = new TerminalProvider();
+        await toolRegistry.registerProvider(terminalProvider);
+        console.log('✅ Terminal tools provider registered');
+      } catch (error) {
+        console.warn('⚠️ Failed to register Terminal tools provider:', error);
+        // Continue without Terminal tools if initialization fails
       }
 
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
