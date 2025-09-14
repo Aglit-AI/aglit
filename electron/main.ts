@@ -26,6 +26,10 @@ import { OllamaInstaller } from './llm/ollama-installer.js';
 import { createAgentRouter } from './routers/agent-router.js';
 import { createChatRouter } from './routers/chat-router.js';
 import { createMCPRouter } from './routers/mcp-router.js';
+import { MCPRouterService } from './routers/mcp-router-service.js';
+import { OAuthManager } from './tools/auth/oauth-manager.js';
+import { ToolRegistry } from './tools/tool-registry.js';
+import { AgentManagementService } from './routers/services/agent-management-service.js';
 import { createModelRouter } from './routers/model-router.js';
 import { createProxyRouter } from './routers/proxy-router.js';
 import { createUserRouter } from './routers/user-router.js';
@@ -201,23 +205,37 @@ async function initializeServices() {
     try {
       console.log('🚀 Starting MCP Service immediately...');
 
-      // Create chat service (needed by MCP router for context optimization)
-      const chatService = new ChatService();
+      // Register and resolve core services using dependency injection
+      const chatService = container.resolve(ChatService);
+      const oauthManager = container.resolve(OAuthManager);
 
-      // Create and mount the MCP router with configuration (always enable tool execution)
-      mcpRouter = createMCPRouter({
-        google: {
-          clientId: process.env.GOOGLE_CLIENT_ID || '',
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-          redirectUri:
-            process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/mcp/auth/google/callback',
-        },
-        chatService,
-        enableToolExecution: true, // Always enable tool execution
-      });
+      // Initialize ToolRegistry with dependencies
+      const toolRegistry = new ToolRegistry({ oauthManager, chatService });
+      const agentManagementService = new AgentManagementService(toolRegistry);
 
-      // Start the MCP server immediately with stdio transport
-      await mcpRouter.startMCPServer();
+      // Register services in container for injectable providers
+      container.registerInstance('ChatService', chatService);
+      container.registerInstance('OAuthManager', oauthManager);
+      container.registerInstance('ToolRegistry', toolRegistry);
+      container.registerInstance('AgentManagementService', agentManagementService);
+
+      // Create MCPRouterService config
+      const mcpConfig = { chatService, enableStdio: true };
+      container.registerInstance('MCPRouterServiceConfig', mcpConfig);
+
+      // Create and initialize MCP router using DI service
+      const mcpRouterService = container.resolve(MCPRouterService);
+      const mcpResult = await mcpRouterService.initialize();
+
+      // Extract components from result and store service for later use
+      mcpRouter = mcpRouterService; // Store the service itself for getter methods
+      const { router: mcpRouterInstance } = mcpResult;
+
+      // Debug: Verify the router instance
+      console.log('🔍 [DEBUG] mcpRouterInstance type:', typeof mcpRouterInstance);
+      console.log('🔍 [DEBUG] mcpRouterInstance constructor:', mcpRouterInstance?.constructor?.name);
+      console.log('🔍 [DEBUG] mcpRouterInstance is Router:', mcpRouterInstance instanceof require('express').Router);
+
       console.log('✅ MCP Server started successfully');
 
       // If running in MCP-only mode (Claude Desktop), skip Express server
@@ -232,18 +250,6 @@ async function initializeServices() {
 
       // chatService already created above
 
-      // Create routers
-      const agentRouter = createAgentRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry(),
-        chatService,
-        agentManagementService: mcpRouter.getAgentManagementService(), // Share the same instance
-      }) as any; // Type as any to access the exposed methods
-
-      const userRouter = createUserRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry(),
-      });
 
       // Now start the Express server
       console.log('🚀 Starting Express Server...');
@@ -283,11 +289,30 @@ async function initializeServices() {
 
       // chatService already created above
 
-      // Create and mount the chat router
+      // Create agent and user routers first (needed by chat router)
+      console.log('🔧 Creating agent router...');
+      const agentRouter = createAgentRouter({
+        oauthManager: mcpRouter.getOAuthManager(),
+        toolRegistry: mcpRouter.getToolRegistry(),
+        chatService,
+        agentManagementService: mcpRouter.getAgentManagementService(), // Share the same instance
+      }) as any; // Type as any to access the exposed methods
+      console.log('✅ Agent router created');
+
+      console.log('🔧 Creating user router...');
+      const userRouter = createUserRouter({
+        oauthManager: mcpRouter.getOAuthManager(),
+        toolRegistry: mcpRouter.getToolRegistry(),
+      });
+      console.log('✅ User router created');
+
+      // Create and mount the chat router (depends on agentRouter)
+      console.log('🔧 Creating chat router...');
       const chatRouter = createChatRouter({
         chatService,
         agentChatService: (agentRouter as any).agentChatService,
       });
+      console.log('✅ Chat router created');
 
       // Create and mount the model router
       const modelRouter = createModelRouter({
@@ -353,7 +378,7 @@ async function initializeServices() {
         req.agentVersion = versionId;
         console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
         next();
-      }, mcpRouter);
+      }, mcpRouterInstance);
       
       // Mount MCP router with legacy URL structure: /agent-id/mcp/* (LEGACY - backwards compatibility)
       expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
@@ -369,15 +394,35 @@ async function initializeServices() {
         req.agentVersion = 'current';
         console.log(`🔍 [MCP Route] Matched legacy agent route with agentId: ${agentId} (using current version)`);
         next();
-      }, mcpRouter);
-      
+      }, mcpRouterInstance);
+
       // Mount static routes AFTER parameterized routes
-      expressApp.use('/mcp', mcpRouter);
+      console.log('🔧 Mounting routers...');
+      console.log('🔧 Mounting MCP router...');
+      expressApp.use('/mcp', mcpRouterInstance);
+      console.log('✅ MCP router mounted');
+
+      console.log('🔧 Mounting agents router...');
       expressApp.use('/agents', agentRouter);
+      console.log('✅ Agents router mounted');
+
+      console.log('🔧 Mounting user router...');
       expressApp.use('/user', userRouter);
+      console.log('✅ User router mounted');
+
+      console.log('🔧 Mounting chat router...');
       expressApp.use('/chats', chatRouter);
+      console.log('✅ Chat router mounted');
+
+      console.log('🔧 Mounting model router...');
       expressApp.use('/models', modelRouter);
+      console.log('✅ Model router mounted');
+
+      console.log('🔧 Mounting proxy router...');
       expressApp.use('/proxy', proxyRouter);
+      console.log('✅ Proxy router mounted');
+
+      console.log('✅ All routers mounted successfully');
       
       // Serve screenshots statically
       const screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');

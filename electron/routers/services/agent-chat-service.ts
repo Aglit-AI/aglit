@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
+import { injectable, inject } from 'tsyringe';
 
 import { AgentManagementService } from './agent-management-service.js';
 import { ModelManagementService } from './model-management-service.js';
+import { ToolRegistry } from '../../tools/tool-registry.js';
+import { ChatService } from '../../services/chat-service.js';
 import { Message, Chat } from '../../../shared/types/message-types.js';
 import { AgentConfig } from '../../../shared/types/agent-types.js';
 
@@ -34,14 +37,15 @@ interface ModelRequestParams {
   currentChat?: Chat;
 }
 
+@injectable()
 export class AgentChatService {
   private modelManagementService: ModelManagementService;
   private activeStreams: Map<string, AbortController> = new Map();
 
   constructor(
-    private toolRegistry: any,
-    private chatService: any,
-    private agentManagementService: AgentManagementService
+    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
+    @inject('ChatService') private chatService: ChatService,
+    @inject('AgentManagementService') private agentManagementService: AgentManagementService
   ) {
     this.modelManagementService = new ModelManagementService();
   }

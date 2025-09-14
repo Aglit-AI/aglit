@@ -2,6 +2,7 @@ import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { container } from 'tsyringe';
 
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
@@ -23,11 +24,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
 
   // Initialize services - use provided AgentManagementService or create new one
   const agentManagementService = deps.agentManagementService || new AgentManagementService(deps.toolRegistry);
-  const agentChatService = new AgentChatService(
-    deps.toolRegistry,
-    deps.chatService,
-    agentManagementService
-  );
+  const agentChatService = container.resolve(AgentChatService);
 
   // Get all agents
   router.get('/', async (req, res) => {

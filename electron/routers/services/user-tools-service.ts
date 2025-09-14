@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { injectable, inject } from 'tsyringe';
 
 import { OAuthManager } from '../../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
@@ -36,12 +37,13 @@ interface CustomToolsStorage {
   };
 }
 
+@injectable()
 export class UserToolsService {
   private customToolsFilePath: string;
 
   constructor(
-    private oauthManager: OAuthManager,
-    private toolRegistry: ToolRegistry
+    @inject('OAuthManager') private oauthManager: OAuthManager,
+    @inject('ToolRegistry') private toolRegistry: ToolRegistry
   ) {
     // Initialize custom tools storage path
     const appDataDir = path.join(os.homedir(), '.enterprise-desktop');

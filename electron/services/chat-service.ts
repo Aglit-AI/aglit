@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { injectable } from 'tsyringe';
 
 import { Message, Chat } from '../../shared/types/message-types';
 
+@injectable()
 export class ChatService {
   private dataDir: string;
   private chats: Map<string, Chat> = new Map();
