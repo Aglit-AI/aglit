@@ -64,6 +64,7 @@ export interface AgentConfig {
   toolIds: ToolName[];
   contextsByTool: Partial<Record<ToolName, string>>;
   autoExecuteTools: Partial<Record<ToolName, boolean>>;
+  argumentFlagsByTool: Partial<Record<ToolName, string[]>>;
   // Agent metadata
   name?: string;
   description?: string;
@@ -92,6 +93,7 @@ export interface AgentToolsResponse {
   }>;
   contexts: Record<string, string>;
   autoExecuteTools: Partial<Record<ToolName, boolean>>;
+  argumentFlags: Partial<Record<ToolName, string[]>>;
   total: number;
   agentId: string;
 }

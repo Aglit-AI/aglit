@@ -118,6 +118,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         tools: agentTools,
         contexts: agent.contextsByTool || {},
         autoExecuteTools: agent.autoExecuteTools || {},
+        argumentFlags: agent.argumentFlagsByTool || {},
         total: agentTools.length,
         agentId
       });

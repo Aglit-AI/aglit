@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { injectable } from 'tsyringe';
 
 import {
   UpdatedChatContext,
@@ -48,6 +49,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       gmail_list_messages: true,
       gmail_send_message: false, // Email sending requires approval
     },
+    argumentFlagsByTool: {},
   },
   {
     id: 'browser-explorer',
@@ -56,6 +58,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
     model: 'qwen3:4b-instruct',
     toolIds: [
+      // Anthropic tools for advanced workflows
+      'claude_code',
       // Comprehensive Browser Automation Tools (ModularBrowserProvider)
       'browse_website',
       'get_page_elements',
@@ -70,6 +74,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     ],
     contextsByTool: {},
     autoExecuteTools: {
+      // Anthropic tools
+      claude_code: true, // Auto-execute Claude CLI for seamless workflows
       // Comprehensive Browser Automation Tools
       browse_website: true, // Auto-execute website browsing
       get_page_elements: true, // Auto-execute page element discovery
@@ -81,6 +87,9 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       close_browser_session: true, // Auto-execute session closing
       // Agent Builder Tools
       execute_javascript: true, // Auto-execute JavaScript with network search
+    },
+    argumentFlagsByTool: {
+      claude_code: ['--scope', 'local'], // Enable MCP server integration for browser tools
     },
   },
   {
@@ -139,6 +148,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       close_browser_session: true,
       execute_javascript: true,
     },
+    argumentFlagsByTool: {},
   },
   {
     id: 'web-development-agent-claude',
@@ -195,9 +205,11 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       close_browser_session: true,
       execute_javascript: true,
     },
+    argumentFlagsByTool: {},
   },
 ];
 
+@injectable()
 export class AgentManagementService {
 
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
@@ -659,7 +671,8 @@ export class AgentManagementService {
       model: sourceAgent.model,
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
       contextsByTool: { ...sourceAgent.contextsByTool }, // Create a copy of the object
-      autoExecuteTools: { ...sourceAgent.autoExecuteTools } // Create a copy of the object
+      autoExecuteTools: { ...sourceAgent.autoExecuteTools }, // Create a copy of the object
+      argumentFlagsByTool: { ...sourceAgent.argumentFlagsByTool } // Create a copy of the object
     });
 
     console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {
