@@ -68,8 +68,8 @@ export function useSendChatMessage() {
           },
           body: JSON.stringify({
             messages: request.messages,
-            userId: 'default-user', // TODO: Get from auth context
-            chatId: undefined, // TODO: Pass chatId if needed
+            userId: 'default-user', // TODO: Replace with actual user ID from auth context
+            chatId: undefined, // TODO: Pass chatId when available from export context
           }),
         });
 

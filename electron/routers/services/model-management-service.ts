@@ -52,13 +52,13 @@ export class ModelManagementService {
     if (defaultModel) {
       return defaultModel;
     }
-    // TODO: Fallback to database lookup for custom models
+    // TODO: Add database integration for custom model lookup
     return null;
   }
 
   async getAllModels(): Promise<ModelConfig[]> {
     // For now, just return default models
-    // TODO: Include custom models from database
+    // TODO: Add database integration to include custom models
     return DEFAULT_MODELS;
   }
 

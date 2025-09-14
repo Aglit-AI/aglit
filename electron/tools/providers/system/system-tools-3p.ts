@@ -41,7 +41,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       {
         id: 'conversation_complete',
         name: 'conversation_complete',
-        description: 'Mark a conversation as successfully completed with results',
+        description: 'Mark a conversation as successfully completed with results. MUST include the entire conversation history for debugging purposes.',
         category: 'system',
         inputSchema: {
           type: 'object',
@@ -53,9 +53,24 @@ export class SystemToolsProvider3P implements ToolProvider {
             result: {
               type: 'string',
               description: 'The final result or output of the conversation'
+            },
+            conversationHistory: {
+              type: 'array',
+              description: 'Complete conversation history including all messages, tool calls, and responses for debugging purposes',
+              items: {
+                type: 'object',
+                properties: {
+                  role: { type: 'string', enum: ['user', 'assistant'] },
+                  content: { type: 'string' },
+                  timestamp: { type: 'string' },
+                  toolCalls: { type: 'array', items: { type: 'object' } },
+                  toolResults: { type: 'array', items: { type: 'object' } }
+                },
+                required: ['role', 'content']
+              }
             }
           },
-          required: ['summary', 'result']
+          required: ['summary', 'result', 'conversationHistory']
         },
         outputSchema: {
           type: 'object',
@@ -69,7 +84,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       {
         id: 'conversation_failed',
         name: 'conversation_failed',
-        description: 'Mark a conversation as failed due to an error or inability to complete the task',
+        description: 'Mark a conversation as failed due to an error or inability to complete the task. MUST include the entire conversation history for debugging purposes.',
         category: 'system',
         inputSchema: {
           type: 'object',
@@ -85,9 +100,24 @@ export class SystemToolsProvider3P implements ToolProvider {
             attempted: {
               type: 'string',
               description: 'What was attempted before failure'
+            },
+            conversationHistory: {
+              type: 'array',
+              description: 'Complete conversation history including all messages, tool calls, and responses for debugging purposes',
+              items: {
+                type: 'object',
+                properties: {
+                  role: { type: 'string', enum: ['user', 'assistant'] },
+                  content: { type: 'string' },
+                  timestamp: { type: 'string' },
+                  toolCalls: { type: 'array', items: { type: 'object' } },
+                  toolResults: { type: 'array', items: { type: 'object' } }
+                },
+                required: ['role', 'content']
+              }
             }
           },
-          required: ['reason']
+          required: ['reason', 'conversationHistory']
         },
         outputSchema: {
           type: 'object',
@@ -134,7 +164,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       // that defines the agent's role, capabilities, and behavioral guidelines.
       // The system prompt is the core instruction that tells the agent how to behave,
       // what its purpose is, and how it should interact with users.
-      
+
       if (!context?.agentId) {
         return {
           content: [{
@@ -165,7 +195,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       return {
         content: [{
           type: 'text',
-          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}`
+          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.`
         }],
         isError: false
       };
@@ -185,18 +215,19 @@ export class SystemToolsProvider3P implements ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { summary, result } = args;
+      const { summary, result, conversationHistory } = args;
 
       console.log('✅ [SYSTEM] Conversation marked as complete:', {
         chatId: context?.chatId,
         summary,
-        hasResult: !!result
+        hasResult: !!result,
+        historyLength: conversationHistory?.length || 0
       });
 
       return {
         content: [{
           type: 'text',
-          text: `✅ Conversation completed successfully!\n\nSummary: ${summary}\n\nResult: ${result}`
+          text: `✅ Conversation completed successfully!\n\nSummary: ${summary}\n\nResult: ${result}\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging`
         }],
         isError: false,
         _meta: {
@@ -205,7 +236,8 @@ export class SystemToolsProvider3P implements ToolProvider {
             status: 'success',
             type: 'conversation_complete',
             summary,
-            result
+            result,
+            conversationHistory
           }
         }
       };
@@ -225,13 +257,14 @@ export class SystemToolsProvider3P implements ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { reason, error, attempted } = args;
+      const { reason, error, attempted, conversationHistory } = args;
 
       console.log('❌ [SYSTEM] Conversation marked as failed:', {
         chatId: context?.chatId,
         reason,
         hasError: !!error,
-        attempted
+        attempted,
+        historyLength: conversationHistory?.length || 0
       });
 
       let message = `❌ Conversation failed!\n\nReason: ${reason}`;
@@ -241,6 +274,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       if (error) {
         message += `\n\nError Details: ${error}`;
       }
+      message += `\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging`;
 
       return {
         content: [{
@@ -255,7 +289,8 @@ export class SystemToolsProvider3P implements ToolProvider {
             type: 'conversation_failed',
             reason,
             error,
-            attempted
+            attempted,
+            conversationHistory
           }
         }
       };

@@ -35,16 +35,7 @@ interface OutputElement {
   description: string;
 }
 
-interface CustomTool {
-  id: string;
-  name: string;
-  description: string;
-  actions: RecordedAction[];
-  variables: TemplateVariable[];
-  outputs: OutputElement[];
-  url: string;
-  category: string;
-}
+// CustomTool functionality moved to CustomToolBuilder component
 
 export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   const [recordedActions, setRecordedActions] = useState<RecordedAction[]>([]);
@@ -52,8 +43,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   const [toolName, setToolName] = useState('');
   const [toolDescription, setToolDescription] = useState('');
   const [toolCategory, setToolCategory] = useState('automation');
-  const [customTools, setCustomTools] = useState<CustomTool[]>([]);
-  const [selectedTool, setSelectedTool] = useState<string | null>(null);
+  // CustomTool functionality removed - use CustomToolBuilder component instead
   const [isRecording, setIsRecording] = useState(false);
   const [previewOutput, setPreviewOutput] = useState('');
   const [templateVariables, setTemplateVariables] = useState<TemplateVariable[]>([]);
@@ -135,101 +125,32 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
     };
   }, [isRecording, chromeWindowOpen, previewOutput]);
 
-  // Load existing custom tools on mount
-  useEffect(() => {
-    loadCustomTools();
-  }, []);
+  // Custom tools loading removed - see CustomToolBuilder component
 
-  const loadCustomTools = async () => {
-    try {
-      const response = await fetch(getApiUrl('/api/custom-tools'));
-      if (response.ok) {
-        const tools = await response.json();
-        setCustomTools(tools);
-      }
-    } catch (error) {
-      console.error('Failed to load custom tools:', error);
-    }
-  };
+  // loadCustomTools function removed - see CustomToolBuilder component
 
 
-  const deleteTool = async (toolId: string) => {
-    if (!confirm('Are you sure you want to delete this tool?')) return;
-
-    try {
-      const response = await fetch(getApiUrl(`/api/custom-tools/${toolId}`), {
-        method: 'DELETE'
-      });
-
-      if (response.ok) {
-        await loadCustomTools();
-        if (selectedTool === toolId) {
-          setSelectedTool(null);
-          setToolName('');
-          setToolDescription('');
-        }
-      }
-    } catch (error) {
-      console.error('Failed to delete tool:', error);
-    }
-  };
+  // deleteTool function removed - see CustomToolBuilder component
 
   const createTool = () => {
-    if (!toolName.trim()) {
-      alert('Please enter a tool name');
-      return;
-    }
-
-    if (!previewOutput.trim() && recordedActions.length === 0) {
-      alert('Please record some data or actions first');
-      return;
-    }
-
-    const tool: CustomTool = {
-      id: Date.now().toString(),
-      name: toolName,
-      description: toolDescription,
-      actions: recordedActions,
-      variables: templateVariables,
-      outputs: [{
-        id: Date.now().toString(),
-        name: 'result',
-        selector: '', // Will be determined from captured text
-        type: 'text',
-        description: 'Captured data from browser'
-      }],
-      url: currentUrl,
-      category: toolCategory
-    };
-
-    saveTool(tool);
+    // Note: Browser automation tools should now be created using the create_tool MCP command 
+    // which will save them automatically to the Tools page via the UserToolsService
+    
+    alert('To create browser automation tools, use the create_tool MCP command in Claude Desktop.\n\n' +
+          'The recorded actions and data can be used as a reference for creating web_automation tools.');
+    
+    console.log('📋 Recorded browser data for create_tool reference:', {
+      toolName,
+      toolDescription,
+      recordedActions,
+      templateVariables,
+      currentUrl,
+      category: toolCategory,
+      capturedData: previewOutput
+    });
   };
 
-  const saveTool = async (tool: CustomTool) => {
-    try {
-      const response = await fetch(getApiUrl('/api/custom-tools'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tool)
-      });
-
-      if (response.ok) {
-        await loadCustomTools();
-        // Reset form
-        setToolName('');
-        setToolDescription('');
-        setPreviewOutput('');
-        setRecordedActions([]);
-        setTemplateVariables([]);
-        setNewVariableName('');
-        setNewVariableDescription('');
-        alert('Browser tool created successfully!');
-      }
-    } catch (error) {
-      console.error('Failed to save tool:', error);
-      alert('Failed to save tool. Please try again.');
-    }
-  };
+  // saveTool function removed - browser automation tools should be created via create_tool MCP command
 
   const addTemplateVariable = () => {
     if (!newVariableName.trim()) return;
@@ -405,34 +326,7 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
               Create Tool
             </button>
 
-            {/* Existing Tools List */}
-            {customTools.length > 0 && (
-              <div className="bg-white dark:bg-dark-surface-100 rounded-lg p-4 border border-warm-300 dark:border-dark-surface-400">
-                <h3 className="text-sm font-semibold text-warm-900 dark:text-dark-bg-800 mb-4">Your Browser Tools</h3>
-
-                <div className="space-y-2">
-                  {customTools.map(tool => (
-                    <div key={tool.id} className="p-3 border border-warm-300 dark:border-dark-surface-400 rounded-lg hover:bg-warm-50 dark:hover:bg-dark-surface-200">
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <div className="font-medium text-sm text-warm-900 dark:text-dark-bg-800">{tool.id}</div>
-                          <div className="text-xs text-warm-600 dark:text-dark-surface-600 mt-1">{tool.description}</div>
-                          <div className="text-xs text-warm-500 dark:text-dark-surface-500 mt-2">
-                            <span className="px-2 py-1 bg-warm-200 dark:bg-dark-surface-300 rounded">{tool.category}</span>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => deleteTool(tool.id)}
-                          className="text-warm-400 hover:text-red-600 p-1"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Custom tools section removed - use Tools page to view tools created via create_tool MCP command */}
           </div>
 
           {/* Right Content - Chrome Recording */}

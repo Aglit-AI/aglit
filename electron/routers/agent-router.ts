@@ -8,18 +8,21 @@ import { ToolRegistry } from '../tools/tool-registry.js';
 import { AgentChatService } from './services/agent-chat-service.js';
 import { AgentManagementService } from './services/agent-management-service.js';
 import { ClaudeDesktopManager } from '../services/claude-desktop-manager.js';
+import { CompareVersionsResponse } from '../../shared/types/agent-types.js';
+import { ChatService } from '../services/chat-service.js';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
   toolRegistry: ToolRegistry;
-  chatService: any; // TODO: Import proper ChatService type
+  chatService: ChatService;
+  agentManagementService?: AgentManagementService; // Optional - will create new if not provided
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies) {
   const router = Router();
 
-  // Initialize services
-  const agentManagementService = new AgentManagementService(deps.toolRegistry);
+  // Initialize services - use provided AgentManagementService or create new one
+  const agentManagementService = deps.agentManagementService || new AgentManagementService(deps.toolRegistry);
   const agentChatService = new AgentChatService(
     deps.toolRegistry,
     deps.chatService,
@@ -54,10 +57,36 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
+  // Delete an agent (user-created only)
+  router.delete('/:agentId', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const success = await agentManagementService.deleteAgent(agentId);
+      return res.json({ success });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to delete agent';
+      console.error('Delete agent error:', message);
+      return res.status(400).json({ success: false, error: message });
+    }
+  });
+
   // Update agent data
   router.put('/:agentId', async (req, res) => {
-    // TODO: Implement agent update functionality
-    res.status(501).json({ error: 'Not implemented yet' });
+    try {
+      const { agentId } = req.params;
+      const updateData = req.body;
+      
+      const updatedAgent = await agentManagementService.updateAgent(agentId, updateData);
+      
+      if (!updatedAgent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+      
+      res.json(updatedAgent);
+    } catch (error) {
+      console.error('Update agent error:', error);
+      res.status(500).json({ error: 'Failed to update agent' });
+    }
   });
 
   // Get agent tools
@@ -177,11 +206,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       let restartResult: any = null;
       let message = `Claude Desktop has been configured with MCP server '${serverName}'.`;
       
-      // TODO: Implement auto-restart after fixing ClaudeDesktopManager dependency injection
-      // Auto-restart disabled temporarily
+      // Auto-restart functionality disabled pending ClaudeDesktopManager refactoring
       if (autoRestart) {
-        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName} (temporarily disabled)`);
-        message += ` Please restart Claude Desktop manually to see the changes (auto-restart temporarily disabled).`;
+        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName} (disabled pending dependency injection refactor)`);
+        message += ` Please restart Claude Desktop manually to see the changes (auto-restart disabled).`;
       } else {
         message += ` Please restart Claude Desktop to see the changes.`;
       }
@@ -297,6 +325,64 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   });
 
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
+  // Version management endpoints
+  
+  // Get agent version history
+  router.get('/:agentId/versions', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const versionHistory = agentManagementService.getAgentVersionHistory(agentId);
+      
+      if (!versionHistory) {
+        return res.status(404).json({ error: 'No version history found for agent' });
+      }
+      
+      res.json(versionHistory);
+    } catch (error) {
+      console.error('Get agent version history error:', error);
+      res.status(500).json({ error: 'Failed to get agent version history' });
+    }
+  });
+  
+  // Get specific agent version
+  router.get('/:agentId/versions/:versionId', async (req, res) => {
+    try {
+      const { agentId, versionId } = req.params;
+      const agentVersion = agentManagementService.getAgentVersion(agentId, versionId);
+      
+      if (!agentVersion) {
+        return res.status(404).json({ error: 'Agent version not found' });
+      }
+      
+      res.json(agentVersion);
+    } catch (error) {
+      console.error('Get agent version error:', error);
+      res.status(500).json({ error: 'Failed to get agent version' });
+    }
+  });
+  
+  // Compare two agent versions
+  router.get('/:agentId/compare/:fromVersion/:toVersion', async (req, res) => {
+    try {
+      const { agentId, fromVersion, toVersion } = req.params;
+      const delta = agentManagementService.compareAgentVersions(agentId, fromVersion, toVersion);
+      
+      if (!delta) {
+        return res.status(404).json({ error: 'Could not compare versions - agent or versions not found' });
+      }
+      
+      const response: CompareVersionsResponse = {
+        agentId,
+        delta
+      };
+      
+      res.json(response);
+    } catch (error) {
+      console.error('Compare agent versions error:', error);
+      res.status(500).json({ error: 'Failed to compare agent versions' });
+    }
+  });
+
   // No dynamic agent management needed
 
   // Expose the agentChatService for external access

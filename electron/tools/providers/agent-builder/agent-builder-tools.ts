@@ -6,16 +6,19 @@
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { AgentConfig } from '../../../../shared/types/agent-types.js';
+import { UserToolsService } from '../../../routers/services/user-tools-service.js';
 
 export class AgentBuilderToolsProvider implements ToolProvider {
   name = 'AgentBuilder';
   requiresAuth = false;
   private toolRegistry?: ToolRegistry;
   private agentManagementService?: any; // Will be properly typed when service is extended
+  private userToolsService?: UserToolsService;
 
-  constructor(toolRegistry?: ToolRegistry, agentManagementService?: any) {
+  constructor(toolRegistry?: ToolRegistry, agentManagementService?: any, userToolsService?: UserToolsService) {
     this.toolRegistry = toolRegistry;
     this.agentManagementService = agentManagementService;
+    this.userToolsService = userToolsService;
   }
 
   getTools(): Tool[] {
@@ -210,9 +213,81 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         }
       },
       {
+        id: 'list_agents',
+        name: 'list_agents',
+        description: 'List all available agents in the system. Use this to discover existing agents and their capabilities.',
+        category: 'agent-builder',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            includeUserCreated: {
+              type: 'boolean',
+              description: 'Whether to include user-created agents (default: true)',
+              default: true
+            }
+          }
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            agents: {
+              type: 'array',
+              description: 'Array of agent configurations',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string', description: 'Agent ID' },
+                  name: { type: 'string', description: 'Agent name' },
+                  description: { type: 'string', description: 'Agent description' },
+                  model: { type: 'string', description: 'Model used by agent' },
+                  toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
+                  autoExecuteTools: { type: 'object', description: 'Auto-execute tool settings' }
+                }
+              }
+            },
+            total: { type: 'number', description: 'Total number of agents' }
+          }
+        }
+      },
+      {
+        id: 'get_agent',
+        name: 'get_agent',
+        description: 'Get detailed information about a specific agent by ID. Use this to understand agent capabilities and configuration.',
+        category: 'agent-builder',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            agentId: {
+              type: 'string',
+              description: 'ID of the agent to retrieve'
+            }
+          },
+          required: ['agentId']
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            agent: {
+              type: 'object',
+              description: 'Detailed agent configuration',
+              properties: {
+                id: { type: 'string', description: 'Agent ID' },
+                name: { type: 'string', description: 'Agent name' },
+                description: { type: 'string', description: 'Agent description' },
+                model: { type: 'string', description: 'Model used by agent' },
+                toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
+                autoExecuteTools: { type: 'object', description: 'Auto-execute tool settings' },
+                contextsByTool: { type: 'object', description: 'Context configurations per tool' }
+              }
+            },
+            found: { type: 'boolean', description: 'Whether the agent was found' }
+          }
+        }
+      },
+      {
         id: 'create_tool',
         name: 'create_tool',
-        description: 'Generate a new MCP tool from a workflow specification. Use this to create custom tools for specific automation needs.',
+        description: 'Generate a new MCP tool from a script. Supports JavaScript execution. Only run this command after you have tested both either by executing the script',
         category: 'agent-builder',
         inputSchema: {
           type: 'object',
@@ -227,24 +302,97 @@ export class AgentBuilderToolsProvider implements ToolProvider {
             },
             category: {
               type: 'string',
-              description: 'Category for the tool (e.g., browser, api, custom)'
+              description: 'Category for the tool (e.g., browser, api, custom, automation)'
             },
-            workflowType: {
+            type: {
               type: 'string',
-              enum: ['browser', 'api', 'code', 'hybrid'],
-              description: 'Type of workflow this tool implements'
+              enum: ['script'],
+              description: 'Type of tool: script (JavaScript execution) or web_automation (WAP-based browser automation)'
             },
-            workflow: {
+            script: {
               type: 'object',
-              description: 'Workflow specification with steps and parameters',
+              description: 'Script configuration (required when type=script)',
               properties: {
-                steps: { type: 'array', description: 'Array of workflow steps' },
-                parameters: { type: 'object', description: 'Input parameters for the workflow' },
-                outputs: { type: 'object', description: 'Expected outputs from the workflow' }
-              }
+                language: {
+                  type: 'string',
+                  enum: ['javascript'],
+                  default: 'javascript',
+                  description: 'Programming language for the script'
+                },
+                code: {
+                  type: 'string',
+                  description: 'The JavaScript code to execute'
+                },
+                parameters: {
+                  type: 'object',
+                  description: 'Input parameter schema for the script'
+                },
+                outputs: {
+                  type: 'object',
+                  description: 'Output schema for the script'
+                },
+                maxTimeout: {
+                  type: 'number',
+                  description: 'Maximum execution timeout in milliseconds (default: 30000)',
+                  default: 30000,
+                  minimum: 1000,
+                  maximum: 300000
+                }
+              },
+              required: ['code']
+            },
+            webAutomation: {
+              type: 'object',
+              description: 'Web automation configuration (required when type=web_automation)',
+              properties: {
+                wapActions: {
+                  type: 'array',
+                  description: 'Web Agent Protocol action sequence from recorded interactions',
+                  items: {
+                    type: 'object',
+                    description: 'Individual WAP action'
+                  }
+                },
+                replayMode: {
+                  type: 'string',
+                  enum: ['exact', 'smart'],
+                  default: 'smart',
+                  description: 'Replay mode: exact (reproduce every action) or smart (goal-oriented condensed replay)'
+                },
+                parameters: {
+                  type: 'object',
+                  description: 'Dynamic input parameters for the automation'
+                },
+                selectors: {
+                  type: 'object',
+                  description: 'Element selector mappings for dynamic targeting'
+                },
+                baseUrl: {
+                  type: 'string',
+                  description: 'Base URL for the web automation (optional)'
+                },
+                maxTimeout: {
+                  type: 'number',
+                  description: 'Maximum execution timeout in milliseconds for the entire automation sequence (default: 60000)',
+                  default: 60000,
+                  minimum: 1000,
+                  maximum: 300000
+                }
+              },
+              required: ['wapActions']
             }
           },
-          required: ['name', 'description', 'category', 'workflowType', 'workflow']
+          required: ['name', 'description', 'category', 'type'],
+          anyOf: [
+            {
+              properties: { type: { const: 'script' } },
+              required: ['script']
+            },
+            {
+              properties: { type: { const: 'web_automation' } },
+              required: ['webAutomation']
+            }
+          ]
         },
         outputSchema: {
           type: 'object',
@@ -254,52 +402,99 @@ export class AgentBuilderToolsProvider implements ToolProvider {
             testCases: { type: 'array', description: 'Generated test cases for the tool' }
           }
         }
+      },
+      {
+        id: 'execute_javascript',
+        name: 'execute_javascript',
+        description: 'Execute JavaScript code in a browser environment. You should make sure the output and error results are as concise as possible to reduce token usage.',
+        category: 'agent-builder',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            code: {
+              type: 'string',
+              description: 'JavaScript code to execute in sandbox'
+            },
+            context: {
+              type: 'object',
+              description: 'Additional context data to make available in sandbox (accessible as "context" variable)',
+              additionalProperties: true
+            },
+            timeout: {
+              type: 'number',
+              description: 'Execution timeout in milliseconds (default: 30000, max: 60000)',
+              default: 30000,
+              minimum: 1000,
+              maximum: 60000
+            }
+          },
+          required: ['code']
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', description: 'Whether code executed successfully' },
+            result: { description: 'Result returned by the JavaScript code' },
+            logs: { type: 'array', items: { type: 'string' }, description: 'Console logs captured during execution' },
+            error: { type: 'string', description: 'Error message if execution failed' },
+            executionTime: { type: 'number', description: 'Execution time in milliseconds' }
+          }
+        }
       }
     ];
   }
 
   async executeTool(
-    toolName: string, 
-    args: Record<string, any>, 
-    userConnection?: any, 
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
       case 'list_tool_names':
         return this.listToolNames(args, context);
-        
+
       case 'get_tool_details':
         return this.getToolDetails(args, context);
-        
+
       case 'execute_tool':
         return this.executeTool_Meta(args, context);
-        
+
       case 'create_agent':
         return this.createAgent(args, context);
-        
+
       case 'update_agent':
         return this.updateAgent(args, context);
-        
+
+      case 'list_agents':
+        return this.listAgents(args, context);
+
+      case 'get_agent':
+        return this.getAgent(args, context);
+
       case 'create_tool':
         return this.createTool(args, context);
-        
+
+      case 'execute_javascript':
+        return this.executeJavaScript(args, context);
+
       default:
         throw new Error(`Unknown agent builder tool: ${toolName}`);
     }
   }
 
   private async listToolNames(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { category } = args;
-      
+
       if (!this.toolRegistry) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'Tool registry not available' 
+          content: [{
+            type: 'text',
+            text: 'Tool registry not available'
           }],
           isError: true
         };
@@ -307,9 +502,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       // Get all tools from the registry
       const allTools = this.toolRegistry.getAllTools();
-      
+
       // Filter by category if specified
-      const filteredTools = category 
+      const filteredTools = category
         ? allTools.filter(tool => tool.category === category)
         : allTools;
 
@@ -319,7 +514,7 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         category: tool.category
       }));
 
-      console.log('🔧 [AGENT-BUILDER] Listed tool names:', { 
+      console.log('🔧 [AGENT-BUILDER] Listed tool names:', {
         total: allTools.length,
         filtered: filteredTools.length,
         category: category || 'all'
@@ -332,9 +527,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
 
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Found ${filteredTools.length} tools${category ? ` in category "${category}"` : ''}:\n\n${JSON.stringify(result, null, 2)}` 
+        content: [{
+          type: 'text',
+          text: `Found ${filteredTools.length} tools${category ? ` in category "${category}"` : ''}:\n\n${JSON.stringify(result, null, 2)}`
         }],
         isError: false,
         _meta: {
@@ -344,9 +539,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to list tool names: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to list tool names: ${error}`
         }],
         isError: true
       };
@@ -354,17 +549,17 @@ export class AgentBuilderToolsProvider implements ToolProvider {
   }
 
   private async getToolDetails(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { toolNames } = args;
-      
+
       if (!this.toolRegistry) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'Tool registry not available' 
+          content: [{
+            type: 'text',
+            text: 'Tool registry not available'
           }],
           isError: true
         };
@@ -372,9 +567,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       if (!Array.isArray(toolNames)) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'toolNames must be an array' 
+          content: [{
+            type: 'text',
+            text: 'toolNames must be an array'
           }],
           isError: true
         };
@@ -402,7 +597,7 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         }
       }
 
-      console.log('🔧 [AGENT-BUILDER] Retrieved tool details:', { 
+      console.log('🔧 [AGENT-BUILDER] Retrieved tool details:', {
         requested: toolNames.length,
         found: toolDetails.length,
         notFound: notFound.length
@@ -416,14 +611,14 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
 
       let message = `Retrieved details for ${toolDetails.length} out of ${toolNames.length} tools:\n\n${JSON.stringify(result, null, 2)}`;
-      
+
       if (notFound.length > 0) {
         message += `\n\nTools not found: ${notFound.join(', ')}`;
       }
 
       return {
-        content: [{ 
-          type: 'text', 
+        content: [{
+          type: 'text',
           text: message
         }],
         isError: false,
@@ -434,9 +629,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to get tool details: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to get tool details: ${error}`
         }],
         isError: true
       };
@@ -444,17 +639,17 @@ export class AgentBuilderToolsProvider implements ToolProvider {
   }
 
   private async executeTool_Meta(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { toolName, parameters = {}, testContext } = args;
-      
+
       if (!this.toolRegistry) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'Tool registry not available' 
+          content: [{
+            type: 'text',
+            text: 'Tool registry not available'
           }],
           isError: true
         };
@@ -463,16 +658,16 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       const tool = this.toolRegistry.getTool(toolName);
       if (!tool) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: `Tool not found: ${toolName}` 
+          content: [{
+            type: 'text',
+            text: `Tool not found: ${toolName}`
           }],
           isError: true
         };
       }
 
-      console.log('🔧 [AGENT-BUILDER] Executing tool for testing:', { 
-        toolName, 
+      console.log('🔧 [AGENT-BUILDER] Executing tool for testing:', {
+        toolName,
         testDescription: testContext?.description,
         expectedOutcome: testContext?.expectedOutcome
       });
@@ -509,8 +704,8 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       let analysis = '';
       if (success) {
         const contentSize = JSON.stringify(executionResult).length;
-        analysis = `✅ Tool executed successfully in ${executionTime}ms. Result size: ${Math.round(contentSize/1024)}KB.`;
-        
+        analysis = `✅ Tool executed successfully in ${executionTime}ms. Result size: ${Math.round(contentSize / 1024)}KB.`;
+
         if (testContext?.expectedOutcome) {
           analysis += ` Expected: ${testContext.expectedOutcome}`;
         }
@@ -532,16 +727,16 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         }
       };
 
-      console.log('🔧 [AGENT-BUILDER] Tool execution test completed:', { 
-        success, 
-        executionTime, 
-        errors: errors.length 
+      console.log('🔧 [AGENT-BUILDER] Tool execution test completed:', {
+        success,
+        executionTime,
+        errors: errors.length
       });
 
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Tool execution test results:\n\n${JSON.stringify(result, null, 2)}` 
+        content: [{
+          type: 'text',
+          text: `Tool execution test results:\n\n${JSON.stringify(result, null, 2)}`
         }],
         isError: false,
         _meta: {
@@ -551,9 +746,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to execute tool test: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to execute tool test: ${error}`
         }],
         isError: true
       };
@@ -561,17 +756,17 @@ export class AgentBuilderToolsProvider implements ToolProvider {
   }
 
   private async createAgent(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { name, description, toolIds, autoExecuteTools = {}, model = 'qwen3:4b-instruct' } = args;
-      
+
       if (!this.agentManagementService) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'Agent management service not available' 
+          content: [{
+            type: 'text',
+            text: 'Agent management service not available'
           }],
           isError: true
         };
@@ -579,9 +774,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       if (!name || !description || !Array.isArray(toolIds)) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'name, description, and toolIds are required. toolIds must be an array.' 
+          content: [{
+            type: 'text',
+            text: 'name, description, and toolIds are required. toolIds must be an array.'
           }],
           isError: true
         };
@@ -590,9 +785,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       // Validate tool IDs exist in registry
       const invalidTools = [];
       const validTools = [];
-      
+
       for (const toolId of toolIds) {
-        const tool = this.toolRegistry?.getTool(toolId);
+        const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
         if (tool) {
           validTools.push(toolId);
         } else {
@@ -602,9 +797,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       if (invalidTools.length > 0) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: `Invalid tool IDs: ${invalidTools.join(', ')}. Available tools can be found using list_tool_names.` 
+          content: [{
+            type: 'text',
+            text: `Invalid tool IDs: ${invalidTools.join(', ')}. Available tools can be found using list_tool_names.`
           }],
           isError: true
         };
@@ -622,9 +817,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         autoExecuteTools
       };
 
-      console.log('🔧 [AGENT-BUILDER] Creating new agent:', { 
-        agentId, 
-        name, 
+      console.log('🔧 [AGENT-BUILDER] Creating new agent:', {
+        agentId,
+        name,
         toolCount: validTools.length,
         model
       });
@@ -636,7 +831,7 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       const validation = {
         toolsValidated: validTools.length,
         autoExecuteConfigured: Object.keys(autoExecuteTools).length,
-        modelSupported: true, // TODO: Validate model exists
+        modelSupported: true, // Note: Model validation requires ModelManagementService DI
         agentIdGenerated: true
       };
 
@@ -649,9 +844,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       console.log('🔧 [AGENT-BUILDER] Agent created successfully:', { agentId: savedAgent.id });
 
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Agent created successfully:\n\n${JSON.stringify(result, null, 2)}` 
+        content: [{
+          type: 'text',
+          text: `Agent created successfully:\n\n${JSON.stringify(result, null, 2)}`
         }],
         isError: false,
         _meta: {
@@ -661,9 +856,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to create agent: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to create agent: ${error}`
         }],
         isError: true
       };
@@ -671,17 +866,17 @@ export class AgentBuilderToolsProvider implements ToolProvider {
   }
 
   private async updateAgent(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { agentId, updates } = args;
-      
+
       if (!this.agentManagementService) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'Agent management service not available' 
+          content: [{
+            type: 'text',
+            text: 'Agent management service not available'
           }],
           isError: true
         };
@@ -689,9 +884,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
       if (!agentId || !updates) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'agentId and updates are required' 
+          content: [{
+            type: 'text',
+            text: 'agentId and updates are required'
           }],
           isError: true
         };
@@ -701,16 +896,16 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       const existingAgent = await this.agentManagementService.getAgent(agentId);
       if (!existingAgent) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: `Agent not found: ${agentId}` 
+          content: [{
+            type: 'text',
+            text: `Agent not found: ${agentId}`
           }],
           isError: true
         };
       }
 
-      console.log('🔧 [AGENT-BUILDER] Updating agent:', { 
-        agentId, 
+      console.log('🔧 [AGENT-BUILDER] Updating agent:', {
+        agentId,
         updates: Object.keys(updates)
       });
 
@@ -718,7 +913,7 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       if (updates.toolIds && Array.isArray(updates.toolIds)) {
         const invalidTools = [];
         for (const toolId of updates.toolIds) {
-          const tool = this.toolRegistry?.getTool(toolId);
+          const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
           if (!tool) {
             invalidTools.push(toolId);
           }
@@ -726,9 +921,9 @@ export class AgentBuilderToolsProvider implements ToolProvider {
 
         if (invalidTools.length > 0) {
           return {
-            content: [{ 
-              type: 'text', 
-              text: `Invalid tool IDs in update: ${invalidTools.join(', ')}` 
+            content: [{
+              type: 'text',
+              text: `Invalid tool IDs in update: ${invalidTools.join(', ')}`
             }],
             isError: true
           };
@@ -755,24 +950,24 @@ export class AgentBuilderToolsProvider implements ToolProvider {
         }
       }
 
-      console.log('🔧 [AGENT-BUILDER] Agent update changes:', { 
-        agentId, 
-        changeCount: changes.length 
+      console.log('🔧 [AGENT-BUILDER] Agent update changes:', {
+        agentId,
+        changeCount: changes.length
       });
 
-      // TODO: Save to agent management service when CRUD methods are implemented
-      // const savedAgent = await this.agentManagementService.updateAgent(agentId, updates);
+      // Save to agent management service
+      const updatedAgent = await this.agentManagementService.updateAgent(agentId, updates);
 
       const result = {
         success: true,
-        updatedConfig,
+        updatedConfig: updatedAgent,
         changes
       };
 
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Agent updated successfully:\n\n${JSON.stringify(result, null, 2)}` 
+        content: [{
+          type: 'text',
+          text: `Agent updated successfully:\n\n${JSON.stringify(result, null, 2)}`
         }],
         isError: false,
         _meta: {
@@ -782,9 +977,109 @@ export class AgentBuilderToolsProvider implements ToolProvider {
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to update agent: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to update agent: ${error}`
+        }],
+        isError: true
+      };
+    }
+  }
+
+  private async listAgents(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const { includeUserCreated = true } = args;
+
+      console.log('📋 [AGENT-BUILDER] Listing agents:', { includeUserCreated });
+
+      const agents = await this.agentManagementService.getAllAgents();
+
+      const result = {
+        agents: agents,
+        total: agents.length
+      };
+
+      return {
+        content: [{
+          type: 'text',
+          text: `Found ${agents.length} agents:\n\n${JSON.stringify(result, null, 2)}`
+        }],
+        isError: false,
+        _meta: {
+          toolName: 'list_agents',
+          result
+        }
+      };
+    } catch (error) {
+      return {
+        content: [{
+          type: 'text',
+          text: `Failed to list agents: ${error}`
+        }],
+        isError: true
+      };
+    }
+  }
+
+  private async getAgent(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const { agentId } = args;
+
+      if (!agentId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'agentId is required'
+          }],
+          isError: true
+        };
+      }
+
+      console.log('🔍 [AGENT-BUILDER] Getting agent:', { agentId });
+
+      const agent = await this.agentManagementService.getAgent(agentId);
+
+      const result = {
+        agent: agent,
+        found: !!agent
+      };
+
+      if (!agent) {
+        return {
+          content: [{
+            type: 'text',
+            text: `Agent not found: ${agentId}`
+          }],
+          isError: true,
+          _meta: {
+            toolName: 'get_agent',
+            result
+          }
+        };
+      }
+
+      return {
+        content: [{
+          type: 'text',
+          text: `Agent details:\n\n${JSON.stringify(result, null, 2)}`
+        }],
+        isError: false,
+        _meta: {
+          toolName: 'get_agent',
+          result
+        }
+      };
+    } catch (error) {
+      return {
+        content: [{
+          type: 'text',
+          text: `Failed to get agent: ${error}`
         }],
         isError: true
       };
@@ -792,64 +1087,75 @@ export class AgentBuilderToolsProvider implements ToolProvider {
   }
 
   private async createTool(
-    args: Record<string, any>, 
+    args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { name, description, category, workflowType, workflow } = args;
-      
-      if (!name || !description || !category || !workflowType || !workflow) {
+      const { name, description, category, type, script, webAutomation } = args;
+
+      if (!name || !description || !category || !type) {
         return {
-          content: [{ 
-            type: 'text', 
-            text: 'name, description, category, workflowType, and workflow are required' 
+          content: [{
+            type: 'text',
+            text: 'name, description, category, and type are required'
           }],
           isError: true
         };
       }
 
-      console.log('🔧 [AGENT-BUILDER] Generating MCP tool:', { 
-        name, 
-        category, 
-        workflowType,
-        stepCount: workflow.steps?.length || 0
+      // Validate type-specific requirements
+      if (type === 'script' && !script?.code) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'script.code is required when type=script'
+          }],
+          isError: true
+        };
+      }
+
+      if (type === 'web_automation' && !webAutomation?.wapActions) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'webAutomation.wapActions is required when type=web_automation'
+          }],
+          isError: true
+        };
+      }
+
+      console.log('🔧 [AGENT-BUILDER] Generating MCP tool:', {
+        name,
+        category,
+        type,
+        hasScript: !!script,
+        hasWebAutomation: !!webAutomation,
+        wapActionCount: webAutomation?.wapActions?.length || 0
       });
 
-      // Generate TypeScript code for MCP tool based on workflow type
+      // Generate TypeScript code for MCP tool based on type
       let toolCode = '';
       let integrationInstructions = '';
       let testCases = [];
 
-      switch (workflowType) {
-        case 'browser':
-          toolCode = this.generateBrowserTool(name, description, category, workflow);
-          integrationInstructions = this.generateBrowserIntegration(name, category);
-          testCases = this.generateBrowserTestCases(name, workflow);
+      switch (type) {
+        case 'script':
+          toolCode = this.generateScriptTool(name, description, category, script);
+          integrationInstructions = this.generateScriptIntegration(name, category);
+          testCases = this.generateScriptTestCases(name, script);
           break;
-        
-        case 'api':
-          toolCode = this.generateApiTool(name, description, category, workflow);
-          integrationInstructions = this.generateApiIntegration(name, category);
-          testCases = this.generateApiTestCases(name, workflow);
+
+        case 'web_automation':
+          toolCode = this.generateWebAutomationTool(name, description, category, webAutomation);
+          integrationInstructions = this.generateWebAutomationIntegration(name, category);
+          testCases = this.generateWebAutomationTestCases(name, webAutomation);
           break;
-        
-        case 'code':
-          toolCode = this.generateCodeTool(name, description, category, workflow);
-          integrationInstructions = this.generateCodeIntegration(name, category);
-          testCases = this.generateCodeTestCases(name, workflow);
-          break;
-        
-        case 'hybrid':
-          toolCode = this.generateHybridTool(name, description, category, workflow);
-          integrationInstructions = this.generateHybridIntegration(name, category);
-          testCases = this.generateHybridTestCases(name, workflow);
-          break;
-        
+
         default:
           return {
-            content: [{ 
-              type: 'text', 
-              text: `Unsupported workflow type: ${workflowType}` 
+            content: [{
+              type: 'text',
+              text: `Unsupported tool type: ${type}. Supported types: script, web_automation`
             }],
             isError: true
           };
@@ -863,45 +1169,94 @@ export class AgentBuilderToolsProvider implements ToolProvider {
           name,
           description,
           category,
-          workflowType,
+          type,
           generatedAt: new Date().toISOString(),
-          stepCount: workflow.steps?.length || 0
+          codeLength: toolCode.length,
+          ...(type === 'script' && {
+            language: script.language || 'javascript',
+            hasParameters: !!script.parameters,
+            hasOutputs: !!script.outputs
+          }),
+          ...(type === 'web_automation' && {
+            wapActionCount: webAutomation.wapActions?.length || 0,
+            replayMode: webAutomation.replayMode || 'smart',
+            hasParameters: !!webAutomation.parameters,
+            hasSelectors: !!webAutomation.selectors,
+            baseUrl: webAutomation.baseUrl
+          })
         }
       };
 
-      console.log('🔧 [AGENT-BUILDER] MCP tool generated successfully:', { 
-        name, 
+      console.log('🔧 [AGENT-BUILDER] MCP tool generated successfully:', {
+        name,
+        type,
         codeSize: toolCode.length,
         testCaseCount: testCases.length
       });
 
+      // Save the custom tool to UserToolsService for the Tools page
+      let customTool: any = null;
+      if (this.userToolsService) {
+        try {
+          const createToolResult = {
+            ...result,
+            metadata: {
+              name,
+              description,
+              category,
+              type,
+              maxTimeout: script?.maxTimeout || webAutomation?.maxTimeout,
+              language: script?.language,
+              replayMode: webAutomation?.replayMode,
+              inputSchema: script?.parameters || webAutomation?.parameters,
+              outputSchema: script?.outputs || { type: 'object', properties: { success: { type: 'boolean' }, result: { type: 'string' } } }
+            }
+          };
+
+          customTool = await this.userToolsService.saveCustomTool(context?.userId || 'default-user', createToolResult);
+          console.log(`💾 [AGENT-BUILDER] Custom tool saved to Tools page: ${customTool.name} (${customTool.id})`);
+        } catch (error) {
+          console.warn('⚠️ [AGENT-BUILDER] Failed to save custom tool to UserToolsService:', error);
+        }
+      }
+
       return {
-        content: [{ 
-          type: 'text', 
-          text: `MCP tool generated successfully:\n\n${JSON.stringify(result, null, 2)}` 
+        content: [{
+          type: 'text',
+          text: `MCP tool generated successfully:\n\n${JSON.stringify(result, null, 2)}${customTool ? `\n\n✅ Tool saved to Tools page with ID: ${customTool.id}` : ''}`
         }],
         isError: false,
         _meta: {
           toolName: 'create_tool',
-          result
+          result,
+          customTool
         }
       };
     } catch (error) {
       return {
-        content: [{ 
-          type: 'text', 
-          text: `Failed to create tool: ${error}` 
+        content: [{
+          type: 'text',
+          text: `Failed to create tool: ${error}`
         }],
         isError: true
       };
     }
   }
 
-  // Helper methods for tool generation
-  private generateBrowserTool(name: string, description: string, category: string, workflow: any): string {
-    return `// Generated MCP Browser Tool: ${name}
+  // Helper methods for script and web automation tool generation
+
+  // Script Tool Generator
+  private generateScriptTool(name: string, description: string, category: string, script: any): string {
+    const inputSchema = script.parameters || { type: 'object', properties: {} };
+    const outputSchema = script.outputs || { type: 'object', properties: { result: { type: 'string' } } };
+    const maxTimeout = script.maxTimeout || 30000; // Default to 30 seconds if not specified
+
+    return `// Generated MCP Script Tool: ${name}
 import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { VM } from 'vm2';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export class ${this.toPascalCase(name)}Provider implements ToolProvider {
   name = '${this.toPascalCase(name)}';
@@ -913,8 +1268,10 @@ export class ${this.toPascalCase(name)}Provider implements ToolProvider {
       name: '${name}',
       description: '${description}',
       category: '${category}',
-      inputSchema: ${JSON.stringify(workflow.parameters, null, 6)},
-      outputSchema: ${JSON.stringify(workflow.outputs, null, 6)}
+      inputSchema: ${JSON.stringify(inputSchema, null, 6)},
+      outputSchema: ${JSON.stringify(outputSchema, null, 6)},
+      maxTimeout: ${maxTimeout},
+      defaultTimeout: ${maxTimeout}
     }];
   }
 
@@ -925,102 +1282,114 @@ export class ${this.toPascalCase(name)}Provider implements ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      // Generated workflow steps:
-${workflow.steps?.map((step: any, i: number) => `      // Step ${i + 1}: ${step.action || step.description || 'Custom action'}`).join('\n') || '      // No steps defined'}
-      
-      // TODO: Implement browser automation logic here
-      // Use browser tools: browse_website, click_element, type_text, etc.
-      
+      console.log('🔧 [${name.toUpperCase()}] Executing JavaScript code');
+
+      // Create secure VM sandbox
+      const vm = new VM({
+        timeout: ${maxTimeout}, // Configurable timeout
+        sandbox: {
+          // Provide safe globals and utilities
+          console: {
+            log: (...args: any[]) => console.log('[SCRIPT]', ...args),
+            error: (...args: any[]) => console.error('[SCRIPT]', ...args),
+            warn: (...args: any[]) => console.warn('[SCRIPT]', ...args)
+          },
+          // Make input parameters available to script
+          params: args,
+          // Utility functions
+          JSON,
+          Math,
+          Date,
+          String,
+          Number,
+          Array,
+          Object
+        }
+      });
+
+      // Execute the user script
+      const userCode = \`
+${script.code.split('\n').map((line: string) => `        ${line}`).join('\n')}
+      \`;
+
+      const result = vm.run(userCode);
+
       return {
         content: [{
           type: 'text',
-          text: 'Tool execution completed successfully'
+          text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
         }],
-        isError: false
+        isError: false,
+        _meta: {
+          toolName: '${name}',
+          executionTime: Date.now(),
+          resultType: typeof result
+        }
       };
+
     } catch (error) {
+      console.error('🔧 [${name.toUpperCase()}] Script execution failed:', error);
+      
       return {
         content: [{
           type: 'text',
-          text: \`Tool execution failed: \${error}\`
+          text: \`Script execution failed: \${error instanceof Error ? error.message : error}\`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          toolName: '${name}',
+          error: error instanceof Error ? error.message : String(error)
+        }
       };
     }
   }
 }`;
   }
 
-  private generateApiTool(name: string, description: string, category: string, workflow: any): string {
-    return `// Generated MCP API Tool: ${name}
+  // Web Automation Tool Generator  
+  private generateWebAutomationTool(name: string, description: string, category: string, webAutomation: any): string {
+    const inputSchema = webAutomation.parameters || { type: 'object', properties: {} };
+    const outputSchema = {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean' },
+        result: { type: 'string' },
+        screenshots: { type: 'array', items: { type: 'string' } }
+      }
+    };
+    const maxTimeout = webAutomation.maxTimeout || 60000; // Default to 60 seconds if not specified
+
+    return `// Generated MCP Web Automation Tool: ${name}
 import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { chromium, Browser, BrowserContext, Page } from 'playwright';
 
-export class ${this.toPascalCase(name)}Provider implements ToolProvider {
-  name = '${this.toPascalCase(name)}';
-  requiresAuth = ${workflow.parameters?.requiresAuth || false};
-
-  getTools(): Tool[] {
-    return [{
-      id: '${name}',
-      name: '${name}',
-      description: '${description}',
-      category: '${category}',
-      inputSchema: ${JSON.stringify(workflow.parameters, null, 6)},
-      outputSchema: ${JSON.stringify(workflow.outputs, null, 6)}
-    }];
-  }
-
-  async executeTool(
-    toolName: string,
-    args: Record<string, any>,
-    userConnection?: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      // Generated API workflow steps:
-${workflow.steps?.map((step: any, i: number) => `      // Step ${i + 1}: ${step.method || 'GET'} ${step.endpoint || step.url || 'API endpoint'}`).join('\n') || '      // No API steps defined'}
-      
-      // TODO: Implement API calls here
-      // Example: const response = await fetch(endpoint, options);
-      
-      return {
-        content: [{
-          type: 'text',
-          text: 'API tool execution completed successfully'
-        }],
-        isError: false
-      };
-    } catch (error) {
-      return {
-        content: [{
-          type: 'text',
-          text: \`API tool execution failed: \${error}\`
-        }],
-        isError: true
-      };
-    }
-  }
-}`;
-  }
-
-  private generateCodeTool(name: string, description: string, category: string, workflow: any): string {
-    return `// Generated MCP Code Tool: ${name}
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
+interface WAPAction {
+  type: string;
+  selector?: string;
+  value?: string;
+  url?: string;
+  wait?: number;
+  [key: string]: any;
+}
 
 export class ${this.toPascalCase(name)}Provider implements ToolProvider {
   name = '${this.toPascalCase(name)}';
   requiresAuth = false;
+  private browser?: Browser;
+  private context?: BrowserContext;
+  private page?: Page;
 
   getTools(): Tool[] {
     return [{
       id: '${name}',
       name: '${name}',
-      description: '${description}',
+      description: '${description} (Web Agent Protocol based automation)',
       category: '${category}',
-      inputSchema: ${JSON.stringify(workflow.parameters, null, 6)},
-      outputSchema: ${JSON.stringify(workflow.outputs, null, 6)}
+      inputSchema: ${JSON.stringify(inputSchema, null, 6)},
+      outputSchema: ${JSON.stringify(outputSchema, null, 6)},
+      maxTimeout: ${maxTimeout},
+      defaultTimeout: ${maxTimeout}
     }];
   }
 
@@ -1031,177 +1400,690 @@ export class ${this.toPascalCase(name)}Provider implements ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      // Generated code workflow steps:
-${workflow.steps?.map((step: any, i: number) => `      // Step ${i + 1}: ${step.operation || step.description || 'Code operation'}`).join('\n') || '      // No code steps defined'}
+      console.log('🔧 [${name.toUpperCase()}] Starting web automation (${webAutomation.replayMode || 'smart'} mode)');
+
+      // Initialize browser
+      await this.initBrowser();
       
-      // TODO: Implement code execution logic here
+      // WAP Actions to replay
+      const wapActions: WAPAction[] = ${JSON.stringify(webAutomation.wapActions, null, 6)};
+      
+      // Dynamic parameter substitution
+      const processedActions = this.substituteParameters(wapActions, args);
+      
+      // Execute actions based on replay mode with timeout
+      const result = await Promise.race([
+        this.${webAutomation.replayMode === 'exact' ? 'executeExactReplay' : 'executeSmartReplay'}(processedActions, args),
+        new Promise((_, reject) => 
+          setTimeout(() => reject(new Error(\`Web automation timeout after \${${maxTimeout}}ms\`)), ${maxTimeout})
+        )
+      ]);
+      
+      await this.cleanup();
       
       return {
         content: [{
           type: 'text',
-          text: 'Code tool execution completed successfully'
+          text: \`Web automation completed successfully: \${result.message}\`
         }],
-        isError: false
+        isError: false,
+        _meta: {
+          toolName: '${name}',
+          actionsExecuted: processedActions.length,
+          replayMode: '${webAutomation.replayMode || 'smart'}',
+          result
+        }
       };
+
     } catch (error) {
+      console.error('🔧 [${name.toUpperCase()}] Web automation failed:', error);
+      await this.cleanup();
+      
       return {
         content: [{
           type: 'text',
-          text: \`Code tool execution failed: \${error}\`
+          text: \`Web automation failed: \${error instanceof Error ? error.message : error}\`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          toolName: '${name}',
+          error: error instanceof Error ? error.message : String(error)
+        }
       };
     }
   }
-}`;
+
+  private async initBrowser(): Promise<void> {
+    this.browser = await chromium.launch({ headless: false });
+    this.context = await this.browser.newContext();
+    this.page = await this.context.newPage();
   }
 
-  private generateHybridTool(name: string, description: string, category: string, workflow: any): string {
-    return `// Generated MCP Hybrid Tool: ${name}
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-
-export class ${this.toPascalCase(name)}Provider implements ToolProvider {
-  name = '${this.toPascalCase(name)}';
-  requiresAuth = ${workflow.parameters?.requiresAuth || false};
-
-  getTools(): Tool[] {
-    return [{
-      id: '${name}',
-      name: '${name}',
-      description: '${description}',
-      category: '${category}',
-      inputSchema: ${JSON.stringify(workflow.parameters, null, 6)},
-      outputSchema: ${JSON.stringify(workflow.outputs, null, 6)}
-    }];
+  private substituteParameters(actions: WAPAction[], params: Record<string, any>): WAPAction[] {
+    return actions.map(action => {
+      const processedAction = { ...action };
+      
+      // Substitute parameter placeholders in action values
+      if (processedAction.value) {
+        processedAction.value = this.replacePlaceholders(processedAction.value, params);
+      }
+      if (processedAction.url) {
+        processedAction.url = this.replacePlaceholders(processedAction.url, params);
+      }
+      
+      return processedAction;
+    });
   }
 
-  async executeTool(
-    toolName: string,
-    args: Record<string, any>,
-    userConnection?: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  private replacePlaceholders(text: string, params: Record<string, any>): string {
+    return text.replace(/\\{\\{(\\w+)\\}\\}/g, (match, key) => {
+      return params[key] !== undefined ? String(params[key]) : match;
+    });
+  }
+
+  private async executeExactReplay(actions: WAPAction[], params: Record<string, any>): Promise<any> {
+    console.log('🎯 Executing exact replay of', actions.length, 'actions');
+    
+    for (const [index, action] of actions.entries()) {
+      console.log(\`Action \${index + 1}/\${actions.length}: \${action.type}\`);
+      await this.executeWAPAction(action);
+    }
+    
+    return { message: \`Executed \${actions.length} actions exactly\` };
+  }
+
+  private async executeSmartReplay(actions: WAPAction[], params: Record<string, any>): Promise<any> {
+    console.log('🧠 Executing smart replay with goal-oriented optimization');
+    
+    // Group actions by intent and optimize
+    const optimizedActions = this.optimizeActionSequence(actions);
+    
+    for (const [index, action] of optimizedActions.entries()) {
+      console.log(\`Optimized action \${index + 1}/\${optimizedActions.length}: \${action.type}\`);
+      await this.executeWAPAction(action);
+    }
+    
+    return { 
+      message: \`Smart replay completed: \${actions.length} original actions optimized to \${optimizedActions.length}\`
+    };
+  }
+
+  private optimizeActionSequence(actions: WAPAction[]): WAPAction[] {
+    // Basic optimization: remove redundant actions, combine similar actions
+    const optimized: WAPAction[] = [];
+    let i = 0;
+    
+    while (i < actions.length) {
+      const action = actions[i];
+      
+      // Skip redundant mouse movements and minor scrolls
+      if (action.type === 'mousemove' || (action.type === 'scroll' && Math.abs(action.value || 0) < 100)) {
+        i++;
+        continue;
+      }
+      
+      optimized.push(action);
+      i++;
+    }
+    
+    return optimized;
+  }
+
+  private async executeWAPAction(action: WAPAction): Promise<void> {
+    if (!this.page) throw new Error('Browser page not initialized');
+    
+    switch (action.type) {
+      case 'navigate':
+        await this.page.goto(action.url || '${webAutomation.baseUrl || 'about:blank'}');
+        break;
+        
+      case 'click':
+        if (action.selector) {
+          await this.page.click(action.selector);
+        }
+        break;
+        
+      case 'type':
+        if (action.selector && action.value) {
+          await this.page.fill(action.selector, action.value);
+        }
+        break;
+        
+      case 'scroll':
+        await this.page.evaluate((value) => {
+          window.scrollBy(0, value || 100);
+        }, action.value);
+        break;
+        
+      case 'wait':
+        await this.page.waitForTimeout(action.wait || 1000);
+        break;
+        
+      default:
+        console.warn(\`Unknown WAP action type: \${action.type}\`);
+    }
+    
+    // Small delay between actions for stability
+    await this.page.waitForTimeout(100);
+  }
+
+  private async cleanup(): Promise<void> {
     try {
-      // Generated hybrid workflow steps:
-${workflow.steps?.map((step: any, i: number) => `      // Step ${i + 1}: ${step.type || 'hybrid'} - ${step.description || 'Hybrid operation'}`).join('\n') || '      // No hybrid steps defined'}
-      
-      // TODO: Implement hybrid browser/API/code logic here
-      
-      return {
-        content: [{
-          type: 'text',
-          text: 'Hybrid tool execution completed successfully'
-        }],
-        isError: false
-      };
+      if (this.context) await this.context.close();
+      if (this.browser) await this.browser.close();
     } catch (error) {
-      return {
-        content: [{
-          type: 'text',
-          text: \`Hybrid tool execution failed: \${error}\`
-        }],
-        isError: true
-      };
+      console.warn('Cleanup error:', error);
     }
   }
 }`;
   }
 
-  private generateBrowserIntegration(name: string, category: string): string {
-    return `Integration Instructions for ${name}:
+  // Integration instructions generators
+  private generateScriptIntegration(name: string, category: string): string {
+    return `Integration Instructions for ${name} (Script Tool):
 
 1. Save the generated code to: electron/tools/providers/${category}/${name}-provider.ts
-2. Register the provider in tool registry
-3. Add to agent configurations that need browser automation
-4. Test with execute_tool meta functionality`;
-  }
-
-  private generateApiIntegration(name: string, category: string): string {
-    return `Integration Instructions for ${name}:
-
-1. Save the generated code to: electron/tools/providers/${category}/${name}-provider.ts  
-2. Configure any required API credentials
+2. Install vm2 dependency: npm install vm2 @types/vm2
 3. Register the provider in tool registry
-4. Test API endpoints with execute_tool meta functionality`;
+4. Test with execute_tool meta functionality
+5. Security: The script runs in a sandboxed VM with limited access
+
+Usage:
+- Pass parameters to your script via the 'params' object
+- Return results directly from your JavaScript code
+- Use console.log() for debugging output`;
   }
 
-  private generateCodeIntegration(name: string, category: string): string {
-    return `Integration Instructions for ${name}:
+  private generateWebAutomationIntegration(name: string, category: string): string {
+    return `Integration Instructions for ${name} (Web Automation Tool):
 
 1. Save the generated code to: electron/tools/providers/${category}/${name}-provider.ts
-2. Install any required dependencies
-3. Register the provider in tool registry  
-4. Test code execution with execute_tool meta functionality`;
-  }
-
-  private generateHybridIntegration(name: string, category: string): string {
-    return `Integration Instructions for ${name}:
-
-1. Save the generated code to: electron/tools/providers/${category}/${name}-provider.ts
-2. Configure both browser and API dependencies as needed
+2. Ensure Playwright is installed: npm install playwright
 3. Register the provider in tool registry
-4. Test hybrid workflow with execute_tool meta functionality`;
+4. Test with execute_tool meta functionality
+
+WAP Action Format:
+- Record actions using Web Agent Protocol Chrome extension
+- Export as JSON and paste into wapActions array
+- Use {{paramName}} placeholders for dynamic values
+- Supports: navigate, click, type, scroll, wait actions
+
+Replay Modes:
+- exact: Reproduces every recorded action precisely
+- smart: Optimizes actions for goal-oriented execution`;
   }
 
-  private generateBrowserTestCases(name: string, workflow: any): any[] {
+  // Test case generators
+  private generateScriptTestCases(name: string, script: any): any[] {
     return [
       {
         description: `Test ${name} with valid parameters`,
-        parameters: workflow.parameters || {},
-        expectedOutcome: 'Successful browser automation'
+        parameters: script.parameters?.properties ?
+          Object.keys(script.parameters.properties).reduce((acc: any, key) => {
+            acc[key] = 'test_value';
+            return acc;
+          }, {}) : {},
+        expectedOutcome: 'JavaScript code executes successfully'
       },
       {
         description: `Test ${name} error handling`,
         parameters: { invalid: 'data' },
-        expectedOutcome: 'Graceful error handling'
+        expectedOutcome: 'Graceful error handling with timeout protection'
       }
     ];
   }
 
-  private generateApiTestCases(name: string, workflow: any): any[] {
+  private generateWebAutomationTestCases(name: string, webAutomation: any): any[] {
     return [
       {
-        description: `Test ${name} API calls`,
-        parameters: workflow.parameters || {},
-        expectedOutcome: 'Successful API response'
+        description: `Test ${name} web automation replay`,
+        parameters: webAutomation.parameters?.properties ?
+          Object.keys(webAutomation.parameters.properties).reduce((acc: any, key) => {
+            acc[key] = 'test_value';
+            return acc;
+          }, {}) : {},
+        expectedOutcome: `${webAutomation.replayMode || 'smart'} replay completes successfully`
       },
       {
-        description: `Test ${name} authentication`,
+        description: `Test ${name} with browser automation`,
         parameters: {},
-        expectedOutcome: 'Proper auth handling'
+        expectedOutcome: 'WAP actions execute in browser context'
       }
     ];
   }
 
-  private generateCodeTestCases(name: string, workflow: any): any[] {
-    return [
-      {
-        description: `Test ${name} code execution`,
-        parameters: workflow.parameters || {},
-        expectedOutcome: 'Code runs successfully'
-      },
-      {
-        description: `Test ${name} edge cases`,
-        parameters: { edge: 'case' },
-        expectedOutcome: 'Handles edge cases'
-      }
-    ];
-  }
+  private async executeJavaScript(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const { code, context: userContext = {}, timeout = 30000 } = args;
 
-  private generateHybridTestCases(name: string, workflow: any): any[] {
-    return [
-      {
-        description: `Test ${name} hybrid workflow`,
-        parameters: workflow.parameters || {},
-        expectedOutcome: 'Complete hybrid execution'
-      },
-      {
-        description: `Test ${name} fallback handling`,
-        parameters: {},
-        expectedOutcome: 'Proper fallback behavior'
+      if (!code || typeof code !== 'string') {
+        return {
+          content: [{
+            type: 'text',
+            text: 'Code parameter is required and must be a string'
+          }],
+          isError: true
+        };
       }
-    ];
+
+      // Validate timeout
+      const executionTimeout = Math.min(Math.max(timeout, 1000), 60000);
+
+      const startTime = Date.now();
+      let result: any;
+      let success = false;
+      let error: string | undefined;
+      let logs: string[] = [];
+
+      try {
+        console.log('🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in current browser tab');
+
+        // Get browser provider from tool registry
+        if (!this.toolRegistry) {
+          throw new Error('Tool registry not available');
+        }
+
+        // Create a data URL with HTML that executes the JavaScript and returns results
+        const jsExecutionHtml = `
+<!DOCTYPE html>
+<html>
+<head>
+  <title>JavaScript Execution Environment</title>
+</head>
+<body>
+  <div id="results" style="white-space: pre-wrap; font-family: monospace; display: none;"></div>
+  <script>
+    (function() {
+      // Set up console capture
+      const logs = [];
+      const originalConsole = {
+        log: console.log,
+        error: console.error,
+        warn: console.warn,
+        info: console.info
+      };
+      
+      console.log = (...args) => {
+        logs.push('[LOG] ' + args.map(arg => 
+          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+        ).join(' '));
+        originalConsole.log(...args);
+      };
+      
+      console.error = (...args) => {
+        logs.push('[ERROR] ' + args.map(arg => 
+          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+        ).join(' '));
+        originalConsole.error(...args);
+      };
+      
+      console.warn = (...args) => {
+        logs.push('[WARN] ' + args.map(arg => 
+          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+        ).join(' '));
+        originalConsole.warn(...args);
+      };
+      
+      console.info = (...args) => {
+        logs.push('[INFO] ' + args.map(arg => 
+          typeof arg === 'object' ? JSON.stringify(arg, null, 2) : String(arg)
+        ).join(' '));
+        originalConsole.info(...args);
+      };
+
+      // Make user context available
+      const context = ${JSON.stringify(userContext)};
+      
+      // Provide utility functions for network log analysis
+      const utils = {
+        // Network log analysis helpers
+        filterByStatus: (logs, status) => logs.filter(log => log.status === status),
+        filterByUrl: (logs, pattern) => logs.filter(log => log.url && log.url.includes(pattern)),
+        extractHeaders: (logs, headerName) => logs.map(log => log.headers && log.headers[headerName]).filter(Boolean),
+        // Data processing helpers
+        groupBy: (array, key) => {
+          return array.reduce((groups, item) => {
+            const group = item[key] || 'undefined';
+            groups[group] = groups[group] || [];
+            groups[group].push(item);
+            return groups;
+          }, {});
+        },
+        unique: (array) => [...new Set(array)],
+        flatten: (array) => array.flat(),
+        // Time helpers
+        parseTimestamp: (timestamp) => new Date(timestamp),
+        timeDiff: (start, end) => new Date(end).getTime() - new Date(start).getTime(),
+        // Browser specific helpers
+        getCurrentUrl: () => window.location.href,
+        getTitle: () => document.title,
+        // Enhanced network log search capabilities
+        searchNetworkLogs: (searchTerm, options = {}) => {
+          const entries = performance.getEntriesByType('resource');
+          const searchResults = [];
+          
+          for (const entry of entries) {
+            const url = entry.name.toLowerCase();
+            const term = searchTerm.toLowerCase();
+            
+            // Search in URL
+            if (url.includes(term)) {
+              searchResults.push({
+                url: entry.name,
+                type: entry.initiatorType,
+                duration: entry.duration,
+                transferSize: entry.transferSize || 0,
+                matchType: 'url',
+                matchContext: entry.name
+              });
+            }
+            
+            // Search for API patterns
+            if (options.findAPIs) {
+              const apiPatterns = ['/api/', '/v1/', '/v2/', '/graphql', '/rest/', '.json', 'api.', '/endpoints/'];
+              const hasAPIPattern = apiPatterns.some(pattern => url.includes(pattern));
+              
+              if (hasAPIPattern && (url.includes(term) || !term)) {
+                searchResults.push({
+                  url: entry.name,
+                  type: entry.initiatorType,
+                  duration: entry.duration,
+                  transferSize: entry.transferSize || 0,
+                  matchType: 'api_endpoint',
+                  matchContext: entry.name,
+                  potentialAPI: true
+                });
+              }
+            }
+          }
+          
+          // Remove duplicates and sort by relevance
+          const unique = Array.from(new Map(searchResults.map(item => [item.url, item])).values());
+          return unique.sort((a, b) => {
+            // Prioritize API endpoints
+            if (a.potentialAPI && !b.potentialAPI) return -1;
+            if (!a.potentialAPI && b.potentialAPI) return 1;
+            // Then by transfer size (larger first)
+            return (b.transferSize || 0) - (a.transferSize || 0);
+          });
+        },
+        findAPIEndpoints: (filter = '') => {
+          const entries = performance.getEntriesByType('resource');
+          const apiEndpoints = [];
+          
+          for (const entry of entries) {
+            const url = entry.name.toLowerCase();
+            const originalUrl = entry.name;
+            
+            // Common API patterns
+            const apiPatterns = [
+              { pattern: '/api/', type: 'REST API' },
+              { pattern: '/v1/', type: 'Versioned API v1' },
+              { pattern: '/v2/', type: 'Versioned API v2' },
+              { pattern: '/v3/', type: 'Versioned API v3' },
+              { pattern: '/graphql', type: 'GraphQL API' },
+              { pattern: '/rest/', type: 'REST API' },
+              { pattern: '.json', type: 'JSON Endpoint' },
+              { pattern: '/endpoints/', type: 'API Endpoint' },
+              { pattern: 'api.', type: 'API Subdomain' },
+              { pattern: '/query', type: 'Query Endpoint' },
+              { pattern: '/search', type: 'Search API' },
+              { pattern: '/users', type: 'User API' },
+              { pattern: '/auth', type: 'Authentication API' },
+              { pattern: '/login', type: 'Login API' },
+              { pattern: '/data', type: 'Data API' }
+            ];
+            
+            const matchedPatterns = apiPatterns.filter(p => url.includes(p.pattern));
+            
+            if (matchedPatterns.length > 0 && (!filter || url.includes(filter.toLowerCase()))) {
+              // Extract potential parameters from URL
+              const urlObj = new URL(originalUrl);
+              const params = {};
+              urlObj.searchParams.forEach((value, key) => {
+                params[key] = value;
+              });
+              
+              // Try to determine HTTP method from context
+              let method = 'GET'; // Default assumption
+              if (url.includes('/create') || url.includes('/post') || url.includes('/add')) method = 'POST';
+              if (url.includes('/update') || url.includes('/edit') || url.includes('/put')) method = 'PUT';
+              if (url.includes('/delete') || url.includes('/remove')) method = 'DELETE';
+              
+              apiEndpoints.push({
+                url: originalUrl,
+                baseUrl: urlObj.origin,
+                path: urlObj.pathname,
+                method: method,
+                parameters: params,
+                queryString: urlObj.search,
+                apiTypes: matchedPatterns.map(p => p.type),
+                transferSize: entry.transferSize || 0,
+                duration: entry.duration,
+                timestamp: entry.startTime,
+                // Generate potential script template
+                scriptTemplate: {
+                  name: \`call_\${urlObj.pathname.split('/').filter(Boolean).join('_')}_api\`,
+                  description: \`Call \${matchedPatterns[0]?.type || 'API'} endpoint: \${urlObj.pathname}\`,
+                  method: method,
+                  endpoint: originalUrl,
+                  parameters: Object.keys(params)
+                }
+              });
+            }
+          }
+          
+          // Sort by relevance and remove duplicates
+          const unique = Array.from(new Map(apiEndpoints.map(item => [item.url, item])).values());
+          return unique.sort((a, b) => {
+            // Sort by transfer size (more data likely means more important API)
+            return (b.transferSize || 0) - (a.transferSize || 0);
+          });
+        },
+        analyzeNetworkPatterns: () => {
+          const entries = performance.getEntriesByType('resource');
+          const analysis = {
+            totalRequests: entries.length,
+            apiEndpoints: 0,
+            staticAssets: 0,
+            domains: new Set(),
+            methods: { GET: 0, POST: 0, PUT: 0, DELETE: 0, OTHER: 0 },
+            contentTypes: {},
+            avgDuration: 0,
+            totalTransfer: 0
+          };
+          
+          let totalDuration = 0;
+          
+          for (const entry of entries) {
+            try {
+              const url = new URL(entry.name);
+              analysis.domains.add(url.hostname);
+              
+              // Categorize request type
+              const path = url.pathname.toLowerCase();
+              const isAPI = ['/api/', '/v1/', '/v2/', '/graphql', '/rest/', '.json'].some(pattern => 
+                path.includes(pattern) || url.hostname.includes('api')
+              );
+              
+              if (isAPI) {
+                analysis.apiEndpoints++;
+              } else {
+                analysis.staticAssets++;
+              }
+              
+              // Track performance
+              totalDuration += entry.duration || 0;
+              analysis.totalTransfer += entry.transferSize || 0;
+              
+            } catch (e) {
+              // Skip invalid URLs
+            }
+          }
+          
+          analysis.avgDuration = entries.length > 0 ? totalDuration / entries.length : 0;
+          analysis.domains = Array.from(analysis.domains);
+          
+          return analysis;
+        },
+        getConsoleHistory: () => logs.slice()
+      };
+      
+      let executionResult;
+      let executionError;
+      
+      try {
+        // Execute user code
+        executionResult = (function() {
+          ${code}
+        })();
+      } catch (err) {
+        executionError = err.message || String(err);
+        console.error('Execution error:', err);
+      }
+      
+      // Restore console
+      console.log = originalConsole.log;
+      console.error = originalConsole.error;
+      console.warn = originalConsole.warn;
+      console.info = originalConsole.info;
+      
+      // Set results in DOM element for extraction
+      const results = {
+        success: !executionError,
+        result: executionResult,
+        logs: logs,
+        error: executionError,
+        networkLogs: utils.getNetworkLogs(),
+        pageInfo: {
+          url: utils.getCurrentUrl(),
+          title: utils.getTitle()
+        }
+      };
+      
+      document.getElementById('results').textContent = JSON.stringify(results, null, 2);
+      document.getElementById('results').style.display = 'block';
+    })();
+  </script>
+</body>
+</html>`;
+
+        const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(jsExecutionHtml);
+
+        // Navigate to our JavaScript execution environment
+        await this.toolRegistry.executeToolTyped({
+          name: 'browse_website',
+          arguments: {
+            url: dataUrl,
+            sessionId: 'js-execution',
+            profileMode: 'isolated'
+          },
+          context: {
+            ...context,
+            userId: context?.userId || 'agent-builder-test',
+            chatId: context?.chatId || 'test-execution',
+            agentId: 'agent-builder'
+          }
+        });
+
+        // Wait a moment for the JavaScript to execute
+        await new Promise(resolve => setTimeout(resolve, 1000));
+
+        // Extract the results from the DOM
+        const browserResult = await this.toolRegistry.executeToolTyped({
+          name: 'browser_action',
+          arguments: {
+            action: 'extract_text',
+            sessionId: 'js-execution',
+            target: '#results'
+          },
+          context: {
+            ...context,
+            userId: context?.userId || 'agent-builder-test',
+            chatId: context?.chatId || 'test-execution',
+            agentId: 'agent-builder'
+          }
+        });
+
+        if (browserResult.isError) {
+          throw new Error('Browser execution failed');
+        }
+
+        // Extract results from the DOM text content
+        const extractedText = browserResult.content?.[0]?.text;
+        if (extractedText && typeof extractedText === 'string') {
+          try {
+            const parsed = JSON.parse(extractedText);
+            result = parsed.result;
+            success = parsed.success;
+            error = parsed.error;
+            logs = parsed.logs || [];
+
+            // Include additional browser-specific data
+            if (parsed.networkLogs) {
+              result = {
+                result: result,
+                networkLogs: parsed.networkLogs,
+                pageInfo: parsed.pageInfo
+              };
+            }
+          } catch (parseError) {
+            // If parsing fails, treat the extracted text as the result
+            result = extractedText;
+            success = true;
+            console.warn('Failed to parse JavaScript execution results:', parseError);
+          }
+        } else {
+          throw new Error('No results extracted from browser execution');
+        }
+
+      } catch (executionError: any) {
+        error = executionError.message || 'JavaScript execution failed';
+        success = false;
+        console.error('🔧 [EXECUTE-JAVASCRIPT] Execution error:', executionError);
+      }
+
+      const executionTime = Date.now() - startTime;
+
+      const finalResult = {
+        success,
+        result,
+        logs,
+        error,
+        executionTime
+      };
+
+      console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
+        success,
+        executionTime,
+        logCount: logs.length
+      });
+
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify(finalResult, null, 2)
+        }],
+        isError: !success,
+        _meta: {
+          toolName: 'execute_javascript',
+          result: finalResult
+        }
+      };
+
+    } catch (error: any) {
+      console.error('🔧 [EXECUTE-JAVASCRIPT] Tool error:', error);
+      return {
+        content: [{
+          type: 'text',
+          text: `JavaScript execution tool error: ${error.message || error}`
+        }],
+        isError: true
+      };
+    }
   }
 
   private toPascalCase(str: string): string {

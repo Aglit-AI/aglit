@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { ChevronLeft, ChevronRight, Settings, Upload } from 'lucide-react';
+import { Settings, Upload } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
@@ -33,8 +33,7 @@ export function AgentsPage() {
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'configuration' | 'tools'>('configuration');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'versions'>('configuration');
   const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
   const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
 
@@ -178,56 +177,41 @@ export function AgentsPage() {
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
-      <div
-        className={`pt-8 ${sidebarCollapsed ? 'w-16' : 'w-72'} border-r border-primary-200/30 dark:border-primary-700/30 p-4 space-y-2 glass-light transition-all duration-300`}
-      >
-        <div className="flex items-center justify-between mb-4">
-          {!sidebarCollapsed && (
-            <>
-              <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-                Agents
-              </div>
-              <GradientButton onClick={openCreateAgentModal} variant="subtle">
-                <PlusIcon size={16} /> New Agent
-              </GradientButton>
-            </>
-          )}
-          <button
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className={`p-2 rounded-lg hover:bg-primary-50/50 dark:hover:bg-primary-900/20 transition-colors ${sidebarCollapsed ? 'mx-auto' : ''}`}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-          </button>
-        </div>
-        {!sidebarCollapsed && (
-          <div className="space-y-2">
-            {agents.map(agent => (
-              <div
-                key={agent.id}
-                className={`px-4 py-3 rounded-xl text-sm cursor-pointer transition-all duration-300 transform hover:scale-102 ${currentAgentId === agent.id ? 'sidebar-selected text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
-                onClick={() => setCurrentAgent(agent.id)}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span
-                    className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
-                    title={agent.name}
-                  >
-                    {agent.name}
-                  </span>
-                </div>
-                {agent.description && (
-                  <p
-                    className={`text-xs leading-relaxed line-clamp-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
-                  >
-                    {agent.description}
-                  </p>
-                )}
-              </div>
-            ))}
-            {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
+      <div className={"pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 glass-light transition-all duration-300 h-full flex flex-col min-h-0"}>
+        <div className="flex items-center mb-4">
+          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+            Agents
           </div>
-        )}
+          <GradientButton onClick={openCreateAgentModal} variant="subtle" className="ml-auto">
+            <PlusIcon size={16} /> Create
+          </GradientButton>
+        </div>
+        <div className="space-y-2 overflow-y-auto flex-1 min-h-0 pr-1">
+          {agents.map(agent => (
+            <div
+              key={agent.id}
+              className={`px-4 py-3 rounded-xl text-sm cursor-pointer transition-all duration-300 transform hover:scale-102 ${currentAgentId === agent.id ? 'sidebar-selected text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
+              onClick={() => setCurrentAgent(agent.id)}
+            >
+              <div className="flex items-center justify-between mb-1">
+                <span
+                  className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
+                  title={agent.name}
+                >
+                  {agent.name}
+                </span>
+              </div>
+              {agent.description && (
+                <p
+                  className={`text-xs leading-relaxed line-clamp-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
+                >
+                  {agent.description}
+                </p>
+              )}
+            </div>
+          ))}
+          {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
+        </div>
       </div>
       {/* Agent detail */}
       <div className="flex-1 flex flex-col min-h-0">
@@ -252,13 +236,17 @@ export function AgentsPage() {
                   Publish
                 </GradientButton>
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     if (
                       confirm(
                         'Are you sure you want to delete this agent? This action cannot be undone.'
                       )
                     ) {
-                      deleteAgent(current.id);
+                      try {
+                        await deleteAgent(current.id);
+                      } catch (e) {
+                        console.warn('Delete agent failed', e);
+                      }
                     }
                   }}
                   className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"

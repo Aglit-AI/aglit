@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -37,7 +38,7 @@ interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
   createAgent: (name?: string) => Agent;
-  deleteAgent: (id: string) => void;
+  deleteAgent: (id: string) => Promise<void>;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
   setAgentTools: (id: string, toolIds: ToolName[]) => void;
@@ -122,7 +123,11 @@ export const useAgentStore = create<AgentState>()(
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
         return agent;
       },
-      deleteAgent: (id: string) => {
+      deleteAgent: async (id: string) => {
+        // Persist deletion to backend (IPC or REST depending on environment)
+        await api.deleteAgent(id);
+
+        // If backend deletion succeeded, update local state
         set(state => ({
           agents: state.agents.filter(a => a.id !== id),
           currentAgentId: state.currentAgentId === id ? null : state.currentAgentId,

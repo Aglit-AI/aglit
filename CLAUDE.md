@@ -267,15 +267,41 @@ The application implements a sophisticated chat delegation system that allows th
 
 #### Build & Development
 ```bash
-npm run dev          # Start Electron backend first, then frontend (RECOMMENDED)
-npm run dev:web      # Start Vite frontend server only (port 5173)  
-npm run dev:electron # Start Electron backend only (port 8081)
 npm run build:electron   # Build TypeScript (electron)
-npm run typecheck    # Run TypeScript checks
-npm run lint         # Run linting
+npm run type-check       # Run TypeScript checks
+npm run lint             # Run linting
 ```
 
-**IMPORTANT**: Always use `npm run dev` to ensure proper startup order. The backend must start before the frontend to avoid connection errors.
+#### Persistent Development Environment
+
+**🚨 IMPORTANT**: Do not use `npm run dev`, `npm run dev:web`, or `npm run dev:electron` for development. Instead, maintain persistent processes and monitor logs.
+
+**Why Persistent Processes?**
+- Avoids startup/shutdown overhead
+- Maintains consistent development state
+- Better debugging through continuous log monitoring
+- Prevents race conditions between frontend and backend
+
+**Current Running Processes:**
+The system currently has persistent processes running:
+- **Backend**: `npm run dev:electron` on port 8081
+- **Frontend**: `npm run dev:web` on port 5173
+- **Full Stack**: `npm run dev` (coordinates both)
+
+**Log Monitoring:**
+Use log tailing to monitor both areas:
+```bash
+# Monitor backend logs (Electron process)
+tail -f logs/backend.log
+
+# Monitor frontend logs (Vite/React)  
+tail -f logs/frontend.log
+
+# Monitor both simultaneously
+tail -f logs/backend.log logs/frontend.log
+```
+
+**Note**: A global console log interceptor may be needed for comprehensive log aggregation across both frontend and backend areas.
 
 #### Testing
 ```bash
@@ -407,12 +433,17 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | \
 - SSE streaming provides real-time debugging of chat events
 
 #### Development Server Status
-Current setup provides stable development environment:
-- **Frontend**: http://localhost:5173 (Vite)
-- **Backend**: http://localhost:8081 (Express server in Electron main process) 
-- **Status**: Backend starts first, then frontend waits for backend to be ready
+Persistent development environment provides stable operation:
+- **Frontend**: http://localhost:5173 (Vite) - Always running
+- **Backend**: http://localhost:8081 (Express server in Electron main process) - Always running
+- **Status**: Both processes maintain continuous operation with log monitoring
 
-**Key Change (2025-01-09)**: Fixed race condition by ensuring backend starts before frontend using `wait-on tcp:8081`
+**Persistent Process Benefits (2025-09-12)**:
+- No startup delays or race conditions
+- Consistent development state
+- Continuous log monitoring capability
+- Better debugging through persistent connections
+- Eliminates need for `wait-on tcp:8081` coordination
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.
 
