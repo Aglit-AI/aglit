@@ -1,7 +1,7 @@
 import { google } from 'googleapis';
 import fetch from 'node-fetch';
 
-import { AuthProvider, OAuthConfig, TokenData } from '../types/auth.js';
+import { AuthProvider, OAuthConfig, TokenData } from '../../types/auth.js';
 
 export class GoogleAuthProvider implements AuthProvider {
   id = 'google';

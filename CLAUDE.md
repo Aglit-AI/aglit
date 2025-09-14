@@ -446,6 +446,160 @@ Persistent development environment provides stable operation:
 
 This system provides efficient context management while maintaining full data fidelity for both UI display and model conversations.
 
+## Browser Tools Architecture
+
+### Overview
+The browser automation system implements a clean, consistent architecture where each tool is self-contained and follows a unified interface pattern. This eliminates code duplication and makes the system easy to extend and maintain.
+
+### Key Components
+
+#### 1. BrowserTool Interface
+All browser tools implement a standard interface that ensures consistency:
+
+```typescript
+interface BrowserTool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: {
+    type: 'object';
+    properties: Record<string, any>;
+    required?: string[];
+  };
+  execute(session: BrowserSession, args: any): Promise<CallToolResult>;
+  validateArgs?(args: any): void;
+}
+```
+
+#### 2. BaseBrowserTool Abstract Class
+Tools extend this base class to get common functionality:
+
+```typescript
+export abstract class BaseBrowserTool implements BrowserTool {
+  // Abstract getters that each tool must implement
+  abstract get name(): string;
+  abstract get description(): string;
+  abstract get inputSchema(): {
+    type: 'object';
+    properties: Record<string, any>;
+    required?: string[];
+  };
+
+  abstract execute(session: BrowserSession, args: any): Promise<CallToolResult>;
+
+  // Default validation logic (tools can override)
+  validateArgs(args: any): void {
+    // Checks required parameters automatically
+  }
+}
+```
+
+#### 3. Tool Implementation Pattern
+Each tool implements the abstract getters for complete self-containment:
+
+```typescript
+export class NavigateTool extends BaseBrowserTool {
+  get name(): string {
+    return 'browse_website';
+  }
+
+  get description(): string {
+    return 'Navigate to a website and capture a screenshot...';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        url: { type: 'string', description: 'The URL to navigate to' },
+        sessionId: { type: 'string', description: 'Optional session ID...' }
+      },
+      required: ['url']
+    };
+  }
+
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    // Tool implementation
+  }
+}
+```
+
+#### 4. Dynamic Provider Registration
+The ModularBrowserProvider automatically registers tools:
+
+```typescript
+export class ModularBrowserProvider implements ToolProvider {
+  private tools: Map<string, BrowserTool> = new Map();
+
+  constructor() {
+    this.sessionManager = new BrowserSessionManager();
+
+    // Register all browser tools dynamically
+    this.registerTools([
+      NavigateTool,
+      SearchNetworkLogsTool,
+      GetPageElementsTool,
+      ClickElementTool,
+      InputTextTool,
+      ScrollActionsTool,
+      ExtractPageContentTool,
+      ExecuteJavaScriptTool,
+      GetConsoleLogsTool
+    ]);
+  }
+
+  async callTool(toolName: string, args: any): Promise<CallToolResult> {
+    const tool = this.tools.get(toolName);
+    if (!tool) throw new Error(`Unknown tool: ${toolName}`);
+
+    tool.validateArgs?.(args);
+    const session = this.getOrCreateSession(args);
+    return await tool.execute(session, args);
+  }
+
+  getAvailableTools() {
+    // Generate tools list dynamically from registered tools
+    return Array.from(this.tools.values()).map(tool => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema
+    }));
+  }
+}
+```
+
+### Benefits of This Architecture
+
+1. **Single Source of Truth**: Each tool owns its complete definition (name, description, schema, validation, implementation)
+2. **No Duplication**: Tool metadata is defined once in the tool itself, not scattered across provider files
+3. **Easy Extension**: Add new tools by creating a class and adding to the constructor array
+4. **Consistent Interface**: All tools follow the same pattern and validation approach
+5. **Fail-Fast Validation**: Provider validates that tools implement the interface properly on startup
+6. **Dynamic Tool Registration**: Tools are discovered and registered automatically
+7. **Type Safety**: Full TypeScript support with proper error handling
+
+### Usage Pattern for Other Providers
+
+This architecture pattern can be replicated across all tool providers:
+
+```typescript
+// For any provider
+export class SomeProvider implements ToolProvider {
+  private tools: Map<string, SomeTool> = new Map();
+
+  constructor() {
+    this.registerTools([
+      Tool1Class,
+      Tool2Class,
+      Tool3Class
+    ]);
+  }
+
+  // Dynamic tool execution and metadata generation
+}
+```
+
+This creates a maintainable, extensible system where adding new tools requires minimal boilerplate and ensures consistency across the entire codebase.
+
 ## Chat Import System (Claude Desktop Integration)
 
 ### Overview

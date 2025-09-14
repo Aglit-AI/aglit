@@ -1,33 +1,54 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
 import { BrowserSession } from '../types.js';
+import { BaseBrowserTool } from '../base-browser-tool.js';
 import { INTERACTIVE_ELEMENT_SELECTORS } from '../constants.js';
 import sharp from 'sharp';
 
-export class ScrollActionsTool {
-  async execute(
-    session: BrowserSession,
-    params: {
-      action: 'scroll_to_top' | 'scroll_to_bottom' | 'scroll_to_percent' | 'scroll_to_element' | 'scroll_to_text' | 'scroll_by_pixels';
-      percent?: number; // For scroll_to_percent (0-100)
-      elementIndex?: number; // For scroll_to_element
-      elementSelector?: string; // For scroll_to_element
-      searchText?: string; // For scroll_to_text
-      pixels?: { x: number; y: number }; // For scroll_by_pixels
-      smooth?: boolean; // Whether to use smooth scrolling
-      waitForLoad?: boolean; // Whether to wait for content to load after scrolling
-    }
-  ): Promise<CallToolResult> {
+export class ScrollActionsTool extends BaseBrowserTool {
+  get name(): string {
+    return 'scroll_page';
+  }
+
+  get description(): string {
+    return 'Scroll the page in various ways (top, bottom, percentage, to element, etc.)';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        action: {
+          type: 'string',
+          enum: ['scroll_to_top', 'scroll_to_bottom', 'scroll_to_percent', 'scroll_to_element', 'scroll_to_text', 'scroll_by_pixels'],
+          description: 'Type of scroll action to perform'
+        },
+        percent: { type: 'number', description: 'Percentage (0-100) for scroll_to_percent', minimum: 0, maximum: 100 },
+        elementIndex: { type: 'number', description: 'Element ID number from get_page_elements for scroll_to_element (e.g., 1, 2, 3)' },
+        elementSelector: { type: 'string', description: 'CSS selector for scroll_to_element' },
+        searchText: { type: 'string', description: 'Text to find for scroll_to_text' },
+        pixels: {
+          type: 'object',
+          description: 'Pixel offset for scroll_by_pixels',
+          properties: { x: { type: 'number' }, y: { type: 'number' } }
+        },
+        smooth: { type: 'boolean', description: 'Use smooth scrolling', default: true }
+      },
+      required: ['action']
+    };
+  }
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    const {
+      action,
+      percent,
+      elementIndex,
+      elementSelector,
+      searchText,
+      pixels,
+      smooth = true,
+      waitForLoad = true
+    } = args;
     try {
-      const {
-        action,
-        percent,
-        elementIndex,
-        elementSelector,
-        searchText,
-        pixels,
-        smooth = true,
-        waitForLoad = true
-      } = params;
 
       console.log(`📜 [ScrollActions] Performing scroll action: ${action}`);
 
@@ -67,7 +88,7 @@ export class ScrollActionsTool {
           if (percent === undefined || percent < 0 || percent > 100) {
             throw new Error('Percent parameter must be between 0 and 100');
           }
-          
+
           await session.page.evaluate((args: any) => {
             const [percentage, smoothScroll] = args as [number, boolean];
             const documentHeight = Math.max(
@@ -80,7 +101,7 @@ export class ScrollActionsTool {
             const viewportHeight = window.innerHeight;
             const maxScrollTop = documentHeight - viewportHeight;
             const targetScrollTop = (percentage / 100) * maxScrollTop;
-            
+
             window.scrollTo({
               top: targetScrollTop,
               left: 0,
@@ -100,19 +121,19 @@ export class ScrollActionsTool {
             if (elementIndex < 1) {
               throw new Error(`Invalid elementIndex ${elementIndex}. Element indices start at 1.`);
             }
-            
+
             // Convert 1-based user index to 0-based array index
             const arrayIndex = elementIndex - 1;
-            
+
             // Scroll to element by index from get-page-elements
             const scrolled = await session.page.evaluate((args: any) => {
               const { idx, smoothScroll, selectors } = args;
               // Use shared selectors passed from Node.js context
               const allSelectors = selectors;
-              
+
               const selector = allSelectors.join(', ');
               const elements = document.querySelectorAll(selector);
-              
+
               if (idx >= 0 && idx < elements.length) {
                 const element = elements[idx];
                 element.scrollIntoView({
@@ -146,12 +167,12 @@ export class ScrollActionsTool {
                     inline: 'nearest'
                   });
                 }, smooth);
-                
+
                 const elementInfo = await element.evaluate(el => ({
                   tag: el.tagName.toLowerCase(),
                   text: el.textContent?.trim() || ''
                 }));
-                
+
                 scrollResult = `Scrolled to element "${elementSelector}" <${elementInfo.tag}> "${elementInfo.text}"`;
               }
             } catch (error) {
@@ -257,9 +278,9 @@ export class ScrollActionsTool {
       });
 
       // Take screenshot after scrolling
-      const screenshot = await session.page.screenshot({ 
-        type: 'png', 
-        fullPage: false 
+      const screenshot = await session.page.screenshot({
+        type: 'png',
+        fullPage: false
       });
       const compressedBuffer = await sharp(screenshot).jpeg({ quality: 70 }).toBuffer();
       const screenshotBase64 = compressedBuffer.toString('base64');
@@ -269,12 +290,12 @@ export class ScrollActionsTool {
       const currentTitle = await session.page.title();
 
       const resultText = `📜 **Scroll completed:** ${scrollResult}\n\n` +
-                        `📍 **Current Position:** ${scrollInfo.scrollPercent}% down the page\n` +
-                        `📏 **Scroll Offset:** ${scrollInfo.scrollTop}px from top, ${scrollInfo.scrollLeft}px from left\n` +
-                        `📄 **Page Height:** ${scrollInfo.documentHeight}px (viewport: ${scrollInfo.viewportHeight}px)\n\n` +
-                        `📄 **Current Page:** ${currentTitle}\n` +
-                        `🌐 **URL:** ${currentUrl}\n\n` +
-                        `✅ Scroll completed and screenshot captured.`;
+        `📍 **Current Position:** ${scrollInfo.scrollPercent}% down the page\n` +
+        `📏 **Scroll Offset:** ${scrollInfo.scrollTop}px from top, ${scrollInfo.scrollLeft}px from left\n` +
+        `📄 **Page Height:** ${scrollInfo.documentHeight}px (viewport: ${scrollInfo.viewportHeight}px)\n\n` +
+        `📄 **Current Page:** ${currentTitle}\n` +
+        `🌐 **URL:** ${currentUrl}\n\n` +
+        `✅ Scroll completed and screenshot captured.`;
 
       return {
         content: [{
@@ -297,7 +318,7 @@ export class ScrollActionsTool {
 
     } catch (error) {
       console.error(`❌ [ScrollActions] Error:`, error);
-      
+
       // Still try to take a screenshot for debugging
       let screenshot = null;
       try {
@@ -312,14 +333,14 @@ export class ScrollActionsTool {
         content: [{
           type: 'text',
           text: `❌ **Scroll action failed:** ${error instanceof Error ? error.message : error}\n\n` +
-                `Action attempted: ${params.action}\n` +
-                `Please verify the scroll parameters and try again.`
+            `Action attempted: ${action}\n` +
+            `Please verify the scroll parameters and try again.`
         }],
         isError: true,
         _meta: {
           screenshot,
           error: error instanceof Error ? error.message : String(error),
-          attemptedAction: params.action
+          attemptedAction: action
         }
       };
     }

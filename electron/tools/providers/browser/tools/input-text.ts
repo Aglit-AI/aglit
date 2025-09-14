@@ -1,31 +1,46 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
 import { BrowserSession } from '../types.js';
+import { BaseBrowserTool } from '../base-browser-tool.js';
 import { INPUT_ELEMENT_SELECTORS } from '../constants.js';
 import sharp from 'sharp';
 
-export class InputTextTool {
-  async execute(
-    session: BrowserSession,
-    params: {
-      text: string;
-      index?: number;
-      selector?: string;
-      placeholder?: string;
-      clearFirst?: boolean;
-      pressEnter?: boolean;
-      delay?: number;
-    }
-  ): Promise<CallToolResult> {
+export class InputTextTool extends BaseBrowserTool {
+  get name(): string {
+    return 'input_text';
+  }
+
+  get description(): string {
+    return 'Type text into an input field, textarea, or editable element';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
+        text: { type: 'string', description: 'Text to input' },
+        index: { type: 'number', description: 'Input element ID number from get_page_elements (e.g., 1, 2, 3)' },
+        selector: { type: 'string', description: 'CSS selector or XPath for input element' },
+        placeholder: { type: 'string', description: 'Find input by placeholder text' },
+        clearFirst: { type: 'boolean', description: 'Clear existing content first', default: true },
+        pressEnter: { type: 'boolean', description: 'Press Enter after typing', default: false },
+        delay: { type: 'number', description: 'Delay between keystrokes (ms)', default: 100 }
+      },
+      required: ['text']
+    };
+  }
+
+  async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    const {
+      text,
+      index,
+      selector,
+      placeholder,
+      clearFirst = true,
+      pressEnter = false,
+      delay = 100
+    } = args;
     try {
-      const {
-        text,
-        index,
-        selector,
-        placeholder,
-        clearFirst = true,
-        pressEnter = false,
-        delay = 100 // milliseconds between keystrokes
-      } = params;
 
       console.log(`⌨️ [InputText] Typing text: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`);
 
@@ -38,23 +53,23 @@ export class InputTextTool {
         if (index < 1) {
           throw new Error(`Invalid index ${index}. Element indices start at 1.`);
         }
-        
+
         // Convert 1-based user index to 0-based array index
         const arrayIndex = index - 1;
         console.log(`🎯 [InputText] Finding input element by index: ${index} (array index: ${arrayIndex})`);
-        
+
         const elementData = await session.page.evaluate((args) => {
           const { idx, selectors } = args;
           // Use shared selectors passed from Node.js context
           const inputSelectors = selectors;
-          
+
           const selector = inputSelectors.join(', ');
           const elements = document.querySelectorAll(selector);
-          
+
           if (idx >= 0 && idx < elements.length) {
             const element = elements[idx] as HTMLElement;
             const rect = element.getBoundingClientRect();
-            
+
             return {
               found: true,
               tag: element.tagName.toLowerCase(),
@@ -83,20 +98,20 @@ export class InputTextTool {
       // Method 2: Input by CSS selector or XPath
       else if (selector) {
         console.log(`🎯 [InputText] Finding input element by selector: ${selector}`);
-        
+
         try {
           // Try CSS selector first
           targetElement = await session.page.waitForSelector(selector, { timeout: 5000 });
           if (targetElement) {
             await targetElement.click(); // Focus the element
-            
+
             const elementData = await targetElement.evaluate(el => ({
               tag: el.tagName.toLowerCase(),
               type: el.getAttribute('type') || 'text',
               placeholder: el.getAttribute('placeholder') || '',
               value: (el as HTMLInputElement).value || el.textContent || ''
             }));
-            
+
             elementInfo = `Input "${selector}" <${elementData.tag}> type="${elementData.type}"`;
           }
         } catch (error) {
@@ -105,13 +120,13 @@ export class InputTextTool {
             targetElement = await session.page.waitForSelector(`xpath=${selector}`, { timeout: 5000 });
             if (targetElement) {
               await targetElement.click();
-              
+
               const elementData = await targetElement.evaluate(el => ({
                 tag: el.tagName.toLowerCase(),
                 type: el.getAttribute('type') || 'text',
                 placeholder: el.getAttribute('placeholder') || ''
               }));
-              
+
               elementInfo = `Input "${selector}" <${elementData.tag}> type="${elementData.type}"`;
             }
           } else {
@@ -122,7 +137,7 @@ export class InputTextTool {
       // Method 3: Input by placeholder text
       else if (placeholder) {
         console.log(`🎯 [InputText] Finding input element by placeholder: "${placeholder}"`);
-        
+
         const elementFound = await session.page.evaluate((placeholderText) => {
           const inputs = document.querySelectorAll('input, textarea, [contenteditable="true"]');
           for (const input of inputs) {
@@ -177,9 +192,9 @@ export class InputTextTool {
       }
 
       // Take screenshot after input
-      const screenshot = await session.page.screenshot({ 
-        type: 'png', 
-        fullPage: false 
+      const screenshot = await session.page.screenshot({
+        type: 'png',
+        fullPage: false
       });
       const compressedBuffer = await sharp(screenshot).jpeg({ quality: 70 }).toBuffer();
       const screenshotBase64 = compressedBuffer.toString('base64');
@@ -195,10 +210,10 @@ export class InputTextTool {
       ].filter(Boolean).join(', ');
 
       const resultText = `⌨️ **Successfully input text:** ${elementInfo}\n\n` +
-                        `📝 **Actions:** ${actions}\n` +
-                        `📄 **Current Page:** ${currentTitle}\n` +
-                        `🌐 **URL:** ${currentUrl}\n\n` +
-                        `✅ Text input completed and screenshot captured.`;
+        `📝 **Actions:** ${actions}\n` +
+        `📄 **Current Page:** ${currentTitle}\n` +
+        `🌐 **URL:** ${currentUrl}\n\n` +
+        `✅ Text input completed and screenshot captured.`;
 
       return {
         content: [{
@@ -225,7 +240,7 @@ export class InputTextTool {
 
     } catch (error) {
       console.error(`❌ [InputText] Error:`, error);
-      
+
       // Still try to take a screenshot for debugging
       let screenshot = null;
       try {
@@ -240,13 +255,13 @@ export class InputTextTool {
         content: [{
           type: 'text',
           text: `❌ **Text input failed:** ${error instanceof Error ? error.message : error}\n\n` +
-                `Please verify the input element exists and is editable. You can use the "get_page_elements" tool to find available input fields.`
+            `Please verify the input element exists and is editable. You can use the "get_page_elements" tool to find available input fields.`
         }],
         isError: true,
         _meta: {
           screenshot,
           error: error instanceof Error ? error.message : String(error),
-          attemptedText: params.text
+          attemptedText: text
         }
       };
     }
