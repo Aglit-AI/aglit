@@ -357,6 +357,10 @@ export class BrowserSessionManager {
         location: msg.location()?.url || undefined,
         args: msg.args().map(arg => arg.toString())
       };
+
+      // Debug logging to see what console messages are being captured
+      console.log(`📋 [ConsoleCapture] [${msg.type().toUpperCase()}] ${msg.text()}`);
+
       this.addConsoleLog(currentSession, logEntry);
     });
 
