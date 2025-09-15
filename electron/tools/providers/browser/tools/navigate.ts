@@ -6,8 +6,12 @@ import * as os from 'os';
 import sharp from 'sharp';
 
 export class NavigateTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'browse_website';
+  }
+
+  get name(): string {
+    return 'Browse Website';
   }
 
   get description(): string {

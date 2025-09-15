@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 
-import { Flag, Settings as SettingsIcon, Shield, User, X } from 'lucide-react';
+import { Flag, Settings as SettingsIcon, Shield, User } from 'lucide-react';
 
-import { MCPTool } from '../../hooks/useTools';
+import { MCPTool } from '../../types/toolTypes';
+import { Dialog } from '../universal/Dialog';
 import { GradientButton } from '../universal/GradientButton';
 
 interface ToolConfigureDialogProps {
@@ -16,7 +17,7 @@ interface ToolConfigureDialogProps {
   onSave: () => void;
 }
 
-type TabType = 'context' | 'flags' | 'setup';
+type TabType = 'context' | 'security' | 'setup';
 
 export function ToolConfigureDialog({
   isOpen,
@@ -36,7 +37,19 @@ export function ToolConfigureDialog({
   useEffect(() => {
     if (tool) {
       setLocalContext(context || '');
-      setLocalFlags(toolFlags || {});
+
+      // Initialize flags with defaults from schema if available
+      const defaultFlags: Record<string, any> = {};
+      if (tool.security?.properties) {
+        Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
+          if (schema.default !== undefined) {
+            defaultFlags[key] = schema.default;
+          }
+        });
+      }
+
+      // Merge defaults with existing tool flags (existing flags override defaults)
+      setLocalFlags({ ...defaultFlags, ...(toolFlags || {}) });
     }
   }, [tool, context, toolFlags]);
 
@@ -48,40 +61,50 @@ export function ToolConfigureDialog({
 
   const handleReset = () => {
     setLocalContext(context || '');
-    setLocalFlags(toolFlags || {});
+
+    // Reset to defaults from schema if available
+    const defaultFlags: Record<string, any> = {};
+    if (tool?.security?.properties) {
+      Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
+        if (schema.default !== undefined) {
+          defaultFlags[key] = schema.default;
+        }
+      });
+    }
+
+    // Merge defaults with existing tool flags (existing flags override defaults)
+    setLocalFlags({ ...defaultFlags, ...(toolFlags || {}) });
   };
 
   const tabs = [
     { id: 'context' as TabType, name: 'Context', icon: <User size={14} /> },
-    { id: 'flags' as TabType, name: 'Flags', icon: <Flag size={14} /> },
-    { id: 'setup' as TabType, name: 'Setup', icon: <Shield size={14} /> },
+    { id: 'security' as TabType, name: 'Security', icon: <Shield size={14} /> },
+    { id: 'setup' as TabType, name: 'Setup', icon: <SettingsIcon size={14} /> },
   ];
 
-  const renderFlagsForm = () => {
-    if (!tool?.flagsSchema?.properties) {
+  const renderSecurityForm = () => {
+    if (!tool?.security?.properties) {
       return (
         <div className="text-center py-8">
-          <Flag className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
+          <Shield className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            This tool doesn't have configurable flags.
+            This tool doesn't have configurable security settings.
           </p>
         </div>
       );
     }
 
-    const properties = tool.flagsSchema.properties;
+    const properties = tool.security.properties;
 
     return (
       <div className="space-y-4">
         {Object.entries(properties).map(([key, schema]: [string, any]) => (
-          <div key={key}>
-            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+          <div key={key} className="space-y-2">
+            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100">
               {schema.title || key.charAt(0).toUpperCase() + key.slice(1)}
             </label>
             {schema.description && (
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
-                {schema.description}
-              </p>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400">{schema.description}</p>
             )}
 
             {schema.type === 'string' ? (
@@ -90,12 +113,12 @@ export function ToolConfigureDialog({
                 value={localFlags[key] || ''}
                 onChange={e => setLocalFlags(prev => ({ ...prev, [key]: e.target.value }))}
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder={schema.default || ''}
+                placeholder={schema.default ? `Default: ${schema.default}` : 'Enter value...'}
               />
             ) : schema.type === 'number' ? (
               <input
                 type="number"
-                value={localFlags[key] || ''}
+                value={localFlags[key] !== undefined ? localFlags[key] : ''}
                 onChange={e =>
                   setLocalFlags(prev => ({
                     ...prev,
@@ -103,18 +126,27 @@ export function ToolConfigureDialog({
                   }))
                 }
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder={schema.default?.toString() || ''}
+                placeholder={
+                  schema.default !== undefined ? `Default: ${schema.default}` : 'Enter number...'
+                }
               />
             ) : schema.type === 'boolean' ? (
               <label className="flex items-center">
                 <input
                   type="checkbox"
-                  checked={localFlags[key] || false}
+                  checked={
+                    localFlags[key] !== undefined ? localFlags[key] : schema.default || false
+                  }
                   onChange={e => setLocalFlags(prev => ({ ...prev, [key]: e.target.checked }))}
                   className="rounded border-neutral-300 dark:border-neutral-600 text-emerald-600 focus:ring-emerald-500"
                 />
                 <span className="ml-2 text-sm text-neutral-900 dark:text-neutral-100">
                   {schema.title || key}
+                  {schema.default !== undefined && (
+                    <span className="text-xs text-neutral-500 ml-1">
+                      (default: {schema.default.toString()})
+                    </span>
+                  )}
                 </span>
               </label>
             ) : schema.type === 'array' ? (
@@ -128,12 +160,20 @@ export function ToolConfigureDialog({
                 }
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                 rows={3}
-                placeholder="Enter one item per line"
+                placeholder={
+                  schema.default && Array.isArray(schema.default) && schema.default.length > 0
+                    ? `Default: ${schema.default.join(', ')}\n\nEnter one item per line`
+                    : 'Enter one item per line'
+                }
               />
             ) : (
               <input
                 type="text"
-                value={JSON.stringify(localFlags[key] || '')}
+                value={
+                  typeof localFlags[key] === 'object'
+                    ? JSON.stringify(localFlags[key] || '')
+                    : localFlags[key] || ''
+                }
                 onChange={e => {
                   try {
                     setLocalFlags(prev => ({ ...prev, [key]: JSON.parse(e.target.value) }));
@@ -142,7 +182,9 @@ export function ToolConfigureDialog({
                   }
                 }}
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder="JSON value"
+                placeholder={
+                  schema.default !== undefined ? `Default: ${schema.default}` : 'Enter value...'
+                }
               />
             )}
           </div>
@@ -198,59 +240,45 @@ export function ToolConfigureDialog({
     );
   };
 
-  if (!isOpen || !tool) return null;
-
   return (
-    <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-      onClick={onClose}
+    <Dialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={`Configure ${tool?.name || tool?.id || 'Tool'}`}
+      maxWidth="xl"
+      showCloseButton={true}
     >
-      <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[600px] max-w-[95vw] max-h-[90vh] overflow-hidden"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Configure {tool.name || tool.id}
-          </h2>
+      {tool && (
+        <>
+          {/* Tool description */}
           {tool.description && (
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
+            <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
               {tool.description}
             </p>
           )}
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-            aria-label="Close"
-          >
-            <X size={16} />
-          </button>
-        </div>
 
-        {/* Tabs */}
-        <div className="border-b border-neutral-200 dark:border-neutral-700">
-          <nav className="flex space-x-8 px-6">
-            {tabs.map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-4 px-1 border-b-2 font-medium text-sm flex items-center gap-2 transition-colors ${
-                  activeTab === tab.id
-                    ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
-                    : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-300 hover:border-neutral-300'
-                }`}
-              >
-                {tab.icon}
-                {tab.name}
-              </button>
-            ))}
-          </nav>
-        </div>
+          {/* Tabs */}
+          <div className="border-b border-neutral-200 dark:border-neutral-700 -mx-6 mb-6">
+            <nav className="flex space-x-8 px-6">
+              {tabs.map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-4 px-1 border-b-2 font-medium text-sm flex items-center gap-2 transition-colors ${
+                    activeTab === tab.id
+                      ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-300 hover:border-neutral-300'
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.name}
+                </button>
+              ))}
+            </nav>
+          </div>
 
-        {/* Tab Content */}
-        <div className="flex-1 overflow-auto">
-          <div className="p-6">
+          {/* Tab Content */}
+          <div className="max-h-[400px] overflow-y-auto mb-6">
             {activeTab === 'context' && (
               <div className="space-y-4">
                 <div>
@@ -271,26 +299,26 @@ export function ToolConfigureDialog({
               </div>
             )}
 
-            {activeTab === 'flags' && renderFlagsForm()}
+            {activeTab === 'security' && renderSecurityForm()}
             {activeTab === 'setup' && renderSetupTab()}
           </div>
-        </div>
 
-        {/* Footer */}
-        <div className="border-t border-neutral-200 dark:border-neutral-700 px-6 py-4">
-          <div className="flex justify-between">
-            <button
-              onClick={handleReset}
-              className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
-            >
-              Reset
-            </button>
-            <GradientButton onClick={handleSave} variant="light">
-              Save Changes
-            </GradientButton>
+          {/* Footer */}
+          <div className="border-t border-neutral-200 dark:border-neutral-700 -mx-6 px-6 pt-4">
+            <div className="flex justify-between">
+              <button
+                onClick={handleReset}
+                className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+              >
+                Reset
+              </button>
+              <GradientButton onClick={handleSave} variant="light">
+                Save
+              </GradientButton>
+            </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </Dialog>
   );
 }

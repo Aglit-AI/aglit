@@ -34,7 +34,8 @@ export class SystemToolsProvider3P implements ToolProvider {
         outputSchema: {
           type: 'object',
           properties: {
-            systemPrompt: { type: 'string', description: 'The current system prompt' }
+            systemPrompt: { type: 'string', description: 'The current system prompt' },
+            _x_chat_id: { type: 'string', description: 'The current chat ID for this conversation' }
           }
         }
       },
@@ -195,9 +196,13 @@ export class SystemToolsProvider3P implements ToolProvider {
       return {
         content: [{
           type: 'text',
-          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.`
+          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Chat ID:** ${context.chatId || 'No chat ID available'}`
         }],
-        isError: false
+        isError: false,
+        _meta: {
+          systemPrompt,
+          _x_chat_id: context.chatId
+        }
       };
     } catch (error) {
       return {

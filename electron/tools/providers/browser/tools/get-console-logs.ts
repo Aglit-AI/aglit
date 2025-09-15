@@ -3,8 +3,12 @@ import { BrowserSession, ConsoleLogEntry } from '../types.js';
 import { BaseBrowserTool } from '../base-browser-tool.js';
 
 export class GetConsoleLogsTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'get_console_logs';
+  }
+
+  get name(): string {
+    return 'Get Console Logs';
   }
 
   get description(): string {

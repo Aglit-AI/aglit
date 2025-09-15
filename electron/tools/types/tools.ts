@@ -45,24 +45,6 @@ export abstract class ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult>;
   initialize?(): Promise<void>;
-  executeToolsWithContext(
-    toolName: string, 
-    args: Record<string, any>, 
-    userConnection?: UserConnection, 
-    chat?: Chat,
-    userId?: string
-  ): Promise<CallToolResult> {
-    // Create the ToolExecutionContext with all required fields
-    const context = chat && userId ? { 
-      chat, 
-      userId,
-      chatId: chat.id 
-    } : undefined;
-    
-    // Execute tool with context - no variable substitution here, frontend handles it
-    return this.executeTool(toolName, args, userConnection, context);
-  }
-
 }
 
 export interface ToolExecutionRequest {

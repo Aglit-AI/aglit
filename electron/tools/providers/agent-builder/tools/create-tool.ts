@@ -8,8 +8,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
  * Only run this command after you have tested both either by executing the script
  */
 export class CreateToolTool extends BaseAgentBuilderTool {
-  get name(): string {
+  get id(): string {
     return 'create_tool';
+  }
+
+  get name(): string {
+    return 'Create Tool';
   }
 
   get description(): string {

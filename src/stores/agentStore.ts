@@ -23,6 +23,8 @@ export const getToolContext = (
   return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
 };
 
+export type AgentScope = 'local' | 'personal' | 'team' | 'organization';
+
 export interface Agent {
   id: string;
   name: string;
@@ -34,12 +36,13 @@ export interface Agent {
   systemPrompt?: string;
   model?: string; // Add model configuration for the agent
   autoExecuteTools?: Partial<Record<ToolName, boolean>>; // Track which tools can be auto-executed
+  scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
 }
 
 interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
-  createAgent: (name?: string) => Agent;
+  createAgent: (name?: string, scope?: AgentScope) => Agent;
   deleteAgent: (id: string) => Promise<void>;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
@@ -50,10 +53,17 @@ interface AgentState {
   setAgentSuccessCriteria: (id: string, successCriteria: string) => void;
   setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
   setAgentModel: (id: string, model: string) => void;
+  setAgentScope: (id: string, scope: AgentScope) => void;
   setAgentAutoExecuteTools: (
     id: string,
     autoExecuteTools: Partial<Record<ToolName, boolean>>
   ) => void;
+  // Filter methods
+  getAgentsByScope: (scope: AgentScope) => Agent[];
+  getLocalAgents: () => Agent[];
+  getPersonalAgents: () => Agent[];
+  getTeamAgents: () => Agent[];
+  getOrganizationAgents: () => Agent[];
 }
 
 // Default agent configuration for browser/fallback mode
@@ -88,6 +98,7 @@ const getDefaultAgentConfig = (): Agent => ({
     cite_document: true,
     delegate: true,
   },
+  scope: 'local',
 });
 
 // Load agents from backend REST API with fallback
@@ -114,7 +125,7 @@ export const useAgentStore = create<AgentState>()(
     (set, get) => ({
       agents: [], // Will be loaded from backend REST API
       currentAgentId: null, // Will be set after loading agents
-      createAgent: (name?: string) => {
+      createAgent: (name?: string, scope: AgentScope = 'local') => {
         const id =
           typeof crypto !== 'undefined' && (crypto as any).randomUUID
             ? (crypto as any).randomUUID()
@@ -125,6 +136,7 @@ export const useAgentStore = create<AgentState>()(
           toolIds: [],
           contextsByTool: {} as Partial<Record<ToolName, string>>,
           autoExecuteTools: {} as Partial<Record<ToolName, boolean>>,
+          scope,
         };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
         return agent;
@@ -176,6 +188,9 @@ export const useAgentStore = create<AgentState>()(
       setAgentModel: (id: string, model: string) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, model } : a)) }));
       },
+      setAgentScope: (id: string, scope: AgentScope) => {
+        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));
+      },
       setAgentAutoExecuteTools: (
         id: string,
         autoExecuteTools: Partial<Record<ToolName, boolean>>
@@ -183,6 +198,22 @@ export const useAgentStore = create<AgentState>()(
         set(state => ({
           agents: state.agents.map(a => (a.id === id ? { ...a, autoExecuteTools } : a)),
         }));
+      },
+      // Filter methods
+      getAgentsByScope: (scope: AgentScope) => {
+        return get().agents.filter(agent => (agent.scope || 'local') === scope);
+      },
+      getLocalAgents: () => {
+        return get().agents.filter(agent => (agent.scope || 'local') === 'local');
+      },
+      getPersonalAgents: () => {
+        return get().agents.filter(agent => agent.scope === 'personal');
+      },
+      getTeamAgents: () => {
+        return get().agents.filter(agent => agent.scope === 'team');
+      },
+      getOrganizationAgents: () => {
+        return get().agents.filter(agent => agent.scope === 'organization');
       },
     }),
     {

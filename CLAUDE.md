@@ -896,3 +896,157 @@ wait
 ```
 
 This comprehensive testing ensures the chat import system works reliably across all integration points.
+
+## Testing Convention
+
+### Framework Stack
+- **Unit Tests**: Jest + React Testing Library (mocked dependencies)
+- **Integration Tests**: Custom HTTP testing (real API calls)
+- **E2E Tests**: Playwright (browser automation)
+
+### Test Organization
+
+```
+tests/
+├── unit/                       # Unit tests (mocked dependencies)
+│   ├── components/
+│   │   ├── agents/
+│   │   │   ├── AgentToolSelection.test.tsx
+│   │   │   ├── ToolCard.test.tsx
+│   │   │   ├── CategoryFilter.test.tsx
+│   │   │   ├── ToolConfigureDialog.test.tsx
+│   │   │   └── ToolsPagination.test.tsx
+│   │   ├── chat/
+│   │   │   ├── ChatPage.test.tsx
+│   │   │   └── MessageComponent.test.tsx
+│   │   └── tools/
+│   │       └── ToolsPage.test.tsx
+│   ├── hooks/
+│   │   ├── useToolExecution.test.tsx
+│   │   ├── useOAuth.test.tsx
+│   │   ├── useHealthCheck.test.tsx
+│   │   ├── useAgentTools.test.tsx
+│   │   └── useTools.test.tsx
+│   ├── services/
+│   │   ├── api.test.ts
+│   │   ├── chatImport.test.ts
+│   │   ├── agent-router.test.ts
+│   │   ├── ipc-rest-adapter.test.ts
+│   │   └── toolUtils.test.ts
+│   ├── stores/
+│   │   ├── chatStateStore.test.ts
+│   │   ├── messageStore.test.ts
+│   │   └── agentStore.test.ts
+│   └── providers/
+│       ├── browser-tools/
+│       │   ├── browser-provider.test.ts
+│       │   ├── navigate-tool.test.ts
+│       │   ├── click-element-tool.test.ts
+│       │   └── extract-content-tool.test.ts
+│       ├── agent-builder/
+│       │   ├── agent-builder-provider.test.ts
+│       │   ├── create-agent-tool.test.ts
+│       │   ├── execute-tool.test.ts
+│       │   └── list-agents-tool.test.ts
+│       └── terminal/
+│           └── terminal-provider.test.ts
+├── integration/                # API integration tests
+│   ├── conversation-complete-test.ts
+│   ├── resume-delegation-api.test.ts
+│   ├── chat-import-api.test.ts
+│   └── tool-execution-api.test.ts
+├── e2e/                        # End-to-end browser tests
+│   ├── delegate-iterative.spec.ts
+│   ├── browser-tools-test.spec.ts
+│   ├── resume-analysis.spec.ts
+│   └── browser-delegate.spec.ts
+├── setup.ts                    # Global test setup
+└── README.md                   # Testing documentation
+```
+
+### Running Tests
+```bash
+# Unit tests only (default)
+npm test
+
+# Integration tests (requires server)
+npm run test:integration
+
+# E2E tests (browser automation)
+npm run test:e2e
+
+# All tests
+npm run test:all
+```
+
+### Testing Patterns
+
+#### Component Tests (Unit)
+```typescript
+// Mock all dependencies, test component behavior
+describe('ToolCard', () => {
+  it('renders and handles selection', () => {
+    const onSelect = jest.fn();
+    render(<ToolCard tool={mockTool} onSelect={onSelect} />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(onSelect).toHaveBeenCalledWith(mockTool);
+  });
+});
+```
+
+#### Hook Tests (Unit)
+```typescript
+// Mock external dependencies, test hook logic
+jest.mock('../../src/utils/toolUtils');
+describe('useToolExecution', () => {
+  it('executes tool and manages state', async () => {
+    mockMakeRequest.mockResolvedValue(mockResponse);
+    const { result } = renderHook(() => useToolExecution());
+    await act(() => result.current.executeTool('test-tool', {}));
+    expect(result.current.executing).toBe(false);
+  });
+});
+```
+
+#### Provider Tests (Unit)
+```typescript
+// Mock browser sessions, test tool interface compliance
+describe('NavigateTool', () => {
+  it('implements interface and executes', async () => {
+    const result = await tool.execute(mockSession, { url: 'https://example.com' });
+    expect(mockSession.page.goto).toHaveBeenCalled();
+    expect(result.result).toBeDefined();
+  });
+});
+```
+
+### Coverage Requirements
+- **Components**: 80% line coverage
+- **Hooks**: 90% line coverage
+- **Services**: 85% line coverage
+- **Providers**: 75% line coverage
+
+### Mock Strategies
+```typescript
+// Mock entire API service
+jest.mock('../../src/services/api', () => ({ api: { createChat: jest.fn() } }));
+
+// Mock Zustand stores
+jest.mock('../../src/stores/chatStateStore', () => ({
+  useChatStateStore: jest.fn(() => ({ chats: [], addChat: jest.fn() }))
+}));
+```
+
+### Development Commands
+```bash
+# Build & Check
+npm run build:electron
+npm run type-check
+npm run lint
+
+# Testing
+npm test                    # Unit tests
+npm run test:integration   # API tests
+npm run test:e2e          # Browser tests
+npm run test:all          # All tests
+```

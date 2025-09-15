@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react'
 
 import { ExtendedJSONSchema } from '../../../shared/types/api';
 import { useGetAgent } from '../../hooks/useAgents';
-import { useToolExecution } from '../../hooks/useTools';
+import { useToolExecution } from '../../hooks/useToolExecution';
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import api from '../../services/api';
 import { useChatStateStore } from '../../stores/chatStateStore';

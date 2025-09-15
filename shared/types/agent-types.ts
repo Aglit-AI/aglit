@@ -64,15 +64,17 @@ export type ToolName =
   | 'search_files'
   | 'list_directory';
 
+import { ExtendedJSONSchema } from './api';
+
 export interface AgentTool {
   id: string;
   name: string;
   description: string;
   providerId?: string;
   category?: string;
-  inputSchema?: any;
-  outputSchema?: any;
-  flagsSchema?: any;
+  inputSchema?: ExtendedJSONSchema;
+  outputSchema?: ExtendedJSONSchema;
+  security?: ExtendedJSONSchema;
 }
 
 export interface AgentConfig {

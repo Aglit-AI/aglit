@@ -4,8 +4,12 @@ import { BaseBrowserTool } from '../base-browser-tool.js';
 import sharp from 'sharp';
 
 export class ExtractPageContentTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'extract_page_content';
+  }
+
+  get name(): string {
+    return 'Extract Page Content';
   }
 
   get description(): string {

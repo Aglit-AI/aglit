@@ -3,8 +3,12 @@ import { BrowserSession } from '../types.js';
 import { BaseBrowserTool } from '../base-browser-tool.js';
 
 export class SearchNetworkLogsTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'search_network_logs';
+  }
+
+  get name(): string {
+    return 'Search Network Logs';
   }
 
   get description(): string {

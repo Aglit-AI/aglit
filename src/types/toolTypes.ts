@@ -1,4 +1,4 @@
-import { JSONRPCResponse, RequestOptions } from '../../shared/types/api';
+import { ExtendedJSONSchema, JSONRPCResponse, RequestOptions } from '../../shared/types/api';
 
 // MCP Connection interface
 export interface MCPConnection {
@@ -17,9 +17,9 @@ export interface MCPTool {
   providerId?: string;
   category?: string;
   requiredScopes?: string[];
-  inputSchema?: any;
-  outputSchema?: any;
-  flagsSchema?: any;
+  inputSchema?: ExtendedJSONSchema;
+  outputSchema?: ExtendedJSONSchema;
+  security?: ExtendedJSONSchema;
 }
 
 // MCP Provider interface

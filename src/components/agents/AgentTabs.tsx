@@ -3,8 +3,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Clock, Save, Settings, Wrench } from 'lucide-react';
 
 import { getApiUrl } from '../../config/api';
-import { MCPTool } from '../../hooks/useTools';
 import { Agent } from '../../stores/agentStore';
+import { MCPTool } from '../../types/toolTypes';
 import { GradientButton } from '../universal/GradientButton';
 import { TabNavigation } from '../universal/TabNavigation';
 import { AgentToolSelection } from './AgentToolSelection';
@@ -272,7 +272,7 @@ export function AgentTabs({
                     ? 'Saving...'
                     : detailsSaveStatus === 'saved'
                       ? 'Saved'
-                      : 'Save Changes'}
+                      : 'Save'}
                 </GradientButton>
               </div>
             </div>

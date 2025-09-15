@@ -5,8 +5,12 @@ import { INTERACTIVE_ELEMENT_SELECTORS } from '../constants.js';
 import sharp from 'sharp';
 
 export class ScrollActionsTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'scroll_page';
+  }
+
+  get name(): string {
+    return 'Scroll Page';
   }
 
   get description(): string {

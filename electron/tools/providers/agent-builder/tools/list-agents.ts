@@ -7,8 +7,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
  * Use this to discover existing agents and their capabilities
  */
 export class ListAgentsTool extends BaseAgentBuilderTool {
-  get name(): string {
+  get id(): string {
     return 'list_agents';
+  }
+
+  get name(): string {
+    return 'List Agents';
   }
 
   get description(): string {

@@ -1,18 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Settings, Upload } from 'lucide-react';
+import { Building, HardDrive, Settings, Upload, User, Users } from 'lucide-react';
 
 import { ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
+import { UpgradePrompt } from '../components/agents/UpgradePrompt';
 import { PlusIcon } from '../components/universal/CustomIcons';
 import { GradientButton } from '../components/universal/GradientButton';
-import { useGetAgent } from '../hooks/useAgents';
-import { useTools } from '../hooks/useChat';
-import { MCPTool, useAgentTools } from '../hooks/useTools';
+import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import {
+  canAccessOrgAgents,
+  canAccessPersonalAgents,
+  canAccessTeamAgents,
+  hasFullOrgAccess,
+  hasFullPersonalAccess,
+  hasFullTeamAccess,
+  useAllTools,
+  useGetUserTools,
+  useUserContext,
+} from '../hooks/useUser';
 import api from '../services/api';
-import { useAgentStore } from '../stores/agentStore';
+import { Agent, AgentScope, useAgentStore } from '../stores/agentStore';
+import { MCPTool } from '../types/toolTypes';
+
+type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
 export function AgentsPage() {
   const {
@@ -25,10 +38,40 @@ export function AgentsPage() {
     setAgentTools,
     setAgentAutoExecuteTools,
   } = useAgentStore();
+
+  // User context for tier-based features
+  const { subscription } = useUserContext();
+
+  // Agent scope tab state
+  const [activeAgentTab, setActiveAgentTab] = useState<AgentScopeTab>('local');
+
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
   const setAgentSuccessCriteria = useAgentStore(state => state.setAgentSuccessCriteria);
   const setAgentFailureCriteria = useAgentStore(state => state.setAgentFailureCriteria);
+
+  // Define agent scope pills
+  const agentScopePills = [
+    { id: 'local', name: 'Local' },
+    { id: 'personal', name: 'Personal' },
+    { id: 'team', name: 'Team' },
+    { id: 'organization', name: 'Org' },
+  ];
+
+  // Filter agents based on active tab and user permissions
+  const filteredAgents = useMemo(() => {
+    const scopeToFilter: AgentScope = activeAgentTab as AgentScope;
+    return agents.filter(agent => (agent.scope || 'local') === scopeToFilter);
+  }, [agents, activeAgentTab]);
+
+  // Check if user has full access to current tab (not just promotional access)
+  const hasFullTabAccess = useMemo(() => {
+    if (activeAgentTab === 'local') return true;
+    if (activeAgentTab === 'personal') return hasFullPersonalAccess(subscription);
+    if (activeAgentTab === 'team') return hasFullTeamAccess(subscription);
+    if (activeAgentTab === 'organization') return hasFullOrgAccess(subscription);
+    return false;
+  }, [activeAgentTab, subscription]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
   const [contexts, setContexts] = useState<Record<string, string>>({});
@@ -39,7 +82,9 @@ export function AgentsPage() {
   const [activeTab, setActiveTab] = useState<'details' | 'tools' | 'versions' | 'metrics'>(
     'details'
   );
-  const { getUserTools, executeAgentTool, updateAgentTools } = useAgentTools();
+  const { getUserTools } = useGetUserTools();
+  const { executeAgentTool } = useExecuteAgentTool();
+  const { updateAgentTools } = useUpdateAgentTools();
   const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
 
   // Publish modal state
@@ -60,7 +105,7 @@ export function AgentsPage() {
     failureCriteria: '',
   });
 
-  const handlePublishToClaude = async () => {
+  const enableForClaude = async () => {
     if (!current) return;
     try {
       setClaudeConfigStatus('configuring');
@@ -85,7 +130,17 @@ export function AgentsPage() {
   };
 
   // Get all available tools from the tools endpoint for tool selection
-  const { data: allToolsRaw = [], isLoading: toolsLoading, error: toolsError } = useTools();
+  const {
+    tools: allToolsRaw = [],
+    loading: toolsLoading,
+    error: toolsError,
+    getAllTools,
+  } = useAllTools(currentAgentId);
+
+  // Fetch tools on component mount and when agent changes
+  useEffect(() => {
+    getAllTools();
+  }, [getAllTools, currentAgentId]);
 
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');
@@ -104,7 +159,7 @@ export function AgentsPage() {
           ...tool,
           inputSchema: agentTool.inputSchema || tool.inputSchema,
           outputSchema: agentTool.outputSchema || tool.outputSchema,
-          flagsSchema: agentTool.flagsSchema || tool.flagsSchema,
+          security: agentTool.security || tool.security,
         };
       }
       return tool;
@@ -292,98 +347,150 @@ export function AgentsPage() {
       {/* Agents list */}
       <div
         className={
-          'pt-4 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
+          'w-72 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
-        <div className="flex items-center mb-4">
-          <GradientButton onClick={openCreateAgentModal} variant="subtle" className="ml-auto">
+        {/* Create Agent Button */}
+        <div className="flex items-center p-4 pb-3">
+          <GradientButton onClick={openCreateAgentModal} variant="subtle" className="ml-auto !py-1">
             <PlusIcon size={16} /> Create
           </GradientButton>
         </div>
-        <div className="space-y-2 overflow-y-auto flex-1 min-h-0 pr-1">
-          {agents.map(agent => (
-            <div
-              key={agent.id}
-              className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${currentAgentId === agent.id ? 'bg-neutral-700 dark:bg-neutral-600 text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
-            >
-              <div className="cursor-pointer" onClick={() => setCurrentAgent(agent.id)}>
-                <div className="flex items-center justify-between mb-1">
-                  <span
-                    className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
-                    title={agent.name}
+
+        {/* Agent Scope Pills */}
+        <div className="px-4 pb-3">
+          <div className="overflow-x-auto">
+            <div className="flex items-center gap-2 min-w-max">
+              {agentScopePills.map(pill => {
+                const isActive = activeAgentTab === pill.id;
+                const canAccess =
+                  pill.id === 'local' ||
+                  (pill.id === 'personal' && canAccessPersonalAgents(subscription)) ||
+                  (pill.id === 'team' && canAccessTeamAgents(subscription)) ||
+                  (pill.id === 'organization' && canAccessOrgAgents(subscription));
+
+                return (
+                  <button
+                    key={pill.id}
+                    onClick={() => setActiveAgentTab(pill.id as AgentScopeTab)}
+                    disabled={!canAccess}
+                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
+                      isActive
+                        ? 'bg-neutral-700 text-white shadow-sm'
+                        : canAccess
+                          ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
+                          : 'bg-neutral-50 dark:bg-neutral-800 text-neutral-400 dark:text-neutral-500 cursor-not-allowed'
+                    }`}
                   >
-                    {agent.name}
-                  </span>
-                </div>
-                {agent.description && (
-                  <p
-                    className={`text-xs leading-relaxed line-clamp-2 mb-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
+                    {pill.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Tab Content */}
+        <div className="flex-1 min-h-0 flex flex-col">
+          {hasFullTabAccess ? (
+            <>
+              {/* Agents List */}
+              <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4">
+                {filteredAgents.map(agent => (
+                  <div
+                    key={agent.id}
+                    className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${currentAgentId === agent.id ? 'bg-neutral-700 dark:bg-neutral-600 text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
                   >
-                    {agent.description}
-                  </p>
+                    <div className="cursor-pointer" onClick={() => setCurrentAgent(agent.id)}>
+                      <div className="flex items-center justify-between mb-1">
+                        <span
+                          className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
+                          title={agent.name}
+                        >
+                          {agent.name}
+                        </span>
+                      </div>
+                      {agent.description && (
+                        <p
+                          className={`text-xs leading-relaxed line-clamp-2 mb-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
+                        >
+                          {agent.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex justify-start" style={{ pointerEvents: 'none' }}>
+                      <div className="flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
+                        <GradientButton
+                          onClick={(e: React.MouseEvent) => {
+                            e.stopPropagation();
+                            setCurrentAgent(agent.id);
+                            setShowPublishModal(true);
+                          }}
+                          variant="light"
+                          size="sm"
+                          className=""
+                          title={`Enable ${agent.name} for Claude Desktop`}
+                        >
+                          <Upload size={12} />
+                          Enable
+                        </GradientButton>
+                        <button
+                          onClick={e => {
+                            e.stopPropagation();
+                            setCurrentAgent(agent.id);
+                            setActiveTab('metrics');
+                          }}
+                          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
+                          title={`View metrics for ${agent.name}`}
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M9 3V21H15V3H9Z"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M3 12V21H8V12H3Z"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M16 9V21H21V9H16Z"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                          Metrics
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {filteredAgents.length === 0 && (
+                  <div className="text-xs text-warm-600 px-4">No {activeAgentTab} agents yet</div>
                 )}
               </div>
-              <div className="flex justify-start" style={{ pointerEvents: 'none' }}>
-                <div className="flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
-                  <GradientButton
-                    onClick={e => {
-                      e.stopPropagation();
-                      setCurrentAgent(agent.id);
-                      setShowPublishModal(true);
-                    }}
-                    variant="light"
-                    size="sm"
-                    className=""
-                    title={`Publish ${agent.name} to Claude Desktop`}
-                  >
-                    <Upload size={12} />
-                    Publish
-                  </GradientButton>
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      setCurrentAgent(agent.id);
-                      setActiveTab('metrics');
-                    }}
-                    className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
-                    title={`View metrics for ${agent.name}`}
-                  >
-                    <svg
-                      width="10"
-                      height="10"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <path
-                        d="M9 3V21H15V3H9Z"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M3 12V21H8V12H3Z"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M16 9V21H21V9H16Z"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    Metrics
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-          {agents.length === 0 && <div className="text-xs text-warm-600">No agents yet</div>}
+            </>
+          ) : (
+            /* Upgrade Prompt for restricted tabs */
+            <UpgradePrompt
+              targetFeature={activeAgentTab as 'personal' | 'team' | 'organization'}
+              currentTier={subscription.tier}
+              className="px-4"
+            />
+          )}
         </div>
       </div>
       {/* Agent detail */}
@@ -406,7 +513,7 @@ export function AgentsPage() {
                   className="shine-button"
                 >
                   <Upload size={18} />
-                  Publish
+                  Enable
                 </GradientButton>
                 <button
                   onClick={() => {
@@ -471,7 +578,7 @@ export function AgentsPage() {
                     {/* Modal Header with X close */}
                     <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
                       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                        Publish
+                        Enable
                       </h2>
                       <button
                         onClick={() => setShowPublishModal(false)}
@@ -511,7 +618,7 @@ export function AgentsPage() {
                     {/* Content */}
                     <div className="p-6 space-y-4">
                       <p className="text-xs text-neutral-700 dark:text-neutral-300">
-                        Publishing will restart Claude Desktop. After it restarts, manually enable
+                        Enabling will restart Claude Desktop. After it restarts, manually enable
                         this agent in Claude Desktop’s Tools section.
                       </p>
 
@@ -519,13 +626,13 @@ export function AgentsPage() {
                         variant="light"
                         className="w-full shine-button"
                         size="md"
-                        onClick={handlePublishToClaude}
+                        onClick={enableForClaude}
                         disabled={claudeConfigStatus === 'configuring'}
                       >
                         {claudeConfigStatus === 'configuring' && 'Publishing & Restarting...'}
                         {claudeConfigStatus === 'success' && '✅ Published to Claude Desktop'}
-                        {claudeConfigStatus === 'error' && '❌ Publish Failed - Try Again'}
-                        {claudeConfigStatus === 'idle' && 'Publish to Claude Desktop'}
+                        {claudeConfigStatus === 'error' && '❌ Enable Failed - Try Again'}
+                        {claudeConfigStatus === 'idle' && 'Enable for Claude Desktop'}
                       </GradientButton>
                     </div>
                   </div>

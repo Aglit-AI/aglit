@@ -10,12 +10,13 @@ export interface Tool {
   category: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
-  flagsSchema?: ExtendedJSONSchema;
+  security?: ExtendedJSONSchema;
   providerId?: string;
   requiresAuth?: boolean;
   maxTimeout?: number; // Maximum execution timeout in milliseconds
   defaultTimeout?: number; // Default execution timeout in milliseconds (fallback if maxTimeout not set)
   execute?: (parameters: any, context?: any) => Promise<any>;
+  validateArgs?: (args: Record<string, any>) => void;
 }
 
 export interface ToolExecutionContext {
@@ -41,7 +42,6 @@ export interface ToolProvider {
   requiresAuth: boolean;
   getTools(): Tool[];
   executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any>;
-  executeToolsWithContext?(toolName: string, args: Record<string, any>, userConnection?: any, chat?: any): Promise<any>;
 }
 
 export interface ToolRegistryDependencies {
@@ -49,6 +49,8 @@ export interface ToolRegistryDependencies {
   chatService?: ChatService;
   agentManagementService?: any; // Import would be circular, use any for now
 }
+
+const CHAT_ID_DESCRIPTION = "Current chat ID for conversation context. This is a required field. You should have obtained it from get_sytem_prompt tool."
 
 @injectable()
 export class ToolRegistry {
@@ -62,7 +64,7 @@ export class ToolRegistry {
     this.oauthManager = dependencies.oauthManager;
     this.chatService = dependencies.chatService;
     this.agentManagementService = dependencies.agentManagementService;
-    
+
     console.log('🔧 ToolRegistry initialized');
   }
 
@@ -88,6 +90,61 @@ export class ToolRegistry {
     return this.getAllTools().filter(tool => tool.category === category);
   }
 
+  /**
+   * Auto-inject _x_chat_id parameter into tool input schema
+   * Excludes get_system_prompt which returns _x_chat_id instead
+   */
+  private enhanceToolSchemaWithChatId(tool: Tool): Tool {
+    const toolId = (tool as any).id || (tool as any).name;
+
+    // Skip get_system_prompt - it returns _x_chat_id, doesn't need it as input
+    if (toolId === 'get_system_prompt') {
+      return tool;
+    }
+
+    // Clone the tool to avoid modifying the original
+    const enhancedTool = { ...tool };
+
+    // Add _x_chat_id to input schema if it exists
+    if (enhancedTool.inputSchema && enhancedTool.inputSchema.properties) {
+      enhancedTool.inputSchema = {
+        ...enhancedTool.inputSchema,
+        properties: {
+          ...enhancedTool.inputSchema.properties,
+          _x_chat_id: {
+            type: 'string',
+            description: CHAT_ID_DESCRIPTION
+          }
+        }
+      };
+    } else if (enhancedTool.inputSchema) {
+      // If inputSchema exists but no properties, add them
+      enhancedTool.inputSchema = {
+        ...enhancedTool.inputSchema,
+        properties: {
+          _x_chat_id: {
+            type: 'string',
+            description: CHAT_ID_DESCRIPTION
+          }
+        }
+      };
+    } else {
+      // Create inputSchema if it doesn't exist
+      enhancedTool.inputSchema = {
+        type: 'object',
+        properties: {
+          _x_chat_id: {
+            type: 'string',
+            description: CHAT_ID_DESCRIPTION
+          }
+        },
+        required: []
+      };
+    }
+
+    return enhancedTool;
+  }
+
   async registerProvider(provider: ToolProvider): Promise<void> {
     this.providers.push(provider);
 
@@ -98,37 +155,42 @@ export class ToolRegistry {
       if (!tool.category) {
         console.warn(`Warning: Tool '${tool.id || tool.name}' from provider '${provider.name}' is missing a category. This may affect filtering.`);
       }
+
+      // Enhance tool schema with auto-injected chatId parameter
+      const enhancedTool = this.enhanceToolSchemaWithChatId(tool);
+
       // Create a tool with execute method that delegates to the provider
       // Map ExtendedTool fields to Tool fields for compatibility
       const toolWithExecute: Tool = {
-        ...tool,
-        id: (tool as any).id || (tool as any).name, // Handle both ExtendedTool (id) and Tool (name) interfaces
-        name: (tool as any).name || (tool as any).id, // Use name if available, fallback to id
+        ...enhancedTool,
+        id: (enhancedTool as any).id || (enhancedTool as any).name, // Handle both ExtendedTool (id) and Tool (name) interfaces
+        name: (enhancedTool as any).name || (enhancedTool as any).id, // Use name if available, fallback to id
         execute: async (parameters: any, context?: any) => {
           const userId = context?.userId;
           if (!userId) {
             throw new Error('User ID is required for tool execution');
           }
 
-          // Get the user connection for this provider
-          const userConnection = this.getUserConnection(userId, tool.providerId || '');
-
-          // Use the tool name for execution (whether it came from id or name field)
-          const toolName = (tool as any).id || (tool as any).name;
-          
-          // Use executeToolsWithContext if available
-          if (typeof (provider as any).executeToolsWithContext === 'function') {
-            return await (provider as any).executeToolsWithContext(
-              toolName, 
-              parameters, 
-              userConnection, 
-              context?.chat,
-              userId
-            );
+          // Validate arguments using the tool's validation method
+          if (enhancedTool.validateArgs) {
+            try {
+              enhancedTool.validateArgs(parameters);
+            } catch (error) {
+              throw new Error(`Tool argument validation failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
           }
-          
-          // Fallback to original method for providers that haven't been updated
-          return await provider.executeTool(toolName, parameters, userConnection, context);
+
+          // Auto-inject _x_chat_id parameter for all tools except get_system_prompt
+          const toolName = (enhancedTool as any).id || (enhancedTool as any).name;
+          const enhancedParameters = toolName === 'get_system_prompt'
+            ? parameters
+            : { ...parameters, _x_chat_id: context?.chatId };
+
+          // Get the user connection for this provider
+          const userConnection = this.getUserConnection(userId, enhancedTool.providerId || '');
+
+          // Execute tool with context
+          return await provider.executeTool(toolName, enhancedParameters, userConnection, context);
         }
       };
 
@@ -170,7 +232,7 @@ export class ToolRegistry {
       if (result.isError) {
         isError = true;
       }
-      
+
       // Extract text from various possible formats
       if (result.text) {
         textContent = result.text;
@@ -214,7 +276,7 @@ export class ToolRegistry {
       params.context.streamUpdate,
       params.context.agentId
     );
-    
+
     // Format the response consistently for both frontend and Claude Desktop
     return this.formatMCPResponse(result);
   }
@@ -270,8 +332,13 @@ export class ToolRegistry {
         }
       }
 
+      // Auto-inject _x_chat_id parameter for all tools except get_system_prompt
+      const enhancedParameters = name === 'get_system_prompt'
+        ? parameters
+        : { ...parameters, _x_chat_id: chatId };
+
       // Execute tool with typed context
-      const result = await tool.execute(parameters, {
+      const result = await tool.execute(enhancedParameters, {
         userId,
         chatId,
         chat: chatContext,
@@ -279,7 +346,7 @@ export class ToolRegistry {
         toolFlags,
         streamUpdate
       });
-      
+
       // Include updated chat context in the result if it was modified
       if (result && typeof result === 'object' && chatContext) {
         console.log(`🔄 [TOOL REGISTRY] Tool execution result for chat ${chatId}:`, {
@@ -287,13 +354,13 @@ export class ToolRegistry {
           hasContextVariables: !!(chatContext.contextVariables),
           variableCount: Object.keys(chatContext.contextVariables || {}).length
         });
-        
+
         result.updatedContext = {
           chatId,
           chat: chatContext
         };
       }
-      
+
       return result;
     } catch (error: any) {
       console.error(`❌ Tool ${name} execution failed:`, error);
@@ -369,13 +436,13 @@ export class ToolRegistry {
             prompt += `  Returns:\n${outputFields.map(f => `    • ${f}`).join('\n')}\n`;
           }
         }
-        if (tool.flagsSchema && tool.flagsSchema.properties) {
-          const flagFields = Object.entries(tool.flagsSchema.properties).map(([name, prop]: [string, any]) => {
+        if (tool.security && tool.security.properties) {
+          const flagFields = Object.entries(tool.security.properties).map(([name, prop]: [string, any]) => {
             const description = prop.description ? ` - ${prop.description}` : '';
             return `${name} (${prop.type})${description}`;
           });
           if (flagFields.length > 0) {
-            prompt += `  Configuration Flags:\n${flagFields.map(f => `    • ${f}`).join('\n')}\n`;
+            prompt += `  Security Configuration:\n${flagFields.map(f => `    • ${f}`).join('\n')}\n`;
           }
         }
       });

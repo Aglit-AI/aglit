@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { X, Play, Code } from 'lucide-react';
-import { MCPTool } from '../../hooks/useTools';
-import { useChatStateStore } from '../../stores/chatStateStore';
+
+import { Code, Play, X } from 'lucide-react';
+
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
+import { useChatStateStore } from '../../stores/chatStateStore';
+import { MCPTool } from '../../types/toolTypes';
 
 interface ToolTestModalProps {
   tool: MCPTool | null;
@@ -12,7 +14,13 @@ interface ToolTestModalProps {
   chatId?: string; // Optional chat context for variable substitution
 }
 
-export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: ToolTestModalProps) {
+export function ToolTestModal({
+  tool,
+  isOpen,
+  onClose,
+  onExecuteTool,
+  chatId,
+}: ToolTestModalProps) {
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -28,41 +36,43 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
     if (!tool.inputSchema?.properties) return {};
 
     const examples: Record<string, any> = {};
-    
+
     switch (tool.id) {
       case 'google_calendar_list':
         return {
           calendarId: 'primary',
           timeMin: new Date().toISOString(),
           timeMax: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-          maxResults: 10
+          maxResults: 10,
         };
       case 'google_drive_list':
         return {
           search: 'presentation',
-          maxResults: 10
+          maxResults: 10,
         };
       case 'google_gmail_list':
         return {
           query: 'from:me',
-          maxResults: 10
+          maxResults: 10,
         };
       case 'google_gmail_send':
         return {
           to: 'example@example.com',
           subject: 'Test email',
-          body: 'This is a test email from the tool test interface.'
+          body: 'This is a test email from the tool test interface.',
         };
       case 'google_find_contact':
         return {
           query: 'John',
-          pageSize: 5
+          pageSize: 5,
         };
       default:
         // Generate basic examples based on schema
         Object.entries(tool.inputSchema.properties).forEach(([key, schema]: [string, any]) => {
           if (schema.type === 'string') {
-            examples[key] = schema.description?.includes('email') ? 'example@example.com' : 'example value';
+            examples[key] = schema.description?.includes('email')
+              ? 'example@example.com'
+              : 'example value';
           } else if (schema.type === 'number') {
             examples[key] = 10;
           } else if (schema.type === 'boolean') {
@@ -70,7 +80,7 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
           }
         });
     }
-    
+
     return examples;
   };
 
@@ -85,10 +95,10 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
 
   const handleExecute = async () => {
     if (!tool) return;
-    
+
     setIsExecuting(true);
     setError(null);
-    
+
     try {
       const result = await onExecuteTool(tool, parameters);
       setResult(result);
@@ -112,12 +122,9 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
         <div className="flex items-center justify-between p-6 border-b border-warm-200">
           <div>
             <h2 className="text-xl font-semibold text-warm-900">Test Tool</h2>
-            <p className="text-sm text-warm-600 mt-1">{tool.name || tool.id}</p>
+            <p className="text-sm text-warm-600 mt-1">{tool.name}</p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-warm-100 rounded-md transition-colors"
-          >
+          <button onClick={onClose} className="p-2 hover:bg-warm-100 rounded-md transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -130,11 +137,19 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
               <div className="border border-warm-200 rounded-lg p-4 bg-warm-25">
                 <h3 className="font-semibold text-warm-900 mb-2">Tool Information</h3>
                 <div className="text-sm space-y-2">
-                  <div><strong>Name:</strong> {tool.name || tool.id}</div>
-                  <div><strong>Category:</strong> {tool.category}</div>
-                  <div><strong>Provider:</strong> {tool.providerId}</div>
+                  <div>
+                    <strong>Name:</strong> {tool.name}
+                  </div>
+                  <div>
+                    <strong>Category:</strong> {tool.category}
+                  </div>
+                  <div>
+                    <strong>Provider:</strong> {tool.providerId}
+                  </div>
                   {tool.description && (
-                    <div><strong>Description:</strong> {tool.description}</div>
+                    <div>
+                      <strong>Description:</strong> {tool.description}
+                    </div>
                   )}
                 </div>
               </div>
@@ -144,34 +159,43 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
                 <h3 className="font-semibold text-warm-900 mb-3">Parameters</h3>
                 <div className="space-y-3">
                   {tool.inputSchema?.properties ? (
-                    Object.entries(tool.inputSchema.properties).map(([key, schema]: [string, any]) => (
-                      <div key={key} className="space-y-1">
-                        <label className="block text-sm font-medium text-warm-700">
-                          {key}
-                          {tool.inputSchema?.required?.includes(key) && (
-                            <span className="text-red-500 ml-1">*</span>
-                          )}
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={schema.type === 'number' ? 'number' : 'text'}
-                            value={parameters[key] || ''}
-                            onChange={(e) => updateParameter(key, schema.type === 'number' ? Number(e.target.value) : e.target.value)}
-                            placeholder={schema.description || `Enter ${key}`}
-                            className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
-                          />
-                          {/* Show variable substitution preview if value contains variables */}
-                          {typeof parameters[key] === 'string' && hasVariables(parameters[key]) && (
-                            <div className="mt-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
-                              <span className="font-medium">Preview:</span> {substituteVariables(parameters[key])}
-                            </div>
+                    Object.entries(tool.inputSchema.properties).map(
+                      ([key, schema]: [string, any]) => (
+                        <div key={key} className="space-y-1">
+                          <label className="block text-sm font-medium text-warm-700">
+                            {key}
+                            {tool.inputSchema?.required?.includes(key) && (
+                              <span className="text-red-500 ml-1">*</span>
+                            )}
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={schema.type === 'number' ? 'number' : 'text'}
+                              value={parameters[key] || ''}
+                              onChange={e =>
+                                updateParameter(
+                                  key,
+                                  schema.type === 'number' ? Number(e.target.value) : e.target.value
+                                )
+                              }
+                              placeholder={schema.description || `Enter ${key}`}
+                              className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                            />
+                            {/* Show variable substitution preview if value contains variables */}
+                            {typeof parameters[key] === 'string' &&
+                              hasVariables(parameters[key]) && (
+                                <div className="mt-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+                                  <span className="font-medium">Preview:</span>{' '}
+                                  {substituteVariables(parameters[key])}
+                                </div>
+                              )}
+                          </div>
+                          {schema.description && (
+                            <p className="text-xs text-warm-500">{schema.description}</p>
                           )}
                         </div>
-                        {schema.description && (
-                          <p className="text-xs text-warm-500">{schema.description}</p>
-                        )}
-                      </div>
-                    ))
+                      )
+                    )
                   ) : (
                     <p className="text-sm text-warm-600">No parameters required</p>
                   )}
@@ -185,8 +209,19 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
                   {isExecuting ? (
                     <>
                       <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        ></circle>
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                        ></path>
                       </svg>
                       Executing...
                     </>
@@ -203,7 +238,7 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
             {/* Right side: Results */}
             <div className="space-y-4">
               <h3 className="font-semibold text-warm-900">Results</h3>
-              
+
               {error && (
                 <div className="border border-red-200 rounded-lg p-4 bg-red-50">
                   <div className="flex items-center gap-2 text-red-800 font-medium mb-2">
@@ -241,7 +276,9 @@ export function ToolTestModal({ tool, isOpen, onClose, onExecuteTool, chatId }: 
                       };
 
                       const processedResult = substituteResultVariables(result);
-                      return typeof processedResult === 'string' ? processedResult : JSON.stringify(processedResult, null, 2);
+                      return typeof processedResult === 'string'
+                        ? processedResult
+                        : JSON.stringify(processedResult, null, 2);
                     })()}
                   </pre>
                 </div>

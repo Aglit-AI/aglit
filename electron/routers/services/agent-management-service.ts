@@ -209,7 +209,16 @@ const DEFAULT_AGENTS: AgentConfig[] = [
     },
     toolFlags: {
       claude_code: {
-        cliFlags: ['--scope', 'local'],
+        cliFlags: [
+          '--scope', 'local', // Enable MCP server integration for browser tools
+          '--mcp-config', JSON.stringify({
+            "browser-tools": {
+              "command": "node",
+              "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
+              "env": {}
+            }
+          })
+        ],
         timeout: null
       }
     },

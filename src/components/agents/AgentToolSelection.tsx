@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 
 import { Filter, Search } from 'lucide-react';
 
-import { MCPTool } from '../../hooks/useTools';
+import { MCPTool } from '../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';
 import { ToolConfigureDialog } from './ToolConfigureDialog';

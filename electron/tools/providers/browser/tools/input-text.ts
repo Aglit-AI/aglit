@@ -5,8 +5,12 @@ import { INPUT_ELEMENT_SELECTORS } from '../constants.js';
 import sharp from 'sharp';
 
 export class InputTextTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'input_text';
+  }
+
+  get name(): string {
+    return 'Input Text';
   }
 
   get description(): string {

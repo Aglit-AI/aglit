@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 
 import { Check, ChevronDown, Play, Settings } from 'lucide-react';
 
-import { MCPTool } from '../../hooks/useTools';
+import { MCPTool } from '../../types/toolTypes';
 
 interface ToolCardProps {
   tool: MCPTool;
@@ -176,37 +176,6 @@ export function ToolCard({
             <p className="text-xs leading-relaxed line-clamp-3 mb-2 text-neutral-500 dark:text-neutral-600">
               {tool.description}
             </p>
-          )}
-
-          {/* Tool Configuration Flags */}
-          {isSelected && tool.flagsSchema && tool.flagsSchema.properties && (
-            <div className="mb-2">
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  setExpandedFlags(!expandedFlags);
-                }}
-                className="flex items-center gap-2 w-full py-2 text-neutral-600 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-400 transition-colors"
-              >
-                <Settings size={10} />
-                <span className="text-xs font-medium">Configuration</span>
-                <ChevronDown
-                  size={10}
-                  className={`transition-transform ${expandedFlags ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              {expandedFlags && (
-                <div className="mt-2 p-3 bg-neutral-50/80 dark:bg-neutral-100/10 rounded-md border border-neutral-200 dark:border-neutral-300">
-                  <div className="space-y-2">
-                    {Object.entries(tool.flagsSchema.properties || {}).map(
-                      ([flagName, flagSchema]) =>
-                        renderFlagInput(flagName, flagSchema, toolFlags?.[flagName])
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
           )}
         </div>
 
