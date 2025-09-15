@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 
 import { BarChart3, Clock, Save, Settings, Wrench } from 'lucide-react';
 
+import { AgentToolContext } from '../../../shared/types/agent-types';
 import { getApiUrl } from '../../config/api';
 import { Agent } from '../../stores/agentStore';
 import { MCPTool } from '../../types/toolTypes';
@@ -19,11 +20,9 @@ interface AgentTabsProps {
   toolsLoading: boolean;
   toolsError: Error | null;
   selectedTools: Record<string, boolean>;
-  contexts: Record<string, string>;
-  toolFlags: Record<string, Record<string, any>>;
+  agentSpecificToolContext: Record<string, AgentToolContext>;
   onToggleTool: (toolId: string) => void;
-  onContextChange: (toolId: string, context: string) => void;
-  onToolFlagsChange: (toolId: string, flags: Record<string, any>) => void;
+  onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
   onTestTool: (tool: MCPTool) => Promise<any>;
 
   // Save/revert functions for tools
@@ -56,11 +55,9 @@ export function AgentTabs({
   toolsLoading,
   toolsError,
   selectedTools,
-  contexts,
-  toolFlags,
+  agentSpecificToolContext,
   onToggleTool,
-  onContextChange,
-  onToolFlagsChange,
+  onToolContextChange,
   onTestTool,
   handleSave,
   handleRevert,
@@ -313,11 +310,9 @@ export function AgentTabs({
                   <AgentToolSelection
                     tools={allTools}
                     selectedTools={selectedTools}
-                    contexts={contexts}
-                    toolFlags={toolFlags}
+                    agentSpecificToolContext={agentSpecificToolContext}
                     onToggleTool={onToggleTool}
-                    onContextChange={onContextChange}
-                    onToolFlagsChange={onToolFlagsChange}
+                    onToolContextChange={onToolContextChange}
                     onTestTool={onTestTool}
                     showTestButtons={true}
                   />

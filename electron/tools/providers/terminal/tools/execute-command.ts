@@ -79,11 +79,22 @@ export class ExecuteCommandTool {
             description: 'Whitelist of allowed commands (e.g., ["ls", "git", "npm"]). If empty, all commands are allowed.',
             default: []
           },
+          allowedDirectories: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Whitelist of allowed directories for command execution (supports $HOME, $PWD). If empty, all directories are allowed.',
+            default: []
+          },
           restrictedPaths: {
             type: 'array',
             items: { type: 'string' },
             description: 'Blacklist of restricted directories that commands cannot access',
             default: []
+          },
+          restrictRootAccess: {
+            type: 'boolean',
+            description: 'Prevent access to root directory (/) and system directories',
+            default: true
           },
           maxTimeout: {
             type: 'number',
@@ -117,7 +128,9 @@ export class ExecuteCommandTool {
     const flags = context?.toolFlags || {};
     const {
       allowedCommands = [],
+      allowedDirectories = [],
       restrictedPaths = [],
+      restrictRootAccess = true,
       maxTimeout = 0,
       allowNetworkAccess = true
     } = flags;
@@ -136,8 +149,51 @@ export class ExecuteCommandTool {
       }
     }
 
-    // Check restricted paths
+    // Validate working directory and command paths
     const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
+
+    // Check root access restriction
+    if (restrictRootAccess) {
+      const rootPaths = ['/', '/etc', '/sys', '/proc', '/dev', '/var', '/usr', '/bin', '/sbin'];
+      const isRootPath = rootPaths.some(rootPath =>
+        safeWorkingDir === rootPath || safeWorkingDir.startsWith(rootPath + '/')
+      );
+      if (isRootPath) {
+        return {
+          content: [{
+            type: 'text',
+            text: `🚫 **Root Access Denied**\n\nAccess to system directory "${safeWorkingDir}" is restricted for security reasons.\n\nAllowed areas: User directories, project directories`
+          }],
+          isError: true
+        };
+      }
+    }
+
+    // Check allowed directories whitelist
+    if (allowedDirectories.length > 0) {
+      // Expand environment variables in allowed directories
+      const expandedAllowedDirs = allowedDirectories.map((dir: string) => {
+        return dir.replace(/\$\{([^}]+)\}/g, (match, varName) => process.env[varName] || match)
+                  .replace(/\$([A-Z_][A-Z0-9_]*)/g, (match, varName) => process.env[varName] || match)
+                  .replace(/^~/, process.env.HOME || '~');
+      });
+
+      const isAllowed = expandedAllowedDirs.some((allowedDir: string) =>
+        safeWorkingDir === allowedDir || safeWorkingDir.startsWith(allowedDir + '/')
+      );
+
+      if (!isAllowed) {
+        return {
+          content: [{
+            type: 'text',
+            text: `❌ **Directory Not Allowed**\n\nAccess to directory "${safeWorkingDir}" is not permitted.\n\nAllowed directories:\n${expandedAllowedDirs.map((dir: string) => `- ${dir}`).join('\n')}`
+          }],
+          isError: true
+        };
+      }
+    }
+
+    // Check restricted paths (blacklist)
     if (restrictedPaths.length > 0) {
       const isRestricted = restrictedPaths.some((restrictedPath: string) =>
         safeWorkingDir.includes(restrictedPath)

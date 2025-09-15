@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 
 import { Building, HardDrive, Settings, Upload, User, Users } from 'lucide-react';
 
-import { ToolName } from '../../shared/types/agent-types';
+import { AgentConfigHelpers, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
@@ -36,7 +36,7 @@ export function AgentsPage() {
     renameAgent,
     setCurrentAgent,
     setAgentTools,
-    setAgentAutoExecuteTools,
+    setAgentToolContext,
   } = useAgentStore();
 
   // User context for tier-based features
@@ -74,9 +74,9 @@ export function AgentsPage() {
   }, [activeAgentTab, subscription]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
-  const [contexts, setContexts] = useState<Record<string, string>>({});
-  const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
-  const [toolFlags, setToolFlags] = useState<Record<string, Record<string, any>>>({});
+  const [agentSpecificToolContext, setAgentSpecificToolContext] = useState<
+    Record<string, AgentToolContext>
+  >({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
   const [activeTab, setActiveTab] = useState<'details' | 'tools' | 'versions' | 'metrics'>(
@@ -145,26 +145,24 @@ export function AgentsPage() {
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');
 
-  // Enhance allTools with schema data from agent's tools if available
+  // Enhance allTools with schema data from agent's tool contexts if available
   const enhancedTools = useMemo(() => {
-    if (!agentConfig?.tools) return allTools;
-
-    const agentToolsMap = new Map(agentConfig.tools.map(tool => [tool.id, tool]));
+    if (!agentConfig?.agentSpecificToolContext) return allTools;
 
     return allTools.map(tool => {
-      const agentTool = agentToolsMap.get(tool.id);
-      if (agentTool) {
-        // Merge the enhanced schema data from agent's tools
+      const toolContext = agentConfig.agentSpecificToolContext[tool.id as ToolName];
+      if (toolContext?.toolMetadata) {
+        // Merge the enhanced schema data from agent's tool metadata
         return {
           ...tool,
-          inputSchema: agentTool.inputSchema || tool.inputSchema,
-          outputSchema: agentTool.outputSchema || tool.outputSchema,
-          security: agentTool.security || tool.security,
+          inputSchema: toolContext.toolMetadata.inputSchema || tool.inputSchema,
+          outputSchema: toolContext.toolMetadata.outputSchema || tool.outputSchema,
+          security: toolContext.toolMetadata.security || tool.security,
         };
       }
       return tool;
     });
-  }, [allTools, agentConfig?.tools]);
+  }, [allTools, agentConfig?.agentSpecificToolContext]);
 
   // Shared New Agent modal
   const [showCreateAgent, setShowCreateAgent] = useState(false);
@@ -180,23 +178,8 @@ export function AgentsPage() {
     toolIds.forEach(t => (map[t] = true));
     setSelected(map);
 
-    // Set contexts from agent config (contexts field)
-    const ctx: Record<string, string> = {};
-
-    // Use agent's tools data if available, otherwise fall back to enhancedTools
-    const toolsToProcess =
-      agentConfig.tools || enhancedTools.filter(tool => toolIds.includes(tool.id as ToolName));
-
-    for (const t of toolsToProcess) {
-      ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
-    }
-    setContexts(ctx);
-
-    // Set auto-execute settings from backend
-    setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
-
-    // Set tool flags from backend
-    setToolFlags(agentConfig.toolFlags || {});
+    // Set agent-specific tool context from consolidated field
+    setAgentSpecificToolContext(agentConfig.agentSpecificToolContext || {});
 
     // Set details form data
     setDetailsFormData({
@@ -207,8 +190,6 @@ export function AgentsPage() {
 
     // Update the agent in the store with the loaded data
     setAgentTools(current.id, toolIds);
-    useAgentStore.getState().setAgentContexts(current.id, agentConfig.contextsByTool || {});
-    setAgentAutoExecuteTools(current.id, agentConfig.autoExecuteTools || {});
 
     // Update agent metadata if available from backend
     if (agentConfig.name) {
@@ -223,7 +204,6 @@ export function AgentsPage() {
     agentLoading,
     enhancedTools.length,
     setAgentTools,
-    setAgentAutoExecuteTools,
     renameAgent,
     setAgentDescription,
   ]);
@@ -231,8 +211,11 @@ export function AgentsPage() {
   const openCreateAgentModal = () => setShowCreateAgent(true);
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
-  const handleToggleAutoExecute = (name: string) => {
-    setAutoExecuteSettings(prev => ({ ...prev, [name]: !prev[name] }));
+  const handleToolContextChange = (toolId: string, context: Partial<AgentToolContext>) => {
+    setAgentSpecificToolContext(prev => ({
+      ...prev,
+      [toolId]: { ...prev[toolId], ...context },
+    }));
   };
 
   const handleSave = async () => {
@@ -240,16 +223,32 @@ export function AgentsPage() {
     setSaveStatus('saving');
     const names = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
     setAgentTools(current.id, names);
-    setAgentAutoExecuteTools(current.id, autoExecuteSettings);
 
     try {
+      // Update agent tool contexts using the consolidated structure
+      names.forEach(toolId => {
+        const context = agentSpecificToolContext[toolId];
+        if (context) {
+          setAgentToolContext(current.id, toolId, context);
+        }
+      });
+
+      // TODO: Update backend API to use consolidated structure
+      // For now, convert to old format for compatibility
       const contextsToSave: Record<string, string> = {};
-      for (const n of names) {
-        contextsToSave[n] = contexts[n] || '';
-      }
-      await updateAgentTools(current.id, names, contextsToSave, autoExecuteSettings, toolFlags);
-      // persist in local store as well
-      useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
+      const autoExecuteToSave: Record<string, boolean> = {};
+      const toolFlagsToSave: Record<string, Record<string, any>> = {};
+
+      names.forEach(toolId => {
+        const context = agentSpecificToolContext[toolId];
+        if (context) {
+          contextsToSave[toolId] = context.customDescription || '';
+          autoExecuteToSave[toolId] = context.autoExecute || false;
+          toolFlagsToSave[toolId] = context.securitySettings || {};
+        }
+      });
+
+      await updateAgentTools(current.id, names, contextsToSave, autoExecuteToSave, toolFlagsToSave);
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {
@@ -265,18 +264,8 @@ export function AgentsPage() {
     agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
     setSelected(sel);
 
-    const ctx: Record<string, string> = {};
-    // Use agent's tools data if available, otherwise fall back to enhancedTools
-    const toolsToProcess =
-      agentConfig.tools ||
-      enhancedTools.filter(tool => agentConfig.toolIds.includes(tool.id as ToolName));
-
-    for (const t of toolsToProcess) {
-      ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
-    }
-    setContexts(ctx);
-    setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
-    setToolFlags(agentConfig.toolFlags || {});
+    // Revert to saved agent-specific tool context
+    setAgentSpecificToolContext(agentConfig.agentSpecificToolContext || {});
     setSaveStatus('idle');
   };
 
@@ -537,17 +526,9 @@ export function AgentsPage() {
               toolsLoading={toolsLoading}
               toolsError={toolsError}
               selectedTools={selected}
-              contexts={contexts}
-              autoExecuteSettings={autoExecuteSettings}
-              toolFlags={toolFlags}
+              agentSpecificToolContext={agentSpecificToolContext}
               onToggleTool={handleToggle}
-              onContextChange={(toolName, context) =>
-                setContexts(prev => ({ ...prev, [toolName]: context }))
-              }
-              onToggleAutoExecute={handleToggleAutoExecute}
-              onToolFlagsChange={(toolName, flags) =>
-                setToolFlags(prev => ({ ...prev, [toolName]: flags }))
-              }
+              onToolContextChange={handleToolContextChange}
               onTestTool={handleTestTool}
               handleSave={handleSave}
               handleRevert={handleRevert}

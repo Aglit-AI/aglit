@@ -58,11 +58,7 @@ export type ToolName =
   // Anthropic tools
   | 'claude_code'
   // Terminal tools
-  | 'execute_command'
-  | 'read_file'
-  | 'write_file'
-  | 'search_files'
-  | 'list_directory';
+  | 'execute_command';
 
 import { ExtendedJSONSchema } from './api';
 
@@ -77,14 +73,28 @@ export interface AgentTool {
   security?: ExtendedJSONSchema;
 }
 
+// New consolidated tool context structure
+export interface AgentToolContext {
+  // Custom tool description (replaces contextsByTool entries)
+  customDescription?: string;
+
+  // Security settings and configuration flags (replaces toolFlags entries)
+  securitySettings?: Record<string, any>;
+
+  // Tool metadata with schemas (from tools array, indexed by ID)
+  toolMetadata?: AgentTool;
+
+  // Auto-execution setting (replaces autoExecuteTools entries)
+  autoExecute?: boolean;
+}
+
 export interface AgentConfig {
   id: string;
   toolIds: ToolName[];
-  contextsByTool: Partial<Record<ToolName, string>>;
-  autoExecuteTools: Partial<Record<ToolName, boolean>>;
-  toolFlags: Partial<Record<ToolName, Record<string, any>>>;
-  // Complete tools data with schemas (populated by API)
-  tools?: AgentTool[];
+
+  // Consolidated tool context structure
+  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+
   // Agent metadata
   name?: string;
   description?: string;
@@ -94,6 +104,56 @@ export interface AgentConfig {
   createdAt?: string;
   updatedAt?: string;
 }
+
+// Helper functions for managing the consolidated structure
+export const AgentConfigHelpers = {
+  /**
+   * Gets tool context (custom description) with fallback to default
+   */
+  getToolContext(agentConfig: AgentConfig, toolId: ToolName, defaultContext?: string): string {
+    const customDescription = agentConfig.agentSpecificToolContext[toolId]?.customDescription;
+    return customDescription || defaultContext || `Use the ${toolId} tool`;
+  },
+
+  /**
+   * Gets auto-execute setting
+   */
+  getAutoExecute(agentConfig: AgentConfig, toolId: ToolName): boolean {
+    return agentConfig.agentSpecificToolContext[toolId]?.autoExecute ?? false;
+  },
+
+  /**
+   * Gets security settings
+   */
+  getSecuritySettings(agentConfig: AgentConfig, toolId: ToolName): Record<string, any> | undefined {
+    return agentConfig.agentSpecificToolContext[toolId]?.securitySettings;
+  },
+
+  /**
+   * Gets tool metadata
+   */
+  getToolMetadata(agentConfig: AgentConfig, toolId: ToolName): AgentTool | undefined {
+    return agentConfig.agentSpecificToolContext[toolId]?.toolMetadata;
+  },
+
+  /**
+   * Updates tool context in the consolidated structure
+   */
+  updateToolContext(agentConfig: AgentConfig, toolId: ToolName, updates: Partial<AgentToolContext>): AgentConfig {
+    const currentContext = agentConfig.agentSpecificToolContext[toolId] || {};
+
+    return {
+      ...agentConfig,
+      agentSpecificToolContext: {
+        ...agentConfig.agentSpecificToolContext,
+        [toolId]: {
+          ...currentContext,
+          ...updates,
+        },
+      },
+    };
+  },
+};
 
 export interface AgentMetadata {
   id: string;
@@ -111,15 +171,17 @@ export interface AgentToolsResponse {
     providerId?: string;
     category?: string;
   }>;
-  contexts: Record<string, string>;
-  autoExecuteTools: Partial<Record<ToolName, boolean>>;
-  toolFlags: Partial<Record<ToolName, Record<string, any>>>;
+
+  // Consolidated tool context structure
+  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+
   total: number;
   agentId: string;
 }
 
 export interface AgentContextsResponse {
-  contexts: Partial<Record<ToolName, string>>;
+  // Consolidated tool context structure
+  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
 }
 
 export interface UserToolsResponse {

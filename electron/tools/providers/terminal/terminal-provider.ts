@@ -7,7 +7,6 @@ import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { injectable } from 'tsyringe';
 import { ExecuteCommandTool } from './tools/execute-command.js';
-import { ReadFileTool, WriteFileTool, SearchFilesTool, ListDirectoryTool } from './tools/file-operations.js';
 
 @injectable()
 export class TerminalProvider implements ToolProvider {
@@ -15,29 +14,17 @@ export class TerminalProvider implements ToolProvider {
   requiresAuth = false;
 
   private executeCommandTool: ExecuteCommandTool;
-  private readFileTool: ReadFileTool;
-  private writeFileTool: WriteFileTool;
-  private searchFilesTool: SearchFilesTool;
-  private listDirectoryTool: ListDirectoryTool;
 
   constructor() {
-    // Initialize all tool instances
+    // Initialize tool instance
     this.executeCommandTool = new ExecuteCommandTool();
-    this.readFileTool = new ReadFileTool();
-    this.writeFileTool = new WriteFileTool();
-    this.searchFilesTool = new SearchFilesTool();
-    this.listDirectoryTool = new ListDirectoryTool();
 
-    console.log('🔧 [TERMINAL-PROVIDER] Initialized with command execution and file operations');
+    console.log('🔧 [TERMINAL-PROVIDER] Initialized with command execution');
   }
 
   getTools(): Tool[] {
     return [
-      this.executeCommandTool.getToolDefinition(),
-      this.readFileTool.getToolDefinition(),
-      this.writeFileTool.getToolDefinition(),
-      this.searchFilesTool.getToolDefinition(),
-      this.listDirectoryTool.getToolDefinition()
+      this.executeCommandTool.getToolDefinition()
     ];
   }
 
@@ -53,18 +40,6 @@ export class TerminalProvider implements ToolProvider {
       switch (toolName) {
         case 'execute_command':
           return await this.executeCommandTool.execute(args, context);
-
-        case 'read_file':
-          return await this.readFileTool.execute(args, context);
-
-        case 'write_file':
-          return await this.writeFileTool.execute(args, context);
-
-        case 'search_files':
-          return await this.searchFilesTool.execute(args, context);
-
-        case 'list_directory':
-          return await this.listDirectoryTool.execute(args, context);
 
         default:
           throw new Error(`Unknown terminal tool: ${toolName}`);

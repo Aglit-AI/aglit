@@ -17,7 +17,7 @@ interface CreateAgentModalProps {
 
 export function CreateAgentModal({ open, onClose }: CreateAgentModalProps) {
   const { hiddenCompanies, hiddenTools } = useToolVisibilityStore();
-  const { createAgent, setAgentTools, setAgentContexts, setCurrentAgent } = useAgentStore();
+  const { createAgent, setAgentTools, setAgentToolContext, setCurrentAgent } = useAgentStore();
   const { getAllTools, loading } = useAllTools();
 
   const [agentName, setAgentName] = useState('New Agent');
@@ -63,7 +63,10 @@ export function CreateAgentModal({ open, onClose }: CreateAgentModalProps) {
         Object.entries(contextualizers).filter(([k]) => names.includes(k))
       );
       setAgentTools(agent.id, names as ToolName[]);
-      setAgentContexts(agent.id, contextsToSave as Partial<Record<ToolName, string>>);
+      // Set tool contexts using the new consolidated structure
+      Object.entries(contextsToSave).forEach(([toolId, context]) => {
+        setAgentToolContext(agent.id, toolId as ToolName, { customDescription: context });
+      });
       try {
         // Note: setAgentTools is now handled by the agent store
         // The MCP server will be updated when the agent is used

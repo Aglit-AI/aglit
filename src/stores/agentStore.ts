@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { ToolName } from '../../shared/types/agent-types';
+import { AgentConfigHelpers, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { getApiUrl } from '../config/api';
 import api from '../services/api';
 
@@ -32,10 +32,9 @@ export interface Agent {
   successCriteria?: string;
   failureCriteria?: string;
   toolIds: ToolName[];
-  contextsByTool?: Partial<Record<ToolName, string>>;
+  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
   systemPrompt?: string;
   model?: string; // Add model configuration for the agent
-  autoExecuteTools?: Partial<Record<ToolName, boolean>>; // Track which tools can be auto-executed
   scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
 }
 
@@ -47,17 +46,13 @@ interface AgentState {
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
   setAgentTools: (id: string, toolIds: ToolName[]) => void;
-  setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => void;
+  setAgentToolContext: (id: string, toolId: ToolName, context: Partial<AgentToolContext>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
   setAgentDescription: (id: string, description: string) => void;
   setAgentSuccessCriteria: (id: string, successCriteria: string) => void;
   setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
   setAgentModel: (id: string, model: string) => void;
   setAgentScope: (id: string, scope: AgentScope) => void;
-  setAgentAutoExecuteTools: (
-    id: string,
-    autoExecuteTools: Partial<Record<ToolName, boolean>>
-  ) => void;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
   getLocalAgents: () => Agent[];
@@ -86,17 +81,43 @@ const getDefaultAgentConfig = (): Agent => ({
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
   model: 'qwen3:4b-instruct',
-  contextsByTool: {},
-  autoExecuteTools: {
-    google_calendar_list: true,
-    google_drive_list: true,
-    google_drive_read_file: true,
-    google_drive_write_file: false,
-    google_gmail_list: true,
-    google_find_contact: true,
-    google_gmail_send: false,
-    cite_document: true,
-    delegate: true,
+  agentSpecificToolContext: {
+    google_calendar_list: {
+      autoExecute: true,
+      customDescription: 'Schedule meetings and manage calendar events',
+    },
+    google_drive_list: {
+      autoExecute: true,
+      customDescription: 'Organize and locate important documents',
+    },
+    google_drive_read_file: {
+      autoExecute: true,
+      customDescription: 'Read and analyze important documents',
+    },
+    google_drive_write_file: {
+      autoExecute: false,
+      customDescription: 'Create and edit documents in Google Drive',
+    },
+    google_gmail_list: {
+      autoExecute: true,
+      customDescription: 'Help with professional email management and reading',
+    },
+    google_find_contact: {
+      autoExecute: true,
+      customDescription: 'Find and manage contacts in Google Workspace',
+    },
+    google_gmail_send: {
+      autoExecute: false,
+      customDescription: 'Send professional emails and manage communication',
+    },
+    cite_document: {
+      autoExecute: true,
+      customDescription: 'Reference and cite documents in responses',
+    },
+    delegate: {
+      autoExecute: true,
+      customDescription: 'Delegate tasks to specialized agents',
+    },
   },
   scope: 'local',
 });
@@ -134,8 +155,7 @@ export const useAgentStore = create<AgentState>()(
           id,
           name: name || 'New Agent',
           toolIds: [],
-          contextsByTool: {} as Partial<Record<ToolName, string>>,
-          autoExecuteTools: {} as Partial<Record<ToolName, boolean>>,
+          agentSpecificToolContext: {},
           scope,
         };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
@@ -158,10 +178,21 @@ export const useAgentStore = create<AgentState>()(
       setAgentTools: (id: string, toolIds: ToolName[]) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, toolIds } : a)) }));
       },
-      setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => {
+      setAgentToolContext: (id: string, toolId: ToolName, context: Partial<AgentToolContext>) => {
         set(state => ({
           agents: state.agents.map(a =>
-            a.id === id ? { ...a, contextsByTool: { ...(a.contextsByTool || {}), ...contexts } } : a
+            a.id === id
+              ? {
+                  ...a,
+                  agentSpecificToolContext: {
+                    ...a.agentSpecificToolContext,
+                    [toolId]: {
+                      ...a.agentSpecificToolContext[toolId],
+                      ...context,
+                    },
+                  },
+                }
+              : a
           ),
         }));
       },
@@ -190,14 +221,6 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentScope: (id: string, scope: AgentScope) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));
-      },
-      setAgentAutoExecuteTools: (
-        id: string,
-        autoExecuteTools: Partial<Record<ToolName, boolean>>
-      ) => {
-        set(state => ({
-          agents: state.agents.map(a => (a.id === id ? { ...a, autoExecuteTools } : a)),
-        }));
       },
       // Filter methods
       getAgentsByScope: (scope: AgentScope) => {

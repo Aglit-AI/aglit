@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 
 import { Flag, Settings as SettingsIcon, Shield, User } from 'lucide-react';
 
+import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
 import { Dialog } from '../universal/Dialog';
 import { GradientButton } from '../universal/GradientButton';
@@ -10,10 +11,8 @@ interface ToolConfigureDialogProps {
   isOpen: boolean;
   onClose: () => void;
   tool: MCPTool | null;
-  context: string;
-  toolFlags: Record<string, any>;
-  onContextChange: (context: string) => void;
-  onToolFlagsChange: (flags: Record<string, any>) => void;
+  toolContext: AgentToolContext;
+  onToolContextChange: (context: Partial<AgentToolContext>) => void;
   onSave: () => void;
 }
 
@@ -23,57 +22,57 @@ export function ToolConfigureDialog({
   isOpen,
   onClose,
   tool,
-  context,
-  toolFlags,
-  onContextChange,
-  onToolFlagsChange,
+  toolContext,
+  onToolContextChange,
   onSave,
 }: ToolConfigureDialogProps) {
   const [activeTab, setActiveTab] = useState<TabType>('context');
-  const [localContext, setLocalContext] = useState('');
-  const [localFlags, setLocalFlags] = useState<Record<string, any>>({});
+  const [localToolContext, setLocalToolContext] = useState<AgentToolContext>({});
 
   // Initialize local state when tool changes
   useEffect(() => {
     if (tool) {
-      setLocalContext(context || '');
-
-      // Initialize flags with defaults from schema if available
-      const defaultFlags: Record<string, any> = {};
+      // Initialize with current tool context
+      const defaultSecuritySettings: Record<string, any> = {};
       if (tool.security?.properties) {
         Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
           if (schema.default !== undefined) {
-            defaultFlags[key] = schema.default;
+            defaultSecuritySettings[key] = schema.default;
           }
         });
       }
 
-      // Merge defaults with existing tool flags (existing flags override defaults)
-      setLocalFlags({ ...defaultFlags, ...(toolFlags || {}) });
+      setLocalToolContext({
+        customDescription: toolContext.customDescription || '',
+        autoExecute: toolContext.autoExecute ?? false,
+        securitySettings: { ...defaultSecuritySettings, ...(toolContext.securitySettings || {}) },
+        toolMetadata: toolContext.toolMetadata,
+      });
     }
-  }, [tool, context, toolFlags]);
+  }, [tool, toolContext]);
 
   const handleSave = () => {
-    onContextChange(localContext);
-    onToolFlagsChange(localFlags);
+    onToolContextChange(localToolContext);
     onSave();
   };
 
   const handleReset = () => {
-    setLocalContext(context || '');
-
     // Reset to defaults from schema if available
-    const defaultFlags: Record<string, any> = {};
+    const defaultSecuritySettings: Record<string, any> = {};
     if (tool?.security?.properties) {
       Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
         if (schema.default !== undefined) {
-          defaultFlags[key] = schema.default;
+          defaultSecuritySettings[key] = schema.default;
         }
       });
     }
 
-    // Merge defaults with existing tool flags (existing flags override defaults)
-    setLocalFlags({ ...defaultFlags, ...(toolFlags || {}) });
+    setLocalToolContext({
+      customDescription: toolContext.customDescription || '',
+      autoExecute: toolContext.autoExecute ?? false,
+      securitySettings: { ...defaultSecuritySettings, ...(toolContext.securitySettings || {}) },
+      toolMetadata: toolContext.toolMetadata,
+    });
   };
 
   const tabs = [
@@ -110,19 +109,35 @@ export function ToolConfigureDialog({
             {schema.type === 'string' ? (
               <input
                 type="text"
-                value={localFlags[key] != null ? String(localFlags[key]) : ''}
-                onChange={e => setLocalFlags(prev => ({ ...prev, [key]: e.target.value }))}
+                value={
+                  localToolContext.securitySettings?.[key] != null
+                    ? String(localToolContext.securitySettings[key])
+                    : ''
+                }
+                onChange={e =>
+                  setLocalToolContext(prev => ({
+                    ...prev,
+                    securitySettings: { ...prev.securitySettings, [key]: e.target.value },
+                  }))
+                }
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                 placeholder={schema.default ? `Default: ${schema.default}` : 'Enter value...'}
               />
             ) : schema.type === 'number' ? (
               <input
                 type="number"
-                value={localFlags[key] != null ? String(localFlags[key]) : ''}
+                value={
+                  localToolContext.securitySettings?.[key] != null
+                    ? String(localToolContext.securitySettings[key])
+                    : ''
+                }
                 onChange={e =>
-                  setLocalFlags(prev => ({
+                  setLocalToolContext(prev => ({
                     ...prev,
-                    [key]: e.target.value ? Number(e.target.value) : undefined,
+                    securitySettings: {
+                      ...prev.securitySettings,
+                      [key]: e.target.value ? Number(e.target.value) : undefined,
+                    },
                   }))
                 }
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
@@ -135,9 +150,16 @@ export function ToolConfigureDialog({
                 <input
                   type="checkbox"
                   checked={
-                    localFlags[key] !== undefined ? localFlags[key] : schema.default || false
+                    localToolContext.securitySettings?.[key] !== undefined
+                      ? localToolContext.securitySettings[key]
+                      : schema.default || false
                   }
-                  onChange={e => setLocalFlags(prev => ({ ...prev, [key]: e.target.checked }))}
+                  onChange={e =>
+                    setLocalToolContext(prev => ({
+                      ...prev,
+                      securitySettings: { ...prev.securitySettings, [key]: e.target.checked },
+                    }))
+                  }
                   className="rounded border-neutral-300 dark:border-neutral-600 text-emerald-600 focus:ring-emerald-500"
                 />
                 <span className="ml-2 text-sm text-neutral-900 dark:text-neutral-100">
@@ -152,16 +174,19 @@ export function ToolConfigureDialog({
             ) : schema.type === 'array' ? (
               <textarea
                 value={
-                  Array.isArray(localFlags[key])
-                    ? localFlags[key].join('\n')
-                    : localFlags[key] != null
-                      ? String(localFlags[key])
+                  Array.isArray(localToolContext.securitySettings?.[key])
+                    ? localToolContext.securitySettings[key].join('\n')
+                    : localToolContext.securitySettings?.[key] != null
+                      ? String(localToolContext.securitySettings[key])
                       : ''
                 }
                 onChange={e =>
-                  setLocalFlags(prev => ({
+                  setLocalToolContext(prev => ({
                     ...prev,
-                    [key]: e.target.value.split('\n').filter(Boolean),
+                    securitySettings: {
+                      ...prev.securitySettings,
+                      [key]: e.target.value.split('\n').filter(Boolean),
+                    },
                   }))
                 }
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
@@ -176,17 +201,26 @@ export function ToolConfigureDialog({
               <input
                 type="text"
                 value={
-                  typeof localFlags[key] === 'object'
-                    ? JSON.stringify(localFlags[key] || '')
-                    : localFlags[key] != null
-                      ? String(localFlags[key])
+                  typeof localToolContext.securitySettings?.[key] === 'object'
+                    ? JSON.stringify(localToolContext.securitySettings[key] || '')
+                    : localToolContext.securitySettings?.[key] != null
+                      ? String(localToolContext.securitySettings[key])
                       : ''
                 }
                 onChange={e => {
                   try {
-                    setLocalFlags(prev => ({ ...prev, [key]: JSON.parse(e.target.value) }));
+                    setLocalToolContext(prev => ({
+                      ...prev,
+                      securitySettings: {
+                        ...prev.securitySettings,
+                        [key]: JSON.parse(e.target.value),
+                      },
+                    }));
                   } catch {
-                    setLocalFlags(prev => ({ ...prev, [key]: e.target.value }));
+                    setLocalToolContext(prev => ({
+                      ...prev,
+                      securitySettings: { ...prev.securitySettings, [key]: e.target.value },
+                    }));
                   }
                 }}
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
@@ -202,7 +236,12 @@ export function ToolConfigureDialog({
   };
 
   const renderSetupTab = () => {
-    const requiresAuth = tool?.requiresAuth;
+    // Check if tool has OAuth requirements from security schema
+    const requiresAuth =
+      tool?.security?.properties &&
+      Object.keys(tool.security.properties).some(
+        key => key.toLowerCase().includes('auth') || key.toLowerCase().includes('token')
+      );
 
     return (
       <div className="space-y-6">
@@ -298,8 +337,13 @@ export function ToolConfigureDialog({
                     understand how to use the tool more effectively.
                   </p>
                   <textarea
-                    value={localContext}
-                    onChange={e => setLocalContext(e.target.value)}
+                    value={localToolContext.customDescription || ''}
+                    onChange={e =>
+                      setLocalToolContext(prev => ({
+                        ...prev,
+                        customDescription: e.target.value,
+                      }))
+                    }
                     className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg min-h-[200px] resize-y focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                     placeholder="Enter context or instructions for this tool..."
                   />

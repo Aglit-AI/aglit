@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 
 import { Filter, Search } from 'lucide-react';
 
+import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';
@@ -14,11 +15,9 @@ const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete', 'conversatio
 interface AgentToolSelectionProps {
   tools: MCPTool[];
   selectedTools: Record<string, boolean>;
-  contexts: Record<string, string>;
-  toolFlags: Record<string, Record<string, any>>;
+  agentSpecificToolContext: Record<string, AgentToolContext>;
   onToggleTool: (toolId: string) => void;
-  onContextChange: (toolId: string, context: string) => void;
-  onToolFlagsChange: (toolId: string, flags: Record<string, any>) => void;
+  onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
   onTestTool?: (tool: MCPTool) => Promise<any>;
   showTestButtons?: boolean;
   onConfigureTool?: (tool: MCPTool) => void;
@@ -27,11 +26,9 @@ interface AgentToolSelectionProps {
 export function AgentToolSelection({
   tools,
   selectedTools,
-  contexts,
-  toolFlags,
+  agentSpecificToolContext,
   onToggleTool,
-  onContextChange,
-  onToolFlagsChange,
+  onToolContextChange,
   onTestTool,
   showTestButtons = false,
   onConfigureTool,
@@ -279,12 +276,12 @@ export function AgentToolSelection({
                     key={tool.id}
                     tool={tool}
                     isSelected={selectedTools[tool.id]}
-                    toolFlags={toolFlags[tool.id] || {}}
+                    toolContext={agentSpecificToolContext[tool.id]}
                     showTestButtons={showTestButtons}
                     onToggle={() => onToggleTool(tool.id)}
                     onTestTool={() => handleTestTool(tool)}
                     onConfigureTool={() => handleConfigureTool(tool)}
-                    onToolFlagsChange={flags => onToolFlagsChange(tool.id, flags)}
+                    onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
                   />
                 ))}
@@ -306,16 +303,12 @@ export function AgentToolSelection({
         isOpen={showConfigureDialog}
         onClose={handleCloseConfigureDialog}
         tool={selectedConfigureTool}
-        context={selectedConfigureTool ? contexts[selectedConfigureTool.id] || '' : ''}
-        toolFlags={selectedConfigureTool ? toolFlags[selectedConfigureTool.id] || {} : {}}
-        onContextChange={context => {
+        toolContext={
+          selectedConfigureTool ? agentSpecificToolContext[selectedConfigureTool.id] || {} : {}
+        }
+        onToolContextChange={context => {
           if (selectedConfigureTool) {
-            onContextChange(selectedConfigureTool.id, context);
-          }
-        }}
-        onToolFlagsChange={flags => {
-          if (selectedConfigureTool) {
-            onToolFlagsChange(selectedConfigureTool.id, flags);
+            onToolContextChange(selectedConfigureTool.id, context);
           }
         }}
         onSave={handleSaveConfiguration}

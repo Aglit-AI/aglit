@@ -157,6 +157,68 @@ export class TerminalSecurity {
   }
 
   /**
+   * Validate working directory against security constraints
+   */
+  public static validateWorkingDirectory(
+    workingDir: string,
+    allowedDirectories: string[] = [],
+    restrictedPaths: string[] = [],
+    restrictRootAccess: boolean = true
+  ): { isValid: boolean; error?: string } {
+    const normalizedPath = workingDir.replace(/\\/g, '/').replace(/\/+$/, '');
+
+    // Check path traversal
+    if (normalizedPath.includes('../') || normalizedPath.includes('..\\')) {
+      return { isValid: false, error: 'Path traversal not allowed' };
+    }
+
+    // Check root access restriction
+    if (restrictRootAccess) {
+      const rootPaths = ['/', '/etc', '/sys', '/proc', '/dev', '/var', '/usr', '/bin', '/sbin'];
+      const isRootPath = rootPaths.some(rootPath =>
+        normalizedPath === rootPath || normalizedPath.startsWith(rootPath + '/')
+      );
+      if (isRootPath) {
+        return { isValid: false, error: 'Access to system/root directories is restricted' };
+      }
+    }
+
+    // Check allowed directories whitelist
+    if (allowedDirectories.length > 0) {
+      const expandedAllowedDirs = allowedDirectories.map(dir => {
+        return dir.replace(/\$\{([^}]+)\}/g, (match, varName) => process.env[varName] || match)
+                  .replace(/\$([A-Z_][A-Z0-9_]*)/g, (match, varName) => process.env[varName] || match)
+                  .replace(/^~/, process.env.HOME || '~')
+                  .replace(/\\/g, '/')
+                  .replace(/\/+$/, '');
+      });
+
+      const isAllowed = expandedAllowedDirs.some(allowedDir =>
+        normalizedPath === allowedDir || normalizedPath.startsWith(allowedDir + '/')
+      );
+
+      if (!isAllowed) {
+        return {
+          isValid: false,
+          error: `Directory not in allowed list. Allowed: ${expandedAllowedDirs.join(', ')}`
+        };
+      }
+    }
+
+    // Check restricted paths blacklist
+    if (restrictedPaths.length > 0) {
+      const isRestricted = restrictedPaths.some(restrictedPath =>
+        normalizedPath.includes(restrictedPath)
+      );
+      if (isRestricted) {
+        return { isValid: false, error: 'Directory is in restricted paths list' };
+      }
+    }
+
+    return { isValid: true };
+  }
+
+  /**
    * Sanitize command for logging purposes
    */
   public static sanitizeForLogging(command: string): string {
