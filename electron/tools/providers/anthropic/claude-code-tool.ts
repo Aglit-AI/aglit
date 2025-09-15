@@ -120,8 +120,8 @@ export class ClaudeCodeToolProvider implements ToolProvider {
         };
       }
 
-      // Get tool flags from context
-      const flags = context?.toolFlags || {};
+      // Get tool security configuration from context
+      const securitySettings = context?.toolContext?.securitySettings || {};
       const {
         cliFlags = [
           '--dangerously-skip-permissions',
@@ -130,7 +130,7 @@ export class ClaudeCodeToolProvider implements ToolProvider {
         timeout = 0,
         allowFileOperations = true,
         allowGitOperations = true
-      } = flags;
+      } = securitySettings;
 
       // Build Claude CLI command with stdin pipe to avoid hanging
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';

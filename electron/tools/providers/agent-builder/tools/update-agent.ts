@@ -34,7 +34,10 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
             name: { type: 'string', description: 'New name for the agent' },
             description: { type: 'string', description: 'New description for the agent' },
             toolIds: { type: 'array', items: { type: 'string' }, description: 'Updated tool list' },
-            autoExecuteTools: { type: 'object', additionalProperties: { type: 'boolean' }, description: 'Updated auto-execute settings' },
+            agentSpecificToolContext: {
+              type: 'object',
+              description: 'Updated agent-specific tool configuration including descriptions, auto execute, and security settings'
+            },
             model: { type: 'string', description: 'Updated model setting' }
           }
         }

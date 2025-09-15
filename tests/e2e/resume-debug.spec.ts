@@ -263,7 +263,7 @@ test.describe('Resume Auto-continuation Debug', () => {
       console.log('💡 Check missing dependencies: chatId, agentConfig, or currentTool');
     } else if (detailedCategories.autoExecFresh.length === 0 && detailedCategories.autoExecCached.length === 0) {
       console.log('🚨 CRITICAL: Auto-execution never triggered');
-      console.log('💡 Check autoExecuteTools configuration or shouldAutoExecute logic');
+      console.log('💡 Check agentSpecificToolContext autoExecute configuration or shouldAutoExecute logic');
     } else if (detailedCategories.sendMessage.length === 0) {
       console.log('🚨 CRITICAL: Tool executed but continuation message never sent');
       console.log('💡 Check sendMessage call in tool completion handler');

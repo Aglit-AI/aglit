@@ -16,7 +16,7 @@ describe('Terminal Security Integration', () => {
   const executeCommand = async (
     command: string,
     workingDirectory?: string,
-    toolFlags?: Record<string, any>
+    securitySettings?: Record<string, any>
   ): Promise<any> => {
     const url = `${BASE_URL}/agents/${AGENT_ID}/tools/execute`;
 
@@ -37,7 +37,7 @@ describe('Terminal Security Integration', () => {
         },
         _meta: {
           userId: 'security-test-user',
-          toolFlags: toolFlags || {}
+          toolContext: securitySettings ? { securitySettings } : undefined
         }
       })
     });

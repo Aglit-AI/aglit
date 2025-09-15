@@ -48,7 +48,10 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
               description: { type: 'string', description: 'Agent description' },
               model: { type: 'string', description: 'Model used by agent' },
               toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
-              autoExecuteTools: { type: 'object', description: 'Auto-execute tool settings' }
+              agentSpecificToolContext: {
+                type: 'object',
+                description: 'Tool configuration overrides for each agent'
+              }
             }
           }
         },

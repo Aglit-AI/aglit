@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 import { ChevronDown, HelpCircle, Play } from 'lucide-react';
 
+import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
 import { getCompanyIcon, getCompanyName } from '../../utils/toolsDisplay';
 import { ToolTestModal } from '../tools/ToolTestModal';
@@ -9,8 +10,7 @@ import { ToolTestModal } from '../tools/ToolTestModal';
 interface ToolsListProps {
   tools: MCPTool[];
   selectedTools?: Record<string, boolean>;
-  contexts?: Record<string, string>;
-  autoExecuteTools?: Record<string, boolean>;
+  toolContext?: Partial<Record<string, AgentToolContext>>;
   onToggleTool?: (toolName: string) => void;
   onContextChange?: (toolName: string, context: string) => void;
   onToggleAutoExecute?: (toolName: string) => void;
@@ -25,8 +25,7 @@ interface ToolsListProps {
 export function ToolsList({
   tools,
   selectedTools = {},
-  contexts = {},
-  autoExecuteTools = {},
+  toolContext = {},
   onToggleTool,
   onContextChange,
   onToggleAutoExecute,
@@ -195,7 +194,7 @@ export function ToolsList({
                         </div>
                         <textarea
                           rows={2}
-                          value={contexts[tool.id] ?? ''}
+                          value={toolContext[tool.id]?.customDescription ?? ''}
                           onChange={e => onContextChange(tool.id, e.target.value)}
                           placeholder="Provide additional context about how this tool should be used..."
                           className="w-full px-3 py-2 border border-warm-300 rounded-md bg-white text-sm resize-none focus:ring-2 focus:ring-warm-500 focus:border-warm-500 transition-colors"
@@ -212,7 +211,7 @@ export function ToolsList({
                           <input
                             type="checkbox"
                             className="w-4 h-4 text-blue-600 border-warm-300 rounded focus:ring-blue-500 focus:ring-2"
-                            checked={!!autoExecuteTools[tool.id]}
+                            checked={toolContext[tool.id]?.autoExecute === true}
                             onChange={() => onToggleAutoExecute(tool.id)}
                           />
                           <span className="text-sm font-medium text-warm-800">Auto-execute</span>

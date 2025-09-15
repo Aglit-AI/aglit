@@ -75,7 +75,7 @@ export function AgentsPage() {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
   const [agentSpecificToolContext, setAgentSpecificToolContext] = useState<
-    Record<string, AgentToolContext>
+    Partial<Record<string, AgentToolContext>>
   >({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
@@ -233,22 +233,19 @@ export function AgentsPage() {
         }
       });
 
-      // TODO: Update backend API to use consolidated structure
-      // For now, convert to old format for compatibility
-      const contextsToSave: Record<string, string> = {};
-      const autoExecuteToSave: Record<string, boolean> = {};
-      const toolFlagsToSave: Record<string, Record<string, any>> = {};
+      const contextToPersist: Partial<Record<string, AgentToolContext>> = {};
 
       names.forEach(toolId => {
         const context = agentSpecificToolContext[toolId];
         if (context) {
-          contextsToSave[toolId] = context.customDescription || '';
-          autoExecuteToSave[toolId] = context.autoExecute || false;
-          toolFlagsToSave[toolId] = context.securitySettings || {};
+          contextToPersist[toolId] = {
+            ...context,
+          };
         }
       });
 
-      await updateAgentTools(current.id, names, contextsToSave, autoExecuteToSave, toolFlagsToSave);
+      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
+      setAgentSpecificToolContext(updatedAgent.agentSpecificToolContext || {});
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {

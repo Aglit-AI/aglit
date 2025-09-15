@@ -9,7 +9,7 @@ import { ToolRegistry } from '../tools/tool-registry.js';
 import { AgentChatService } from './services/agent-chat-service.js';
 import { AgentManagementService } from './services/agent-management-service.js';
 import { ClaudeDesktopManager } from '../services/claude-desktop-manager.js';
-import { CompareVersionsResponse } from '../../shared/types/agent-types.js';
+import { AgentToolContext, CompareVersionsResponse, ToolName } from '../../shared/types/agent-types.js';
 import { ChatService } from '../services/chat-service.js';
 
 export interface AgentRouterDependencies {
@@ -51,27 +51,47 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       const allTools = deps.toolRegistry.getAllTools();
 
       // Get tools for this agent with complete data including flagsSchema
-      const agentTools = allTools.filter(tool =>
-        agent.toolIds.includes(tool.id as any)
-      ).map(tool => ({
-        id: tool.id,
-        name: tool.name,
-        description: tool.description,
-        providerId: tool.providerId,
-        category: tool.category,
-        inputSchema: tool.inputSchema,
-        outputSchema: tool.outputSchema,
-        security: tool.security
-      }));
+      const agentTools = allTools
+        .filter(tool => agent.toolIds.includes(tool.id as any))
+        .map(tool => ({
+          id: tool.id,
+          name: tool.name,
+          description: tool.description,
+          providerId: tool.providerId,
+          category: tool.category,
+          inputSchema: tool.inputSchema,
+          outputSchema: tool.outputSchema,
+          security: tool.security,
+        }));
+
+      const agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>> = {
+        ...(agent.agentSpecificToolContext || {}),
+      };
+
+      agentTools.forEach(tool => {
+        const toolId = tool.id as ToolName;
+        const existingContext = agentSpecificToolContext[toolId] || {};
+
+        agentSpecificToolContext[toolId] = {
+          ...existingContext,
+          toolMetadata: {
+            id: tool.id,
+            name: tool.name,
+            description: tool.description,
+            providerId: tool.providerId,
+            category: tool.category,
+            inputSchema: tool.inputSchema,
+            outputSchema: tool.outputSchema,
+            security: tool.security,
+          },
+        };
+      });
 
       // Return agent with embedded tools data
       const agentWithTools = {
         ...agent,
         tools: agentTools,
-        // Include tool-specific configuration for easy access
-        contextsByTool: agent.contextsByTool || {},
-        autoExecuteTools: agent.autoExecuteTools || {},
-        toolFlags: agent.toolFlags || {}
+        agentSpecificToolContext,
       };
 
       res.json(agentWithTools);
