@@ -1,4 +1,5 @@
 import { CallToolResult } from '../../../../../shared/types/api.js';
+import { AgentToolContext } from '../../../../../shared/types/agent-types.js';
 import { ToolExecutionContext } from '../../../tool-registry.js';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
 
@@ -36,10 +37,26 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
           description: 'Array of tool names to give the agent access to',
           items: { type: 'string' }
         },
-        autoExecuteTools: {
+        agentSpecificToolContext: {
           type: 'object',
-          description: 'Map of tool names to auto-execute settings',
-          additionalProperties: { type: 'boolean' }
+          description: 'Map of tool IDs to configuration overrides for this agent',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              customDescription: {
+                type: 'string',
+                description: 'Agent-specific description or usage guidance for the tool'
+              },
+              autoExecute: {
+                type: 'boolean',
+                description: 'Whether this tool should execute automatically without confirmation'
+              },
+              securitySettings: {
+                type: 'object',
+                description: 'Tool-specific security configuration (passed to tool providers)'
+              }
+            }
+          }
         },
         model: {
           type: 'string',
@@ -65,7 +82,13 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const { name, description, toolIds, autoExecuteTools = {}, model = 'qwen3:4b-instruct' } = args;
+      const {
+        name,
+        description,
+        toolIds,
+        agentSpecificToolContext = {},
+        model = 'qwen3:4b-instruct'
+      } = args;
 
       this.ensureAgentManagementService();
 
@@ -94,14 +117,23 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
 
       // Create agent configuration
       const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      const normalizedContext: Record<string, AgentToolContext> = {};
+
+      Object.entries(agentSpecificToolContext as Record<string, AgentToolContext>).forEach(
+        ([toolId, context]) => {
+          normalizedContext[toolId] = {
+            ...context,
+          };
+        }
+      );
+
       const agentConfig = {
         id: agentId,
         name,
         description,
         model,
         toolIds: validTools,
-        contextsByTool: {},
-        autoExecuteTools
+        agentSpecificToolContext: normalizedContext
       };
 
       this.logExecution('Creating new agent', {
@@ -117,7 +149,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       // Validation results
       const validation = {
         toolsValidated: validTools.length,
-        autoExecuteConfigured: Object.keys(autoExecuteTools).length,
+        autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute).length,
         modelSupported: true, // Note: Model validation requires ModelManagementService DI
         agentIdGenerated: true
       };

@@ -2,6 +2,7 @@ import { injectable } from 'tsyringe';
 import { OAuthManager } from './auth/oauth-manager.js';
 import { ChatService } from '../services/chat-service.js';
 import { ExtendedJSONSchema } from '../../shared/types/api.js';
+import { AgentToolContext, ToolName } from '../../shared/types/agent-types.js';
 
 export interface Tool {
   id: string;
@@ -24,7 +25,7 @@ export interface ToolExecutionContext {
   chatId?: string;
   chat?: any; // The actual chat object with contextVariables and contextVectorSets
   agentId?: string; // The agent ID for context-specific tool execution
-  toolFlags?: Record<string, any>; // Tool-specific configuration flags
+  toolContext?: AgentToolContext; // Tool-specific configuration overrides including security settings
   streamUpdate?: (type: string, data: any) => void;
 }
 
@@ -321,12 +322,14 @@ export class ToolRegistry {
     }
 
     try {
-      // Get tool flags from agent configuration
-      let toolFlags: Record<string, any> = {};
+      // Get tool context from agent configuration
+      let toolContext: AgentToolContext | undefined;
       if (agentId && this.agentManagementService) {
         try {
           const agentConfig = await this.agentManagementService.getAgent(agentId);
-          toolFlags = agentConfig?.toolFlags?.[name] || {};
+          if (agentConfig?.agentSpecificToolContext) {
+            toolContext = agentConfig.agentSpecificToolContext[name as ToolName];
+          }
         } catch (error) {
           console.warn(`⚠️ [TOOL REGISTRY] Failed to get agent config for ${agentId}:`, error);
         }
@@ -343,7 +346,7 @@ export class ToolRegistry {
         chatId,
         chat: chatContext,
         agentId,
-        toolFlags,
+        toolContext,
         streamUpdate
       });
 

@@ -292,7 +292,7 @@ test.describe('Enhanced Auto-continuation Debug', () => {
         console.log('❌ CRITICAL: No auto-execution triggered');
         console.log('💡 This indicates the auto-execution logic is not working');
         console.log('💡 Possible causes:');
-        console.log('   - autoExecuteTools configuration not matching tool names');
+        console.log('   - agentSpecificToolContext autoExecute settings not matching tool names');
         console.log('   - useEffect dependencies causing issues');
         console.log('   - executionStarted.current flag preventing execution');
       } else if (categories.sendMessage.length === 0) {

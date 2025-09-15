@@ -3,12 +3,13 @@ import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 
 import { CheckCircle, Clock, Loader2, Mail, XCircle } from 'lucide-react';
 
+import { AgentConfigHelpers, ToolName } from '../../../shared/types/agent-types';
 import { useGetAgent } from '../../hooks/useAgents';
+import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useActionPreferencesStore } from '../../stores/actionPreferencesStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
-import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 
 export interface ProposedTool {
   id: string;
@@ -39,7 +40,7 @@ export const ToolProposal = React.memo(
     const [showFeedback, setShowFeedback] = React.useState<{ [key: string]: boolean }>({});
     const { agents } = useAgentStore();
     const { chats } = useChatStateStore();
-    
+
     // Get agent ID from chat state
     const chat = chats.find(c => c.id === chatId);
     const agentId = chat?.agentId;
@@ -51,15 +52,15 @@ export const ToolProposal = React.memo(
       const hasVariableInActions = actions.some(action => hasVariables(action.description));
       if (hasVariableInActions) {
         console.log('🔍 [ToolProposal] Variable substitution debug:', {
-          actions: actions.map(action => ({ 
-            tool: action.tool, 
+          actions: actions.map(action => ({
+            tool: action.tool,
             description: action.description,
-            hasVariables: hasVariables(action.description)
+            hasVariables: hasVariables(action.description),
           })),
           hasChat: !!chat,
           hasContextVariables: !!chat?.contextVariables,
           contextVariables: chat?.contextVariables,
-          chatId
+          chatId,
         });
       }
     }, [actions, chat, chatId, hasVariables]);
@@ -71,27 +72,27 @@ export const ToolProposal = React.memo(
         agentId,
         hasAgentConfig: !!agentConfig,
         agentConfig: agentConfig,
-        autoExecuteTools: agentConfig?.autoExecuteTools,
-        actions: actions.map(a => ({ id: a.id, tool: a.tool, approvalStatus: a.approvalStatus }))
+        agentSpecificToolContext: agentConfig?.agentSpecificToolContext,
+        actions: actions.map(a => ({ id: a.id, tool: a.tool, approvalStatus: a.approvalStatus })),
       });
-      
+
       if (!chatId || !agentConfig) return;
 
       // Auto-approve tools that are marked for auto-execution
       actions.forEach(action => {
-        const shouldAutoExecute = agentConfig.autoExecuteTools?.[action.tool] === true;
+        const shouldAutoExecute = AgentConfigHelpers.getAutoExecute(
+          agentConfig,
+          action.tool as ToolName
+        );
         console.log(`🔍 Checking auto-execute for ${action.tool}:`, {
           shouldAutoExecute,
-          autoExecuteTools: agentConfig.autoExecuteTools,
+          agentSpecificToolContext: agentConfig.agentSpecificToolContext,
           approvalStatus: action.approvalStatus,
           hasAgentConfig: !!agentConfig,
-          agentId: agentConfig?.id
+          agentId: agentConfig?.id,
         });
-        
-        if (
-          shouldAutoExecute &&
-          (!action.approvalStatus || action.approvalStatus === 'pending')
-        ) {
+
+        if (shouldAutoExecute && (!action.approvalStatus || action.approvalStatus === 'pending')) {
           console.log(`🚀 Auto-approving tool: ${action.tool}`);
           onApprove(action.id, 'once');
         }
@@ -189,7 +190,11 @@ export const ToolProposal = React.memo(
                         ? 'bg-gradient-to-r from-[#1A1A1A] to-[#333] text-white border-transparent'
                         : 'bg-white dark:bg-dark-surface-100 text-warm-900 dark:text-dark-bg-800 border-warm-300 dark:border-dark-surface-400 hover:bg-warm-200 dark:hover:bg-dark-surface-200'
                     }`}
-                    title={hasVariables(action.description) ? substituteVariables(action.description) : action.description}
+                    title={
+                      hasVariables(action.description)
+                        ? substituteVariables(action.description)
+                        : action.description
+                    }
                   >
                     {CompanyIcon && <CompanyIcon size={16} className="shrink-0 align-middle" />}
                     {label}
@@ -250,7 +255,9 @@ export const ToolProposal = React.memo(
 
                 <div className="mt-2 pt-2 border-t border-warm-200 dark:border-dark-surface-300">
                   <div className="text-xs text-warm-800 dark:text-dark-surface-700 leading-relaxed mb-3">
-                    {hasVariables(action.description) ? substituteVariables(action.description) : action.description}
+                    {hasVariables(action.description)
+                      ? substituteVariables(action.description)
+                      : action.description}
                   </div>
 
                   {/* Action Buttons */}

@@ -1,12 +1,13 @@
+import { AgentToolContext, ToolName } from '../../../shared/types/agent-types';
+import { getApiUrl } from '../../config/api';
+import api from '../../services/api';
+import { useAgentStore } from '../agentStore';
 import { useChatStateStore } from '../chatStateStore';
 import { useMessageStore } from '../messageStore';
 import { useToolStore } from '../toolStore';
-import { useAgentStore } from '../agentStore';
-import { getApiUrl } from '../../config/api';
 import { MessageValidation } from './messageValidation';
 import { streamRouter } from './streamRouter';
 import { StreamUtils } from './streamUtils';
-import api from '../../services/api';
 
 export class MessageStreamHandler {
   static async handleStreamCompletion(
@@ -123,11 +124,7 @@ export class MessageStreamHandler {
             ? lastMessage.content.substring(0, 80) + (lastMessage.content.length > 80 ? '...' : '')
             : 'Response complete';
 
-          await api.showNotification(
-            `💬 ${chatTitle}`,
-            `🔔 New Message: ${messagePreview}`,
-            false
-          );
+          await api.showNotification(`💬 ${chatTitle}`, `🔔 New Message: ${messagePreview}`, false);
           console.log('🔔 Desktop notification shown for inactive chat:', targetChatId);
         } else {
           console.log('🔔 Skipping notification for active chat:', targetChatId);
@@ -209,7 +206,10 @@ export class MessageStreamHandler {
 
         for (const action of actions) {
           // Always auto-run prompt_user to surface questions; otherwise use agent auto-exec flag
-          const shouldAuto = action.tool === 'prompt_user' || agent.autoExecuteTools?.[action.tool] === true;
+          const toolContext = agent.agentSpecificToolContext?.[action.tool as ToolName] as
+            | AgentToolContext
+            | undefined;
+          const shouldAuto = action.tool === 'prompt_user' || toolContext?.autoExecute === true;
           if (!shouldAuto) continue;
 
           // Dedupe: skip if an identical hidden tool result already exists
@@ -226,7 +226,9 @@ export class MessageStreamHandler {
                 parsed.toolName === action.tool &&
                 JSON.stringify(parsed.arguments || {}) === JSON.stringify(action.arguments || {})
               );
-            } catch { return false; }
+            } catch {
+              return false;
+            }
           });
           if (exists) continue;
 
@@ -259,11 +261,15 @@ export class MessageStreamHandler {
             const mcpResult = data?.result || data; // normalize
 
             // Envelope the hidden tool message
-            const hiddenEnvelope = JSON.stringify({
-              toolName: action.tool,
-              arguments: action.arguments || {},
-              result: mcpResult?.result ? mcpResult.result : mcpResult,
-            }, null, 2);
+            const hiddenEnvelope = JSON.stringify(
+              {
+                toolName: action.tool,
+                arguments: action.arguments || {},
+                result: mcpResult?.result ? mcpResult.result : mcpResult,
+              },
+              null,
+              2
+            );
 
             await useMessageStore.getState().sendMessage({
               chatId: targetChatId,
@@ -299,14 +305,19 @@ export class MessageStreamHandler {
             }
 
             // Do not auto-continue after delegate; it manages child flow
-            if (action.tool === 'delegate') { useMessageStore.getState().removeInFlightTool(targetChatId, toolKey); continue; }
+            if (action.tool === 'delegate') {
+              useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
+              continue;
+            }
 
             // Continue the chat immediately for other tools
             await useMessageStore.getState().triggerAssistantContinue(targetChatId);
             useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
           } catch (e) {
             console.warn('Headless auto-execution encountered an error:', e);
-            try { useMessageStore.getState().removeInFlightTool(targetChatId, toolKey); } catch {}
+            try {
+              useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
+            } catch {}
           }
         }
       } catch (e) {

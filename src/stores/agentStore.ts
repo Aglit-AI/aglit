@@ -18,9 +18,13 @@ export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
 // Helper function to get tool context with fallback to default
 export const getToolContext = (
   toolName: ToolName,
-  agentContexts?: Partial<Record<string, string>>
+  agentContexts?: Partial<Record<ToolName, AgentToolContext>>
 ): string => {
-  return agentContexts?.[toolName] || DEFAULT_TOOL_CONTEXTS[toolName] || `Use the ${toolName} tool`;
+  return (
+    agentContexts?.[toolName]?.customDescription ||
+    DEFAULT_TOOL_CONTEXTS[toolName] ||
+    `Use the ${toolName} tool`
+  );
 };
 
 export type AgentScope = 'local' | 'personal' | 'team' | 'organization';

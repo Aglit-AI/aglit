@@ -6,6 +6,7 @@ import {
   AgentConfig,
   AgentContextsResponse,
   AgentMetadata,
+  AgentToolContext,
   AgentToolsListResponse,
   AgentToolsResponse,
   ToolName,
@@ -103,23 +104,19 @@ export function useUpdateAgentTools() {
     async (
       agentId: string,
       toolIds: string[],
-      contextsByTool?: Record<string, string>,
-      autoExecuteTools?: Record<string, boolean>,
-      toolFlags?: Record<string, Record<string, any>>
-    ): Promise<boolean> => {
+      agentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {}
+    ): Promise<AgentConfig> => {
       try {
         setLoading(true);
         setError(null);
-        const response = (await utilsMakeRequest(`/agents/${agentId}/tools`, {
+        const response = (await utilsMakeRequest(`/agents/${agentId}`, {
           method: 'PUT',
           body: JSON.stringify({
             toolIds,
-            contexts: contextsByTool || {},
-            autoExecuteTools: autoExecuteTools || {},
-            toolFlags: toolFlags || {},
+            agentSpecificToolContext,
           }),
-        })) as { success?: boolean };
-        return !!response?.success;
+        })) as AgentConfig;
+        return response;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;

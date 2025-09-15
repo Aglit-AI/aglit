@@ -14,6 +14,7 @@ import {
 } from '../../../shared/types/api.js';
 import {
   AgentConfig,
+  AgentToolContext,
   AgentConfigHelpers,
   ToolName,
   AgentVersion,
@@ -269,6 +270,33 @@ export class AgentManagementService {
     this.loadVersionsFromDisk();
   }
 
+  private extractToolContext(meta: any): AgentToolContext | undefined {
+    if (!meta || typeof meta !== 'object') {
+      return undefined;
+    }
+
+    if (meta.toolContext && typeof meta.toolContext === 'object') {
+      const context = meta.toolContext as AgentToolContext;
+      if (!context.securitySettings && meta.securitySettings && typeof meta.securitySettings === 'object') {
+        context.securitySettings = meta.securitySettings;
+      }
+      if (!context.securitySettings && meta.toolFlags && typeof meta.toolFlags === 'object') {
+        context.securitySettings = meta.toolFlags;
+      }
+      return context;
+    }
+
+    if (meta.securitySettings && typeof meta.securitySettings === 'object') {
+      return { securitySettings: meta.securitySettings };
+    }
+
+    if (meta.toolFlags && typeof meta.toolFlags === 'object') {
+      return { securitySettings: meta.toolFlags };
+    }
+
+    return undefined;
+  }
+
   private loadAgentsFromDisk(): void {
     try {
       // Ensure the directory exists
@@ -285,7 +313,11 @@ export class AgentManagementService {
         // Clear existing and load from file
         this.userCreatedAgents.clear();
         agentsArray.forEach(agent => {
-          this.userCreatedAgents.set(agent.id, agent);
+          const agentWithContext = {
+            ...agent,
+            agentSpecificToolContext: agent.agentSpecificToolContext || {},
+          } as AgentConfig;
+          this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
         });
 
         console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from disk`);
@@ -300,7 +332,10 @@ export class AgentManagementService {
   private saveAgentsToDisk(): void {
     try {
       // Convert Map to array for storage
-      const agentsArray = Array.from(this.userCreatedAgents.values());
+      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
+        ...agent,
+        agentSpecificToolContext: agent.agentSpecificToolContext || {},
+      }));
 
       // Ensure directory exists
       const storageDir = path.dirname(this.agentsStoragePath);
@@ -324,7 +359,13 @@ export class AgentManagementService {
 
         this.agentVersions.clear();
         versionsArray.forEach(versionHistory => {
-          this.agentVersions.set(versionHistory.agentId, versionHistory);
+          this.agentVersions.set(versionHistory.agentId, {
+            ...versionHistory,
+            versions: versionHistory.versions.map(version => ({
+              ...version,
+              agentSpecificToolContext: version.agentSpecificToolContext || {},
+            })),
+          });
         });
 
         console.log(`✅ [AgentManagement] Loaded ${versionsArray.length} agent version histories from disk`);
@@ -336,7 +377,13 @@ export class AgentManagementService {
 
   private saveVersionsToDisk(): void {
     try {
-      const versionsArray = Array.from(this.agentVersions.values());
+      const versionsArray = Array.from(this.agentVersions.values()).map(history => ({
+        ...history,
+        versions: history.versions.map(version => ({
+          ...version,
+          agentSpecificToolContext: version.agentSpecificToolContext || {},
+        })),
+      }));
 
       // Ensure directory exists
       const storageDir = path.dirname(this.versionsStoragePath);
@@ -404,7 +451,11 @@ export class AgentManagementService {
 
     // Compare each field
     const fieldsToCompare: (keyof AgentConfig)[] = [
-      'name', 'description', 'model', 'toolIds', 'contextsByTool', 'autoExecuteTools'
+      'name',
+      'description',
+      'model',
+      'toolIds',
+      'agentSpecificToolContext'
     ];
 
     fieldsToCompare.forEach(field => {
@@ -490,17 +541,29 @@ export class AgentManagementService {
   async getAllAgents(): Promise<AgentConfig[]> {
     // Combine default agents with user-created agents
     const userAgents = Array.from(this.userCreatedAgents.values());
-    return [...DEFAULT_AGENTS, ...userAgents];
+    return [...DEFAULT_AGENTS, ...userAgents].map(agent => ({
+      ...agent,
+      agentSpecificToolContext: agent.agentSpecificToolContext || {},
+    }));
   }
 
   // Get agent data
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      return defaultAgent;
+      return {
+        ...defaultAgent,
+        agentSpecificToolContext: defaultAgent.agentSpecificToolContext || {},
+      };
     }
     // Check user-created agents
-    return this.userCreatedAgents.get(agentId) || null;
+    const agent = this.userCreatedAgents.get(agentId);
+    return agent
+      ? {
+          ...agent,
+          agentSpecificToolContext: agent.agentSpecificToolContext || {},
+        }
+      : null;
   }
 
   // Create a new agent configuration
@@ -513,9 +576,9 @@ export class AgentManagementService {
       ...agentConfig,
       id: agentId,
       agentSpecificToolContext: agentConfig.agentSpecificToolContext || {},
-      version: version,
+      version,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
     };
 
     // Validate the agent configuration
@@ -555,7 +618,9 @@ export class AgentManagementService {
       ...updates,
       id: agentId, // Always preserve the original ID
       version: newVersion,
-      updatedAt: now
+      updatedAt: now,
+      agentSpecificToolContext:
+        updates.agentSpecificToolContext ?? existingAgent.agentSpecificToolContext ?? {},
     };
 
     // Validate the updated configuration
@@ -713,9 +778,7 @@ export class AgentManagementService {
       description: newDescription || `Cloned from ${sourceAgent.name}`,
       model: sourceAgent.model,
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
-      contextsByTool: { ...sourceAgent.contextsByTool }, // Create a copy of the object
-      autoExecuteTools: { ...sourceAgent.autoExecuteTools }, // Create a copy of the object
-      toolFlags: { ...sourceAgent.toolFlags } // Create a copy of the object
+      agentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.agentSpecificToolContext || {}))
     });
 
     console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {
@@ -732,6 +795,11 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args, userId, chatId } = req.body;
+      const requestToolContext = this.extractToolContext({
+        toolContext: req.body?.toolContext,
+        securitySettings: req.body?.securitySettings,
+        toolFlags: req.body?._meta?.toolFlags || req.body?.toolFlags,
+      });
 
       // Parameters now properly extracted
 
@@ -796,7 +864,8 @@ export class AgentManagementService {
           context: {
             userId,
             chatId,
-            agentId
+            agentId,
+            toolContext: requestToolContext
           }
         });
 
@@ -842,6 +911,7 @@ export class AgentManagementService {
       const chatId = args.chatId || _meta.chatId;
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
+      const requestToolContext = this.extractToolContext(_meta);
 
       if (!toolName) {
         const errorResponse = {
@@ -934,6 +1004,7 @@ export class AgentManagementService {
               userId,
               chatId,
               agentId,
+              toolContext: requestToolContext,
               streamUpdate: (type: string, data: any) => {
                 // Send MCP JSON-RPC progress notifications
                 if (progressToken) {
@@ -987,7 +1058,8 @@ export class AgentManagementService {
           context: {
             userId,
             chatId,
-            agentId
+            agentId,
+            toolContext: requestToolContext
           }
         });
 

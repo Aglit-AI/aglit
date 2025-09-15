@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import jsonic from 'jsonic';
 import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
+import { AgentConfigHelpers, ToolName } from '../../../shared/types/agent-types';
 import { ExtendedJSONSchema } from '../../../shared/types/api';
 import { useGetAgent } from '../../hooks/useAgents';
 import { useToolExecution } from '../../hooks/useToolExecution';
@@ -184,7 +185,9 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   // Auto-execute if configured, otherwise show approve/reject buttons
   useEffect(() => {
     if (toolCall && status === 'pending') {
-      const isAutoExecute = agent?.autoExecuteTools?.[toolCall.name] === true;
+      const isAutoExecute = agent
+        ? AgentConfigHelpers.getAutoExecute(agent, toolCall.name as ToolName)
+        : false;
 
       if (isAutoExecute) {
         handleExecute();
@@ -448,7 +451,9 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
 
   if (!toolCall) return null;
 
-  const isAutoExecute = agent?.autoExecuteTools?.[toolCall.name] === true;
+  const isAutoExecute = agent
+    ? AgentConfigHelpers.getAutoExecute(agent, toolCall.name as ToolName)
+    : false;
   const toolIcon = getToolIcon(toolCall.name);
   const toolDisplayName = getFriendlyName(toolCall.name);
 

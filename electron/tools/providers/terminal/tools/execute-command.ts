@@ -124,8 +124,8 @@ export class ExecuteCommandTool {
       claudeCliMode = false // Flag for Claude CLI-specific progress parsing
     } = args;
 
-    // Get tool flags from context
-    const flags = context?.toolFlags || {};
+    // Get tool security configuration from context
+    const securitySettings = context?.toolContext?.securitySettings || {};
     const {
       allowedCommands = [],
       allowedDirectories = [],
@@ -133,7 +133,7 @@ export class ExecuteCommandTool {
       restrictRootAccess = true,
       maxTimeout = 0,
       allowNetworkAccess = true
-    } = flags;
+    } = securitySettings;
 
     // Check allowed commands whitelist
     if (allowedCommands.length > 0) {

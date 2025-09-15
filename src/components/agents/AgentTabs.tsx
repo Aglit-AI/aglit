@@ -20,7 +20,7 @@ interface AgentTabsProps {
   toolsLoading: boolean;
   toolsError: Error | null;
   selectedTools: Record<string, boolean>;
-  agentSpecificToolContext: Record<string, AgentToolContext>;
+  agentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
   onToggleTool: (toolId: string) => void;
   onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
   onTestTool: (tool: MCPTool) => Promise<any>;
