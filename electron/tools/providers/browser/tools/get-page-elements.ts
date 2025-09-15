@@ -23,8 +23,12 @@ interface PageElement {
 }
 
 export class GetPageElementsTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'get_page_elements';
+  }
+
+  get name(): string {
+    return 'Get Page Elements';
   }
 
   get description(): string {

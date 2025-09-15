@@ -109,7 +109,7 @@ export function ToolsPage() {
       fetchedBuiltinTools.forEach((tool: any) => {
         combined.push({
           id: tool.id,
-          name: tool.name || tool.id,
+          name: tool.name,
           description: tool.description,
           category: tool.category || 'uncategorized',
           providerId: tool.providerId,

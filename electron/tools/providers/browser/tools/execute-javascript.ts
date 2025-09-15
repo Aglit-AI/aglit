@@ -3,8 +3,12 @@ import { BrowserSession } from '../types.js';
 import { BaseBrowserTool } from '../base-browser-tool.js';
 
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'execute_javascript';
+  }
+
+  get name(): string {
+    return 'Execute JavaScript';
   }
 
   get description(): string {

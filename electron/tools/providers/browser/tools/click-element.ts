@@ -4,8 +4,12 @@ import { BaseBrowserTool } from '../base-browser-tool.js';
 import sharp from 'sharp';
 
 export class ClickElementTool extends BaseBrowserTool {
-  get name(): string {
+  get id(): string {
     return 'click_element';
+  }
+
+  get name(): string {
+    return 'Click Element';
   }
 
   get description(): string {

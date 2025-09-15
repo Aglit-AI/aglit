@@ -26,9 +26,10 @@ export class ExecuteCommandTool {
   public getToolDefinition() {
     return {
       id: 'execute_command',
-      name: 'execute_command',
+      name: 'Run Command',
       description: 'Execute a terminal command with streaming output support. Use for running shell commands, scripts, and system operations.',
       category: 'terminal',
+      providerId: 'Terminal',
       inputSchema: {
         type: 'object',
         properties: {
@@ -69,18 +70,20 @@ export class ExecuteCommandTool {
           pid: { type: 'number', description: 'Process ID' }
         }
       },
-      flagsSchema: {
+      security: {
         type: 'object',
         properties: {
           allowedCommands: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Whitelist of allowed commands (e.g., ["ls", "git", "npm"]). If empty, all commands are allowed.'
+            description: 'Whitelist of allowed commands (e.g., ["ls", "git", "npm"]). If empty, all commands are allowed.',
+            default: []
           },
           restrictedPaths: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Blacklist of restricted directories that commands cannot access'
+            description: 'Blacklist of restricted directories that commands cannot access',
+            default: []
           },
           maxTimeout: {
             type: 'number',

@@ -1,4 +1,5 @@
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { BaseTool, BaseToolImplementation } from '../../base-tool.interface.js';
 import { BrowserSession } from './types.js';
 import { INTERACTIVE_ELEMENT_SELECTORS } from './constants.js';
 
@@ -22,23 +23,10 @@ export interface FilteredElement {
 }
 
 /**
- * Standard interface that all browser tools must implement
- * This ensures consistency and allows for dynamic tool registration
+ * Browser-specific tool interface that extends the unified BaseTool
+ * Adds browser session context to the standard tool interface
  */
-export interface BrowserTool {
-  /** Unique identifier for this tool (e.g., 'browse_website', 'search_network_logs') */
-  readonly name: string;
-
-  /** Human-readable description of what this tool does */
-  readonly description: string;
-
-  /** JSON Schema definition for the tool's input parameters */
-  readonly inputSchema: {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
-
+export interface BrowserTool extends BaseTool {
   /**
    * Execute the tool with the given session and arguments
    * @param session - The browser session to operate on
@@ -46,45 +34,24 @@ export interface BrowserTool {
    * @returns Promise resolving to tool execution result
    */
   execute(session: BrowserSession, args: any): Promise<CallToolResult>;
-
-  /**
-   * Optional method to validate arguments before execution
-   * Should throw an Error with descriptive message if validation fails
-   * @param args - Arguments to validate
-   */
-  validateArgs?(args: any): void;
 }
 
 /**
  * Base class that provides common functionality for browser tools
  * Tools can extend this instead of implementing BrowserTool directly
  */
-export abstract class BaseBrowserTool implements BrowserTool {
-  // Abstract getters that each tool must implement
+export abstract class BaseBrowserTool extends BaseToolImplementation implements BrowserTool {
+  // Abstract getters that each tool must implement (id, name, description from BaseToolImplementation)
+  abstract get id(): string;
   abstract get name(): string;
   abstract get description(): string;
-  abstract get inputSchema(): {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
+
+  // Category is always 'Browser Automation' for browser tools
+  get category(): string {
+    return 'Browser Automation';
+  }
 
   abstract execute(session: BrowserSession, args: any): Promise<CallToolResult>;
-
-  /**
-   * Default validation that checks for required parameters
-   * Tools can override this for custom validation logic
-   */
-  validateArgs(args: any): void {
-    const schema = this.inputSchema;
-    if (!schema.required) return;
-
-    for (const requiredField of schema.required) {
-      if (args[requiredField] === undefined || args[requiredField] === null || args[requiredField] === '') {
-        throw new Error(`${requiredField} parameter is required`);
-      }
-    }
-  }
 
   /**
    * Get all interactable elements with consistent filtering applied.

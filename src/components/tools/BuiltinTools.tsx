@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 
 import { Filter, Globe, Play, Search, Settings, Shield, Zap } from 'lucide-react';
 
-import { useTools } from '../../hooks/useTools';
+import { useAllTools } from '../../hooks/useUser';
 import { ToolCard } from './ui';
 
 export function BuiltinTools() {
@@ -10,7 +10,7 @@ export function BuiltinTools() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
   // Get all tools and filter for first-party only
-  const { tools: allTools = [], loading: isLoading, error } = useTools();
+  const { tools: allTools = [], loading: isLoading, error } = useAllTools();
 
   // Filter for built-in tools (system tools and first-party integrations)
   const builtinTools = useMemo(() => {
@@ -144,7 +144,7 @@ export function BuiltinTools() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center space-x-2 mb-1">
                     <h4 className="text-sm font-medium text-warm-900 dark:text-dark-bg-800 truncate">
-                      {tool.name || tool.id}
+                      {tool.name}
                     </h4>
                   </div>
 

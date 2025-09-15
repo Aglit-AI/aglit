@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+
 import { ChevronDown, HelpCircle, Play } from 'lucide-react';
-import { MCPTool } from '../../hooks/useTools';
+
+import { MCPTool } from '../../types/toolTypes';
 import { getCompanyIcon, getCompanyName } from '../../utils/toolsDisplay';
 import { ToolTestModal } from '../tools/ToolTestModal';
 
@@ -33,26 +35,29 @@ export function ToolsList({
   showContextInputs = false,
   showAutoExecuteToggles = false,
   showTestButtons = false,
-  className = ""
+  className = '',
 }: ToolsListProps) {
   const [collapsedProviders, setCollapsedProviders] = useState<Record<string, boolean>>({});
   const [testModalTool, setTestModalTool] = useState<MCPTool | null>(null);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
 
   // Group tools by provider
-  const grouped = tools.reduce((acc, tool) => {
-    const providerId = tool.providerId || 'other';
-    if (!acc[providerId]) {
-      acc[providerId] = [];
-    }
-    acc[providerId].push(tool);
-    return acc;
-  }, {} as Record<string, MCPTool[]>);
+  const grouped = tools.reduce(
+    (acc, tool) => {
+      const providerId = tool.providerId || 'other';
+      if (!acc[providerId]) {
+        acc[providerId] = [];
+      }
+      acc[providerId].push(tool);
+      return acc;
+    },
+    {} as Record<string, MCPTool[]>
+  );
 
   const toggleProvider = (providerId: string) => {
     setCollapsedProviders(prev => ({
       ...prev,
-      [providerId]: !prev[providerId]
+      [providerId]: !prev[providerId],
     }));
   };
 
@@ -114,13 +119,14 @@ export function ToolsList({
           {!collapsedProviders[providerId] && (
             <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
               {providerTools.map(tool => (
-                <div 
-                  key={tool.id} 
+                <div
+                  key={tool.id}
                   className={`
                     relative rounded-lg border-2 transition-all duration-200 overflow-hidden
-                    ${selectedTools[tool.id] 
-                      ? 'border-green-400 bg-green-50/30 shadow-md ring-1 ring-green-400/20' 
-                      : 'border-warm-200 bg-white hover:border-warm-300 hover:shadow-sm'
+                    ${
+                      selectedTools[tool.id]
+                        ? 'border-green-400 bg-green-50/30 shadow-md ring-1 ring-green-400/20'
+                        : 'border-warm-200 bg-white hover:border-warm-300 hover:shadow-sm'
                     }
                   `}
                 >
@@ -139,7 +145,7 @@ export function ToolsList({
                       <div className="flex-1 min-w-0 pr-2">
                         <div className="flex items-center justify-between mb-1">
                           <h3 className="text-sm font-semibold text-warm-900 truncate">
-                            {tool.name || tool.id}
+                            {tool.name}
                           </h3>
                           <div className="flex items-center gap-2 shrink-0">
                             {tool.category && (
@@ -149,7 +155,7 @@ export function ToolsList({
                             )}
                             {showTestButtons && (
                               <button
-                                onClick={(e) => {
+                                onClick={e => {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   handleTestTool(tool);
@@ -177,9 +183,7 @@ export function ToolsList({
                     <div className="border-t border-warm-200 bg-warm-25 px-4 py-3">
                       <label className="block">
                         <div className="flex items-center gap-2 mb-2">
-                          <span className="text-sm font-medium text-warm-800">
-                            Context
-                          </span>
+                          <span className="text-sm font-medium text-warm-800">Context</span>
                           <span className="text-xs text-warm-500">Optional</span>
                           <div className="group relative">
                             <HelpCircle className="h-4 w-4 text-warm-400 hover:text-warm-600 cursor-help" />
@@ -192,7 +196,7 @@ export function ToolsList({
                         <textarea
                           rows={2}
                           value={contexts[tool.id] ?? ''}
-                          onChange={(e) => onContextChange(tool.id, e.target.value)}
+                          onChange={e => onContextChange(tool.id, e.target.value)}
                           placeholder="Provide additional context about how this tool should be used..."
                           className="w-full px-3 py-2 border border-warm-300 rounded-md bg-white text-sm resize-none focus:ring-2 focus:ring-warm-500 focus:border-warm-500 transition-colors"
                         />
@@ -223,14 +227,13 @@ export function ToolsList({
                       </div>
                     </div>
                   )}
-
                 </div>
               ))}
             </div>
           )}
         </div>
       ))}
-      
+
       <ToolTestModal
         tool={testModalTool}
         isOpen={isTestModalOpen}

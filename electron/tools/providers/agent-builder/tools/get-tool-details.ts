@@ -7,8 +7,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
  * Use this to understand tool capabilities for agent configuration
  */
 export class GetToolDetailsTool extends BaseAgentBuilderTool {
-  get name(): string {
+  get id(): string {
     return 'get_tool_details';
+  }
+
+  get name(): string {
+    return 'Get Tool Details';
   }
 
   get description(): string {

@@ -7,8 +7,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
  * Use this to refine agents based on testing results and user feedback
  */
 export class UpdateAgentTool extends BaseAgentBuilderTool {
-  get name(): string {
+  get id(): string {
     return 'update_agent';
+  }
+
+  get name(): string {
+    return 'Update Agent';
   }
 
   get description(): string {

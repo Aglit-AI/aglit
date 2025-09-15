@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { useGetAgent } from '../../hooks/useAgents';
-import { useOAuth } from '../../hooks/useTools';
+import { useOAuth } from '../../hooks/useOAuth';
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useAgentStore } from '../../stores/agentStore';
 import { useChatStateStore } from '../../stores/chatStateStore';
@@ -458,7 +458,9 @@ export function ChatMessage({
               thead: ({ children }) => (
                 <thead className="bg-gray-100 dark:bg-gray-800">{children}</thead>
               ),
-              tbody: ({ children }) => <tbody className="bg-white dark:bg-gray-900">{children}</tbody>,
+              tbody: ({ children }) => (
+                <tbody className="bg-white dark:bg-gray-900">{children}</tbody>
+              ),
               tr: ({ children }) => (
                 <tr className="border-b border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800">
                   {children}

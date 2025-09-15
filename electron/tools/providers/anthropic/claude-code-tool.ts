@@ -16,15 +16,16 @@ export class ClaudeCodeToolProvider implements ToolProvider {
   constructor(
     @inject('ToolRegistry') private toolRegistry: ToolRegistry,
     @inject('AgentManagementService') private agentManagementService: AgentManagementService
-  ) {}
+  ) { }
 
   getTools(): Tool[] {
     return [
       {
         id: 'claude_code',
-        name: 'claude_code',
+        name: 'Claude Code',
         description: 'Execute complex coding tasks using Claude CLI through secure terminal execution. This tool can perform file operations, git commands, code generation, refactoring, and multi-step development workflows. Supports MCP server integration with --scope local flag.',
         category: 'anthropic',
+        providerId: 'Anthropic',
         inputSchema: {
           type: 'object',
           properties: {
@@ -54,17 +55,25 @@ export class ClaudeCodeToolProvider implements ToolProvider {
             workingDirectory: { type: 'string', description: 'The directory where the command was executed' }
           }
         },
-        flagsSchema: {
+        security: {
           type: 'object',
           properties: {
             cliFlags: {
               type: 'array',
               items: { type: 'string' },
-              description: 'CLI flags to apply (e.g., ["--scope", "local", "--verbose"])'
+              description: 'CLI flags to apply (e.g., ["--scope", "local", "--verbose"])',
+              default: []
             },
             timeout: {
               type: 'number',
-              description: 'Execution timeout in seconds (leave blank for no timeout)'
+              description: 'Execution timeout in seconds (leave blank for no timeout)',
+              default: 0
+            },
+            workingDirectoryRestrictions: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Allowed working directories for Claude Code execution',
+              default: []
             }
           }
         }

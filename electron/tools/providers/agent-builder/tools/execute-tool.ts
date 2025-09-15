@@ -7,8 +7,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
  * Use this to actively test integrations before recommending them
  */
 export class ExecuteToolTool extends BaseAgentBuilderTool {
-  get name(): string {
+  get id(): string {
     return 'execute_tool';
+  }
+
+  get name(): string {
+    return 'Execute Tool';
   }
 
   get description(): string {
