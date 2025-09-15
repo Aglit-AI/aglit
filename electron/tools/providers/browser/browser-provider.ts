@@ -59,8 +59,8 @@ export class BrowserProvider implements ToolProvider {
             }`);
         }
 
-        this.tools.set(tool.name, tool);
-        console.log(`✅ [ModularBrowserProvider] Registered tool: ${tool.name}`);
+        this.tools.set(tool.id, tool);
+        console.log(`✅ [ModularBrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [ModularBrowserProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
@@ -140,7 +140,7 @@ export class BrowserProvider implements ToolProvider {
   getAvailableTools() {
     // Generate tools list dynamically from registered tools
     const toolsList = Array.from(this.tools.values()).map(tool => ({
-      name: tool.name,
+      name: tool.id, // Use tool id for consistency with agent tool lists
       description: tool.description,
       inputSchema: tool.inputSchema
     }));
@@ -170,14 +170,35 @@ export class BrowserProvider implements ToolProvider {
 
   // ToolProvider interface implementation
   getTools(): Tool[] {
-    return this.getAvailableTools().map(tool => ({
-      id: tool.name,
-      name: tool.name,
+    const tools = Array.from(this.tools.values()).map(tool => ({
+      id: tool.id, // Use the tool's id (e.g., 'browse_website')
+      name: tool.name, // Use the tool's display name (e.g., 'Browse Website')
       description: tool.description,
       category: 'Browser Automation',
       inputSchema: tool.inputSchema as any, // Cast to avoid complex schema type issues
       providerId: this.name
     }));
+
+    // Add close_browser_session as it's handled specially
+    tools.push({
+      id: 'close_browser_session',
+      name: 'close_browser_session',
+      description: 'Close a browser session',
+      category: 'Browser Automation',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: {
+            type: 'string',
+            description: 'Session ID to close (required)'
+          }
+        },
+        required: ['sessionId']
+      } as any,
+      providerId: this.name
+    });
+
+    return tools;
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: any): Promise<CallToolResult> {

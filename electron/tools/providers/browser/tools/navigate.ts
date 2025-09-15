@@ -51,10 +51,17 @@ export class NavigateTool extends BaseBrowserTool {
 
   async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
     console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
-    await session.page.goto(args.url, { waitUntil: 'domcontentloaded' });
+    await session.page.goto(args.url, { waitUntil: 'networkidle' });
+
+    // Wait additional time for JavaScript to execute and console logs to be generated
+    console.log(`🔄 [Navigate] Waiting for JavaScript execution and console logs...`);
+    await session.page.waitForTimeout(3000); // Wait 3 seconds for JS to execute
 
     const title = await session.page.title();
     const currentUrl = session.page.url();
+
+    // Log how many console logs have been captured so far
+    console.log(`📊 [Navigate] Captured ${session.consoleLogs.length} console logs so far`);
 
     // Take a screenshot for context
     const screenshot = await session.page.screenshot({ type: 'png', fullPage: false });

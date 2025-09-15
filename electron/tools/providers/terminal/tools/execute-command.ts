@@ -109,7 +109,8 @@ export class ExecuteCommandTool {
       workingDirectory,
       timeout = 0,
       streaming = false,
-      environment = {}
+      environment = {},
+      claudeCliMode = false // Flag for Claude CLI-specific progress parsing
     } = args;
 
     // Get tool flags from context
@@ -234,6 +235,54 @@ export class ExecuteCommandTool {
             pid: childProcess.pid || 0,
             command: commandName
           });
+
+          // Claude CLI-specific progress detection
+          if (claudeCliMode) {
+            const lowerOutput = output.toLowerCase();
+            let phase = 'executing';
+            let message = 'Claude CLI is running...';
+            let progress = 50;
+
+            // Detect specific phases based on output patterns
+            if (lowerOutput.includes('starting') || lowerOutput.includes('initializing')) {
+              phase = 'starting';
+              message = 'Starting Claude CLI...';
+              progress = 10;
+            } else if (lowerOutput.includes('browser') || lowerOutput.includes('playwright')) {
+              phase = 'browser_init';
+              message = 'Initializing browser session...';
+              progress = 20;
+            } else if (lowerOutput.includes('navigating') || lowerOutput.includes('loading page')) {
+              phase = 'navigation';
+              message = 'Navigating to target page...';
+              progress = 30;
+            } else if (lowerOutput.includes('analyzing') || lowerOutput.includes('inspecting')) {
+              phase = 'analysis';
+              message = 'Analyzing page content...';
+              progress = 60;
+            } else if (lowerOutput.includes('console') || lowerOutput.includes('logs')) {
+              phase = 'console_logs';
+              message = 'Capturing console logs...';
+              progress = 70;
+            } else if (lowerOutput.includes('network') || lowerOutput.includes('requests')) {
+              phase = 'network_analysis';
+              message = 'Analyzing network requests...';
+              progress = 80;
+            } else if (lowerOutput.includes('generating') || lowerOutput.includes('processing')) {
+              phase = 'ai_processing';
+              message = 'Generating AI analysis...';
+              progress = 90;
+            }
+
+            // Send structured progress update
+            context.streamUpdate('progress', {
+              phase,
+              message,
+              progress,
+              rawOutput: output.trim(),
+              command: commandName
+            });
+          }
         }
       });
 

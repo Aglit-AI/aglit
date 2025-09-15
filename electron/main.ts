@@ -120,9 +120,9 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
-const isMCPOnly = process.argv.includes('--mcp-only') || 
-                  process.env.MCP_MODE === 'true' ||
-                  !isElectronContext; // Running as pure Node.js (Claude Desktop scenario)
+const isMCPOnly = process.argv.includes('--mcp-only') ||
+  process.env.MCP_MODE === 'true' ||
+  !isElectronContext; // Running as pure Node.js (Claude Desktop scenario)
 
 // Debug logging for mode detection
 console.log('🔍 [DEBUG] Mode detection:', {
@@ -341,9 +341,9 @@ async function initializeServices() {
           const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager.js');
           // Use the shared AgentManagementService from MCP router
           const claudeDesktopManager = new ClaudeDesktopManager(mcpRouter.getAgentManagementService());
-          
+
           const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
-          
+
           res.json({
             success: true,
             configPath,
@@ -363,33 +363,33 @@ async function initializeServices() {
 
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
-      
+
       // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/* (NEW!)
       expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
         // Skip if agentId matches reserved static route names
         const { agentId, versionId } = req.params;
         const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
-        
+
         if (reservedNames.includes(agentId)) {
           return next('route');
         }
-        
+
         // Add version info to request for MCP router to use
         req.agentVersion = versionId;
         console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
         next();
       }, mcpRouterInstance);
-      
+
       // Mount MCP router with legacy URL structure: /agent-id/mcp/* (LEGACY - backwards compatibility)
       expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
         // Skip if agentId matches reserved static route names
         const agentId = req.params.agentId;
         const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
-        
+
         if (reservedNames.includes(agentId)) {
           return next('route'); // Skip this handler and try the next route
         }
-        
+
         // Use current version for legacy routes
         req.agentVersion = 'current';
         console.log(`🔍 [MCP Route] Matched legacy agent route with agentId: ${agentId} (using current version)`);
@@ -422,7 +422,7 @@ async function initializeServices() {
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
 
       console.log('✅ All routers mounted successfully');
-      
+
       // Serve screenshots statically
       const screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');
       expressApp.use('/screenshots', express.static(screenshotDir, {
@@ -657,7 +657,7 @@ async function createWindow() {
 
   if (isDev && !process.env.SKIP_FRONTEND) {
     const devURL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
-    
+
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
       for (let i = 0; i < maxRetries; i++) {
@@ -679,15 +679,6 @@ async function createWindow() {
 
     await waitForFrontend(devURL);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
-  } else if (isDev && process.env.SKIP_FRONTEND) {
-    // Skip frontend connection for backend-only testing
-    console.log('⚡ Skipping frontend connection (SKIP_FRONTEND=true)');
-    await mainWindow!.loadURL('data:text/html,<h1>Backend Testing Mode</h1><p>Backend services are running on port 8081</p>');
-
-    // Enable HMR for development
-    mainWindow.webContents.on('did-finish-load', () => {
-      console.log('🔄 Window loaded, HMR ready - Testing HMR functionality');
-    });
   } else {
     const indexPath = url.pathToFileURL(path.join(__dirname, '../dist/index.html')).toString();
     await mainWindow.loadURL(indexPath);
@@ -697,14 +688,14 @@ async function createWindow() {
 
   // Handle traffic light visibility
   let trafficLightVisible = false;
-  
+
   const showTrafficLights = () => {
     if (mainWindow && !trafficLightVisible) {
       (mainWindow as any).setTrafficLightPosition({ x: 4, y: 4 });
       trafficLightVisible = true;
     }
   };
-  
+
   const hideTrafficLights = () => {
     if (mainWindow && trafficLightVisible) {
       // Move off-screen to hide
@@ -712,10 +703,10 @@ async function createWindow() {
       trafficLightVisible = false;
     }
   };
-  
+
   // Initially hide traffic lights
   setTimeout(hideTrafficLights, 100);
-  
+
   // Show/hide based on mouse position
   ipcMain.on('traffic-lights-hover', (event: any, isHovering: any) => {
     if (isHovering) {
@@ -740,7 +731,7 @@ if (isElectronContext) {
   app.whenReady().then(async () => {
     try {
       await initializeServices();
-      
+
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
         await createWindow();
@@ -761,7 +752,7 @@ if (isElectronContext) {
 } else {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
-  
+
   initializeServices()
     .then(() => {
       console.log('✅ MCP Server started successfully in Node.js mode');
@@ -786,21 +777,21 @@ if (isElectronContext) {
   });
 
   app.on('before-quit', async () => {
-  try {
-    if (mcpRouter) {
-      await mcpRouter.stopMCPServer();
-      mcpRouter = null;
+    try {
+      if (mcpRouter) {
+        await mcpRouter.stopMCPServer();
+        mcpRouter = null;
+      }
+      if (expressApp) {
+        // Close the Express server
+        expressApp.close();
+        expressApp = null;
+      }
+    } catch (error) {
+      // Ignore cleanup errors on exit
+      console.warn('Cleanup error:', error);
     }
-    if (expressApp) {
-      // Close the Express server
-      expressApp.close();
-      expressApp = null;
-    }
-  } catch (error) {
-    // Ignore cleanup errors on exit
-    console.warn('Cleanup error:', error);
-  }
-});
+  });
 
 } // End of isElectronContext conditional block
 
@@ -809,7 +800,7 @@ if (isElectronContext) {
  */
 function setupBrowserViewHandlers() {
   console.log('🌐 Setting up BrowserView IPC handlers...');
-  
+
   // Create a new browser view
   ipcMain.handle('browser-view:create', async (event: any, options: { url: string, bounds: { x: number, y: number, width: number, height: number }, userProfilePath?: string }) => {
     try {
@@ -830,7 +821,7 @@ function setupBrowserViewHandlers() {
         const userSession = session.fromPartition(`persist:user-profile`, {
           cache: true
         });
-        
+
         // Configure the session to use user profile data
         webPreferences.session = userSession;
         console.log(`🔐 Using user profile path: ${userProfilePath}`);
@@ -849,27 +840,27 @@ function setupBrowserViewHandlers() {
         height: Math.max(600, windowBounds.height - 150)
       };
       browserView.setBounds(viewBounds);
-      
+
       // Store the browser view
       browserViews.set(viewId, browserView);
-      
+
       // Add the browser view to the main window and make it visible
       if (mainWindow) {
         mainWindow.addBrowserView(browserView);
-        
+
         // Bring the main window to front
         if (!mainWindow.isVisible()) {
           mainWindow.show();
         }
         mainWindow.focus();
-        
+
         console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
       }
-      
+
       // Load the URL after adding to window
       await browserView.webContents.loadURL(options.url);
       console.log(`🌐 Loaded URL: ${options.url}`);
-      
+
       console.log(`🌐 Browser view created with ID: ${viewId}`);
       return viewId;
     } catch (error) {
@@ -948,9 +939,9 @@ function setupBrowserViewHandlers() {
             console.log('Text selection mode activated');
           })();
         `;
-        
+
         await browserView.webContents.executeJavaScript(injectionScript);
-        
+
         // Listen for console messages from the injected script
         const messageHandler = (event: any, level: number, message: string, line: number, sourceId: string) => {
           if (message.startsWith('TEXT_SELECTED:')) {
@@ -964,11 +955,11 @@ function setupBrowserViewHandlers() {
             }
           }
         };
-        
+
         // Clean up any existing listeners and add new one
         browserView.webContents.removeAllListeners('console-message');
         browserView.webContents.on('console-message', messageHandler);
-        
+
         return { success: true };
       }
       return { success: false, error: 'Browser view not found' };
@@ -994,10 +985,10 @@ function setupBrowserViewHandlers() {
             }
           })();
         `;
-        
+
         await browserView.webContents.executeJavaScript(cleanupScript);
         browserView.webContents.removeAllListeners('console-message');
-        
+
         return { success: true };
       }
       return { success: false, error: 'Browser view not found' };

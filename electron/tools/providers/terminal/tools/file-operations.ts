@@ -16,7 +16,7 @@ export class ReadFileTool {
   public getToolDefinition() {
     return {
       id: 'read_file',
-      name: 'read_file',
+      name: 'Read File',
       description: 'Read file contents with support for large files and negative offsets. Can read from specific positions in files.',
       category: 'filesystem',
       inputSchema: {
@@ -430,9 +430,9 @@ export class SearchFilesTool {
 **Found:** ${matches.length} matches${wasTruncated ? ` (showing first ${maxResults})` : ''}
 
 ${truncatedMatches.length > 0 ?
-  `\`\`\`\n${truncatedMatches.join('\n')}\n\`\`\`` :
-  '**No matches found.**\n\nTry:\n- Different search pattern\n- Case insensitive search (-i)\n- Broader file pattern\n- Check if files exist in directory'
-}${wasTruncated ? `\n\n*Results truncated. Use maxResults parameter to see more.*` : ''}`
+                  `\`\`\`\n${truncatedMatches.join('\n')}\n\`\`\`` :
+                  '**No matches found.**\n\nTry:\n- Different search pattern\n- Case insensitive search (-i)\n- Broader file pattern\n- Check if files exist in directory'
+                }${wasTruncated ? `\n\n*Results truncated. Use maxResults parameter to see more.*` : ''}`
             }],
             isError: false,
             _meta: {
@@ -543,8 +543,8 @@ export class ListDirectoryTool {
         showHidden ? '-A' : '',
         recursive ? '-R' : '',
         sortBy === 'size' ? '-S' :
-        sortBy === 'modified' ? '-t' :
-        sortBy === 'type' ? '--group-directories-first' : ''
+          sortBy === 'modified' ? '-t' :
+            sortBy === 'type' ? '--group-directories-first' : ''
       ].filter(Boolean).join(' ');
 
       const command = TerminalUtils.isWindows() ? `dir "${safeDirectory}"` : `ls ${flags} "${safeDirectory}"`;

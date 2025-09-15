@@ -110,7 +110,7 @@ export function ToolConfigureDialog({
             {schema.type === 'string' ? (
               <input
                 type="text"
-                value={localFlags[key] || ''}
+                value={localFlags[key] != null ? String(localFlags[key]) : ''}
                 onChange={e => setLocalFlags(prev => ({ ...prev, [key]: e.target.value }))}
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                 placeholder={schema.default ? `Default: ${schema.default}` : 'Enter value...'}
@@ -118,7 +118,7 @@ export function ToolConfigureDialog({
             ) : schema.type === 'number' ? (
               <input
                 type="number"
-                value={localFlags[key] !== undefined ? localFlags[key] : ''}
+                value={localFlags[key] != null ? String(localFlags[key]) : ''}
                 onChange={e =>
                   setLocalFlags(prev => ({
                     ...prev,
@@ -151,7 +151,13 @@ export function ToolConfigureDialog({
               </label>
             ) : schema.type === 'array' ? (
               <textarea
-                value={Array.isArray(localFlags[key]) ? localFlags[key].join('\n') : ''}
+                value={
+                  Array.isArray(localFlags[key])
+                    ? localFlags[key].join('\n')
+                    : localFlags[key] != null
+                      ? String(localFlags[key])
+                      : ''
+                }
                 onChange={e =>
                   setLocalFlags(prev => ({
                     ...prev,
@@ -172,7 +178,9 @@ export function ToolConfigureDialog({
                 value={
                   typeof localFlags[key] === 'object'
                     ? JSON.stringify(localFlags[key] || '')
-                    : localFlags[key] || ''
+                    : localFlags[key] != null
+                      ? String(localFlags[key])
+                      : ''
                 }
                 onChange={e => {
                   try {

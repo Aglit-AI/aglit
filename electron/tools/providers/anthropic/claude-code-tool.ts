@@ -61,19 +61,16 @@ export class ClaudeCodeToolProvider implements ToolProvider {
             cliFlags: {
               type: 'array',
               items: { type: 'string' },
-              description: 'CLI flags to apply (e.g., ["--scope", "local", "--verbose"])',
-              default: []
+              description: 'CLI flags to apply. Supports environment variables (e.g., ["--add-dir", "$HOME/Documents"]). Use --add-dir flags to restrict/allow directory access.',
+              default: [
+                '--dangerously-skip-permissions',
+                '--add-dir', '$HOME'
+              ]
             },
             timeout: {
               type: 'number',
               description: 'Execution timeout in seconds (leave blank for no timeout)',
               default: 0
-            },
-            workingDirectoryRestrictions: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Allowed working directories for Claude Code execution',
-              default: []
             }
           }
         }
@@ -126,36 +123,27 @@ export class ClaudeCodeToolProvider implements ToolProvider {
       // Get tool flags from context
       const flags = context?.toolFlags || {};
       const {
-        cliFlags = [],
+        cliFlags = [
+          '--dangerously-skip-permissions',
+          '--add-dir', '$HOME'
+        ],
         timeout = 0,
         allowFileOperations = true,
-        allowGitOperations = true,
-        workingDirectoryRestrictions = []
+        allowGitOperations = true
       } = flags;
-
-      // Check working directory restrictions
-      if (workingDirectoryRestrictions.length > 0) {
-        const isAllowed = workingDirectoryRestrictions.some((allowed: string) =>
-          workingDirectory.startsWith(allowed)
-        );
-        if (!isAllowed) {
-          return {
-            content: [{
-              type: 'text',
-              text: `❌ **Directory Not Allowed**\n\nClaude Code cannot execute in "${workingDirectory}".\n\nAllowed directories: ${workingDirectoryRestrictions.join(', ')}`
-            }],
-            isError: true
-          };
-        }
-      }
 
       // Build Claude CLI command with stdin pipe to avoid hanging
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
       let command = `echo "" | ${claudeCliName}`;
 
-      // Add CLI flags from tool configuration
+      // Add CLI flags from tool configuration with environment variable expansion
       if (cliFlags.length > 0) {
-        command += ` ${cliFlags.join(' ')}`;
+        const expandedFlags = cliFlags.map((flag: string) => {
+          // Expand environment variables like $HOME, $USER, ${HOME}, etc.
+          return flag.replace(/\$\{([^}]+)\}/g, (match, varName) => process.env[varName] || match)
+                     .replace(/\$([A-Z_][A-Z0-9_]*)/g, (match, varName) => process.env[varName] || match);
+        });
+        command += ` ${expandedFlags.join(' ')}`;
       }
 
       // Add print flag for non-interactive mode
@@ -172,30 +160,67 @@ export class ClaudeCodeToolProvider implements ToolProvider {
 
       console.log(`🤖 [CLAUDE-CODE] Executing Claude CLI in ${workingDirectory}: "${prompt.substring(0, 100)}${prompt.length > 100 ? '...' : ''}"`);
 
-      // Execute Claude CLI using the execute_command tool with streaming enabled
-      const executeResult = await this.toolRegistry.executeTool(
-        'execute_command',
-        {
-          command,
-          workingDirectory,
-          timeout: timeout > 0 ? timeout * 1000 : 0, // Convert seconds to milliseconds
-          streaming: true // Enable streaming for real-time debugging
-        },
-        context?.userId || 'system',
-        context?.chatId,
-        undefined, // chat object
-        context?.streamUpdate,
-        context?.agentId
-      );
+      // Send initial progress update
+      if (context?.streamUpdate) {
+        context.streamUpdate('progress', {
+          phase: 'initializing',
+          message: 'Initializing Claude CLI execution...',
+          progress: 0,
+          command: command
+        });
+      }
 
-      // Check if execution was successful
-      const success = executeResult && !executeResult.isError;
-      const output = this.extractOutputFromExecuteResult(executeResult);
+      // Setup periodic progress updates during execution
+      const progressInterval = setInterval(() => {
+        if (context?.streamUpdate) {
+          context.streamUpdate('progress', {
+            phase: 'executing',
+            message: 'Claude CLI is running... (this may take 3-5 minutes for browser automation)',
+            progress: 50,
+            command: command
+          });
+        }
+      }, 30000); // Update every 30 seconds
 
-      return {
-        content: [{
-          type: 'text',
-          text: `**Claude Code Execution Results:**
+      try {
+        // Execute Claude CLI using the execute_command tool with streaming enabled
+        const executeResult = await this.toolRegistry.executeTool(
+          'execute_command',
+          {
+            command,
+            workingDirectory,
+            timeout: timeout > 0 ? timeout * 1000 : 0, // Convert seconds to milliseconds
+            streaming: true, // Enable streaming for real-time debugging
+            claudeCliMode: true // Flag to enable Claude CLI-specific progress parsing
+          },
+          context?.userId || 'system',
+          context?.chatId,
+          undefined, // chat object
+          context?.streamUpdate,
+          context?.agentId
+        );
+
+        // Clear the periodic updates
+        clearInterval(progressInterval);
+
+        // Send completion progress update
+        if (context?.streamUpdate) {
+          context.streamUpdate('progress', {
+            phase: 'completed',
+            message: 'Claude CLI execution completed',
+            progress: 100,
+            command: command
+          });
+        }
+
+        // Check if execution was successful
+        const success = executeResult && !executeResult.isError;
+        const output = this.extractOutputFromExecuteResult(executeResult);
+
+        return {
+          content: [{
+            type: 'text',
+            text: `**Claude Code Execution Results:**
 
 **Working Directory:** ${workingDirectory}
 
@@ -209,17 +234,34 @@ ${output}
 \`\`\`
 
 **Status:** ${success ? '✅ Success' : '❌ Failed'}`
-        }],
-        isError: !success,
-        _meta: {
-          toolName: 'claude_code',
-          workingDirectory,
-          success,
-          command,
-          outputLength: output.length,
-          flags
+          }],
+          isError: !success,
+          _meta: {
+            toolName: 'claude_code',
+            workingDirectory,
+            success,
+            command,
+            outputLength: output.length,
+            cliFlags
+          }
+        };
+
+      } catch (error) {
+        // Clear the periodic updates on error
+        clearInterval(progressInterval);
+
+        if (context?.streamUpdate) {
+          context.streamUpdate('progress', {
+            phase: 'error',
+            message: `Claude CLI execution failed: ${error instanceof Error ? error.message : String(error)}`,
+            progress: 0,
+            command: command,
+            error: true
+          });
         }
-      };
+
+        throw error;
+      }
 
     } catch (error) {
       console.error('❌ [CLAUDE-CODE] Execution error:', error);
