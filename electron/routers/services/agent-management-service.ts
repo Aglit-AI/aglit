@@ -49,7 +49,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       gmail_list_messages: true,
       gmail_send_message: false, // Email sending requires approval
     },
-    argumentFlagsByTool: {},
+    toolFlags: {},
   },
   {
     id: 'browser-explorer',
@@ -88,8 +88,10 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       // Agent Builder Tools
       execute_javascript: true, // Auto-execute JavaScript with network search
     },
-    argumentFlagsByTool: {
-      claude_code: ['--scope', 'local'], // Enable MCP server integration for browser tools
+    toolFlags: {
+      claude_code: {
+        cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
+      }
     },
   },
   {
@@ -148,7 +150,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       close_browser_session: true,
       execute_javascript: true,
     },
-    argumentFlagsByTool: {},
+    toolFlags: {},
   },
   {
     id: 'web-development-agent-claude',
@@ -205,7 +207,12 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       close_browser_session: true,
       execute_javascript: true,
     },
-    argumentFlagsByTool: {},
+    toolFlags: {
+      claude_code: {
+        cliFlags: ['--scope', 'local'],
+        timeout: null
+      }
+    },
   },
 ];
 
@@ -672,7 +679,7 @@ export class AgentManagementService {
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
       contextsByTool: { ...sourceAgent.contextsByTool }, // Create a copy of the object
       autoExecuteTools: { ...sourceAgent.autoExecuteTools }, // Create a copy of the object
-      argumentFlagsByTool: { ...sourceAgent.argumentFlagsByTool } // Create a copy of the object
+      toolFlags: { ...sourceAgent.toolFlags } // Create a copy of the object
     });
 
     console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {

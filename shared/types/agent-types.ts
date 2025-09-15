@@ -1,10 +1,15 @@
 // Strongly typed tool names - add new tools here as they're registered
 export type ToolName =
   // Google Workspace tools
+  | 'google_calendar_list'
   | 'google_drive_list'
   | 'google_drive_read_file'
+  | 'google_drive_write_file'
   | 'gmail_list_messages'
   | 'gmail_send_message'
+  | 'google_gmail_list'
+  | 'google_gmail_send'
+  | 'google_find_contact'
   // System tools
   | 'get_system_prompt'
   | 'conversation_complete'
@@ -59,12 +64,25 @@ export type ToolName =
   | 'search_files'
   | 'list_directory';
 
+export interface AgentTool {
+  id: string;
+  name: string;
+  description: string;
+  providerId?: string;
+  category?: string;
+  inputSchema?: any;
+  outputSchema?: any;
+  flagsSchema?: any;
+}
+
 export interface AgentConfig {
   id: string;
   toolIds: ToolName[];
   contextsByTool: Partial<Record<ToolName, string>>;
   autoExecuteTools: Partial<Record<ToolName, boolean>>;
-  argumentFlagsByTool: Partial<Record<ToolName, string[]>>;
+  toolFlags: Partial<Record<ToolName, Record<string, any>>>;
+  // Complete tools data with schemas (populated by API)
+  tools?: AgentTool[];
   // Agent metadata
   name?: string;
   description?: string;
@@ -93,7 +111,7 @@ export interface AgentToolsResponse {
   }>;
   contexts: Record<string, string>;
   autoExecuteTools: Partial<Record<ToolName, boolean>>;
-  argumentFlags: Partial<Record<ToolName, string[]>>;
+  toolFlags: Partial<Record<ToolName, Record<string, any>>>;
   total: number;
   agentId: string;
 }
