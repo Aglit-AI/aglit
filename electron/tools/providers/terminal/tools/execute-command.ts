@@ -68,6 +68,31 @@ export class ExecuteCommandTool {
           success: { type: 'boolean', description: 'Whether command succeeded' },
           pid: { type: 'number', description: 'Process ID' }
         }
+      },
+      flagsSchema: {
+        type: 'object',
+        properties: {
+          allowedCommands: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Whitelist of allowed commands (e.g., ["ls", "git", "npm"]). If empty, all commands are allowed.'
+          },
+          restrictedPaths: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Blacklist of restricted directories that commands cannot access'
+          },
+          maxTimeout: {
+            type: 'number',
+            description: 'Maximum allowed timeout in seconds (0 = no limit)',
+            default: 0
+          },
+          allowNetworkAccess: {
+            type: 'boolean',
+            description: 'Allow commands that make network requests',
+            default: true
+          }
+        }
       }
     };
   }
@@ -84,6 +109,52 @@ export class ExecuteCommandTool {
       environment = {}
     } = args;
 
+    // Get tool flags from context
+    const flags = context?.toolFlags || {};
+    const {
+      allowedCommands = [],
+      restrictedPaths = [],
+      maxTimeout = 0,
+      allowNetworkAccess = true
+    } = flags;
+
+    // Check allowed commands whitelist
+    if (allowedCommands.length > 0) {
+      const commandName = TerminalUtils.extractCommandName(command);
+      if (!allowedCommands.some((allowed: string) => commandName.startsWith(allowed))) {
+        return {
+          content: [{
+            type: 'text',
+            text: `❌ **Command Not Allowed**\n\nThe command "${commandName}" is not in the allowed commands list.\n\nAllowed commands: ${allowedCommands.join(', ')}`
+          }],
+          isError: true
+        };
+      }
+    }
+
+    // Check restricted paths
+    const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
+    if (restrictedPaths.length > 0) {
+      const isRestricted = restrictedPaths.some((restrictedPath: string) =>
+        safeWorkingDir.includes(restrictedPath)
+      );
+      if (isRestricted) {
+        return {
+          content: [{
+            type: 'text',
+            text: `❌ **Path Restricted**\n\nAccess to directory "${safeWorkingDir}" is restricted by agent configuration.`
+          }],
+          isError: true
+        };
+      }
+    }
+
+    // Apply timeout limits
+    let effectiveTimeout = timeout;
+    if (maxTimeout > 0 && (timeout === 0 || timeout > maxTimeout * 1000)) {
+      effectiveTimeout = maxTimeout * 1000;
+    }
+
     // Security check
     if (TerminalSecurity.isDangerousCommand(command)) {
       return {
@@ -95,7 +166,6 @@ export class ExecuteCommandTool {
       };
     }
 
-    const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
     const commandName = TerminalUtils.extractCommandName(command);
     const isLongRunning = TerminalUtils.isLongRunningCommand(command);
 
@@ -133,11 +203,11 @@ export class ExecuteCommandTool {
       let stderr = '';
       const startTime = Date.now();
 
-      // Optional timeout setup (only if timeout > 0)
+      // Optional timeout setup (only if effectiveTimeout > 0)
       let timeoutId: NodeJS.Timeout | null = null;
-      if (timeout > 0) {
+      if (effectiveTimeout > 0) {
         timeoutId = setTimeout(() => {
-          console.log(`⏱️ [TERMINAL] Command timeout after ${TerminalUtils.formatDuration(timeout)}: ${commandName}`);
+          console.log(`⏱️ [TERMINAL] Command timeout after ${TerminalUtils.formatDuration(effectiveTimeout)}: ${commandName}`);
 
           // Graceful termination first
           childProcess.kill('SIGTERM');
@@ -148,7 +218,7 @@ export class ExecuteCommandTool {
               childProcess.kill('SIGKILL');
             }
           }, 5000);
-        }, timeout);
+        }, effectiveTimeout);
       }
 
       childProcess.stdout?.on('data', (data) => {

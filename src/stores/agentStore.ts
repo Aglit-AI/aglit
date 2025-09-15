@@ -27,6 +27,8 @@ export interface Agent {
   id: string;
   name: string;
   description?: string;
+  successCriteria?: string;
+  failureCriteria?: string;
   toolIds: ToolName[];
   contextsByTool?: Partial<Record<ToolName, string>>;
   systemPrompt?: string;
@@ -45,6 +47,8 @@ interface AgentState {
   setAgentContexts: (id: string, contexts: Partial<Record<ToolName, string>>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
   setAgentDescription: (id: string, description: string) => void;
+  setAgentSuccessCriteria: (id: string, successCriteria: string) => void;
+  setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
   setAgentModel: (id: string, model: string) => void;
   setAgentAutoExecuteTools: (
     id: string,
@@ -56,7 +60,8 @@ interface AgentState {
 const getDefaultAgentConfig = (): Agent => ({
   id: 'executive-assistant-default',
   name: 'Executive Assistant (Google)',
-  description: 'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
+  description:
+    'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
   toolIds: [
     'google_calendar_list',
     'google_drive_list',
@@ -66,9 +71,10 @@ const getDefaultAgentConfig = (): Agent => ({
     'google_gmail_send',
     'google_find_contact',
     'cite_document',
-    'delegate'
+    'delegate',
   ],
-  systemPrompt: 'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
+  systemPrompt:
+    'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
   model: 'qwen3:4b-instruct',
   contextsByTool: {},
   autoExecuteTools: {
@@ -157,6 +163,16 @@ export const useAgentStore = create<AgentState>()(
           agents: state.agents.map(a => (a.id === id ? { ...a, description } : a)),
         }));
       },
+      setAgentSuccessCriteria: (id: string, successCriteria: string) => {
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, successCriteria } : a)),
+        }));
+      },
+      setAgentFailureCriteria: (id: string, failureCriteria: string) => {
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, failureCriteria } : a)),
+        }));
+      },
       setAgentModel: (id: string, model: string) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, model } : a)) }));
       },
@@ -171,14 +187,16 @@ export const useAgentStore = create<AgentState>()(
     }),
     {
       name: 'agents-store',
-      onRehydrateStorage: () => async (state) => {
+      onRehydrateStorage: () => async state => {
         if (state) {
           // Load agents from backend
           const backendAgents = await loadAgentsFromBackend();
           if (backendAgents.length > 0) {
             // Replace with backend list and ensure uniqueness by id
             const seen = new Set<string>();
-            state.agents = backendAgents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
+            state.agents = backendAgents.filter(a =>
+              seen.has(a.id) ? false : (seen.add(a.id), true)
+            );
             // Set current agent to first agent if none selected
             if (!state.currentAgentId || !state.agents.find(a => a.id === state.currentAgentId)) {
               state.currentAgentId = backendAgents[0].id;
