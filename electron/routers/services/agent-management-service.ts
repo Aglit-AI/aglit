@@ -14,6 +14,7 @@ import {
 } from '../../../shared/types/api.js';
 import {
   AgentConfig,
+  AgentConfigHelpers,
   ToolName,
   AgentVersion,
   AgentVersionHistory,
@@ -25,8 +26,8 @@ import {
 import { ToolRegistry } from '../../tools/tool-registry.js';
 
 // Helper function to get tool context with fallback to default
-const getToolContext = (toolName: string, agentContexts?: Record<string, string>): string => {
-  return agentContexts?.[toolName] || `Use the ${toolName} tool`;
+const getToolContext = (toolName: ToolName, agentConfig: AgentConfig): string => {
+  return AgentConfigHelpers.getToolContext(agentConfig, toolName);
 };
 
 const DEFAULT_AGENTS: AgentConfig[] = [
@@ -42,14 +43,24 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'gmail_list_messages',
       'gmail_send_message',
     ],
-    contextsByTool: {},
-    autoExecuteTools: {
-      google_drive_list: true,
-      google_drive_read_file: true,
-      gmail_list_messages: true,
-      gmail_send_message: false, // Email sending requires approval
+    agentSpecificToolContext: {
+      google_drive_list: {
+        autoExecute: true,
+        customDescription: 'Organize and locate important documents in Google Drive'
+      },
+      google_drive_read_file: {
+        autoExecute: true,
+        customDescription: 'Read and analyze important documents from Google Drive'
+      },
+      gmail_list_messages: {
+        autoExecute: true,
+        customDescription: 'Help with professional email management and reading'
+      },
+      gmail_send_message: {
+        autoExecute: false, // Email sending requires approval
+        customDescription: 'Send professional emails and manage communication'
+      },
     },
-    toolFlags: {},
   },
   {
     id: 'browser-explorer',
@@ -72,26 +83,50 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       // Agent Builder Tools
       'execute_javascript',
     ],
-    contextsByTool: {},
-    autoExecuteTools: {
-      // Anthropic tools
-      claude_code: true, // Auto-execute Claude CLI for seamless workflows
-      // Comprehensive Browser Automation Tools
-      browse_website: true, // Auto-execute website browsing
-      get_page_elements: true, // Auto-execute page element discovery
-      click_element: true, // Auto-execute element clicking
-      input_text: true, // Auto-execute text input
-      scroll_page: true, // Auto-execute page scrolling
-      extract_page_content: true, // Auto-execute content extraction
-      search_network_logs: true, // Auto-execute network log search
-      close_browser_session: true, // Auto-execute session closing
-      // Agent Builder Tools
-      execute_javascript: true, // Auto-execute JavaScript with network search
-    },
-    toolFlags: {
+    agentSpecificToolContext: {
       claude_code: {
-        cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
-      }
+        autoExecute: true,
+        customDescription: 'Execute Claude CLI for seamless workflows',
+        securitySettings: {
+          cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
+        }
+      },
+      browse_website: {
+        autoExecute: true,
+        customDescription: 'Navigate websites and capture screenshots for analysis'
+      },
+      get_page_elements: {
+        autoExecute: true,
+        customDescription: 'Discover and analyze page elements for interaction'
+      },
+      click_element: {
+        autoExecute: true,
+        customDescription: 'Click on page elements for user interaction'
+      },
+      input_text: {
+        autoExecute: true,
+        customDescription: 'Input text into forms and fields'
+      },
+      scroll_page: {
+        autoExecute: true,
+        customDescription: 'Scroll pages to reveal content'
+      },
+      extract_page_content: {
+        autoExecute: true,
+        customDescription: 'Extract and analyze page content'
+      },
+      search_network_logs: {
+        autoExecute: true,
+        customDescription: 'Search network logs for API calls and data'
+      },
+      close_browser_session: {
+        autoExecute: true,
+        customDescription: 'Close browser sessions when done'
+      },
+      execute_javascript: {
+        autoExecute: true,
+        customDescription: 'Execute JavaScript with network search capabilities'
+      },
     },
   },
   {
@@ -127,30 +162,27 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'close_browser_session',
       'execute_javascript',
     ],
-    contextsByTool: {},
-    autoExecuteTools: {
-      get_system_prompt: true,
-      conversation_complete: true,
-      conversation_failed: true,
-      prompt_user: true,
-      list_tool_names: true,
-      get_tool_details: true,
-      execute_tool: true,
-      create_agent: true,
-      update_agent: true,
-      create_tool: true,
-      // Comprehensive Browser Automation Tools (superset of Browser Explorer)
-      browse_website: true,
-      get_page_elements: true,
-      click_element: true,
-      input_text: true,
-      scroll_page: true,
-      extract_page_content: true,
-      search_network_logs: true,
-      close_browser_session: true,
-      execute_javascript: true,
+    agentSpecificToolContext: {
+      get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
+      conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
+      conversation_failed: { autoExecute: true, customDescription: 'Mark conversations as failed' },
+      prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
+      list_tool_names: { autoExecute: true, customDescription: 'List available tools for agent building' },
+      get_tool_details: { autoExecute: true, customDescription: 'Get detailed tool specifications' },
+      execute_tool: { autoExecute: true, customDescription: 'Execute tools for active testing' },
+      create_agent: { autoExecute: true, customDescription: 'Create new AI agents' },
+      update_agent: { autoExecute: true, customDescription: 'Update existing AI agents' },
+      create_tool: { autoExecute: true, customDescription: 'Create custom tools for agents' },
+      browse_website: { autoExecute: true, customDescription: 'Browse websites for integration research' },
+      get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for automation' },
+      click_element: { autoExecute: true, customDescription: 'Click elements for workflow testing' },
+      input_text: { autoExecute: true, customDescription: 'Input text for form automation' },
+      scroll_page: { autoExecute: true, customDescription: 'Scroll pages for content discovery' },
+      extract_page_content: { autoExecute: true, customDescription: 'Extract content for analysis' },
+      search_network_logs: { autoExecute: true, customDescription: 'Search network logs for API discovery' },
+      close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions cleanly' },
+      execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced automation' },
     },
-    toolFlags: {},
   },
   {
     id: 'web-development-agent-claude',
@@ -166,12 +198,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'prompt_user',
       // Claude Code tool
       'claude_code',
-      // Terminal tools for command execution and file operations
+      // Terminal tools for command execution
       'execute_command',
-      'read_file',
-      'write_file',
-      'search_files',
-      'list_directory',
       // Browser automation tools for testing
       'browse_website',
       'get_page_elements',
@@ -183,44 +211,42 @@ const DEFAULT_AGENTS: AgentConfig[] = [
       'close_browser_session',
       'execute_javascript',
     ],
-    contextsByTool: {},
-    autoExecuteTools: {
-      get_system_prompt: true,
-      conversation_complete: true,
-      conversation_failed: true,
-      prompt_user: true,
-      claude_code: false, // Require approval for code execution
-      // Terminal tools
-      execute_command: false, // Require approval for command execution
-      read_file: true, // Auto-execute file reads
-      write_file: false, // Require approval for file writes
-      search_files: true, // Auto-execute searches
-      list_directory: true, // Auto-execute directory listings
-      // Browser automation tools
-      browse_website: true,
-      get_page_elements: true,
-      click_element: true,
-      input_text: true,
-      scroll_page: true,
-      extract_page_content: true,
-      search_network_logs: true,
-      close_browser_session: true,
-      execute_javascript: true,
-    },
-    toolFlags: {
+    agentSpecificToolContext: {
+      get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
+      conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
+      conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
+      prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
       claude_code: {
-        cliFlags: [
-          '--scope', 'local', // Enable MCP server integration for browser tools
-          '--mcp-config', JSON.stringify({
-            "browser-tools": {
-              "command": "node",
-              "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
-              "env": {}
-            }
-          })
-        ],
-        timeout: null
-      }
+        autoExecute: false, // Require approval for code execution
+        customDescription: 'Execute Claude Code CLI for development tasks',
+        securitySettings: {
+          cliFlags: [
+            '--dangerously-skip-permissions',
+            '--scope', 'local',
+            '--mcp-config', JSON.stringify({
+              "browser-tools": {
+                "command": "node",
+                "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
+                "env": {}
+              }
+            })
+          ],
+          timeout: null
+        }
+      },
+      execute_command: {
+        autoExecute: false, // Require approval for command execution
+        customDescription: 'Execute terminal commands for development tasks'
+      },
+      browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
+      get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
+      click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
+      input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
+      scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
+      extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
+      search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
+      close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
+      execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
     },
   },
 ];
@@ -486,8 +512,7 @@ export class AgentManagementService {
     const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
-      contextsByTool: agentConfig.contextsByTool || {},
-      autoExecuteTools: agentConfig.autoExecuteTools || {},
+      agentSpecificToolContext: agentConfig.agentSpecificToolContext || {},
       version: version,
       createdAt: now,
       updatedAt: now
@@ -623,26 +648,28 @@ export class AgentManagementService {
       warnings.push('No model specified, will use default');
     }
 
-    // Validate autoExecuteTools configuration
-    if (agentConfig.autoExecuteTools) {
-      for (const [toolId, autoExecute] of Object.entries(agentConfig.autoExecuteTools)) {
+    // Validate agentSpecificToolContext configuration
+    if (agentConfig.agentSpecificToolContext) {
+      for (const [toolId, toolContext] of Object.entries(agentConfig.agentSpecificToolContext)) {
         if (!agentConfig.toolIds.includes(toolId as any)) {
-          warnings.push(`autoExecuteTools contains tool '${toolId}' not in toolIds`);
+          warnings.push(`agentSpecificToolContext contains tool '${toolId}' not in toolIds`);
         }
-        if (typeof autoExecute !== 'boolean') {
-          errors.push(`autoExecuteTools.${toolId} must be boolean`);
-        }
-      }
-    }
 
-    // Validate contextsByTool configuration
-    if (agentConfig.contextsByTool) {
-      for (const [toolId, context] of Object.entries(agentConfig.contextsByTool)) {
-        if (!agentConfig.toolIds.includes(toolId as any)) {
-          warnings.push(`contextsByTool contains tool '${toolId}' not in toolIds`);
-        }
-        if (typeof context !== 'string') {
-          errors.push(`contextsByTool.${toolId} must be string`);
+        if (toolContext) {
+          // Validate custom description
+          if (toolContext.customDescription && typeof toolContext.customDescription !== 'string') {
+            errors.push(`agentSpecificToolContext.${toolId}.customDescription must be string`);
+          }
+
+          // Validate auto-execute setting
+          if (toolContext.autoExecute !== undefined && typeof toolContext.autoExecute !== 'boolean') {
+            errors.push(`agentSpecificToolContext.${toolId}.autoExecute must be boolean`);
+          }
+
+          // Validate security settings
+          if (toolContext.securitySettings && typeof toolContext.securitySettings !== 'object') {
+            errors.push(`agentSpecificToolContext.${toolId}.securitySettings must be object`);
+          }
         }
       }
     }

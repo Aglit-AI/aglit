@@ -2,37 +2,38 @@ import React, { useState } from 'react';
 
 import { Check, ChevronDown, Play, Settings } from 'lucide-react';
 
+import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
 
 interface ToolCardProps {
   tool: MCPTool;
   isSelected: boolean;
-  toolFlags: Record<string, any>;
+  toolContext?: AgentToolContext;
   showTestButtons: boolean;
   onToggle: () => void;
   onTestTool: () => void;
   onConfigureTool: () => void;
-  onToolFlagsChange: (flags: Record<string, any>) => void;
+  onToolContextChange: (context: Partial<AgentToolContext>) => void;
   getToolDisplayName: (tool: MCPTool) => string;
 }
 
 export function ToolCard({
   tool,
   isSelected,
-  toolFlags,
+  toolContext,
   showTestButtons,
   onToggle,
   onTestTool,
   onConfigureTool,
-  onToolFlagsChange,
+  onToolContextChange,
   getToolDisplayName,
 }: ToolCardProps) {
   const [expandedFlags, setExpandedFlags] = useState(false);
 
   const renderFlagInput = (flagName: string, flagSchema: any, currentValue: any) => {
     const handleFlagChange = (value: any) => {
-      const updatedFlags = { ...toolFlags, [flagName]: value };
-      onToolFlagsChange(updatedFlags);
+      const updatedSecuritySettings = { ...toolContext?.securitySettings, [flagName]: value };
+      onToolContextChange({ securitySettings: updatedSecuritySettings });
     };
 
     switch (flagSchema.type) {
