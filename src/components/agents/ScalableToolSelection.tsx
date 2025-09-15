@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Filter, Play, Search } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Play,
+  Search,
+  Settings,
+} from 'lucide-react';
 
 import { MCPTool } from '../../hooks/useTools';
 
@@ -9,9 +18,11 @@ interface ScalableToolSelectionProps {
   selectedTools: Record<string, boolean>;
   contexts: Record<string, string>;
   autoExecuteTools: Record<string, boolean>;
+  toolFlags: Record<string, Record<string, any>>;
   onToggleTool: (toolId: string) => void;
   onContextChange: (toolId: string, context: string) => void;
   onToggleAutoExecute: (toolId: string) => void;
+  onToolFlagsChange: (toolId: string, flags: Record<string, any>) => void;
   onTestTool?: (tool: MCPTool) => Promise<any>;
   showTestButtons?: boolean;
 }
@@ -21,9 +32,11 @@ export function ScalableToolSelection({
   selectedTools,
   contexts,
   autoExecuteTools,
+  toolFlags,
   onToggleTool,
   onContextChange,
   onToggleAutoExecute,
+  onToolFlagsChange,
   onTestTool,
   showTestButtons = false,
 }: ScalableToolSelectionProps) {
@@ -35,6 +48,7 @@ export function ScalableToolSelection({
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 4;
   const filterDropdownRef = useRef<HTMLDivElement>(null);
+  const [expandedFlags, setExpandedFlags] = useState<Record<string, boolean>>({});
 
   // Get unique categories and providers
   const categories = useMemo(() => {
@@ -118,6 +132,118 @@ export function ScalableToolSelection({
       } catch (error) {
         console.error('Tool test failed:', error);
       }
+    }
+  };
+
+  const renderFlagInput = (
+    toolId: string,
+    flagName: string,
+    flagSchema: any,
+    currentValue: any
+  ) => {
+    const handleFlagChange = (value: any) => {
+      const currentFlags = toolFlags[toolId] || {};
+      const updatedFlags = { ...currentFlags, [flagName]: value };
+      onToolFlagsChange(toolId, updatedFlags);
+    };
+
+    switch (flagSchema.type) {
+      case 'boolean':
+        return (
+          <label key={flagName} className="flex items-center justify-between py-1">
+            <span className="text-xs text-white/80 flex-1">
+              {flagSchema.description || flagName}
+            </span>
+            <div className="relative ml-2">
+              <input
+                type="checkbox"
+                className="sr-only"
+                checked={currentValue || flagSchema.default || false}
+                onChange={e => handleFlagChange(e.target.checked)}
+              />
+              <div
+                className={`w-6 h-3 rounded-full transition-all duration-200 flex items-center cursor-pointer ${
+                  currentValue || flagSchema.default ? 'bg-white/30' : 'bg-white/10'
+                }`}
+                onClick={() => handleFlagChange(!(currentValue || flagSchema.default))}
+              >
+                <div
+                  className={`w-2 h-2 bg-white rounded-full shadow-sm transition-transform duration-200 ${
+                    currentValue || flagSchema.default
+                      ? 'transform translate-x-3'
+                      : 'transform translate-x-0.5'
+                  }`}
+                />
+              </div>
+            </div>
+          </label>
+        );
+
+      case 'number': {
+        // Show blank field if value is 0, null, or undefined (unless 0 is explicitly set by user)
+        const displayValue =
+          currentValue !== null && currentValue !== undefined && currentValue !== 0
+            ? currentValue.toString()
+            : '';
+
+        return (
+          <div key={flagName} className="py-1">
+            <label className="block text-xs text-white/80 mb-1">
+              {flagSchema.description || flagName}
+            </label>
+            <input
+              type="number"
+              value={displayValue}
+              onChange={e => {
+                const value = e.target.value === '' ? null : Number(e.target.value);
+                handleFlagChange(value);
+              }}
+              className="w-full px-2 py-1 bg-white/20 border-0 rounded text-xs text-white placeholder-white/60 focus:ring-1 focus:ring-white/30 focus:bg-white/25"
+              placeholder={flagSchema.description?.includes('leave blank') ? '' : '0'}
+            />
+          </div>
+        );
+      }
+
+      case 'array': {
+        const arrayValue = currentValue || flagSchema.default || [];
+        return (
+          <div key={flagName} className="py-1">
+            <label className="block text-xs text-white/80 mb-1">
+              {flagSchema.description || flagName}
+            </label>
+            <textarea
+              rows={2}
+              value={Array.isArray(arrayValue) ? arrayValue.join(', ') : ''}
+              onChange={e => {
+                const value = e.target.value
+                  .split(',')
+                  .map(v => v.trim())
+                  .filter(v => v);
+                handleFlagChange(value);
+              }}
+              className="w-full px-2 py-1 bg-white/20 border-0 rounded text-xs resize-none text-white placeholder-white/60 focus:ring-1 focus:ring-white/30 focus:bg-white/25"
+              placeholder="Enter comma-separated values"
+            />
+          </div>
+        );
+      }
+
+      default:
+        return (
+          <div key={flagName} className="py-1">
+            <label className="block text-xs text-white/80 mb-1">
+              {flagSchema.description || flagName}
+            </label>
+            <input
+              type="text"
+              value={currentValue || flagSchema.default || ''}
+              onChange={e => handleFlagChange(e.target.value)}
+              className="w-full px-2 py-1 bg-white/20 border-0 rounded text-xs text-white placeholder-white/60 focus:ring-1 focus:ring-white/30 focus:bg-white/25"
+              placeholder={flagSchema.default || ''}
+            />
+          </div>
+        );
     }
   };
 
@@ -301,6 +427,50 @@ export function ScalableToolSelection({
                             </p>
                           )
                         )}
+
+                        {/* Tool Configuration Flags */}
+                        {selectedTools[tool.id] &&
+                          tool.flagsSchema &&
+                          tool.flagsSchema.properties && (
+                            <div className="mb-2">
+                              <button
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setExpandedFlags(prev => ({
+                                    ...prev,
+                                    [tool.id]: !prev[tool.id],
+                                  }));
+                                }}
+                                className="flex items-center gap-2 w-full py-1 text-white/90 hover:text-white transition-colors"
+                              >
+                                <Settings size={10} />
+                                <span className="text-xs font-medium">Configuration</span>
+                                <ChevronDown
+                                  size={10}
+                                  className={`transition-transform ${
+                                    expandedFlags[tool.id] ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+
+                              {expandedFlags[tool.id] && (
+                                <div className="mt-2 p-2 bg-white/10 rounded border border-white/20">
+                                  <div className="space-y-2">
+                                    {Object.entries(tool.flagsSchema.properties || {}).map(
+                                      ([flagName, flagSchema]) =>
+                                        renderFlagInput(
+                                          tool.id,
+                                          flagName,
+                                          flagSchema,
+                                          toolFlags[tool.id]?.[flagName]
+                                        )
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             {showTestButtons && (

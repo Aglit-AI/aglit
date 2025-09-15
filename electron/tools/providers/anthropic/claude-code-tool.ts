@@ -53,6 +53,20 @@ export class ClaudeCodeToolProvider implements ToolProvider {
             success: { type: 'boolean', description: 'Whether the execution was successful' },
             workingDirectory: { type: 'string', description: 'The directory where the command was executed' }
           }
+        },
+        flagsSchema: {
+          type: 'object',
+          properties: {
+            cliFlags: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'CLI flags to apply (e.g., ["--scope", "local", "--verbose"])'
+            },
+            timeout: {
+              type: 'number',
+              description: 'Execution timeout in seconds (leave blank for no timeout)'
+            }
+          }
         }
       }
     ];
@@ -100,16 +114,39 @@ export class ClaudeCodeToolProvider implements ToolProvider {
         };
       }
 
-      // Get additional argument flags from agent configuration if available
-      const additionalFlags = await this.getAdditionalFlags(context);
+      // Get tool flags from context
+      const flags = context?.toolFlags || {};
+      const {
+        cliFlags = [],
+        timeout = 0,
+        allowFileOperations = true,
+        allowGitOperations = true,
+        workingDirectoryRestrictions = []
+      } = flags;
+
+      // Check working directory restrictions
+      if (workingDirectoryRestrictions.length > 0) {
+        const isAllowed = workingDirectoryRestrictions.some((allowed: string) =>
+          workingDirectory.startsWith(allowed)
+        );
+        if (!isAllowed) {
+          return {
+            content: [{
+              type: 'text',
+              text: `❌ **Directory Not Allowed**\n\nClaude Code cannot execute in "${workingDirectory}".\n\nAllowed directories: ${workingDirectoryRestrictions.join(', ')}`
+            }],
+            isError: true
+          };
+        }
+      }
 
       // Build Claude CLI command with stdin pipe to avoid hanging
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
       let command = `echo "" | ${claudeCliName}`;
 
-      // Add additional flags from agent configuration
-      if (additionalFlags.length > 0) {
-        command += ` ${additionalFlags.join(' ')}`;
+      // Add CLI flags from tool configuration
+      if (cliFlags.length > 0) {
+        command += ` ${cliFlags.join(' ')}`;
       }
 
       // Add print flag for non-interactive mode
@@ -126,12 +163,13 @@ export class ClaudeCodeToolProvider implements ToolProvider {
 
       console.log(`🤖 [CLAUDE-CODE] Executing Claude CLI in ${workingDirectory}: "${prompt.substring(0, 100)}${prompt.length > 100 ? '...' : ''}"`);
 
-      // Execute Claude CLI using the execute_command tool with streaming enabled (no timeout)
+      // Execute Claude CLI using the execute_command tool with streaming enabled
       const executeResult = await this.toolRegistry.executeTool(
         'execute_command',
         {
           command,
           workingDirectory,
+          timeout: timeout > 0 ? timeout * 1000 : 0, // Convert seconds to milliseconds
           streaming: true // Enable streaming for real-time debugging
         },
         context?.userId || 'system',
@@ -170,7 +208,7 @@ ${output}
           success,
           command,
           outputLength: output.length,
-          additionalFlags
+          flags
         }
       };
 
@@ -187,22 +225,6 @@ ${output}
     }
   }
 
-  /**
-   * Get additional argument flags from agent configuration
-   */
-  private async getAdditionalFlags(context?: ToolExecutionContext): Promise<string[]> {
-    if (!context?.agentId) {
-      return [];
-    }
-
-    try {
-      const agentConfig = await this.agentManagementService.getAgent(context.agentId);
-      return agentConfig?.argumentFlagsByTool?.['claude_code'] || [];
-    } catch (error) {
-      console.warn(`⚠️ [CLAUDE-CODE] Failed to get agent config for ${context.agentId}:`, error);
-      return [];
-    }
-  }
 
   /**
    * Extract output from execute_command tool result

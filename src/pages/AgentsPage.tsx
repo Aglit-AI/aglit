@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Settings, Upload } from 'lucide-react';
@@ -11,8 +11,8 @@ import { GradientButton } from '../components/universal/GradientButton';
 import { useGetAgent } from '../hooks/useAgents';
 import { useTools } from '../hooks/useChat';
 import { MCPTool, useAgentTools } from '../hooks/useTools';
-import { useAgentStore } from '../stores/agentStore';
 import api from '../services/api';
+import { useAgentStore } from '../stores/agentStore';
 
 export function AgentsPage() {
   const {
@@ -31,15 +31,20 @@ export function AgentsPage() {
   const current = agents.find(a => a.id === currentAgentId) || null;
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [autoExecuteSettings, setAutoExecuteSettings] = useState<Record<string, boolean>>({});
+  const [toolFlags, setToolFlags] = useState<Record<string, Record<string, any>>>({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'versions'>('configuration');
-  const { getUserTools, getAgentToolsById, executeAgentTool, updateAgentTools } = useAgentTools();
+  const [activeTab, setActiveTab] = useState<'configuration' | 'tools' | 'versions'>(
+    'configuration'
+  );
+  const { getUserTools, executeAgentTool, updateAgentTools } = useAgentTools();
   const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
 
   // Publish modal state
   const [showPublishModal, setShowPublishModal] = useState(false);
-  const [claudeConfigStatus, setClaudeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
+  const [claudeConfigStatus, setClaudeConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
 
   const handlePublishToClaude = async () => {
     if (!current) return;
@@ -65,12 +70,32 @@ export function AgentsPage() {
     }
   };
 
-  // Use the useTools hook with React Query - this automatically fetches tools
-  // Don't pass agentId - we want to see ALL available tools for configuration
+  // Get all available tools from the tools endpoint for tool selection
   const { data: allToolsRaw = [], isLoading: toolsLoading, error: toolsError } = useTools();
 
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');
+
+  // Enhance allTools with schema data from agent's tools if available
+  const enhancedTools = useMemo(() => {
+    if (!agentConfig?.tools) return allTools;
+
+    const agentToolsMap = new Map(agentConfig.tools.map(tool => [tool.id, tool]));
+
+    return allTools.map(tool => {
+      const agentTool = agentToolsMap.get(tool.id);
+      if (agentTool) {
+        // Merge the enhanced schema data from agent's tools
+        return {
+          ...tool,
+          inputSchema: agentTool.inputSchema || tool.inputSchema,
+          outputSchema: agentTool.outputSchema || tool.outputSchema,
+          flagsSchema: agentTool.flagsSchema || tool.flagsSchema,
+        };
+      }
+      return tool;
+    });
+  }, [allTools, agentConfig?.tools]);
 
   // Shared New Agent modal
   const [showCreateAgent, setShowCreateAgent] = useState(false);
@@ -88,13 +113,21 @@ export function AgentsPage() {
 
     // Set contexts from agent config (contexts field)
     const ctx: Record<string, string> = {};
-    for (const t of allTools) {
+
+    // Use agent's tools data if available, otherwise fall back to enhancedTools
+    const toolsToProcess =
+      agentConfig.tools || enhancedTools.filter(tool => toolIds.includes(tool.id as ToolName));
+
+    for (const t of toolsToProcess) {
       ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
     }
     setContexts(ctx);
 
     // Set auto-execute settings from backend
     setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
+
+    // Set tool flags from backend
+    setToolFlags(agentConfig.toolFlags || {});
 
     // Update the agent in the store with the loaded data
     setAgentTools(current.id, toolIds);
@@ -112,9 +145,11 @@ export function AgentsPage() {
     currentAgentId,
     agentConfig,
     agentLoading,
-    allTools.length,
+    enhancedTools.length,
     setAgentTools,
     setAgentAutoExecuteTools,
+    renameAgent,
+    setAgentDescription,
   ]);
 
   const openCreateAgentModal = () => setShowCreateAgent(true);
@@ -127,7 +162,7 @@ export function AgentsPage() {
   const handleSave = async () => {
     if (!current) return;
     setSaveStatus('saving');
-    const names = allTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
+    const names = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
     setAgentTools(current.id, names);
     setAgentAutoExecuteTools(current.id, autoExecuteSettings);
 
@@ -136,7 +171,7 @@ export function AgentsPage() {
       for (const n of names) {
         contextsToSave[n] = contexts[n] || '';
       }
-      await updateAgentTools(current.id, names, contextsToSave, autoExecuteSettings);
+      await updateAgentTools(current.id, names, contextsToSave, autoExecuteSettings, toolFlags);
       // persist in local store as well
       useAgentStore.getState().setAgentContexts(current.id, contextsToSave);
       setSaveStatus('saved');
@@ -153,12 +188,19 @@ export function AgentsPage() {
     const sel: Record<string, boolean> = {};
     agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
     setSelected(sel);
+
     const ctx: Record<string, string> = {};
-    for (const t of allTools) {
+    // Use agent's tools data if available, otherwise fall back to enhancedTools
+    const toolsToProcess =
+      agentConfig.tools ||
+      enhancedTools.filter(tool => agentConfig.toolIds.includes(tool.id as ToolName));
+
+    for (const t of toolsToProcess) {
       ctx[t.id] = agentConfig.contextsByTool?.[t.id as ToolName] || t.description || '';
     }
     setContexts(ctx);
     setAutoExecuteSettings(agentConfig.autoExecuteTools || {});
+    setToolFlags(agentConfig.toolFlags || {});
     setSaveStatus('idle');
   };
 
@@ -177,7 +219,11 @@ export function AgentsPage() {
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
-      <div className={"pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 glass-light transition-all duration-300 h-full flex flex-col min-h-0"}>
+      <div
+        className={
+          'pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
+        }
+      >
         <div className="flex items-center mb-4">
           <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
             Agents
@@ -262,17 +308,21 @@ export function AgentsPage() {
               agent={current}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
-              allTools={allTools}
+              allTools={enhancedTools}
               toolsLoading={toolsLoading}
               toolsError={toolsError}
               selectedTools={selected}
               contexts={contexts}
               autoExecuteSettings={autoExecuteSettings}
+              toolFlags={toolFlags}
               onToggleTool={handleToggle}
               onContextChange={(toolName, context) =>
                 setContexts(prev => ({ ...prev, [toolName]: context }))
               }
               onToggleAutoExecute={handleToggleAutoExecute}
+              onToolFlagsChange={(toolName, flags) =>
+                setToolFlags(prev => ({ ...prev, [toolName]: flags }))
+              }
               onTestTool={handleTestTool}
               handleSave={handleSave}
               handleRevert={handleRevert}
@@ -296,14 +346,28 @@ export function AgentsPage() {
                   >
                     {/* Modal Header with X close */}
                     <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-                      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Publish</h2>
+                      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                        Publish
+                      </h2>
                       <button
                         onClick={() => setShowPublishModal(false)}
                         className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
                         aria-label="Close"
                       >
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                          <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          <path
+                            d="M12 4L4 12M4 4l8 8"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
                         </svg>
                       </button>
                     </div>
@@ -312,7 +376,9 @@ export function AgentsPage() {
                     <div className="px-6 pt-4 border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
                       <div className="flex items-center gap-4">
                         <button className="inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium border-b-2 border-emerald-500 text-emerald-600 dark:text-emerald-400">
-                          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">C</span>
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">
+                            C
+                          </span>
                           Claude Desktop (Local)
                         </button>
                       </div>
@@ -321,7 +387,8 @@ export function AgentsPage() {
                     {/* Content */}
                     <div className="p-6 space-y-4">
                       <p className="text-xs text-neutral-700 dark:text-neutral-300">
-                        Publishing will restart Claude Desktop. After it restarts, manually enable this agent in Claude Desktop’s Tools section.
+                        Publishing will restart Claude Desktop. After it restarts, manually enable
+                        this agent in Claude Desktop’s Tools section.
                       </p>
 
                       <GradientButton

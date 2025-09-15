@@ -37,7 +37,35 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
-  // Get agent data
+  // Get all available tools with complete schemas (for agent configuration UI)
+  router.get('/tools', async (req, res) => {
+    try {
+      // Get all tools from the registry with complete schemas
+      const allTools = deps.toolRegistry.getAllTools();
+
+      // Filter out system tools as they shouldn't be configurable per agent
+      const configurableTools = allTools.filter(tool => tool.providerId !== 'system');
+
+      // Return tools with complete schema information
+      const toolsWithSchemas = configurableTools.map(tool => ({
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        providerId: tool.providerId,
+        category: tool.category,
+        inputSchema: tool.inputSchema,
+        outputSchema: tool.outputSchema,
+        flagsSchema: tool.flagsSchema
+      }));
+
+      res.json({ tools: toolsWithSchemas });
+    } catch (error) {
+      console.error('Get all tools error:', error);
+      res.status(500).json({ error: 'Failed to get tools' });
+    }
+  });
+
+  // Get agent data with complete tool information
   router.get('/:agentId', async (req, res) => {
     try {
       const { agentId } = req.params;
@@ -47,7 +75,34 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      res.json(agent);
+      // Get all tools from the registry with complete schemas
+      const allTools = deps.toolRegistry.getAllTools();
+
+      // Get tools for this agent with complete data including flagsSchema
+      const agentTools = allTools.filter(tool =>
+        agent.toolIds.includes(tool.id as any)
+      ).map(tool => ({
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        providerId: tool.providerId,
+        category: tool.category,
+        inputSchema: tool.inputSchema,
+        outputSchema: tool.outputSchema,
+        flagsSchema: tool.flagsSchema
+      }));
+
+      // Return agent with embedded tools data
+      const agentWithTools = {
+        ...agent,
+        tools: agentTools,
+        // Include tool-specific configuration for easy access
+        contextsByTool: agent.contextsByTool || {},
+        autoExecuteTools: agent.autoExecuteTools || {},
+        toolFlags: agent.toolFlags || {}
+      };
+
+      res.json(agentWithTools);
     } catch (error) {
       console.error('Get agent error:', error);
       res.status(500).json({ error: 'Failed to get agent' });
@@ -86,44 +141,6 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
-  // Get agent tools
-  router.get('/:agentId/tools', async (req, res) => {
-    try {
-      const { agentId } = req.params;
-      const agent = await agentManagementService.getAgent(agentId);
-
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      // Get all tools from the registry
-      const allTools = deps.toolRegistry.getAllTools();
-      
-      // Filter tools that are available to this agent
-      const agentTools = allTools.filter(tool => 
-        agent.toolIds.includes(tool.id as any)
-      ).map(tool => ({
-        id: tool.id,
-        name: tool.name,
-        description: tool.description,
-        providerId: tool.providerId,
-        category: tool.category
-      }));
-
-      // Return in expected format matching AgentToolsResponse
-      res.json({
-        tools: agentTools,
-        contexts: agent.contextsByTool || {},
-        autoExecuteTools: agent.autoExecuteTools || {},
-        argumentFlags: agent.argumentFlagsByTool || {},
-        total: agentTools.length,
-        agentId
-      });
-    } catch (error) {
-      console.error('Get agent tools error:', error);
-      res.status(500).json({ error: 'Failed to get agent tools' });
-    }
-  });
 
   // MCP-compliant tools execution endpoint with optional streaming
   router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
