@@ -18,7 +18,7 @@ import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
 import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
-import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider.js';
 import { ChatService } from '../services/chat-service.js';
 import { UserToolsService } from './services/user-tools-service.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
@@ -369,8 +369,8 @@ export function createMCPRouter(config: MCPRouterConfig) {
       try {
         // Create UserToolsService for custom tool storage
         const userToolsService = new UserToolsService(oauthManager, toolRegistry);
-        const agentBuilderToolsProvider = new AgentBuilderToolsProvider(toolRegistry, agentManagementService, userToolsService);
-        await toolRegistry.registerProvider(agentBuilderToolsProvider);
+        const agentBuilderProvider = new AgentBuilderProvider(toolRegistry, agentManagementService, userToolsService);
+        await toolRegistry.registerProvider(agentBuilderProvider);
         console.log('✅ Agent Builder tools provider registered with custom tool storage');
       } catch (error) {
         console.warn('⚠️ Failed to register Agent Builder tools provider:', error);

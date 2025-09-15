@@ -24,7 +24,7 @@ import { googleDriveReadTool } from '../tools/providers/google/google-drive-read
 import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
 import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
-import { AgentBuilderToolsProvider } from '../tools/providers/agent-builder/agent-builder-tools.js';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider.js';
 import { UserToolsService } from './services/user-tools-service.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
@@ -196,8 +196,8 @@ export class MCPRouterService {
 
       // Register Agent Builder tools provider
       const userToolsService = container.resolve(UserToolsService);
-      const agentBuilderToolsProvider = new AgentBuilderToolsProvider(this.toolRegistry, this.agentManagementService, userToolsService);
-      await this.toolRegistry.registerProvider(agentBuilderToolsProvider);
+      const agentBuilderProvider = new AgentBuilderProvider(this.toolRegistry, this.agentManagementService, userToolsService);
+      await this.toolRegistry.registerProvider(agentBuilderProvider);
       console.log('✅ Agent Builder tools provider registered with custom tool storage');
 
       // Register Browser provider (modular architecture with enhanced network logging)

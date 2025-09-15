@@ -398,29 +398,28 @@ async function initializeServices() {
 
       // Mount static routes AFTER parameterized routes
       console.log('🔧 Mounting routers...');
-      console.log('🔧 Mounting MCP router...');
-      expressApp.use('/mcp', mcpRouterInstance);
-      console.log('✅ MCP router mounted');
 
-      console.log('🔧 Mounting agents router...');
-      expressApp.use('/agents', agentRouter);
-      console.log('✅ Agents router mounted');
+      // Helper function to validate router before mounting
+      const validateAndMountRouter = (path: string, router: any, name: string) => {
+        console.log(`🔧 Mounting ${name} router...`);
+        console.log(`🔍 [DEBUG] ${name} router type:`, typeof router);
+        console.log(`🔍 [DEBUG] ${name} router constructor:`, router?.constructor?.name);
 
-      console.log('🔧 Mounting user router...');
-      expressApp.use('/user', userRouter);
-      console.log('✅ User router mounted');
+        if (typeof router === 'function') {
+          expressApp.use(path, router);
+          console.log(`✅ ${name} router mounted`);
+        } else {
+          console.error(`❌ Invalid ${name} router - not a function:`, router);
+          throw new Error(`${name} router is not a valid Express router function`);
+        }
+      };
 
-      console.log('🔧 Mounting chat router...');
-      expressApp.use('/chats', chatRouter);
-      console.log('✅ Chat router mounted');
-
-      console.log('🔧 Mounting model router...');
-      expressApp.use('/models', modelRouter);
-      console.log('✅ Model router mounted');
-
-      console.log('🔧 Mounting proxy router...');
-      expressApp.use('/proxy', proxyRouter);
-      console.log('✅ Proxy router mounted');
+      validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP');
+      validateAndMountRouter('/agents', agentRouter, 'Agents');
+      validateAndMountRouter('/user', userRouter, 'User');
+      validateAndMountRouter('/chats', chatRouter, 'Chat');
+      validateAndMountRouter('/models', modelRouter, 'Model');
+      validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
 
       console.log('✅ All routers mounted successfully');
       

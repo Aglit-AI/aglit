@@ -10,6 +10,7 @@ export interface Tool {
   category: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
+  flagsSchema?: ExtendedJSONSchema;
   providerId?: string;
   requiresAuth?: boolean;
   maxTimeout?: number; // Maximum execution timeout in milliseconds
@@ -22,6 +23,7 @@ export interface ToolExecutionContext {
   chatId?: string;
   chat?: any; // The actual chat object with contextVariables and contextVectorSets
   agentId?: string; // The agent ID for context-specific tool execution
+  toolFlags?: Record<string, any>; // Tool-specific configuration flags
   streamUpdate?: (type: string, data: any) => void;
 }
 
@@ -45,6 +47,7 @@ export interface ToolProvider {
 export interface ToolRegistryDependencies {
   oauthManager?: OAuthManager;
   chatService?: ChatService;
+  agentManagementService?: any; // Import would be circular, use any for now
 }
 
 @injectable()
@@ -53,10 +56,12 @@ export class ToolRegistry {
   private providers: ToolProvider[] = [];
   private oauthManager?: OAuthManager;
   private chatService?: ChatService;
+  private agentManagementService?: any;
 
   constructor(dependencies: ToolRegistryDependencies = {}) {
     this.oauthManager = dependencies.oauthManager;
     this.chatService = dependencies.chatService;
+    this.agentManagementService = dependencies.agentManagementService;
     
     console.log('🔧 ToolRegistry initialized');
   }
@@ -89,6 +94,10 @@ export class ToolRegistry {
     // Register all tools from the provider
     const tools = provider.getTools();
     for (const tool of tools) {
+      // Validate that tool has a category
+      if (!tool.category) {
+        console.warn(`Warning: Tool '${tool.id || tool.name}' from provider '${provider.name}' is missing a category. This may affect filtering.`);
+      }
       // Create a tool with execute method that delegates to the provider
       // Map ExtendedTool fields to Tool fields for compatibility
       const toolWithExecute: Tool = {
@@ -250,12 +259,24 @@ export class ToolRegistry {
     }
 
     try {
+      // Get tool flags from agent configuration
+      let toolFlags: Record<string, any> = {};
+      if (agentId && this.agentManagementService) {
+        try {
+          const agentConfig = await this.agentManagementService.getAgent(agentId);
+          toolFlags = agentConfig?.toolFlags?.[name] || {};
+        } catch (error) {
+          console.warn(`⚠️ [TOOL REGISTRY] Failed to get agent config for ${agentId}:`, error);
+        }
+      }
+
       // Execute tool with typed context
-      const result = await tool.execute(parameters, { 
-        userId, 
-        chatId, 
+      const result = await tool.execute(parameters, {
+        userId,
+        chatId,
         chat: chatContext,
         agentId,
+        toolFlags,
         streamUpdate
       });
       
@@ -346,6 +367,15 @@ export class ToolRegistry {
           });
           if (outputFields.length > 0) {
             prompt += `  Returns:\n${outputFields.map(f => `    • ${f}`).join('\n')}\n`;
+          }
+        }
+        if (tool.flagsSchema && tool.flagsSchema.properties) {
+          const flagFields = Object.entries(tool.flagsSchema.properties).map(([name, prop]: [string, any]) => {
+            const description = prop.description ? ` - ${prop.description}` : '';
+            return `${name} (${prop.type})${description}`;
+          });
+          if (flagFields.length > 0) {
+            prompt += `  Configuration Flags:\n${flagFields.map(f => `    • ${f}`).join('\n')}\n`;
           }
         }
       });
