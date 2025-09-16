@@ -34,6 +34,7 @@ import { createModelRouter } from './routers/model-router.js';
 import { createProxyRouter } from './routers/proxy-router.js';
 import { createSystemRouter } from './routers/system-router.js';
 import { createUserRouter } from './routers/user-router.js';
+import { createSetupRouter } from './routers/setup-router.js';
 import { ChatService } from './services/chat-service.js';
 import { ProxyService } from './services/proxy-service.js';
 import { StorageManager } from './services/storage-manager.js';
@@ -336,6 +337,11 @@ async function initializeServices() {
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
+      // Create and mount the setup router
+      const setupRouter = createSetupRouter({
+        enableSetupAPI: true
+      });
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -432,6 +438,7 @@ async function initializeServices() {
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
+      validateAndMountRouter('/setup', setupRouter, 'Setup');
 
       console.log('✅ All routers mounted successfully');
 

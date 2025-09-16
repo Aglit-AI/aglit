@@ -1,5 +1,6 @@
 import { CallToolResult } from '../../../../shared/types/api.js';
-import { ToolProvider, Tool } from '../../tool-registry.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup.js';
 import { injectable } from 'tsyringe';
 import { BrowserSessionManager } from './session-manager.js';
 import { BrowserSession } from './types.js';
@@ -13,6 +14,8 @@ import { ScrollActionsTool } from './tools/scroll-actions.js';
 import { ExtractPageContentTool } from './tools/extract-page-content.js';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript.js';
 import { GetConsoleLogsTool } from './tools/get-console-logs.js';
+import { StartRecordTool } from './tools/start-record.js';
+import { EndRecordTool } from './tools/end-record.js';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -34,7 +37,9 @@ export class BrowserProvider implements ToolProvider {
       ScrollActionsTool,
       ExtractPageContentTool,
       ExecuteJavaScriptTool,
-      GetConsoleLogsTool
+      GetConsoleLogsTool,
+      StartRecordTool,
+      EndRecordTool
     ]);
 
     console.log(`🔧 [ModularBrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
@@ -201,7 +206,211 @@ export class BrowserProvider implements ToolProvider {
     return tools;
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: any): Promise<CallToolResult> {
+  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     return await this.callTool(toolName, args);
+  }
+
+  // Setup system implementation
+  getSetupConfig(): ManualSetupConfig {
+    return {
+      type: 'manual',
+      name: 'Browser Automation',
+      description: 'Browser automation tools with Playwright integration',
+      guide: `Browser automation tools are ready to use immediately with no additional setup required!
+
+**What's included:**
+- Website navigation and screenshot capture
+- Element interaction (clicking, typing, scrolling)
+- Page content extraction and analysis
+- Network request monitoring and analysis
+- JavaScript execution within pages
+- Console log capture and debugging
+- Session recording capabilities
+- Multi-tab and session management
+
+**No authentication needed:**
+- All browser tools work locally without external accounts
+- Uses Playwright for reliable browser automation
+- Supports Chrome, Firefox, and Safari engines
+- Automatic browser binary management
+- No API keys or credentials required
+
+**Ready-to-use features:**
+- Headless or headed browser modes
+- Mobile device emulation
+- Custom user agents and viewport sizes
+- Cookie and session persistence
+- File upload and download handling
+- PDF generation from web pages
+
+**Performance optimizations:**
+- Session reuse for efficiency
+- Automatic resource cleanup
+- Configurable timeouts and retry logic
+- Memory-efficient page management`,
+      steps: [
+        {
+          title: 'Verify System Requirements',
+          description: 'Ensure your system has sufficient memory (4GB+ recommended) and disk space for browser automation',
+          optional: false
+        },
+        {
+          title: 'Browser Binary Check',
+          description: 'Playwright will automatically download browser binaries if needed on first use',
+          optional: true
+        },
+        {
+          title: 'Network Configuration',
+          description: 'If using corporate networks, ensure browser automation is allowed through firewalls',
+          optional: true
+        },
+        {
+          title: 'Test Basic Navigation',
+          description: 'Try navigating to a simple website to verify browser automation is working',
+          optional: false
+        }
+      ],
+      verificationSteps: [
+        'Test navigation to https://example.com',
+        'Verify screenshot capture works',
+        'Check element interaction functionality',
+        'Confirm session management operates correctly'
+      ],
+      troubleshootingSteps: [
+        'Check system memory availability (browser automation is memory-intensive)',
+        'Verify disk space for browser binary downloads',
+        'Check firewall settings allow browser processes',
+        'For corporate networks: verify proxy settings',
+        'Try clearing browser automation cache',
+        'Restart the application if browser sessions seem stuck',
+        'Check console logs for specific browser automation errors'
+      ]
+    };
+  }
+
+  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+    try {
+      // Browser tools don't require external setup, so we check internal capabilities
+      const activeSessions = this.sessionManager.sessions.size;
+
+      // Test basic functionality by checking if we can create a session manager
+      const canCreateSessions = !!this.sessionManager;
+
+      return {
+        isConfigured: true, // Always configured - no external dependencies
+        isAuthenticated: true, // No authentication required
+        lastChecked: new Date(),
+        capabilities: [
+          'Website Navigation',
+          'Element Interaction',
+          'Screenshot Capture',
+          'Content Extraction',
+          'Network Monitoring',
+          'JavaScript Execution',
+          'Console Log Capture',
+          'Session Management',
+          'Multi-tab Support',
+          'Recording Capabilities'
+        ],
+        connectionInfo: {
+          activeSessions,
+          availableTools: this.tools.size,
+          sessionManagerReady: canCreateSessions
+        }
+      };
+    } catch (error) {
+      return {
+        isConfigured: false,
+        isAuthenticated: false,
+        lastChecked: new Date(),
+        errors: [error instanceof Error ? error.message : 'Unknown browser setup error']
+      };
+    }
+  }
+
+  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      const status = await this.checkSetupStatus(context);
+
+      return {
+        success: true,
+        message: 'Browser automation tools are ready to use immediately! No additional setup required.',
+        nextSteps: [
+          'Try navigating to a website using the browse_website tool',
+          'Capture a screenshot to verify functionality',
+          'Explore element interaction capabilities',
+          'Test content extraction features'
+        ],
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
+      return {
+        success: false,
+        message: `Failed to verify browser setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Test the browser automation by creating a temporary session
+      const testSessionId = 'setup-verification-' + Date.now();
+
+      try {
+        const testSession = await this.sessionManager.getOrCreateSession(testSessionId, 'existing');
+
+        // Clean up test session
+        await this.sessionManager.closeSession(testSessionId);
+
+        const status = await this.checkSetupStatus(context);
+
+        return {
+          success: true,
+          message: 'Browser automation setup verified successfully! All tools are ready for use.',
+          status
+        };
+      } catch (error) {
+        return {
+          success: false,
+          message: 'Browser automation test failed',
+          errors: [error instanceof Error ? error.message : 'Unknown test error'],
+          status: await this.checkSetupStatus(context)
+        };
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown completion error';
+      return {
+        success: false,
+        message: `Failed to complete browser setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async resetSetup(context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Close all active browser sessions
+      await this.sessionManager.closeAllSessions();
+
+      const status = await this.checkSetupStatus(context);
+
+      return {
+        success: true,
+        message: 'Browser automation has been reset. All sessions have been closed and tools are ready for use.',
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
+      return {
+        success: false,
+        message: `Failed to reset browser setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
   }
 }

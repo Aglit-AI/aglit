@@ -3,6 +3,7 @@ import { OAuthManager } from './auth/oauth-manager.js';
 import { ChatService } from '../services/chat-service.js';
 import { ExtendedJSONSchema } from '../../shared/types/api.js';
 import { AgentToolContext, ToolName } from '../../shared/types/agent-types.js';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext } from './types/setup.js';
 
 export interface Tool {
   id: string;
@@ -46,6 +47,13 @@ export interface ToolProvider {
   requiresAuth: boolean;
   getTools(): Tool[];
   executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<any>;
+
+  // Setup methods for standardized tool configuration (optional - only implement if setup is needed)
+  getSetupConfig?(): SetupConfig | undefined;
+  checkSetupStatus?(context?: SetupContext): Promise<SetupStatus>;
+  initiateSetup?(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult>;
+  completeSetup?(params: Record<string, any>, context?: SetupContext): Promise<SetupResult>;
+  resetSetup?(context?: SetupContext): Promise<SetupResult>;
 }
 
 export interface ToolRegistryDependencies {
