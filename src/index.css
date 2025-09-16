@@ -1,9 +1,9 @@
+/* Modern Manrope Font - Perfect for tech/startup UIs */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-/* Modern Manrope Font - Perfect for tech/startup UIs */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap');
 
 /* Markdown content styles */
 .markdown-content {
@@ -131,8 +131,8 @@ html {
 
 /* Japanese Wave CSS Variables - Matching Umika logo colors */
 :root {
-  --bg1: #115e59;   /* darker teal like logo */
-  --bg2: #14b8a6;   /* lighter teal like logo */
+  --bg1: #115e59; /* darker teal like logo */
+  --bg2: #14b8a6; /* lighter teal like logo */
   --wave1: #0f766e; /* mid teal */
   --wave2: #2dd4bf; /* bright aqua like logo */
   --wave3: #0d9488; /* medium teal */
