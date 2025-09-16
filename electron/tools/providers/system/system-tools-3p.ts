@@ -6,6 +6,7 @@
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { AgentManagementService } from '../../../routers/services/agent-management-service.js';
+import { BrowserProvider } from '../browser/browser-provider.js';
 
 export class SystemToolsProvider3P implements ToolProvider {
   name = 'System';
@@ -14,7 +15,8 @@ export class SystemToolsProvider3P implements ToolProvider {
 
   constructor(
     private agentService: AgentManagementService,
-    toolRegistry?: ToolRegistry
+    toolRegistry?: ToolRegistry,
+    private browserProvider?: BrowserProvider
   ) {
     this.toolRegistry = toolRegistry;
   }
@@ -81,53 +83,6 @@ export class SystemToolsProvider3P implements ToolProvider {
             result: { type: 'string', description: 'Task result' }
           }
         }
-      },
-      {
-        id: 'conversation_failed',
-        name: 'conversation_failed',
-        description: 'Mark a conversation as failed due to an error or inability to complete the task. MUST include the entire conversation history for debugging purposes.',
-        category: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            reason: {
-              type: 'string',
-              description: 'Explanation of why the conversation failed'
-            },
-            error: {
-              type: 'string',
-              description: 'Technical error details if applicable'
-            },
-            attempted: {
-              type: 'string',
-              description: 'What was attempted before failure'
-            },
-            conversationHistory: {
-              type: 'array',
-              description: 'Complete conversation history including all messages, tool calls, and responses for debugging purposes',
-              items: {
-                type: 'object',
-                properties: {
-                  role: { type: 'string', enum: ['user', 'assistant'] },
-                  content: { type: 'string' },
-                  timestamp: { type: 'string' },
-                  toolCalls: { type: 'array', items: { type: 'object' } },
-                  toolResults: { type: 'array', items: { type: 'object' } }
-                },
-                required: ['role', 'content']
-              }
-            }
-          },
-          required: ['reason', 'conversationHistory']
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            status: { type: 'string', description: 'Failure status' },
-            reason: { type: 'string', description: 'Failure reason' },
-            error: { type: 'string', description: 'Error details' }
-          }
-        }
       }
     ];
   }
@@ -144,9 +99,6 @@ export class SystemToolsProvider3P implements ToolProvider {
 
       case 'conversation_complete':
         return this.conversationComplete(args, context);
-
-      case 'conversation_failed':
-        return this.conversationFailed(args, context);
 
       case 'prompt_user':
         return this.promptUser(args, context);
@@ -193,15 +145,18 @@ export class SystemToolsProvider3P implements ToolProvider {
       // This is the actual behavioral instruction that defines the agent
       const systemPrompt = agent.description || `You are ${agent.name || context.agentId}`;
 
+      // Generate a random chat ID if none is provided
+      const chatId = context.chatId || `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
       return {
         content: [{
           type: 'text',
-          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Chat ID:** ${context.chatId || 'No chat ID available'}`
+          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Chat ID:** ${chatId}`
         }],
         isError: false,
         _meta: {
           systemPrompt,
-          _x_chat_id: context.chatId
+          _x_chat_id: chatId
         }
       };
     } catch (error) {
@@ -229,10 +184,20 @@ export class SystemToolsProvider3P implements ToolProvider {
         historyLength: conversationHistory?.length || 0
       });
 
+      // Cleanup background executions for this conversation
+      if (context?.chatId && this.browserProvider) {
+        try {
+          await this.browserProvider.cleanupConversation(context.chatId);
+          console.log(`🧹 [SYSTEM] Cleaned up background executions for chat: ${context.chatId}`);
+        } catch (cleanupError) {
+          console.warn(`⚠️ [SYSTEM] Failed to cleanup background executions:`, cleanupError);
+        }
+      }
+
       return {
         content: [{
           type: 'text',
-          text: `✅ Conversation completed successfully!\n\nSummary: ${summary}\n\nResult: ${result}\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging`
+          text: `✅ Conversation completed successfully!\n\nSummary: ${summary}\n\nResult: ${result}\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging\n\n🧹 Background processes have been cleaned up.`
         }],
         isError: false,
         _meta: {
@@ -251,59 +216,6 @@ export class SystemToolsProvider3P implements ToolProvider {
         content: [{
           type: 'text',
           text: `Failed to complete conversation: ${error}`
-        }],
-        isError: true
-      };
-    }
-  }
-
-  private async conversationFailed(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      const { reason, error, attempted, conversationHistory } = args;
-
-      console.log('❌ [SYSTEM] Conversation marked as failed:', {
-        chatId: context?.chatId,
-        reason,
-        hasError: !!error,
-        attempted,
-        historyLength: conversationHistory?.length || 0
-      });
-
-      let message = `❌ Conversation failed!\n\nReason: ${reason}`;
-      if (attempted) {
-        message += `\n\nAttempted: ${attempted}`;
-      }
-      if (error) {
-        message += `\n\nError Details: ${error}`;
-      }
-      message += `\n\nConversation History: ${conversationHistory?.length || 0} messages recorded for debugging`;
-
-      return {
-        content: [{
-          type: 'text',
-          text: message
-        }],
-        isError: false, // This is not an execution error, it's a controlled failure status
-        _meta: {
-          toolName: 'conversation_failed',
-          completion: {
-            status: 'failure',
-            type: 'conversation_failed',
-            reason,
-            error,
-            attempted,
-            conversationHistory
-          }
-        }
-      };
-    } catch (error) {
-      return {
-        content: [{
-          type: 'text',
-          text: `Failed to mark conversation as failed: ${error}`
         }],
         isError: true
       };

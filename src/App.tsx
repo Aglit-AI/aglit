@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Sidebar } from './components';
+import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
@@ -31,7 +32,7 @@ export default function App() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
-  
+
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
 
@@ -81,7 +82,6 @@ export default function App() {
     };
   }, [startChatStream, stopChatStream, listChats]);
 
-
   // Browser view cleanup removed - functionality not currently needed
 
   // Handle sidebar navigation
@@ -112,7 +112,7 @@ export default function App() {
         className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
-        <div className="h-full bg-neutral-50 dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 overflow-hidden relative">
+        <div className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 relative overflow-hidden">
           {/* macOS traffic light safe area with hover zone */}
           <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>
@@ -165,7 +165,12 @@ export default function App() {
           </div>
         </div>
       </main>
-      
+
+      {/* Background Task Status Bar */}
+      {currentChat && (
+        <BackgroundTaskStatusBar agentId={currentChat.agentId || 'browser-explorer'} />
+      )}
+
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
     </div>

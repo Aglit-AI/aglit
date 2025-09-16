@@ -18,6 +18,11 @@ export class NavigateTool extends BaseBrowserTool {
     return 'Navigate to a website and capture a screenshot. Entry point that creates a browser session and returns session ID for use with other browser tools.';
   }
 
+  // Navigation can take longer, especially for slow sites
+  get suggestedTimeout(): number {
+    return 60000; // 60 seconds for navigation
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -33,8 +38,20 @@ export class NavigateTool extends BaseBrowserTool {
         profileMode: {
           type: 'string',
           enum: ['existing', 'dedicated', 'isolated'],
-          description: 'Profile mode: "existing" uses your Chrome profile (cookies, logins), "dedicated" creates persistent automation profile, "isolated" creates temporary session',
+          description: 'Profile mode: "existing" copies complete Chrome profile data (cookies, history, bookmarks, extensions, logins), "dedicated" creates persistent automation profile, "isolated" creates temporary session',
           default: 'existing'
+        },
+        run_in_background: {
+          type: 'boolean',
+          description: 'Whether to run this tool in the background. Recommended for potentially slow navigation.'
+        },
+        timeout_ms: {
+          type: 'number',
+          description: 'Timeout in milliseconds (defaults to 60 seconds for navigation)'
+        },
+        process_id: {
+          type: 'string',
+          description: 'Optional custom process ID for tracking this background execution'
         }
       },
       required: ['url']
@@ -50,12 +67,81 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
-    console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
-    await session.page.goto(args.url, { waitUntil: 'networkidle' });
+    try {
+      console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
 
-    // Wait additional time for JavaScript to execute and console logs to be generated
-    console.log(`🔄 [Navigate] Waiting for JavaScript execution and console logs...`);
-    await session.page.waitForTimeout(3000); // Wait 3 seconds for JS to execute
+      // Use environment-aware timeout for this URL
+      const environmentTimeout = this.getEnvironmentAwareTimeout(args.url, 'navigate');
+      console.log(`⏰ [Navigate] Using environment-aware timeout: ${environmentTimeout}ms`);
+
+    // Smart wait strategy based on URL type
+    const url = new URL(args.url);
+    const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    const isDevelopmentServer = isLocalhost && (url.port === '5173' || url.port === '3000' || url.port === '8080' || url.port === '4173');
+
+    let strategies: Array<{strategy: 'load' | 'domcontentloaded' | 'networkidle', timeout: number}> = [];
+
+    if (isDevelopmentServer) {
+      // Development servers: Use progressive fallback strategies with environment-aware timeouts
+      const baseTimeout = Math.min(environmentTimeout, 30000); // Cap individual strategy timeouts
+      strategies = [
+        { strategy: 'domcontentloaded', timeout: Math.max(baseTimeout * 0.3, 8000) },   // Quick first attempt
+        { strategy: 'load', timeout: Math.max(baseTimeout * 0.6, 15000) },              // Medium fallback
+        { strategy: 'networkidle', timeout: environmentTimeout }                        // Full timeout as last resort
+      ];
+      console.log(`🚀 [Navigate] Using progressive strategy for development server: ${args.url}`);
+    } else if (isLocalhost) {
+      // Other localhost URLs - more conservative but still fast
+      const baseTimeout = Math.min(environmentTimeout, 25000);
+      strategies = [
+        { strategy: 'load', timeout: Math.max(baseTimeout * 0.6, 12000) },
+        { strategy: 'networkidle', timeout: environmentTimeout }
+      ];
+      console.log(`🏠 [Navigate] Using localhost strategy: ${args.url}`);
+    } else {
+      // External URLs - use standard approach with environment timeout
+      strategies = [
+        { strategy: 'networkidle', timeout: environmentTimeout }
+      ];
+      console.log(`🌍 [Navigate] Using standard strategy for external URL: ${args.url}`);
+    }
+
+    let lastError: Error | null = null;
+
+    // Try each strategy until one succeeds
+    for (const {strategy, timeout} of strategies) {
+      try {
+        console.log(`⏰ [Navigate] Attempting ${strategy} strategy with ${timeout}ms timeout`);
+        await session.page.goto(args.url, {
+          waitUntil: strategy,
+          timeout: timeout
+        });
+        console.log(`✅ [Navigate] Successfully navigated using ${strategy} strategy`);
+        break; // Success, exit the loop
+      } catch (error) {
+        lastError = error as Error;
+        console.warn(`⚠️ [Navigate] ${strategy} strategy failed: ${lastError.message}`);
+
+        // If this isn't the last strategy, continue to next one
+        if (strategies.indexOf({strategy, timeout}) < strategies.length - 1) {
+          console.log(`🔄 [Navigate] Trying next strategy...`);
+          continue;
+        }
+
+        // If all strategies failed, use enhanced error handling
+        console.error(`❌ [Navigate] All navigation strategies failed for: ${args.url}`);
+        return this.handleExecutionError(lastError || new Error('All navigation strategies failed'), {
+          url: args.url,
+          operation: 'navigate',
+          sessionId: session.sessionId
+        });
+      }
+    }
+
+    // Minimal wait for JavaScript execution - reduced for localhost
+    const jsWaitTime = isDevelopmentServer ? 500 : 1000;
+    console.log(`🔄 [Navigate] Waiting ${jsWaitTime}ms for JavaScript execution...`);
+    await session.page.waitForTimeout(jsWaitTime);
 
     const title = await session.page.title();
     const currentUrl = session.page.url();
@@ -68,20 +154,28 @@ export class NavigateTool extends BaseBrowserTool {
     const compressedBuffer = await sharp(screenshot).jpeg({ quality: 70 }).toBuffer();
     const screenshotBase64 = compressedBuffer.toString('base64');
 
-    return {
-      content: [{
-        type: 'text',
-        text: `🌐 Successfully navigated to ${args.url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.`
-      }],
-      isError: false,
-      _meta: {
-        screenshot: screenshotBase64,
-        pageInfo: {
-          title,
-          url: currentUrl,
-          sessionId: session.sessionId
+      return {
+        content: [{
+          type: 'text',
+          text: `🌐 Successfully navigated to ${args.url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.`
+        }],
+        isError: false,
+        _meta: {
+          screenshot: screenshotBase64,
+          pageInfo: {
+            title,
+            url: currentUrl,
+            sessionId: session.sessionId
+          }
         }
-      }
-    };
+      };
+    } catch (error) {
+      // Use enhanced error handling for any unexpected errors
+      return this.handleExecutionError(error, {
+        url: args.url,
+        operation: 'navigate',
+        sessionId: session.sessionId
+      });
+    }
   }
 }

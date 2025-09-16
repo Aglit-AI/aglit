@@ -82,6 +82,37 @@ export interface ContactSearchResult {
   message?: string;
 }
 
+// Background execution types
+export interface BackgroundToolExecution {
+  id: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout';
+  result?: unknown;
+  error?: string;
+  startTime: Date;
+  endTime?: Date;
+  timeoutMs?: number;
+  processId?: string;
+  output?: BackgroundToolOutput[];
+  userId: string;
+  chatId?: string;
+  agentId?: string;
+}
+
+export interface BackgroundToolOutput {
+  timestamp: Date;
+  type: 'progress' | 'result' | 'error' | 'log';
+  content: string;
+  data?: any;
+}
+
+export interface ToolExecutionOptions {
+  run_in_background?: boolean;
+  timeout_ms?: number;
+  process_id?: string;
+}
+
 // System tools that represent completion/final actions (should not auto-continue)
 export const SYSTEM_TOOLS = [
   'conversation_complete',

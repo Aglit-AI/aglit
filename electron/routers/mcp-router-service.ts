@@ -30,6 +30,7 @@ import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/b
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
 import { GitHubProvider } from '../tools/providers/github/github-provider.js';
+import { BackgroundMonitoringProvider } from '../tools/providers/system/background-monitoring-tools.js';
 
 export interface MCPRouterServiceConfig {
   chatService: ChatService;
@@ -190,8 +191,13 @@ export class MCPRouterService {
         console.log('⚠️ Google OAuth credentials not found, skipping Google providers');
       }
 
-      // Register System tools provider
-      const systemToolsProvider = new SystemToolsProvider3P(this.agentManagementService, this.toolRegistry);
+      // Register Browser provider first (needed for system tools cleanup)
+      const browserProvider = container.resolve(BrowserProvider);
+      await this.toolRegistry.registerProvider(browserProvider);
+      console.log('✅ Browser provider registered');
+
+      // Register System tools provider (with browser provider for cleanup)
+      const systemToolsProvider = new SystemToolsProvider3P(this.agentManagementService, this.toolRegistry, browserProvider);
       await this.toolRegistry.registerProvider(systemToolsProvider);
       console.log('✅ System tools provider registered');
 
@@ -201,10 +207,12 @@ export class MCPRouterService {
       await this.toolRegistry.registerProvider(agentBuilderProvider);
       console.log('✅ Agent Builder tools provider registered with custom tool storage');
 
-      // Register Browser provider (modular architecture with enhanced network logging)
-      const browserProvider = container.resolve(BrowserProvider);
-      await this.toolRegistry.registerProvider(browserProvider);
-      console.log('✅ Browser provider registered');
+      // Browser provider already registered above
+
+      // Register Background Monitoring provider (for universal tool monitoring)
+      const backgroundMonitoringProvider = new BackgroundMonitoringProvider(this.agentManagementService.getBackgroundManager());
+      await this.toolRegistry.registerProvider(backgroundMonitoringProvider);
+      console.log('✅ Background monitoring tools provider registered');
 
       // Register Anthropic Claude Code tools provider (uses DI)
       const claudeCodeToolProvider = container.resolve(ClaudeCodeToolProvider);

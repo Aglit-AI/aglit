@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { BrowserWindow } from 'electron';
+import { container } from 'tsyringe';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -57,6 +59,35 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       message: 'System router is healthy',
       timestamp: new Date().toISOString()
     });
+  });
+
+  // Global cleanup endpoint for background processes and browser sessions
+  router.post('/cleanup', async (req, res) => {
+    try {
+      console.log('🧹 [System] Performing global cleanup...');
+
+      // Cleanup browser provider background executions
+      try {
+        const browserProvider = container.resolve(BrowserProvider);
+        await browserProvider.cleanup();
+        console.log('✅ [System] Browser provider cleanup completed');
+      } catch (error) {
+        console.warn('⚠️ [System] Browser provider cleanup failed:', error);
+      }
+
+      res.json({
+        success: true,
+        message: 'Global cleanup completed',
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Cleanup failed:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to perform cleanup',
+        timestamp: new Date().toISOString()
+      });
+    }
   });
 
   return router;

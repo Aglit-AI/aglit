@@ -2,6 +2,8 @@ import { CallToolResult } from '../../../../shared/types/api.js';
 import { BaseTool, BaseToolImplementation } from '../../base-tool.interface.js';
 import { BrowserSession } from './types.js';
 import { INTERACTIVE_ELEMENT_SELECTORS } from './constants.js';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
+import { addBackgroundOptions } from '../../utils/background-schema-utils.js';
 
 /**
  * Filtered element data that matches the get-page-elements processing
@@ -51,7 +53,150 @@ export abstract class BaseBrowserTool extends BaseToolImplementation implements 
     return 'Browser Automation';
   }
 
+  // Default suggested timeout for browser operations (can be overridden)
+  get suggestedTimeout(): number {
+    return 30000; // 30 seconds default for browser operations
+  }
+
+  /**
+   * Get environment-aware timeout for the given URL and operation type
+   * @param url Target URL (optional)
+   * @param operationType Type of operation (navigate, interact, record, etc.)
+   * @returns Timeout in milliseconds
+   */
+  protected getEnvironmentAwareTimeout(url?: string, operationType?: string): number {
+    const baseTimeout = this.suggestedTimeout;
+
+    if (!url) return baseTimeout;
+
+    try {
+      const urlObj = new URL(url);
+      const isLocalhost = urlObj.hostname === 'localhost' || urlObj.hostname === '127.0.0.1';
+      const isDevelopmentServer = isLocalhost &&
+        (['5173', '3000', '8080', '4173', '8081'].includes(urlObj.port));
+
+      // Development servers get extended timeouts due to hot reload and build processes
+      if (isDevelopmentServer) {
+        switch (operationType) {
+          case 'navigate':
+            return Math.max(baseTimeout * 2, 60000); // 60s minimum for navigation
+          case 'record':
+            return Math.max(baseTimeout * 2.5, 75000); // 75s for recording setup
+          case 'interact':
+            return Math.max(baseTimeout * 1.5, 45000); // 45s for interactions
+          default:
+            return Math.max(baseTimeout * 2, 60000);
+        }
+      }
+
+      // Localhost but not dev server - moderate increase
+      if (isLocalhost) {
+        return Math.max(baseTimeout * 1.3, 40000);
+      }
+
+      // External URLs - use base timeout
+      return baseTimeout;
+
+    } catch (error) {
+      // Invalid URL, return base timeout
+      return baseTimeout;
+    }
+  }
+
+  // Whether this tool supports background execution (most browser tools should)
+  get supportsBackground(): boolean {
+    return true;
+  }
+
   abstract execute(session: BrowserSession, args: any): Promise<CallToolResult>;
+
+  /**
+   * Enhanced error handling for development environments
+   * Provides context-aware error messages and recovery suggestions
+   */
+  protected handleExecutionError(error: any, context: { url?: string, operation?: string, sessionId?: string }): CallToolResult {
+    const { url, operation, sessionId } = context;
+
+    // Detect common development environment errors
+    let errorType = 'Unknown';
+    let suggestion = '';
+    let retryable = false;
+
+    if (error.message?.includes('Timeout')) {
+      errorType = 'Timeout';
+
+      if (url) {
+        try {
+          const urlObj = new URL(url);
+          const isDevelopmentServer = urlObj.hostname === 'localhost' &&
+            ['5173', '3000', '8080', '4173'].includes(urlObj.port);
+
+          if (isDevelopmentServer) {
+            suggestion = `Development server at ${url} may be experiencing hot reload or build delays. Consider:\n` +
+              '• Checking if the development server is running\n' +
+              '• Waiting for any ongoing builds to complete\n' +
+              '• Refreshing the browser session\n' +
+              '• Using background execution for this operation';
+            retryable = true;
+          } else {
+            suggestion = 'Network or server response timeout. Consider using background execution for this operation.';
+            retryable = true;
+          }
+        } catch {
+          suggestion = 'Operation timed out. Consider using background execution for long-running operations.';
+          retryable = true;
+        }
+      }
+    } else if (error.message?.includes('Target closed') || error.message?.includes('Session closed')) {
+      errorType = 'Session Closed';
+      suggestion = 'Browser session was closed. Create a new session with browse_website tool.';
+      retryable = false;
+    } else if (error.message?.includes('Navigation failed') || error.message?.includes('net::ERR_')) {
+      errorType = 'Navigation Error';
+      suggestion = url ?
+        `Failed to navigate to ${url}. Check if the URL is accessible and the server is running.` :
+        'Navigation failed. Check if the target URL is accessible.';
+      retryable = true;
+    } else if (error.message?.includes('Element not found') || error.message?.includes('No node')) {
+      errorType = 'Element Not Found';
+      suggestion = 'Element not found on page. Use get_page_elements to see available elements or wait for page to load completely.';
+      retryable = true;
+    } else if (error.message?.includes('ECONNREFUSED') || error.message?.includes('ENOTFOUND')) {
+      errorType = 'Connection Error';
+      suggestion = url ?
+        `Cannot connect to ${url}. Ensure the server is running and accessible.` :
+        'Connection failed. Check if the target server is running.';
+      retryable = true;
+    }
+
+    const errorMessage = `${errorType}: ${error.message}${suggestion ? '\n\n💡 Suggestion: ' + suggestion : ''}`;
+
+    console.error(`❌ [${this.name}] ${errorType} in session ${sessionId || 'unknown'}:`, error);
+
+    return {
+      content: [{
+        type: 'text',
+        text: errorMessage
+      }],
+      isError: true,
+      _meta: {
+        errorType,
+        retryable,
+        suggestion,
+        operation,
+        url,
+        sessionId
+      }
+    };
+  }
+
+  /**
+   * Enhance the tool's input schema with background execution options
+   * Override this in specific tools to customize the options
+   */
+  protected enhanceSchemaWithBackground(baseSchema: any): any {
+    return addBackgroundOptions(baseSchema, this.suggestedTimeout, this.supportsBackground);
+  }
 
   /**
    * Get all interactable elements with consistent filtering applied.

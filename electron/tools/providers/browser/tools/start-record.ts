@@ -18,6 +18,16 @@ export class StartRecordTool extends BaseBrowserTool {
     return 'Start recording the browser screen. Records all browser interactions as a WebM video file. Use with an existing browser session.';
   }
 
+  // Recording setup can take some time, especially for development servers
+  get suggestedTimeout(): number {
+    return 60000; // 60 seconds for recording setup to allow for retries
+  }
+
+  // Recording should definitely run in background
+  get supportsBackground(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -102,10 +112,77 @@ export class StartRecordTool extends BaseBrowserTool {
         recordVideo: recordVideo
       });
 
-      // Create new page and navigate to current URL
+      // Create new page and navigate to current URL using smart strategy
       const newPage = await newContext.newPage();
       if (currentUrl && currentUrl !== 'about:blank') {
-        await newPage.goto(currentUrl, { waitUntil: 'networkidle' });
+        console.log(`🎥 [StartRecord] Navigating to: ${currentUrl}`);
+
+        // Use environment-aware timeout for this URL
+        const environmentTimeout = this.getEnvironmentAwareTimeout(currentUrl, 'record');
+        console.log(`⏰ [StartRecord] Using environment-aware timeout: ${environmentTimeout}ms`);
+
+        // Use smart navigation strategy similar to navigate.ts
+        const url = new URL(currentUrl);
+        const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+        const isDevelopmentServer = isLocalhost && (url.port === '5173' || url.port === '3000' || url.port === '8080' || url.port === '4173');
+
+        let strategies: Array<{strategy: 'load' | 'domcontentloaded' | 'networkidle', timeout: number}> = [];
+
+        if (isDevelopmentServer) {
+          // Development servers: Use fast progressive strategies with environment-aware timeouts
+          const baseTimeout = Math.min(environmentTimeout, 30000); // Cap individual strategy timeouts
+          strategies = [
+            { strategy: 'domcontentloaded', timeout: Math.max(baseTimeout * 0.25, 6000) },   // Quick first attempt
+            { strategy: 'load', timeout: Math.max(baseTimeout * 0.5, 12000) },               // Medium fallback
+            { strategy: 'networkidle', timeout: environmentTimeout }                         // Full timeout as last resort
+          ];
+          console.log(`🚀 [StartRecord] Using progressive strategy for development server`);
+        } else if (isLocalhost) {
+          const baseTimeout = Math.min(environmentTimeout, 25000);
+          strategies = [
+            { strategy: 'load', timeout: Math.max(baseTimeout * 0.6, 10000) },
+            { strategy: 'networkidle', timeout: environmentTimeout }
+          ];
+          console.log(`🏠 [StartRecord] Using localhost strategy`);
+        } else {
+          strategies = [{ strategy: 'networkidle', timeout: environmentTimeout }];
+          console.log(`🌍 [StartRecord] Using standard strategy`);
+        }
+
+        let navigationSucceeded = false;
+        let lastError: Error | null = null;
+
+        for (const {strategy, timeout} of strategies) {
+          try {
+            console.log(`⏰ [StartRecord] Attempting ${strategy} strategy with ${timeout}ms timeout`);
+            await newPage.goto(currentUrl, {
+              waitUntil: strategy,
+              timeout: timeout
+            });
+            console.log(`✅ [StartRecord] Successfully navigated using ${strategy} strategy`);
+            navigationSucceeded = true;
+            break;
+          } catch (error) {
+            lastError = error as Error;
+            console.warn(`⚠️ [StartRecord] ${strategy} strategy failed: ${lastError.message}`);
+
+            // Continue to next strategy if available
+            if (strategies.indexOf({strategy, timeout}) < strategies.length - 1) {
+              console.log(`🔄 [StartRecord] Trying next strategy...`);
+              continue;
+            }
+          }
+        }
+
+        if (!navigationSucceeded) {
+          console.error(`❌ [StartRecord] All navigation strategies failed for: ${currentUrl}`);
+          // Use enhanced error handling for navigation failures
+          return this.handleExecutionError(lastError || new Error('All navigation strategies failed'), {
+            url: currentUrl,
+            operation: 'record_navigate',
+            sessionId: sessionId
+          });
+        }
       }
 
       // Update session with new context and page
@@ -142,13 +219,12 @@ export class StartRecordTool extends BaseBrowserTool {
 
     } catch (error) {
       console.error(`❌ [StartRecord] Error starting recording for session ${sessionId}:`, error);
-      return {
-        content: [{
-          type: 'text',
-          text: `Error starting recording for session '${sessionId}': ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
-      };
+      // Use enhanced error handling
+      return this.handleExecutionError(error, {
+        url: session.page?.url(),
+        operation: 'record',
+        sessionId: sessionId
+      });
     }
   }
 }

@@ -285,13 +285,33 @@ async function main() {
 }
 
 // Handle graceful shutdown
-process.on('SIGINT', () => {
+process.on('SIGINT', async () => {
   process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
+
+  // Cleanup background processes and browser sessions
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
+  }
+
   process.exit(0);
 });
 
-process.on('SIGTERM', () => {
+process.on('SIGTERM', async () => {
   process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
+
+  // Cleanup background processes and browser sessions
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
+  }
+
   process.exit(0);
 });
 

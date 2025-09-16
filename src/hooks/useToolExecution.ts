@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { JSONRPCResponse } from '../../shared/types/api';
 import { getApiUrl } from '../config/api';
+import api from '../services/api';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { ToolExecutionResult } from '../types/toolTypes';
 import {
@@ -236,6 +237,48 @@ export function useToolExecution() {
                   if (message.type === 'result') {
                     result = message.data;
                   }
+                  // Handle background execution started
+                  else if (message.type === 'background_started') {
+                    result = {
+                      jsonrpc: '2.0' as const,
+                      id: Date.now(),
+                      result: {
+                        content: [
+                          {
+                            type: 'text',
+                            text: message.data.message,
+                          },
+                        ],
+                        isBackgroundExecution: true,
+                        backgroundExecutionId: message.data.executionId,
+                        _meta: {
+                          backgroundExecution: message.data.backgroundExecution,
+                        },
+                      },
+                    };
+                  }
+                  // Handle timeout that switched to background
+                  else if (message.type === 'timeout_background_switch') {
+                    result = {
+                      jsonrpc: '2.0' as const,
+                      id: Date.now(),
+                      result: {
+                        content: [
+                          {
+                            type: 'text',
+                            text: message.data.message,
+                          },
+                        ],
+                        isBackgroundExecution: true,
+                        backgroundExecutionId: message.data.executionId,
+                        wasTimeoutSwitch: true,
+                        originalTimeout: message.data.originalTimeout,
+                        _meta: {
+                          backgroundExecution: message.data.backgroundExecution,
+                        },
+                      },
+                    };
+                  }
                 }
                 // Handle MCP JSON-RPC notifications and responses
                 else if (
@@ -333,5 +376,133 @@ export function useToolExecution() {
     error,
     executeTool,
     executeToolStreaming,
+  };
+}
+
+/**
+ * Hook for monitoring background tool executions
+ */
+export function useBackgroundToolMonitoring() {
+  const [backgroundExecutions, setBackgroundExecutions] = useState<Record<string, any>>({});
+  const [monitoringExecutions, setMonitoringExecutions] = useState<Set<string>>(new Set());
+
+  const monitorBackgroundExecution = useCallback(
+    async (executionId: string, agentId: string, onUpdate?: (output: any) => void) => {
+      if (monitoringExecutions.has(executionId)) {
+        return; // Already monitoring
+      }
+
+      setMonitoringExecutions(prev => new Set(prev).add(executionId));
+
+      try {
+        // Start monitoring loop
+        const pollInterval = setInterval(async () => {
+          try {
+            const result = await api.executeAgentTool(agentId, {
+              toolName: 'tool_output',
+              arguments: { tool_execution_id: executionId },
+              userId: 'default-user',
+            });
+
+            if (result && !result.isError) {
+              const executionData = result._meta?.execution;
+              if (executionData) {
+                setBackgroundExecutions(prev => ({
+                  ...prev,
+                  [executionId]: executionData,
+                }));
+
+                if (onUpdate) {
+                  onUpdate(executionData);
+                }
+
+                // Stop monitoring if execution is complete
+                if (
+                  ['completed', 'failed', 'cancelled', 'timeout'].includes(executionData.status)
+                ) {
+                  clearInterval(pollInterval);
+                  setMonitoringExecutions(prev => {
+                    const newSet = new Set(prev);
+                    newSet.delete(executionId);
+                    return newSet;
+                  });
+                }
+              }
+            }
+          } catch (error) {
+            console.error('Background monitoring error:', error);
+            // Continue monitoring despite errors
+          }
+        }, 2000); // Poll every 2 seconds
+
+        // Cleanup after 10 minutes to prevent infinite polling
+        setTimeout(() => {
+          clearInterval(pollInterval);
+          setMonitoringExecutions(prev => {
+            const newSet = new Set(prev);
+            newSet.delete(executionId);
+            return newSet;
+          });
+        }, 600000);
+      } catch (error) {
+        console.error('Failed to start background monitoring:', error);
+        setMonitoringExecutions(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(executionId);
+          return newSet;
+        });
+      }
+    },
+    [monitoringExecutions]
+  );
+
+  const cancelBackgroundExecution = useCallback(async (executionId: string, agentId: string) => {
+    try {
+      await api.executeAgentTool(agentId, {
+        toolName: 'kill_tool_execution',
+        arguments: { tool_execution_id: executionId },
+        userId: 'default-user',
+      });
+
+      // Remove from monitoring
+      setMonitoringExecutions(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(executionId);
+        return newSet;
+      });
+
+      // Update status
+      setBackgroundExecutions(prev => ({
+        ...prev,
+        [executionId]: {
+          ...prev[executionId],
+          status: 'cancelled',
+        },
+      }));
+    } catch (error) {
+      console.error('Failed to cancel background execution:', error);
+    }
+  }, []);
+
+  const getBackgroundExecution = useCallback(
+    (executionId: string) => {
+      return backgroundExecutions[executionId];
+    },
+    [backgroundExecutions]
+  );
+
+  const getActiveBackgroundExecutions = useCallback(() => {
+    return Object.values(backgroundExecutions).filter(
+      (execution: any) => execution?.status === 'running'
+    );
+  }, [backgroundExecutions]);
+
+  return {
+    backgroundExecutions,
+    monitoringExecutions,
+    monitorBackgroundExecution,
+    cancelBackgroundExecution,
+    getBackgroundExecution,
+    getActiveBackgroundExecutions,
   };
 }

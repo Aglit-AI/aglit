@@ -17,6 +17,39 @@ export class EndRecordTool extends BaseBrowserTool {
     return 'Stop recording the browser screen and save the WebM video file. Returns the path to the saved video.';
   }
 
+  // Ending recording and processing video can take time
+  get suggestedTimeout(): number {
+    return 45000; // 45 seconds for video processing
+  }
+
+  // Override to increase timeout for development environments
+  protected getEnvironmentAwareTimeout(url?: string, operationType?: string): number {
+    const baseTimeout = super.getEnvironmentAwareTimeout(url, operationType || 'record');
+
+    // Video processing can take longer in development environments due to system load
+    if (url) {
+      try {
+        const urlObj = new URL(url);
+        const isLocalhost = urlObj.hostname === 'localhost' || urlObj.hostname === '127.0.0.1';
+        const isDevelopmentServer = isLocalhost &&
+          (['5173', '3000', '8080', '4173', '8081'].includes(urlObj.port));
+
+        if (isDevelopmentServer) {
+          return Math.max(baseTimeout * 1.5, 60000); // 60s minimum for dev server video processing
+        }
+      } catch (error) {
+        // Invalid URL, use base timeout
+      }
+    }
+
+    return baseTimeout;
+  }
+
+  // Video processing should run in background
+  get supportsBackground(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -134,13 +167,12 @@ export class EndRecordTool extends BaseBrowserTool {
         startTime: undefined
       };
 
-      return {
-        content: [{
-          type: 'text',
-          text: `Error stopping recording for session '${sessionId}': ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
-      };
+      // Use enhanced error handling
+      return this.handleExecutionError(error, {
+        url: session.page?.url(),
+        operation: 'end_record',
+        sessionId: sessionId
+      });
     }
   }
 }

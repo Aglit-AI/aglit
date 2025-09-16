@@ -13,9 +13,12 @@ export type ToolName =
   // System tools
   | 'get_system_prompt'
   | 'conversation_complete'
-  | 'conversation_failed'
   | 'prompt_user'
   | 'cite_document'
+  // Background monitoring tools
+  | 'tool_output'
+  | 'kill_tool_execution'
+  | 'list_active_tools'
   // Agent Builder tools
   | 'list_tool_names'
   | 'get_tool_details'
@@ -357,7 +360,7 @@ export interface EvaluationResult {
   chatId: string;
   status: 'success' | 'failure' | 'pending' | 'timeout';
   executedAt: string;
-  completionType?: 'conversation_complete' | 'conversation_failed';
+  completionType?: 'conversation_complete';
   executionTimeMs?: number;
   failureReason?: string;
 }
