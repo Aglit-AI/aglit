@@ -263,14 +263,56 @@ export function createMCPRouter(config: MCPRouterConfig) {
   const setupMCPHandlers = (): void => {
     // MCP tool listing
     mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-      const tools = toolRegistry.getAllTools();
-      return {
-        tools: tools.map(tool => ({
-          name: tool.id,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        })),
-      };
+      // Get all tools first
+      const allTools = toolRegistry.getAllTools();
+
+      // For MCP handlers, we need to filter by agent configuration
+      // Default to executive-assistant-default if no specific agent is available
+      const defaultAgentId = 'executive-assistant-default';
+
+      try {
+        // Get agent configuration to filter tools
+        const agent = await agentManagementService.getAgent(defaultAgentId);
+
+        if (!agent) {
+          // If no agent found, return all tools as fallback
+          return {
+            tools: allTools.map(tool => ({
+              name: tool.id,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+            })),
+          };
+        }
+
+        // Filter tools based on agent configuration (same logic as HTTP endpoints)
+        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+
+        // System tools have been moved to frontend - no backend tools to exclude
+        const systemTools: string[] = [];
+
+        // Filter out system tools from MCP exposure (keep them internal only)
+        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+        return {
+          tools: externalTools.map(tool => ({
+            name: tool.id,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+        };
+      } catch (error) {
+        console.error('Error filtering tools by agent configuration in MCP handler:', error);
+
+        // Fallback to all tools if agent lookup fails
+        return {
+          tools: allTools.map(tool => ({
+            name: tool.id,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+        };
+      }
     });
 
     // MCP tool execution - conditional based on mode
@@ -704,7 +746,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
         const allTools = toolRegistry.getAllTools();
 
-        // Filter tools based on agent configuration
+        // Filter tools based on agent configuration (this is already correct)
         const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
 
         // System tools have been moved to frontend - no backend tools to exclude

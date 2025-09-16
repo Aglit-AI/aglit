@@ -90,13 +90,54 @@ export class MCPRouterService {
 
     // Set up MCP request handlers
     this.mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-      const tools = this.toolRegistry.getAllTools().map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema || {}
-      }));
+      // Get all tools first
+      const allTools = this.toolRegistry.getAllTools();
 
-      return { tools };
+      // For MCP service, we need to filter by agent configuration
+      // Default to executive-assistant-default if no specific agent is available
+      const defaultAgentId = 'executive-assistant-default';
+
+      try {
+        // Get agent configuration to filter tools
+        const agent = await this.agentManagementService.getAgent(defaultAgentId);
+
+        if (!agent) {
+          // If no agent found, return all tools as fallback
+          const tools = allTools.map(tool => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema || {}
+          }));
+          return { tools };
+        }
+
+        // Filter tools based on agent configuration (same logic as HTTP endpoints)
+        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+
+        // System tools have been moved to frontend - no backend tools to exclude
+        const systemTools: string[] = [];
+
+        // Filter out system tools from MCP exposure (keep them internal only)
+        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+        const tools = externalTools.map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema || {}
+        }));
+
+        return { tools };
+      } catch (error) {
+        console.error('Error filtering tools by agent configuration:', error);
+
+        // Fallback to all tools if agent lookup fails
+        const tools = allTools.map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema || {}
+        }));
+        return { tools };
+      }
     });
 
     this.mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -239,16 +280,61 @@ export class MCPRouterService {
       });
     });
 
-    // MCP tools endpoint
+    // MCP tools endpoint - filter by agent configuration
     this.router.get('/tools', async (req, res) => {
       try {
-        const tools = this.toolRegistry.getAllTools().map(tool => ({
-          name: tool.name,
-          description: tool.description,
-          category: tool.category,
-          inputSchema: tool.inputSchema
-        }));
-        res.json({ tools, total: tools.length });
+        // Get all tools first
+        const allTools = this.toolRegistry.getAllTools();
+
+        // For MCP service route, need to determine agent from request context or use default
+        // Get agent ID from request (set by middleware) or use default
+        const agentId = (req as any).agentId || 'executive-assistant-default';
+
+        try {
+          // Get agent configuration to filter tools
+          const agent = await this.agentManagementService.getAgent(agentId);
+
+          if (!agent) {
+            // If no agent found, return all tools as fallback
+            const tools = allTools.map(tool => ({
+              name: tool.name,
+              description: tool.description,
+              category: tool.category,
+              inputSchema: tool.inputSchema
+            }));
+            res.json({ tools, total: tools.length });
+            return;
+          }
+
+          // Filter tools based on agent configuration (same logic as HTTP endpoints)
+          const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+
+          // System tools have been moved to frontend - no backend tools to exclude
+          const systemTools: string[] = [];
+
+          // Filter out system tools from MCP exposure (keep them internal only)
+          const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
+
+          const tools = externalTools.map(tool => ({
+            name: tool.name,
+            description: tool.description,
+            category: tool.category,
+            inputSchema: tool.inputSchema
+          }));
+
+          res.json({ tools, total: tools.length });
+        } catch (error) {
+          console.error('Error filtering tools by agent configuration in MCP service route:', error);
+
+          // Fallback to all tools if agent lookup fails
+          const tools = allTools.map(tool => ({
+            name: tool.name,
+            description: tool.description,
+            category: tool.category,
+            inputSchema: tool.inputSchema
+          }));
+          res.json({ tools, total: tools.length });
+        }
       } catch (error) {
         console.error('Error getting tools:', error);
         res.status(500).json({ error: 'Failed to get tools' });
