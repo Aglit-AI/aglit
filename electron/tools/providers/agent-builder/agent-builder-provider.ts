@@ -162,4 +162,6 @@ export class AgentBuilderProvider implements ToolProvider {
       outputSchema: tool.outputSchema
     }));
   }
+
+  // Agent builder tools don't need setup - no setup methods implemented
 }

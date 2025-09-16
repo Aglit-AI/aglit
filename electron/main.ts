@@ -391,7 +391,8 @@ async function initializeServices() {
           return next('route');
         }
 
-        // Add version info to request for MCP router to use
+        // Add agent and version info to request for MCP router to use
+        req.agentId = agentId;
         req.agentVersion = versionId;
         console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
         next();
@@ -407,7 +408,8 @@ async function initializeServices() {
           return next('route'); // Skip this handler and try the next route
         }
 
-        // Use current version for legacy routes
+        // Use current version for legacy routes and set agentId
+        req.agentId = agentId;
         req.agentVersion = 'current';
         console.log(`🔍 [MCP Route] Matched legacy agent route with agentId: ${agentId} (using current version)`);
         next();

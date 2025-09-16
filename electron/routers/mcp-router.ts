@@ -263,56 +263,14 @@ export function createMCPRouter(config: MCPRouterConfig) {
   const setupMCPHandlers = (): void => {
     // MCP tool listing
     mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-      // Get all tools first
-      const allTools = toolRegistry.getAllTools();
-
-      // For MCP handlers, we need to filter by agent configuration
-      // Default to executive-assistant-default if no specific agent is available
-      const defaultAgentId = 'executive-assistant-default';
-
-      try {
-        // Get agent configuration to filter tools
-        const agent = await agentManagementService.getAgent(defaultAgentId);
-
-        if (!agent) {
-          // If no agent found, return all tools as fallback
-          return {
-            tools: allTools.map(tool => ({
-              name: tool.id,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-            })),
-          };
-        }
-
-        // Filter tools based on agent configuration (same logic as HTTP endpoints)
-        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-
-        // System tools have been moved to frontend - no backend tools to exclude
-        const systemTools: string[] = [];
-
-        // Filter out system tools from MCP exposure (keep them internal only)
-        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
-
-        return {
-          tools: externalTools.map(tool => ({
-            name: tool.id,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-          })),
-        };
-      } catch (error) {
-        console.error('Error filtering tools by agent configuration in MCP handler:', error);
-
-        // Fallback to all tools if agent lookup fails
-        return {
-          tools: allTools.map(tool => ({
-            name: tool.id,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-          })),
-        };
-      }
+      const tools = toolRegistry.getAllTools();
+      return {
+        tools: tools.map(tool => ({
+          name: tool.id,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        })),
+      };
     });
 
     // MCP tool execution - conditional based on mode
@@ -591,6 +549,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // MCP specification routes
   router.get('/tools/:agentId', async (req: Request, res: Response) => {
     try {
+      console.log('🎯 [MCP Debug] PARAM /tools/:agentId route hit - URL:', req.url, 'originalUrl:', req.originalUrl);
       const { agentId } = req.params;
       const allTools = toolRegistry.getAllTools();
 
@@ -627,6 +586,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Main tools endpoint with version support: /agent-id/mcp/tools or /agent-id/versions/version/mcp/tools
   router.get('/tools', async (req: Request, res: Response) => {
     try {
+      console.log('🎯 [MCP Debug] MAIN /tools route hit - URL:', req.url, 'originalUrl:', req.originalUrl);
       // AgentId and version come from router middleware that parses the URL
       const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
       const version = (req as any).agentVersion;
@@ -645,7 +605,10 @@ export function createMCPRouter(config: MCPRouterConfig) {
       }
 
       // Filter tools based on agent configuration
+      console.log(`🔍 [MCP Debug] Agent ${agentId} has toolIds:`, agent.toolIds.slice(0, 3));
+      console.log(`🔍 [MCP Debug] First 3 registry tools:`, allTools.slice(0, 3).map(t => ({ id: t.id, name: t.name })));
       const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+      console.log(`🔍 [MCP Debug] Filtered to ${agentTools.length} tools from ${allTools.length} total`);
 
       // System tools have been moved to frontend - no backend tools to exclude
       const systemTools: string[] = [];

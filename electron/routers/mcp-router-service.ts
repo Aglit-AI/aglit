@@ -90,54 +90,13 @@ export class MCPRouterService {
 
     // Set up MCP request handlers
     this.mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-      // Get all tools first
-      const allTools = this.toolRegistry.getAllTools();
+      const tools = this.toolRegistry.getAllTools().map(tool => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema || {}
+      }));
 
-      // For MCP service, we need to filter by agent configuration
-      // Default to executive-assistant-default if no specific agent is available
-      const defaultAgentId = 'executive-assistant-default';
-
-      try {
-        // Get agent configuration to filter tools
-        const agent = await this.agentManagementService.getAgent(defaultAgentId);
-
-        if (!agent) {
-          // If no agent found, return all tools as fallback
-          const tools = allTools.map(tool => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema || {}
-          }));
-          return { tools };
-        }
-
-        // Filter tools based on agent configuration (same logic as HTTP endpoints)
-        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-
-        // System tools have been moved to frontend - no backend tools to exclude
-        const systemTools: string[] = [];
-
-        // Filter out system tools from MCP exposure (keep them internal only)
-        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
-
-        const tools = externalTools.map(tool => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema || {}
-        }));
-
-        return { tools };
-      } catch (error) {
-        console.error('Error filtering tools by agent configuration:', error);
-
-        // Fallback to all tools if agent lookup fails
-        const tools = allTools.map(tool => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema || {}
-        }));
-        return { tools };
-      }
+      return { tools };
     });
 
     this.mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -280,61 +239,39 @@ export class MCPRouterService {
       });
     });
 
-    // MCP tools endpoint - filter by agent configuration
+    // MCP tools endpoint
     this.router.get('/tools', async (req, res) => {
       try {
-        // Get all tools first
         const allTools = this.toolRegistry.getAllTools();
 
-        // For MCP service route, need to determine agent from request context or use default
-        // Get agent ID from request (set by middleware) or use default
+        // Get agent ID from request (set by middleware)
         const agentId = (req as any).agentId || 'executive-assistant-default';
+        console.log('🔍 [MCP-SERVICE] Tools request for agent:', agentId);
+        console.log('🔍 [MCP-SERVICE] Request object agentId:', (req as any).agentId);
+        console.log('🔍 [MCP-SERVICE] Request params:', req.params);
+        console.log('🔍 [MCP-SERVICE] Request url:', req.url);
 
-        try {
-          // Get agent configuration to filter tools
-          const agent = await this.agentManagementService.getAgent(agentId);
+        // Get agent configuration to filter tools
+        const agent = await this.agentManagementService.getAgent(agentId);
 
-          if (!agent) {
-            // If no agent found, return all tools as fallback
-            const tools = allTools.map(tool => ({
-              name: tool.name,
-              description: tool.description,
-              category: tool.category,
-              inputSchema: tool.inputSchema
-            }));
-            res.json({ tools, total: tools.length });
-            return;
-          }
-
-          // Filter tools based on agent configuration (same logic as HTTP endpoints)
-          const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-
-          // System tools have been moved to frontend - no backend tools to exclude
-          const systemTools: string[] = [];
-
-          // Filter out system tools from MCP exposure (keep them internal only)
-          const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
-
-          const tools = externalTools.map(tool => ({
-            name: tool.name,
-            description: tool.description,
-            category: tool.category,
-            inputSchema: tool.inputSchema
-          }));
-
-          res.json({ tools, total: tools.length });
-        } catch (error) {
-          console.error('Error filtering tools by agent configuration in MCP service route:', error);
-
-          // Fallback to all tools if agent lookup fails
-          const tools = allTools.map(tool => ({
-            name: tool.name,
-            description: tool.description,
-            category: tool.category,
-            inputSchema: tool.inputSchema
-          }));
-          res.json({ tools, total: tools.length });
+        if (!agent) {
+          return res.status(404).json({ error: `Agent ${agentId} not found` });
         }
+
+        console.log(`🔍 [MCP-SERVICE Debug] Agent ${agentId} has toolIds:`, agent.toolIds.slice(0, 3));
+        console.log(`🔍 [MCP-SERVICE Debug] First 3 registry tools:`, allTools.slice(0, 3).map(t => ({ id: t.id, name: t.name })));
+
+        // Filter tools based on agent configuration
+        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
+        console.log(`🔍 [MCP-SERVICE Debug] Filtered to ${agentTools.length} tools from ${allTools.length} total`);
+
+        const tools = agentTools.map(tool => ({
+          name: tool.id,  // Use tool.id as name for MCP protocol compatibility
+          description: tool.description,
+          category: tool.category,
+          inputSchema: tool.inputSchema
+        }));
+        res.json({ tools, total: tools.length });
       } catch (error) {
         console.error('Error getting tools:', error);
         res.status(500).json({ error: 'Failed to get tools' });
