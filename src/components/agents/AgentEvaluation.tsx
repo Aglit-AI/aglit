@@ -5,6 +5,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -355,6 +356,18 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                       );
                     }
                     return null;
+                  }}
+                />
+                <ReferenceLine
+                  y={75}
+                  stroke="rgb(168, 85, 247)"
+                  strokeDasharray="5 5"
+                  strokeOpacity={0.7}
+                  label={{
+                    value: '75%',
+                    position: 'insideTopRight',
+                    fontSize: 10,
+                    fill: 'rgb(168, 85, 247)',
                   }}
                 />
                 {uniqueVersions.map(version => {

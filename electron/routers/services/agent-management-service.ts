@@ -154,7 +154,7 @@ const BROWSER_EXPLORER: AgentConfig = {
   id: 'browser-explorer',
   name: 'Browser Explorer',
   description:
-    'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
+    'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
   model: 'qwen3:4b-instruct',
   toolIds: [
     // Anthropic tools for advanced workflows
@@ -168,7 +168,6 @@ const BROWSER_EXPLORER: AgentConfig = {
     'extract_page_content',
     'search_network_logs',
     'close_browser_session',
-    // Agent Builder Tools
     'execute_javascript',
   ],
   agentSpecificToolContext: {
