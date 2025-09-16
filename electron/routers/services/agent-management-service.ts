@@ -599,6 +599,67 @@ export class AgentManagementService {
       : null;
   }
 
+  // Get agent by specific version
+  async getAgentByVersion(agentId: string, version: string): Promise<AgentConfig | null> {
+    const versionHistory = this.agentVersions.get(agentId);
+    if (!versionHistory) {
+      // Fallback to current agent if no version history
+      return this.getAgent(agentId);
+    }
+
+    // Handle 'latest' version
+    if (version === 'latest') {
+      return this.getLatestAgentVersion(agentId);
+    }
+
+    // Find specific version
+    const agentVersion = versionHistory.versions.find(v => v.version === version);
+    if (agentVersion) {
+      return {
+        ...agentVersion,
+        agentSpecificToolContext: agentVersion.agentSpecificToolContext || {},
+      };
+    }
+
+    // Fallback to latest version if specific version not found
+    console.warn(`⚠️ Version ${version} not found for agent ${agentId}, falling back to latest`);
+    return this.getLatestAgentVersion(agentId);
+  }
+
+  // Get latest version of an agent
+  async getLatestAgentVersion(agentId: string): Promise<AgentConfig | null> {
+    const versionHistory = this.agentVersions.get(agentId);
+    if (!versionHistory || versionHistory.versions.length === 0) {
+      // Fallback to current agent configuration
+      return this.getAgent(agentId);
+    }
+
+    // Get the most recent version
+    const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
+    return {
+      ...latestVersion,
+      agentSpecificToolContext: latestVersion.agentSpecificToolContext || {},
+    };
+  }
+
+  // Resolve version string to actual version
+  resolveVersion(agentId: string, requestedVersion?: string): string {
+    const versionHistory = this.agentVersions.get(agentId);
+
+    if (!requestedVersion || requestedVersion === 'latest') {
+      return versionHistory?.currentVersion || 'latest';
+    }
+
+    // Check if specific version exists
+    if (versionHistory && versionHistory.versions.some(v => v.version === requestedVersion)) {
+      return requestedVersion;
+    }
+
+    // Fallback to latest
+    console.warn(`⚠️ Version ${requestedVersion} not found for agent ${agentId}, resolving to latest`);
+    return versionHistory?.currentVersion || 'latest';
+  }
+
   // Create a new agent configuration
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
     const agentId = agentConfig.id || `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -959,15 +1020,20 @@ export class AgentManagementService {
         return;
       }
 
-      // Look up agent tools from the agent management service with DEFAULT_AGENTS fallback
-      const agentConfig = await this.getAgent(agentId);
+      // Handle versioned agent lookup
+      const requestedVersion = _meta.agentVersion;
+      const agentConfig = requestedVersion
+        ? await this.getAgentByVersion(agentId, requestedVersion)
+        : await this.getAgent(agentId);
+
       if (!agentConfig) {
+        const versionInfo = requestedVersion ? ` version ${requestedVersion}` : '';
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
             code: -32001,
-            message: 'Agent not found'
+            message: `Agent${versionInfo} not found`
           }
         };
         res.status(404).json(errorResponse);
