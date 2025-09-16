@@ -1,9 +1,10 @@
 import { AuthProvider, AuthState, UserConnection, TokenData } from '../types/auth.js';
+import { StorageManager } from '../../services/storage-manager.js';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
-import { injectable } from 'tsyringe';
+import { injectable, inject } from 'tsyringe';
 
 @injectable()
 export class OAuthManager extends EventEmitter {
@@ -12,21 +13,15 @@ export class OAuthManager extends EventEmitter {
   private providers: Map<string, AuthProvider> = new Map();
   private dataDir: string;
 
-  constructor() {
+  constructor(@inject('StorageManager') private storageManager: StorageManager) {
     super();
-    
-    // Setup data directory for persistent storage
-    const userHome = process.env.HOME || process.env.USERPROFILE || '.';
-    this.dataDir = path.join(userHome, '.enterprise-desktop', 'auth');
-    
-    // Ensure data directory exists
-    if (!fs.existsSync(this.dataDir)) {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-    }
-    
+
+    // Use StorageManager for auth storage directory
+    this.dataDir = this.storageManager.getAuthPath();
+
     // Load existing connections
     this.loadConnections();
-    
+
     // Clean up expired auth states every 5 minutes
     setInterval(() => this.cleanupExpiredStates(), 5 * 60 * 1000);
   }

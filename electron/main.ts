@@ -35,6 +35,7 @@ import { createProxyRouter } from './routers/proxy-router.js';
 import { createUserRouter } from './routers/user-router.js';
 import { ChatService } from './services/chat-service.js';
 import { ProxyService } from './services/proxy-service.js';
+import { StorageManager } from './services/storage-manager.js';
 
 dotenv.config();
 
@@ -205,13 +206,17 @@ async function initializeServices() {
     try {
       console.log('🚀 Starting MCP Service immediately...');
 
+      // Create and register StorageManager first (required by all other services)
+      const storageManager = new StorageManager();
+      container.registerInstance('StorageManager', storageManager);
+
       // Register and resolve core services using dependency injection
       const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
 
       // Initialize ToolRegistry with dependencies
       const toolRegistry = new ToolRegistry({ oauthManager, chatService });
-      const agentManagementService = new AgentManagementService(toolRegistry);
+      const agentManagementService = container.resolve(AgentManagementService);
 
       // Register services in container for injectable providers
       container.registerInstance('ChatService', chatService);
