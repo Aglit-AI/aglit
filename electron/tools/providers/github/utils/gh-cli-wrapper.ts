@@ -44,7 +44,16 @@ export class GitHubCLIWrapper {
 
       // Check authentication status
       const authResult = await this.executeCommand(['auth', 'status'], { timeout: 5000 });
-      const authenticated = authResult.success || authResult.stderr.includes('Logged in');
+
+      // More robust authentication check - look for failure indicators
+      const hasAuthFailure = authResult.stderr.includes('Failed to log in') ||
+                            authResult.stderr.includes('token') && authResult.stderr.includes('invalid') ||
+                            authResult.stderr.includes('To re-authenticate, run:');
+
+      const hasAuthSuccess = authResult.stderr.includes('Logged in') ||
+                            authResult.stdout.includes('Logged in');
+
+      const authenticated = authResult.success && !hasAuthFailure && hasAuthSuccess;
 
       return {
         available: true,

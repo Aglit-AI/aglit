@@ -161,16 +161,58 @@ export class GitHubOperationsTool {
       if (operation !== 'check_auth') {
         const availability = await this.ghCli.checkAvailability();
         if (!availability.available || !availability.authenticated) {
+          const setupCommands = !availability.available
+            ? ['brew install gh', 'gh auth login --web']
+            : ['gh auth login --web'];
+
+          const setupInstructions = !availability.available
+            ? `**Step 1: Install GitHub CLI**
+\`\`\`bash
+# On macOS with Homebrew
+brew install gh
+
+# On Ubuntu/Debian
+sudo apt install gh
+
+# On Windows with Chocolatey
+choco install gh
+
+# Or download from: https://cli.github.com
+\`\`\`
+
+**Step 2: Authenticate with GitHub**
+\`\`\`bash
+gh auth login --web
+\`\`\`
+This will open your browser to complete authentication. If the browser doesn't open automatically, the command will provide a URL and code for manual authentication.`
+            : `**GitHub CLI Authentication Required**
+\`\`\`bash
+gh auth login --web
+\`\`\`
+This will open your browser to complete authentication. If the browser doesn't open automatically, the command will provide a URL and code for manual authentication.`;
+
           return {
             content: [{
               type: 'text',
-              text: `❌ **GitHub CLI Not Ready**\n\n${availability.error}\n\n**Setup Instructions:**\n1. Install GitHub CLI: \`brew install gh\` or visit https://cli.github.com\n2. Authenticate: \`gh auth login\``
+              text: `❌ **GitHub CLI Setup Required**
+
+${availability.error}
+
+${setupInstructions}
+
+**Alternative: Use execute_command tool**
+You can run these commands using the execute_command tool:
+${setupCommands.map((cmd, i) => `${i + 1}. \`execute_command\` with command: \`${cmd}\``).join('\n')}
+
+After setup is complete, try running the GitHub operation again.`
             }],
             isError: true,
             _meta: {
               toolName: 'github_operations',
               operation,
-              error: availability.error
+              error: availability.error,
+              setupRequired: true,
+              setupCommands
             }
           };
         }
@@ -390,7 +432,30 @@ export class GitHubOperationsTool {
 
     // Add error information if the command failed
     if (!result.success && result.stderr) {
-      output += `\n**Error Details:**\n\`\`\`\n${result.stderr}\n\`\`\``;
+      // Check for authentication errors and provide setup instructions
+      if (result.stderr.includes('HTTP 401') ||
+          result.stderr.includes('Bad credentials') ||
+          result.stderr.includes('authentication required') ||
+          result.stderr.includes('authentication failed')) {
+
+        output += `\n**Authentication Error Detected**\n\n`;
+        output += `${result.stderr}\n\n`;
+        output += `**Setup Required:** GitHub CLI authentication has expired or is invalid.\n\n`;
+        output += `**Quick Fix using execute_command tool:**\n`;
+        output += `Use the \`execute_command\` tool with: \`gh auth login --web\`\n`;
+        output += `*Note: If the browser doesn't open automatically, the tool will provide a URL and code*\n\n`;
+        output += `**Manual Setup:**\n`;
+        output += `1. Open your terminal\n`;
+        output += `2. Run: \`gh auth login --web\`\n`;
+        output += `3. If browser doesn't open, copy the provided code and visit the URL\n`;
+        output += `4. Complete authentication in browser\n`;
+        output += `5. Try your GitHub operation again\n\n`;
+        output += `**Alternative methods:**\n`;
+        output += `- \`gh auth login\` - Device flow (may require manual URL opening)\n`;
+        output += `- \`gh auth status\` - Check current authentication status`;
+      } else {
+        output += `\n**Error Details:**\n\`\`\`\n${result.stderr}\n\`\`\``;
+      }
     }
 
     return output;

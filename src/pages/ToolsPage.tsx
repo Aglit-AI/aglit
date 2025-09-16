@@ -15,17 +15,17 @@ interface CustomTool {
   category: string;
   toolCode: string;
   integrationInstructions: string;
-  testCases: any[];
+  testCases: unknown[];
   metadata: {
     createdAt: string;
     updatedAt: string;
     maxTimeout?: number;
     language?: string;
     replayMode?: string;
-    [key: string]: any;
+    [key: string]: unknown;
   };
-  inputSchema?: any;
-  outputSchema?: any;
+  inputSchema?: unknown;
+  outputSchema?: unknown;
 }
 
 export interface AllTool {
@@ -46,6 +46,12 @@ export interface AllTool {
   isCustom?: boolean;
 }
 
+interface CategoryPill {
+  id: string;
+  name: string;
+  count: number;
+}
+
 interface ToolCategory {
   name: string;
   tools: AllTool[];
@@ -62,7 +68,18 @@ export function ToolsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   // Get built-in tools directly from API instead of useTools hook
-  const [builtinTools, setBuiltinTools] = useState<any[]>([]);
+  const [builtinTools, setBuiltinTools] = useState<
+    {
+      id: string;
+      name: string;
+      description?: string;
+      category?: string;
+      providerId?: string;
+      requiresAuth?: boolean;
+      inputSchema?: any;
+      outputSchema?: any;
+    }[]
+  >([]);
   const [builtinLoading, setBuiltinLoading] = useState(false);
   const [builtinError, setBuiltinError] = useState<Error | null>(null);
 
@@ -105,7 +122,7 @@ export function ToolsPage() {
       const combined: AllTool[] = [];
 
       // Add builtin tools
-      fetchedBuiltinTools.forEach((tool: any) => {
+      fetchedBuiltinTools.forEach(tool => {
         combined.push({
           id: tool.id,
           name: tool.name,
@@ -186,8 +203,8 @@ export function ToolsPage() {
         name: 'All Tools',
         count: allTools.length,
       },
-      ...toolCategories.map(category => ({
-        id: category.name,
+      ...toolCategories.map((category, index) => ({
+        id: `category-${category.name.toLowerCase()}-${index}`,
         name: category.name,
         count: category.count,
       })),
@@ -290,17 +307,20 @@ export function ToolsPage() {
   const getToolIcon = (tool: AllTool) => {
     if (tool.isCustom) {
       return tool.type === 'web_automation' ? (
-        <Globe className="w-5 h-5 text-green-600" />
+        <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />
       ) : (
-        <Code className="w-5 h-5 text-blue-600" />
+        <Code className="w-5 h-5 text-blue-600" aria-hidden="true" />
       );
     }
-    if (tool.providerId?.includes('google')) return <Globe className="w-5 h-5 text-blue-600" />;
+    if (tool.providerId?.includes('google'))
+      return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
     if (tool.providerId?.includes('browser') || tool.providerId?.includes('playwright'))
-      return <Globe className="w-5 h-5 text-orange-600" />;
-    if (tool.category === 'system') return <Shield className="w-5 h-5 text-purple-600" />;
-    if (tool.category === 'agent-builder') return <Zap className="w-5 h-5 text-yellow-600" />;
-    return <Zap className="w-5 h-5 text-gray-600" />;
+      return <Globe className="w-5 h-5 text-orange-600" aria-hidden="true" />;
+    if (tool.category === 'system')
+      return <Shield className="w-5 h-5 text-purple-600" aria-hidden="true" />;
+    if (tool.category === 'agent-builder')
+      return <Zap className="w-5 h-5 text-yellow-600" aria-hidden="true" />;
+    return <Zap className="w-5 h-5 text-gray-600" aria-hidden="true" />;
   };
 
   const getProviderName = (tool: AllTool) => {
@@ -363,7 +383,7 @@ export function ToolsPage() {
                   Use the create_tool MCP command in Claude Desktop to generate custom tools
                 </div>
                 <GradientButton onClick={() => setShowCreateModal(true)} variant="subtle" size="sm">
-                  <Plus size={14} /> Create First Tool
+                  <Plus size={14} aria-hidden="true" /> Create First Tool
                 </GradientButton>
               </div>
             </div>

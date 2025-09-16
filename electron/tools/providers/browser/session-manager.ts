@@ -521,7 +521,7 @@ export class BrowserSessionManager {
     }
   }
 
-  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing'): Promise<BrowserSession> {
+  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       return existingSession;
@@ -530,13 +530,13 @@ export class BrowserSessionManager {
     console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}`);
 
     // Always create a new independent browser instance for this session
-    return await this.createConcurrentBrowserSession(sessionId, profileMode);
+    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless);
   }
 
   /**
    * Create a new concurrent browser session - each session gets its own independent browser process
    */
-  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated'): Promise<BrowserSession> {
+  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false): Promise<BrowserSession> {
     // Validate Chrome installation
     try {
       const chromePath = this.getChromePath();
@@ -590,7 +590,7 @@ export class BrowserSessionManager {
 
         context = await chromium.launchPersistentContext(contextPath, {
           executablePath: chromePath,
-          headless: false,
+          headless: headless,
           args: commonArgs,
           viewport: { width: 1280, height: 720 }
         });
@@ -600,7 +600,7 @@ export class BrowserSessionManager {
         console.log(`🔗 [BrowserSessionManager] Creating isolated browser for session: ${sessionId}`);
         browser = await chromium.launch({
           executablePath: chromePath,
-          headless: false,
+          headless: headless,
           args: commonArgs
         });
         context = await browser.newContext({

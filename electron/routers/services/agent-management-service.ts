@@ -91,7 +91,7 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   id: 'web-development-agent-claude',
   name: 'Web Development Agent (Claude)',
   description:
-    'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container.',
+    'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
   toolIds: [
     // Core system tools
@@ -112,10 +112,15 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     'scroll_page',
     'extract_page_content',
     'search_network_logs',
+    'get_console_logs',
     'close_browser_session',
     'execute_javascript',
     'start_record',
     'end_record',
+    // Background monitoring tools for terminal command management
+    'tool_output',
+    'kill_tool_execution',
+    'list_active_tools',
   ],
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
@@ -141,7 +146,14 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     },
     execute_command: {
       autoExecute: false, // Require approval for command execution
-      customDescription: 'Execute terminal commands for development tasks'
+      customDescription: 'Execute terminal commands for development tasks. IMPORTANT: Always use run_in_background=true for long-running commands like npm run dev, server starts, or commands that do not terminate quickly.',
+      securitySettings: {
+        timeout: 120000, // 2 minutes default timeout
+        allowNetworkAccess: true,
+        allowedCommands: [], // Allow all commands
+        allowedDirectories: [process.cwd()], // Allow project directory
+        restrictRootAccess: true
+      }
     },
     github_operations: {
       autoExecute: false, // Require approval for GitHub operations
@@ -190,10 +202,15 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
     'scroll_page',
     'extract_page_content',
     'search_network_logs',
+    'get_console_logs',
     'close_browser_session',
     'execute_javascript',
     'start_record',
     'end_record',
+    // Background monitoring tools for terminal command management
+    'tool_output',
+    'kill_tool_execution',
+    'list_active_tools',
   ],
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
@@ -256,6 +273,7 @@ const BROWSER_EXPLORER: AgentConfig = {
     'scroll_page',
     'extract_page_content',
     'search_network_logs',
+    'get_console_logs',
     'close_browser_session',
     'execute_javascript',
     // Recording tools

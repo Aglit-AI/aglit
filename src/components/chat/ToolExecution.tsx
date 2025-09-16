@@ -57,7 +57,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   const chat = currentChatId ? chats.find(c => c.id === currentChatId) : null;
   const currentAgentId = agentId || chat?.agentId || 'executive-assistant-default';
 
-  const { executeTool } = useToolExecution();
+  const { executeTool, executeToolStreaming } = useToolExecution();
   const { monitorBackgroundExecution } = useBackgroundToolMonitoring();
   const { data: agent } = useGetAgent(currentAgentId);
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat || undefined);
@@ -283,11 +283,15 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
       }
       useMessageStore.getState().addInFlightTool(currentChatId, toolKey);
 
-      const response = await executeTool(
+      const response = await executeToolStreaming(
         effectiveToolName,
         effectiveToolArgs,
         currentAgentId,
-        currentChatId
+        currentChatId,
+        (type: string, data: any) => {
+          // Handle streaming updates for background execution
+          console.log(`🔄 [STREAMING] ${type}:`, data);
+        }
       );
 
       // Check if the tool result indicates an error

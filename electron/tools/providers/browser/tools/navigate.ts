@@ -52,6 +52,11 @@ export class NavigateTool extends BaseBrowserTool {
         process_id: {
           type: 'string',
           description: 'Optional custom process ID for tracking this background execution'
+        },
+        headless: {
+          type: 'boolean',
+          description: 'Run browser in headless mode (recommended for most tasks unless debugging). Headless mode is faster and more resource efficient.',
+          default: false
         }
       },
       required: ['url']
