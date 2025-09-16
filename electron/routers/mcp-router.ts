@@ -219,15 +219,16 @@ export function createMCPRouter(config: MCPRouterConfig) {
   const storageManager = new StorageManager();
   container.registerInstance('StorageManager', storageManager);
 
-  // Initialize OAuth manager and tool registry
+  // Initialize OAuth manager and register in container
   const oauthManager = container.resolve(OAuthManager);
+  container.registerInstance('OAuthManager', oauthManager);
+
+  // Initialize ToolRegistry with dependencies (not injectable due to Object param)
   const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
-
-  // Initialize AgentManagementService for dependency injection
-  const agentManagementService = container.resolve(AgentManagementService);
-
-  // Register services in DI container for injectable providers
   container.registerInstance('ToolRegistry', toolRegistry);
+
+  // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
+  const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
   container.registerInstance('AgentManagementService', agentManagementService);
 
   // Initialize MCP server
