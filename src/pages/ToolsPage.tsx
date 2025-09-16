@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import { Code, Globe, Play, Plus, Settings, Shield, Zap } from 'lucide-react';
 
-import { ToolCategoryDropdown } from '../components/tools/ToolCategoryDropdown';
 import { ToolDetailTabs } from '../components/tools/ToolDetailTabs';
 import { PlusIcon } from '../components/universal/CustomIcons';
 import { GradientButton } from '../components/universal/GradientButton';
@@ -58,7 +57,7 @@ export function ToolsPage() {
   const [allTools, setAllTools] = useState<AllTool[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [selectedTool, setSelectedTool] = useState<AllTool | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -160,7 +159,7 @@ export function ToolsPage() {
   };
 
   // Group all tools by category
-  const toolCategories: ToolCategory[] = React.useMemo(() => {
+  const toolCategories: ToolCategory[] = useMemo(() => {
     const categoryMap = new Map<string, AllTool[]>();
 
     allTools.forEach(tool => {
@@ -180,31 +179,44 @@ export function ToolsPage() {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allTools]);
 
-  // Auto-select first category and tool when data loads
-  useEffect(() => {
-    if (toolCategories.length > 0 && !selectedCategory) {
-      const firstCategory = toolCategories[0];
-      setSelectedCategory(firstCategory.name);
-      if (firstCategory.tools.length > 0) {
-        setSelectedTool(firstCategory.tools[0]);
-      }
-    }
-  }, [toolCategories, selectedCategory]);
+  const categoryPills = useMemo(
+    () => [
+      {
+        id: 'all',
+        name: 'All Tools',
+        count: allTools.length,
+      },
+      ...toolCategories.map(category => ({
+        id: category.name,
+        name: category.name,
+        count: category.count,
+      })),
+    ],
+    [allTools, toolCategories]
+  );
 
-  const handleCategorySelect = (categoryName: string) => {
-    // Toggle category - if already selected, collapse it
-    if (selectedCategory === categoryName) {
-      setSelectedCategory(null);
-      setSelectedTool(null);
-    } else {
-      setSelectedCategory(categoryName);
-      const category = toolCategories.find(c => c.name === categoryName);
-      if (category && category.tools.length > 0) {
-        setSelectedTool(category.tools[0]);
-      } else {
-        setSelectedTool(null);
-      }
+  const filteredTools = useMemo(() => {
+    if (activeCategory === 'all') {
+      return allTools;
     }
+    const category = toolCategories.find(c => c.name === activeCategory);
+    return category ? category.tools : [];
+  }, [activeCategory, allTools, toolCategories]);
+
+  useEffect(() => {
+    if (filteredTools.length === 0) {
+      setSelectedTool(null);
+      return;
+    }
+
+    const isSelectedStillVisible = filteredTools.some(tool => tool.id === selectedTool?.id);
+    if (!isSelectedStillVisible) {
+      setSelectedTool(filteredTools[0]);
+    }
+  }, [filteredTools, selectedTool]);
+
+  const handleCategorySelect = (categoryId: string) => {
+    setActiveCategory(categoryId);
   };
 
   const handleToolSelect = (tool: AllTool) => {
@@ -306,61 +318,163 @@ export function ToolsPage() {
       {/* Tool Categories Sidebar */}
       <div
         className={
-          'pt-8 w-72 border-r border-primary-200/30 dark:border-primary-700/30 p-4 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
+          'w-72 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
-        <div className="flex items-center mb-4">
-          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-            Tools
+        <div className="px-4 pt-8 pb-4 border-b border-primary-200/30 dark:border-primary-700/20">
+          <div className="flex items-center">
+            <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+              Tools
+            </div>
+            <GradientButton
+              onClick={() => setShowCreateModal(true)}
+              variant="subtle"
+              className="ml-auto"
+            >
+              <PlusIcon size={16} /> Create
+            </GradientButton>
           </div>
-          <GradientButton
-            onClick={() => setShowCreateModal(true)}
-            variant="subtle"
-            className="ml-auto"
-          >
-            <PlusIcon size={16} /> Create
-          </GradientButton>
         </div>
 
-        <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-1">
+        <div className="flex-1 min-h-0 flex flex-col">
           {loading || builtinLoading ? (
-            <div className="text-sm text-warm-600 dark:text-dark-surface-600">Loading tools...</div>
-          ) : error || builtinError ? (
-            <div className="text-center">
-              <div className="text-red-600 text-sm mb-2">{error || builtinError?.message}</div>
-              <button
-                onClick={loadAllTools}
-                className="text-xs px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
-              >
-                Retry
-              </button>
+            <div className="flex-1 flex items-center justify-center text-sm text-warm-600 dark:text-dark-surface-600">
+              Loading tools...
             </div>
-          ) : toolCategories.length === 0 ? (
-            <div className="text-center py-8">
-              <div className="text-warm-600 dark:text-dark-surface-600 text-sm mb-2">
-                No custom tools yet
+          ) : error || builtinError ? (
+            <div className="flex-1 flex items-center justify-center text-center px-4">
+              <div>
+                <div className="text-red-600 text-sm mb-2">{error || builtinError?.message}</div>
+                <button
+                  onClick={loadAllTools}
+                  className="text-xs px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
+                >
+                  Retry
+                </button>
               </div>
-              <div className="text-xs text-warm-500 dark:text-dark-surface-500 mb-4">
-                Use the create_tool MCP command in Claude Desktop to generate custom tools
+            </div>
+          ) : categoryPills.length <= 1 ? (
+            <div className="flex-1 flex items-center justify-center text-center px-6">
+              <div>
+                <div className="text-warm-600 dark:text-dark-surface-600 text-sm mb-2">
+                  No tools yet
+                </div>
+                <div className="text-xs text-warm-500 dark:text-dark-surface-500 mb-4">
+                  Use the create_tool MCP command in Claude Desktop to generate custom tools
+                </div>
+                <GradientButton onClick={() => setShowCreateModal(true)} variant="subtle" size="sm">
+                  <Plus size={14} /> Create First Tool
+                </GradientButton>
               </div>
-              <GradientButton onClick={() => setShowCreateModal(true)} variant="subtle" size="sm">
-                <Plus size={14} /> Create First Tool
-              </GradientButton>
             </div>
           ) : (
-            toolCategories.map(category => (
-              <ToolCategoryDropdown
-                key={category.name}
-                category={category}
-                isSelected={selectedCategory === category.name}
-                isExpanded={selectedCategory === category.name}
-                selectedTool={selectedTool}
-                onCategoryClick={handleCategorySelect}
-                onToolSelect={handleToolSelect}
-                getToolIcon={getToolIcon}
-                getProviderName={getProviderName}
-              />
-            ))
+            <>
+              <div className="px-4 pb-4">
+                <div className="overflow-x-auto">
+                  <div className="flex items-center gap-2 min-w-max">
+                    {categoryPills.map(pill => {
+                      const isActive = activeCategory === pill.id;
+                      return (
+                        <button
+                          key={pill.id}
+                          onClick={() => handleCategorySelect(pill.id)}
+                          className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
+                            isActive
+                              ? 'sidebar-selected text-white shadow-sm'
+                              : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
+                          }`}
+                        >
+                          <span>{pill.name}</span>
+                          <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">
+                            {pill.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
+                {filteredTools.map(tool => {
+                  const isSelected = selectedTool?.id === tool.id;
+                  return (
+                    <div
+                      key={tool.id}
+                      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+                        isSelected
+                          ? 'sidebar-selected text-white shadow-lg'
+                          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+                      }`}
+                      onClick={() => handleToolSelect(tool)}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`p-2 rounded-lg ${
+                            isSelected
+                              ? 'bg-white/15 text-white'
+                              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                          }`}
+                        >
+                          {getToolIcon(tool)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+                            {tool.name}
+                          </div>
+                          <div
+                            className={`text-xs leading-relaxed line-clamp-2 ${
+                              isSelected
+                                ? 'text-white/80'
+                                : 'text-neutral-500 dark:text-neutral-400'
+                            }`}
+                          >
+                            {tool.description || 'No description available'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center gap-2 text-[11px] uppercase tracking-wide">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300'
+                          }`}
+                        >
+                          {getProviderName(tool)}
+                        </span>
+                        {tool.isCustom && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : 'bg-amber-100 dark:bg-amber-900/20 text-amber-600 dark:text-amber-300'
+                            }`}
+                          >
+                            Custom
+                          </span>
+                        )}
+                        {tool.requiresAuth && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : 'bg-rose-100 dark:bg-rose-900/20 text-rose-600 dark:text-rose-300'
+                            }`}
+                          >
+                            Auth
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {filteredTools.length === 0 && (
+                  <div className="text-xs text-warm-600 px-2">No tools in this category yet</div>
+                )}
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -370,14 +484,54 @@ export function ToolsPage() {
         {selectedTool ? (
           <>
             {/* Tool Header */}
-            <div className="flex items-center justify-between px-4 pt-4 pb-2 bg-white dark:bg-dark-surface-100">
+            <div className="flex items-center justify-between px-6 pt-6 pb-4 bg-white dark:bg-dark-surface-100 border-b border-neutral-200/60 dark:border-neutral-800/60">
               <div className="flex items-center gap-4 flex-1 min-w-0">
-                <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
-                  {selectedTool.name}
-                </h1>
+                <div className="p-3 rounded-xl bg-primary-100 dark:bg-primary-900/20 text-primary-600 dark:text-primary-200">
+                  {getToolIcon(selectedTool)}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs uppercase tracking-wide text-neutral-500 dark:text-neutral-400 mb-1">
+                    {selectedTool.category}
+                  </div>
+                  <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
+                    {selectedTool.name}
+                  </h1>
+                  <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] uppercase tracking-wide">
+                    <span className="px-2 py-0.5 rounded-full bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300">
+                      {getProviderName(selectedTool)}
+                    </span>
+                    {selectedTool.isCustom && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300">
+                        Custom Tool
+                      </span>
+                    )}
+                    {selectedTool.requiresAuth && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/20 text-rose-700 dark:text-rose-300">
+                        Auth Required
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
+                <GradientButton
+                  variant="light"
+                  size="md"
+                  onClick={() => handleTestTool(selectedTool.id)}
+                >
+                  <Play size={16} />
+                  {selectedTool.isCustom ? 'Test' : 'Configure in Agent'}
+                </GradientButton>
+                {selectedTool.isCustom && (
+                  <button
+                    onClick={() => handleDeleteTool(selectedTool.id)}
+                    className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors text-sm"
+                    title="Delete tool"
+                  >
+                    Delete
+                  </button>
+                )}
                 <button
                   className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors"
                   title="Tool settings"
@@ -404,7 +558,7 @@ export function ToolsPage() {
                 Select a tool to view details
               </div>
               <div className="text-sm text-warm-500 dark:text-dark-surface-500">
-                {toolCategories.length === 0
+                {categoryPills.length <= 1
                   ? 'No tools available - check your integrations'
                   : 'Choose a category and tool from the sidebar'}
               </div>
