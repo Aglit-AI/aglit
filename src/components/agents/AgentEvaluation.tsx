@@ -430,7 +430,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                 return (
                   <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
                     <td className="px-4 py-3 align-top">
-                      <div className="text-sm text-neutral-700 dark:text-neutral-300">
+                      <div className="text-xs text-neutral-700 dark:text-neutral-300">
                         {entry.summary}
                       </div>
                     </td>
@@ -440,7 +440,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                     <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
                       {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
                     </td>
-                    <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200">
+                    <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs">
                       {entry.feedback ? (
                         entry.feedback
                       ) : (
