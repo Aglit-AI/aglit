@@ -375,7 +375,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.get('/:agentId/versions/:versionId', async (req, res) => {
     try {
       const { agentId, versionId } = req.params;
-      const agentVersion = agentManagementService.getAgentVersion(agentId, versionId);
+      const agentVersion = agentManagementService.getAgentVersion(agentId, parseInt(versionId, 10));
 
       if (!agentVersion) {
         return res.status(404).json({ error: 'Agent version not found' });
@@ -392,7 +392,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.get('/:agentId/compare/:fromVersion/:toVersion', async (req, res) => {
     try {
       const { agentId, fromVersion, toVersion } = req.params;
-      const delta = agentManagementService.compareAgentVersions(agentId, fromVersion, toVersion);
+      const delta = agentManagementService.compareAgentVersions(agentId, parseInt(fromVersion, 10), parseInt(toVersion, 10));
 
       if (!delta) {
         return res.status(404).json({ error: 'Could not compare versions - agent or versions not found' });

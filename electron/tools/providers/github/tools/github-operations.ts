@@ -1,0 +1,398 @@
+/**
+ * GitHub Operations Tool
+ * Core GitHub CLI wrapper tool with media support
+ */
+
+import { CallToolResult } from '../../../../../shared/types/api.js';
+import { ToolExecutionContext } from '../../../tool-registry.js';
+import { GitHubCLIWrapper } from '../utils/gh-cli-wrapper.js';
+import { MediaCompressor } from '../utils/compression.js';
+import { UploadServiceManager } from '../utils/upload-services.js';
+import { GitHubCommandResult, MediaFile, CompressedMedia } from '../types.js';
+import path from 'path';
+
+export class GitHubOperationsTool {
+  private ghCli: GitHubCLIWrapper;
+  private compressor: MediaCompressor;
+  private uploadManager: UploadServiceManager;
+
+  constructor() {
+    this.ghCli = new GitHubCLIWrapper();
+    this.compressor = new MediaCompressor();
+    this.uploadManager = new UploadServiceManager();
+  }
+
+  public getToolDefinition() {
+    return {
+      id: 'github_operations',
+      name: 'GitHub Operations',
+      description: 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and upload support',
+      category: 'github',
+      providerId: 'GitHub',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          operation: {
+            type: 'string',
+            enum: ['create_pr', 'edit_pr', 'create_issue', 'edit_issue', 'list_prs', 'repo_info', 'check_auth'],
+            description: 'The GitHub operation to perform'
+          },
+          title: {
+            type: 'string',
+            description: 'Title for PR or issue (required for create operations)'
+          },
+          body: {
+            type: 'string',
+            description: 'Body/description for PR or issue'
+          },
+          base: {
+            type: 'string',
+            description: 'Base branch for PR (defaults to default branch)'
+          },
+          head: {
+            type: 'string',
+            description: 'Head branch for PR (defaults to current branch)'
+          },
+          draft: {
+            type: 'boolean',
+            description: 'Create PR as draft',
+            default: false
+          },
+          assignees: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'GitHub usernames to assign'
+          },
+          labels: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Labels to add'
+          },
+          reviewers: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'GitHub usernames to request review from'
+          },
+          prNumber: {
+            type: 'string',
+            description: 'PR number for edit operations'
+          },
+          issueNumber: {
+            type: 'string',
+            description: 'Issue number for edit operations'
+          },
+          mediaFiles: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                path: { type: 'string', description: 'File path to image or video' },
+                type: { type: 'string', enum: ['image', 'video'], description: 'Media type' },
+                maxSize: { type: 'number', description: 'Maximum size in bytes after compression' },
+                quality: { type: 'number', description: 'Compression quality (0-100 for images)' }
+              },
+              required: ['path', 'type']
+            },
+            description: 'Media files to compress and upload'
+          },
+          uploadService: {
+            type: 'string',
+            description: 'Upload service to use',
+            default: 'file.io',
+            enum: ['file.io', '0x0.st', 'transfer.sh']
+          },
+          workingDirectory: {
+            type: 'string',
+            description: 'Working directory for git operations',
+            default: process.cwd()
+          }
+        },
+        required: ['operation']
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', description: 'Whether the operation succeeded' },
+          output: { type: 'string', description: 'Command output or formatted result' },
+          url: { type: 'string', description: 'URL to the created/modified PR or issue' },
+          mediaResults: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                originalPath: { type: 'string' },
+                uploadUrl: { type: 'string' },
+                compressionRatio: { type: 'number' },
+                error: { type: 'string' }
+              }
+            },
+            description: 'Results of media processing and upload'
+          }
+        }
+      }
+    };
+  }
+
+  public async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const {
+      operation,
+      title,
+      body,
+      base,
+      head,
+      draft = false,
+      assignees = [],
+      labels = [],
+      reviewers = [],
+      prNumber,
+      issueNumber,
+      mediaFiles = [],
+      uploadService = 'file.io',
+      workingDirectory = process.cwd()
+    } = args;
+
+    try {
+      console.log(`🐙 [GITHUB] Executing operation: ${operation}`);
+
+      // Check GitHub CLI availability for most operations
+      if (operation !== 'check_auth') {
+        const availability = await this.ghCli.checkAvailability();
+        if (!availability.available || !availability.authenticated) {
+          return {
+            content: [{
+              type: 'text',
+              text: `❌ **GitHub CLI Not Ready**\n\n${availability.error}\n\n**Setup Instructions:**\n1. Install GitHub CLI: \`brew install gh\` or visit https://cli.github.com\n2. Authenticate: \`gh auth login\``
+            }],
+            isError: true,
+            _meta: {
+              toolName: 'github_operations',
+              operation,
+              error: availability.error
+            }
+          };
+        }
+      }
+
+      // Process media files if provided
+      let processedMediaResults: CompressedMedia[] = [];
+      let enhancedBody = body || '';
+
+      if (mediaFiles.length > 0) {
+        console.log(`🖼️ Processing ${mediaFiles.length} media files...`);
+
+        const mediaFileObjects: MediaFile[] = mediaFiles.map((file: any) => ({
+          path: path.resolve(workingDirectory, file.path),
+          type: file.type,
+          originalSize: 0, // Will be set during compression
+          maxSize: file.maxSize,
+          quality: file.quality
+        }));
+
+        // Compress media files
+        const compressedMedia = await this.compressor.compressFiles(mediaFileObjects);
+
+        // Upload compressed files
+        processedMediaResults = await this.uploadManager.uploadFiles(compressedMedia, uploadService);
+
+        // Add media to body
+        const mediaMarkdown = processedMediaResults
+          .filter(media => !media.error)
+          .map(media => media.embedMarkdown)
+          .join('\n\n');
+
+        if (mediaMarkdown) {
+          enhancedBody = enhancedBody ? `${enhancedBody}\n\n${mediaMarkdown}` : mediaMarkdown;
+        }
+
+        // Clean up temporary files
+        await this.compressor.cleanup();
+      }
+
+      // Execute the requested operation
+      let result: GitHubCommandResult;
+
+      switch (operation) {
+        case 'check_auth':
+          return await this.checkAuthentication();
+
+        case 'create_pr':
+          if (!title) {
+            throw new Error('Title is required for creating a PR');
+          }
+          result = await this.ghCli.createPR({
+            title,
+            body: enhancedBody,
+            base,
+            head,
+            draft,
+            assignees,
+            labels,
+            reviewers,
+            workingDirectory
+          });
+          break;
+
+        case 'edit_pr':
+          if (!prNumber) {
+            throw new Error('PR number is required for editing a PR');
+          }
+          result = await this.ghCli.editPR(prNumber, {
+            title,
+            body: enhancedBody,
+            addAssignees: assignees,
+            addLabels: labels,
+            addReviewers: reviewers,
+            workingDirectory
+          });
+          break;
+
+        case 'create_issue':
+          if (!title) {
+            throw new Error('Title is required for creating an issue');
+          }
+          result = await this.ghCli.createIssue({
+            title,
+            body: enhancedBody,
+            assignees,
+            labels,
+            workingDirectory
+          });
+          break;
+
+        case 'edit_issue':
+          if (!issueNumber) {
+            throw new Error('Issue number is required for editing an issue');
+          }
+          result = await this.ghCli.editIssue(issueNumber, {
+            title,
+            body: enhancedBody,
+            addAssignees: assignees,
+            addLabels: labels,
+            workingDirectory
+          });
+          break;
+
+        case 'list_prs':
+          result = await this.ghCli.listPRs({ workingDirectory });
+          break;
+
+        case 'repo_info':
+          result = await this.ghCli.getRepoInfo(workingDirectory);
+          break;
+
+        default:
+          throw new Error(`Unsupported operation: ${operation}`);
+      }
+
+      // Extract URL from output if available
+      const url = this.ghCli.extractUrl(result.stdout);
+
+      // Format the response
+      const formattedOutput = this.formatOperationResult(operation, result, processedMediaResults);
+
+      return {
+        content: [{
+          type: 'text',
+          text: formattedOutput,
+          mimeType: 'text/markdown'
+        }],
+        isError: !result.success,
+        _meta: {
+          toolName: 'github_operations',
+          operation,
+          success: result.success,
+          url,
+          mediaCount: processedMediaResults.length,
+          command: result.command
+        }
+      };
+
+    } catch (error: any) {
+      console.error(`❌ [GITHUB] Operation failed:`, error);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**GitHub Operation Failed**\n\n**Operation:** ${operation}\n**Error:** ${error.message}\n\n**Troubleshooting:**\n- Ensure you're in a Git repository\n- Check your GitHub CLI authentication\n- Verify file paths for media uploads\n- Ensure you have permissions for the repository`
+        }],
+        isError: true,
+        _meta: {
+          toolName: 'github_operations',
+          operation,
+          error: error.message
+        }
+      };
+    }
+  }
+
+  private async checkAuthentication(): Promise<CallToolResult> {
+    const availability = await this.ghCli.checkAvailability();
+
+    const statusIcon = availability.authenticated ? '✅' : '❌';
+    const status = availability.authenticated ? 'Authenticated' : 'Not Authenticated';
+
+    return {
+      content: [{
+        type: 'text',
+        text: `**GitHub CLI Status**\n\n**Available:** ${availability.available ? '✅' : '❌'}\n**Authentication:** ${statusIcon} ${status}\n\n${availability.error ? `**Issue:** ${availability.error}\n\n**Solution:** Run \`gh auth login\` to authenticate` : '**Ready:** GitHub CLI is properly configured'}`
+      }],
+      isError: !availability.authenticated,
+      _meta: {
+        toolName: 'github_operations',
+        operation: 'check_auth',
+        available: availability.available,
+        authenticated: availability.authenticated
+      }
+    };
+  }
+
+  private formatOperationResult(operation: string, result: GitHubCommandResult, mediaResults: CompressedMedia[]): string {
+    const statusIcon = result.success ? '✅' : '❌';
+    const status = result.success ? 'Success' : 'Failed';
+
+    let output = `**GitHub ${operation.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}**\n\n`;
+    output += `**Status:** ${statusIcon} ${status}\n`;
+
+    // Extract and display URL if available
+    const url = this.ghCli.extractUrl(result.stdout);
+    if (url) {
+      output += `**URL:** ${url}\n`;
+    }
+
+    // Add media processing results
+    if (mediaResults.length > 0) {
+      output += `\n**Media Processing Results:**\n`;
+      mediaResults.forEach((media, index) => {
+        const mediaStatus = media.error ? '❌' : '✅';
+        const fileName = media.originalPath.split('/').pop() || 'unknown';
+
+        output += `${index + 1}. ${mediaStatus} ${fileName}`;
+
+        if (media.error) {
+          output += ` - ${media.error}`;
+        } else {
+          output += ` - Uploaded successfully`;
+          if (media.compressionRatio) {
+            output += ` (${media.compressionRatio.toFixed(1)}% compressed)`;
+          }
+        }
+        output += '\n';
+      });
+    }
+
+    // Add command output if it contains useful information
+    if (result.stdout && !this.ghCli.extractUrl(result.stdout)) {
+      output += `\n**Output:**\n\`\`\`\n${result.stdout}\n\`\`\``;
+    }
+
+    // Add error information if the command failed
+    if (!result.success && result.stderr) {
+      output += `\n**Error Details:**\n\`\`\`\n${result.stderr}\n\`\`\``;
+    }
+
+    return output;
+  }
+}

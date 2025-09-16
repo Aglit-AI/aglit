@@ -58,7 +58,11 @@ export type ToolName =
   // Anthropic tools
   | 'claude_code'
   // Terminal tools
-  | 'execute_command';
+  | 'execute_command'
+  // Codex tools
+  | 'codex_execute'
+  | 'codex_agent_select'
+  | 'codex_config';
 
 import { ExtendedJSONSchema } from './api';
 
@@ -100,7 +104,7 @@ export interface AgentConfig {
   description?: string;
   model?: string;
   // Versioning metadata
-  version?: string;
+  version?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -277,23 +281,23 @@ export interface RevokeConnectionResponse {
 
 // Agent Versioning Types
 export interface AgentVersion extends AgentConfig {
-  version: string;
+  version: number;
   createdAt: string;
   createdBy: string;
   changelog?: string;
-  parentVersion?: string;
+  parentVersion?: number;
 }
 
 export interface AgentVersionHistory {
   agentId: string;
   versions: AgentVersion[];
-  currentVersion: string;
+  currentVersion: number;
 }
 
 // Version comparison and delta types
 export interface AgentVersionDelta {
-  fromVersion: string;
-  toVersion: string;
+  fromVersion: number;
+  toVersion: number;
   changes: VersionChange[];
   summary: {
     added: number;
@@ -314,8 +318,8 @@ export interface VersionChange {
 // Version comparison API types
 export interface CompareVersionsRequest {
   agentId: string;
-  fromVersion: string;
-  toVersion: string;
+  fromVersion: number;
+  toVersion: number;
 }
 
 export interface CompareVersionsResponse {
@@ -343,7 +347,7 @@ export interface AgentEvaluation {
 export interface EvaluationResult {
   id: string;
   evaluationId: string;
-  agentVersion: string;
+  agentVersion: number;
   promptId: string;
   chatId: string;
   status: 'success' | 'failure' | 'pending' | 'timeout';
@@ -355,7 +359,7 @@ export interface EvaluationResult {
 
 export interface EvaluationSummary {
   evaluationId: string;
-  agentVersion: string;
+  agentVersion: number;
   totalPrompts: number;
   successCount: number;
   failureCount: number;
