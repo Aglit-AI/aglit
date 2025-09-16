@@ -32,6 +32,7 @@ import { ToolRegistry } from './tools/tool-registry.js';
 import { AgentManagementService } from './routers/services/agent-management-service.js';
 import { createModelRouter } from './routers/model-router.js';
 import { createProxyRouter } from './routers/proxy-router.js';
+import { createSystemRouter } from './routers/system-router.js';
 import { createUserRouter } from './routers/user-router.js';
 import { ChatService } from './services/chat-service.js';
 import { ProxyService } from './services/proxy-service.js';
@@ -332,6 +333,9 @@ async function initializeServices() {
         proxyService,
       });
 
+      // Create and mount the system router
+      const systemRouter = createSystemRouter();
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -427,6 +431,7 @@ async function initializeServices() {
       validateAndMountRouter('/chats', chatRouter, 'Chat');
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
+      validateAndMountRouter('/system', systemRouter, 'System');
 
       console.log('✅ All routers mounted successfully');
 
@@ -455,6 +460,7 @@ async function initializeServices() {
           console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
           console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
           console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
+          console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
 
           // Create IPC handlers AFTER the server is listening
           console.log('🔧 IPC handlers now provided by BaseRouter system');

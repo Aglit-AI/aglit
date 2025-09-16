@@ -270,6 +270,9 @@ export class AgentManagementService {
     // Load existing data from disk
     this.loadAgentsFromDisk();
     this.loadVersionsFromDisk();
+
+    // Initialize version history for default agents
+    this.initializeDefaultAgentVersions();
   }
 
   private extractToolContext(meta: any): AgentToolContext | undefined {
@@ -533,6 +536,34 @@ export class AgentManagementService {
     if (!versionHistory) return null;
 
     return versionHistory.versions.find(v => v.version === version) || null;
+  }
+
+  private initializeDefaultAgentVersions(): void {
+    // Initialize version history for each default agent if not already exists
+    DEFAULT_AGENTS.forEach(agent => {
+      if (!this.agentVersions.has(agent.id)) {
+        const initialVersion: AgentVersion = {
+          version: '1.0.0',
+          createdAt: new Date().toISOString(),
+          createdBy: 'system',
+          changelog: 'Initial default agent configuration',
+          // Spread agent properties directly since AgentVersion extends AgentConfig
+          ...agent
+        };
+
+        const versionHistory: AgentVersionHistory = {
+          agentId: agent.id,
+          versions: [initialVersion],
+          currentVersion: '1.0.0'
+        };
+
+        this.agentVersions.set(agent.id, versionHistory);
+        console.log(`📦 Initialized version history for default agent: ${agent.id} v1.0.0`);
+      }
+    });
+
+    // Save the initialized versions to disk
+    this.saveVersionsToDisk();
   }
 
   private getDefaultAgent(agentId: string) {
