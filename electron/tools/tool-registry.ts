@@ -27,6 +27,9 @@ export interface ToolExecutionContext {
   agentId?: string; // The agent ID for context-specific tool execution
   toolContext?: AgentToolContext; // Tool-specific configuration overrides including security settings
   streamUpdate?: (type: string, data: any) => void;
+  // Codex-specific properties
+  selectedCodexAgent?: any; // Currently selected Codex agent configuration
+  codexSessionConfig?: any; // Codex session configuration
 }
 
 export interface ToolExecutionParams {

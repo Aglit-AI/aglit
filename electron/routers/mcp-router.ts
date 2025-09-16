@@ -25,6 +25,7 @@ import { StorageManager } from '../services/storage-manager.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
+import { GitHubProvider } from '../tools/providers/github/github-provider.js';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -423,6 +424,16 @@ export function createMCPRouter(config: MCPRouterConfig) {
       } catch (error) {
         console.warn('⚠️ Failed to register Terminal tools provider:', error);
         // Continue without Terminal tools if initialization fails
+      }
+
+      // Register GitHub tools provider (with media upload support)
+      try {
+        const githubProvider = new GitHubProvider();
+        await toolRegistry.registerProvider(githubProvider);
+        console.log('✅ GitHub tools provider registered');
+      } catch (error) {
+        console.warn('⚠️ Failed to register GitHub tools provider:', error);
+        // Continue without GitHub tools if initialization fails
       }
 
       console.log('🔧 Final providers map size:', toolRegistry.getProviders().length);
