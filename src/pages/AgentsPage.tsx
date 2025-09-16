@@ -330,7 +330,7 @@ export function AgentsPage() {
         }
       >
         {/* Agent Scope Pills */}
-        <div className="px-4 pt-4 pb-3">
+        <div className="px-4 pt-8 pb-6">
           <div className="overflow-x-auto">
             <div className="flex items-center gap-2 min-w-max">
               {agentScopePills.map(pill => {
