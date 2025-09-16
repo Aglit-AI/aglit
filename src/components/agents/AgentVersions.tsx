@@ -47,13 +47,24 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         if (aborted) return;
         setVersionHistory(data);
 
-        // Pick default compare range: previous -> current
+        // Pick default compare range: latest and second-to-latest versions
         const versions = data?.versions || [];
-        const current = data?.currentVersion;
-        const currentIdx = versions.findIndex((v: any) => v.version === current);
-        const prev = currentIdx > 0 ? versions[currentIdx - 1].version : null;
-        setToVersion(current || null);
-        setFromVersion(prev);
+        if (versions.length >= 2) {
+          // Sort versions by creation date (most recent first)
+          const sortedVersions = [...versions].sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          setToVersion(sortedVersions[0].version); // Latest version
+          setFromVersion(sortedVersions[1].version); // Second-to-latest version
+        } else if (versions.length === 1) {
+          // If only 1 version, compare latest to latest
+          setToVersion(versions[0].version);
+          setFromVersion(versions[0].version);
+        } else {
+          // No versions available
+          setToVersion(null);
+          setFromVersion(null);
+        }
       } catch (e: any) {
         if (!aborted) setVersionsError(e?.message || 'Failed to load versions');
       } finally {

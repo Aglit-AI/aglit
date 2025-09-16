@@ -5,7 +5,6 @@ import {
   CartesianGrid,
   Line,
   LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -145,7 +144,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
 
-  // Calculate weighted average trend data for line chart
+  // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
     if (scoreTrend.length === 0) return [];
 
@@ -156,42 +155,84 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
       return dateA - dateB;
     });
 
-    const windowSize = 5; // Moving average window
-    const trends = [];
+    // Group entries by day
+    const groupedByDay = new Map<string, typeof chronological>();
 
-    for (let i = 0; i < chronological.length; i++) {
-      const start = Math.max(0, i - windowSize + 1);
-      const window = chronological.slice(start, i + 1);
+    chronological.forEach(entry => {
+      const date = entry.completedAt ? new Date(entry.completedAt) : new Date();
+      const dayKey = date.toISOString().split('T')[0]; // YYYY-MM-DD format
 
-      // Calculate weighted average (more recent = higher weight)
+      if (!groupedByDay.has(dayKey)) {
+        groupedByDay.set(dayKey, []);
+      }
+      groupedByDay.get(dayKey)!.push(entry);
+    });
+
+    // Convert grouped data to daily aggregated scores
+    const dailyEntries = Array.from(groupedByDay.entries()).map(([dayKey, entries]) => {
+      // Calculate weighted average for the day (more recent entries in the day have higher weight)
       let weightedSum = 0;
       let totalWeight = 0;
 
-      window.forEach((entry, idx) => {
-        const weight = idx + 1; // Linear weighting: newer entries have higher weight
+      entries.forEach((entry, idx) => {
+        const weight = idx + 1; // Linear weighting within the day
         weightedSum += entry.score * weight;
         totalWeight += weight;
       });
 
       const weightedAverage = weightedSum / totalWeight;
+      const date = new Date(dayKey);
 
-      const dateStr = chronological[i].completedAt
-        ? new Date(chronological[i].completedAt).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-          })
-        : `Point ${i + 1}`;
+      return {
+        date: dayKey,
+        weightedAverage,
+        count: entries.length,
+        entries,
+        dateObj: date,
+        // Use the most recent entry's metadata for display
+        latestEntry: entries[entries.length - 1],
+      };
+    });
+
+    // Sort daily entries chronologically
+    dailyEntries.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
+
+    const windowSize = 3; // Moving average window for daily data
+    const trends = [];
+
+    for (let i = 0; i < dailyEntries.length; i++) {
+      const start = Math.max(0, i - windowSize + 1);
+      const window = dailyEntries.slice(start, i + 1);
+
+      // Calculate weighted average across recent days
+      let weightedSum = 0;
+      let totalWeight = 0;
+
+      window.forEach((dayEntry, idx) => {
+        const weight = idx + 1; // More recent days have higher weight
+        weightedSum += dayEntry.weightedAverage * weight;
+        totalWeight += weight;
+      });
+
+      const weightedAverage = weightedSum / totalWeight;
+      const currentDay = dailyEntries[i];
+
+      const dateStr = currentDay.dateObj.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
 
       trends.push({
         x: i,
         y: Math.round(weightedAverage * 100), // Convert to percentage for Recharts
         score: Math.round(weightedAverage * 100),
-        date: chronological[i].completedAt,
+        date: currentDay.date,
         dateLabel: dateStr,
-        actualScore: Math.round(chronological[i].score * 100),
-        summary: chronological[i].summary,
-        agentVersion: chronological[i].agentVersion || 'Unknown',
+        actualScore: Math.round(currentDay.weightedAverage * 100),
+        summary: `${currentDay.count} evaluation${currentDay.count > 1 ? 's' : ''} completed`,
+        agentVersion: currentDay.latestEntry.agentVersion || 'Unknown',
         reportNumber: i + 1,
+        evaluationsCount: currentDay.count,
       });
     }
 
@@ -318,6 +359,10 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                   tick={{ fontSize: 10, fill: 'currentColor' }}
                   className="text-neutral-500 dark:text-neutral-400"
                   domain={[0, 100]}
+                  type="number"
+                  ticks={[0, 25, 50, 75, 100]}
+                  interval={0}
+                  allowDecimals={false}
                   tickFormatter={value => `${value}%`}
                   width={30}
                 />
@@ -338,7 +383,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                       return (
                         <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg p-3 shadow-lg">
                           <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
-                            Report #{data.reportNumber}
+                            Day #{data.reportNumber}
                           </p>
                           <p className="text-xs text-neutral-600 dark:text-neutral-400">
                             {data.fullDate}
@@ -347,27 +392,17 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                             Version: {activeVersion}
                           </p>
                           <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                            Score: {score}% (Actual: {actualScore}%)
+                            Score: {score}% (Daily Avg: {actualScore}%)
                           </p>
                           <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                            {data.summary.slice(0, 50)}...
+                            {data.evaluationsCount
+                              ? `${data.evaluationsCount} evaluation${data.evaluationsCount > 1 ? 's' : ''}`
+                              : data.summary}
                           </p>
                         </div>
                       );
                     }
                     return null;
-                  }}
-                />
-                <ReferenceLine
-                  y={75}
-                  stroke="rgb(168, 85, 247)"
-                  strokeDasharray="5 5"
-                  strokeOpacity={0.7}
-                  label={{
-                    value: '75%',
-                    position: 'insideTopRight',
-                    fontSize: 10,
-                    fill: 'rgb(168, 85, 247)',
                   }}
                 />
                 {uniqueVersions.map(version => {
@@ -398,9 +433,11 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         </div>
 
         {/* Version legend - moved outside the chart container */}
-        {Object.keys(versionColors).length > 1 && (
+        {Object.keys(versionColors).length > 0 && (
           <div className="mt-4 flex flex-wrap gap-3 text-xs">
-            <span className="text-neutral-600 dark:text-neutral-400 font-medium">Versions:</span>
+            <span className="text-neutral-600 dark:text-neutral-400 font-medium">
+              {Object.keys(versionColors).length > 1 ? 'Versions:' : 'Version:'}
+            </span>
             {Object.entries(versionColors).map(([version, color]) => (
               <div key={version} className="flex items-center gap-1">
                 <div
