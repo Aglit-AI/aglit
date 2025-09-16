@@ -214,14 +214,16 @@ async function initializeServices() {
       const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
 
-      // Initialize ToolRegistry with dependencies
-      const toolRegistry = new ToolRegistry({ oauthManager, chatService });
-      const agentManagementService = container.resolve(AgentManagementService);
-
-      // Register services in container for injectable providers
+      // Register core services in container first
       container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
+
+      // Initialize ToolRegistry with dependencies (not injectable due to Object param)
+      const toolRegistry = new ToolRegistry({ oauthManager, chatService });
       container.registerInstance('ToolRegistry', toolRegistry);
+
+      // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
+      const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
       container.registerInstance('AgentManagementService', agentManagementService);
 
       // Create MCPRouterService config
