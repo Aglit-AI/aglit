@@ -28,7 +28,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
   // Evaluation pagination state
   const [evaluationPage, setEvaluationPage] = useState(1);
-  const [evaluationPageSize] = useState(10);
+  const [evaluationPageSize] = useState(3);
 
   const evaluationEntries = useMemo(() => {
     if (!agent?.id)
@@ -58,8 +58,8 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
     chats
       .filter(chat => {
-        // Check if chat has agentId field, or fall back to checking first message's to.id
-        return chat.agentId === agent.id || chat.messages?.[0]?.to?.id === agent.id;
+        // Check if chat has agentId field, or if any message points to this agent
+        return chat.agentId === agent.id || chat.messages?.some(msg => msg?.to?.id === agent.id);
       })
       .forEach(chat => {
         chat.messages?.forEach((message: any, index: number) => {
@@ -116,6 +116,13 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
       const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
       return dateB - dateA;
     });
+
+    console.log(
+      `AgentEvaluation: Found ${entries.length} evaluation entries for agent ${agent.id}`
+    );
+    if (entries.length > 0) {
+      console.log('First entry:', entries[0]);
+    }
 
     return entries;
   }, [agent?.id, chats]);
@@ -271,14 +278,14 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Weighted Average Trend
+              Weighted Average Score
             </h3>
             <p className="text-xs text-neutral-600 dark:text-neutral-400">
-              Performance trend showing weighted averages over time for {agent.name}
+              An weighted score between 1-100 for {agent.name} as ranked by an LLM.
             </p>
           </div>
         </div>
-        <div className="h-48 relative">
+        <div className="h-32 relative">
           {chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
@@ -286,7 +293,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                 margin={{
                   top: 5,
                   right: 10,
-                  left: 0,
+                  left: 15,
                   bottom: 5,
                 }}
               >
@@ -363,7 +370,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                       strokeWidth={2}
                       dot={{ fill: color, strokeWidth: 2, r: 4 }}
                       activeDot={{ r: 6, stroke: color, strokeWidth: 2 }}
-                      connectNulls={false}
+                      connectNulls={true}
                       name={version}
                     />
                   );
@@ -375,33 +382,23 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
               <p className="text-sm">No evaluation data available for trend analysis</p>
             </div>
           )}
-
-          {/* Current weighted average display */}
-          {trendData.length > 0 && (
-            <div className="absolute top-4 right-4 bg-white dark:bg-neutral-800 rounded-lg px-3 py-2 shadow-sm border border-neutral-200 dark:border-neutral-700">
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">Current Trend</div>
-              <div className="text-lg font-semibold text-emerald-600 dark:text-emerald-400">
-                {trendData[trendData.length - 1]?.score}%
-              </div>
-            </div>
-          )}
-
-          {/* Version legend */}
-          {Object.keys(versionColors).length > 1 && (
-            <div className="mt-4 flex flex-wrap gap-3 text-xs">
-              <span className="text-neutral-600 dark:text-neutral-400 font-medium">Versions:</span>
-              {Object.entries(versionColors).map(([version, color]) => (
-                <div key={version} className="flex items-center gap-1">
-                  <div
-                    className="w-3 h-3 rounded-full border border-white"
-                    style={{ backgroundColor: color }}
-                  />
-                  <span className="text-neutral-700 dark:text-neutral-300">{version}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
+
+        {/* Version legend - moved outside the chart container */}
+        {Object.keys(versionColors).length > 1 && (
+          <div className="mt-4 flex flex-wrap gap-3 text-xs">
+            <span className="text-neutral-600 dark:text-neutral-400 font-medium">Versions:</span>
+            {Object.entries(versionColors).map(([version, color]) => (
+              <div key={version} className="flex items-center gap-1">
+                <div
+                  className="w-3 h-3 rounded-full border border-white"
+                  style={{ backgroundColor: color }}
+                />
+                <span className="text-neutral-700 dark:text-neutral-300">{version}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="border border-neutral-200 dark:border-neutral-700 rounded-xl bg-white dark:bg-neutral-900/40 shadow-sm overflow-hidden">
@@ -413,15 +410,13 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
             Detailed feedback and tool usage for each completed task
           </p>
         </div>
-        <div className="overflow-auto max-h-96">
+        <div>
           <table className="min-w-full text-sm">
             <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
               <tr>
-                <th className="px-4 py-3 text-left font-semibold">#</th>
                 <th className="px-4 py-3 text-left font-semibold">Task</th>
                 <th className="px-4 py-3 text-left font-semibold">Score</th>
                 <th className="px-4 py-3 text-left font-semibold">Version</th>
-                <th className="px-4 py-3 text-left font-semibold">Tools Used</th>
                 <th className="px-4 py-3 text-left font-semibold">Feedback</th>
                 <th className="px-4 py-3 text-left font-semibold">Completed</th>
               </tr>
@@ -434,40 +429,16 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
                 const reportNumber = reportIndex >= 0 ? reportIndex + 1 : idx + 1;
                 return (
                   <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
-                    <td className="px-4 py-3 align-top text-center text-neutral-600 dark:text-neutral-400 font-medium">
-                      #{reportNumber}
-                    </td>
                     <td className="px-4 py-3 align-top">
-                      <div className="font-medium text-neutral-900 dark:text-neutral-100">
+                      <div className="text-sm text-neutral-700 dark:text-neutral-300">
                         {entry.summary}
                       </div>
-                      {entry.chatTitle && (
-                        <div className="text-[11px] text-neutral-500 dark:text-neutral-500">
-                          Chat: {entry.chatTitle}
-                        </div>
-                      )}
                     </td>
                     <td className="px-4 py-3 align-top text-neutral-800 dark:text-neutral-200">
                       {percentage}%
                     </td>
                     <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs">
                       {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      {entry.toolsUsed.length === 0 ? (
-                        <span className="text-xs text-neutral-500">None</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {entry.toolsUsed.map(tool => (
-                            <span
-                              key={tool}
-                              className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-[11px]"
-                            >
-                              {tool}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                     </td>
                     <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200">
                       {entry.feedback ? (
