@@ -113,6 +113,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     'search_network_logs',
     'close_browser_session',
     'execute_javascript',
+    'start_record',
+    'end_record',
   ],
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
@@ -158,6 +160,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
     close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
     execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
+    start_record: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
+    end_record: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
   },
 }
 
@@ -189,6 +193,8 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
     'search_network_logs',
     'close_browser_session',
     'execute_javascript',
+    'start_record',
+    'end_record',
   ],
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
@@ -232,6 +238,8 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
     search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
     close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
     execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
+    start_record: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
+    end_record: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
   },
 }
 

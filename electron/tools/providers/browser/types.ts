@@ -1,4 +1,4 @@
-import { BrowserContext, Page, Browser } from 'playwright';
+import { BrowserContext, Page, Browser, Video } from 'playwright';
 
 export interface NetworkLogEntry {
   id: string;
@@ -24,6 +24,13 @@ export interface ConsoleLogEntry {
   args?: any[];
 }
 
+export interface VideoRecordingState {
+  isRecording: boolean;
+  recordingPath?: string;
+  startTime?: number;
+  video?: Video;
+}
+
 export interface BrowserSession {
   browser?: Browser;  // Optional for persistent context mode
   context: BrowserContext;
@@ -32,6 +39,7 @@ export interface BrowserSession {
   profileMode: 'existing' | 'dedicated' | 'isolated';
   networkLogs: NetworkLogEntry[];
   consoleLogs: ConsoleLogEntry[];
+  videoRecording?: VideoRecordingState;
 }
 
 export interface ElementSemantics {

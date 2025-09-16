@@ -185,7 +185,12 @@ export class BrowserSessionManager {
         sessionId,
         profileMode,
         networkLogs: [],
-        consoleLogs: []
+        consoleLogs: [],
+        videoRecording: {
+          isRecording: false,
+          recordingPath: undefined,
+          startTime: undefined
+        }
       };
 
       // Store session first so it's available in event listeners

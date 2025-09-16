@@ -55,6 +55,8 @@ export type ToolName =
   | 'input_text'
   | 'scroll_page'
   | 'extract_page_content'
+  | 'start_record'
+  | 'end_record'
   // Anthropic tools
   | 'claude_code'
   // Terminal tools

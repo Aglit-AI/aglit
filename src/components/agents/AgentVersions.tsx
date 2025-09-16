@@ -174,7 +174,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
           <div className="flex items-center gap-3">
             <div className="text-xs text-neutral-700 dark:text-neutral-300">Compare</div>
             <select
-              className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800"
+              className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               value={fromVersion || ''}
               onChange={e => setFromVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
@@ -187,7 +187,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             </select>
             <div className="text-xs text-neutral-700 dark:text-neutral-300">to</div>
             <select
-              className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800"
+              className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               value={toVersion || ''}
               onChange={e => setToVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
