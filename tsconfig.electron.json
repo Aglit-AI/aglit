@@ -10,19 +10,16 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "useDefineForClassFields": false,
-    "types": [
-      "node"
-    ]
+    "types": ["node"]
   },
-  "include": [
-    "electron",
-    "shared"
-  ],
+  "include": ["electron", "shared"],
   "exclude": [
     "dist-electron",
     "node_modules",
     "tests",
     "test-results",
-    "playwright-report"
+    "playwright-report",
+    "**/*.test.ts",
+    "**/*.spec.ts"
   ]
 }
