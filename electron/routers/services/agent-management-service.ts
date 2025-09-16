@@ -88,7 +88,7 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   id: 'web-development-agent-claude',
   name: 'Web Development Agent (Claude)',
   description:
-    'You are a sophisticated web development specialist powered by Claude Code CLI and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, plus browser automation for testing your creations.',
+    'You are a sophisticated web development specialist powered by Claude Code CLI, GitHub integration, and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, GitHub tools for creating PRs with automatic media compression and upload, plus browser automation for testing your creations.',
   model: 'qwen3:4b-instruct',
   toolIds: [
     // Core system tools
@@ -100,6 +100,9 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     'claude_code',
     // Terminal tools for command execution
     'execute_command',
+    // GitHub tools for repository operations and PR creation with media
+    'github_operations',
+    'github_create_pr_with_media',
     // Browser automation tools for testing
     'browse_website',
     'get_page_elements',
@@ -137,6 +140,14 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     execute_command: {
       autoExecute: false, // Require approval for command execution
       customDescription: 'Execute terminal commands for development tasks'
+    },
+    github_operations: {
+      autoExecute: false, // Require approval for GitHub operations
+      customDescription: 'Execute GitHub CLI operations including PR/issue creation, repository management, and media upload'
+    },
+    github_create_pr_with_media: {
+      autoExecute: false, // Require approval for PR creation
+      customDescription: 'Create GitHub pull requests with automatic image/video compression and upload - perfect for showcasing development progress'
     },
     browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
     get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },

@@ -59,6 +59,9 @@ export type ToolName =
   | 'claude_code'
   // Terminal tools
   | 'execute_command'
+  // GitHub tools
+  | 'github_operations'
+  | 'github_create_pr_with_media'
   // Codex tools
   | 'codex_execute'
   | 'codex_agent_select'
