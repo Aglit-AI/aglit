@@ -150,6 +150,80 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   },
 }
 
+const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
+  id: 'web-development-agent-codex',
+  name: 'Web Development Agent (Codex)',
+  description:
+    'You are a modern web development specialist powered by Codex CLI and comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to package managers, build tools, testing frameworks, and browser automation for complete development workflows. Your Codex integration provides secure, project-scoped development with configurable security settings.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    // Core system tools
+    'get_system_prompt',
+    'conversation_complete',
+    'conversation_failed',
+    'prompt_user',
+    // Codex tools
+    'codex_execute',
+    'codex_agent_select',
+    'codex_config',
+    // Terminal tools for command execution
+    'execute_command',
+    // Browser automation tools for testing
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'close_browser_session',
+    'execute_javascript',
+  ],
+  agentSpecificToolContext: {
+    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
+    conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
+    conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
+    prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
+    codex_execute: {
+      autoExecute: false, // Require approval for code execution
+      customDescription: 'Execute development tasks using Codex with configurable security settings',
+      securitySettings: {
+        cliFlags: ['--scope', 'project'],
+        timeout: 600,
+        allowedCommands: [
+          'npm', 'yarn', 'pnpm', 'bun',
+          'git',
+          'node', 'npx', 'nx',
+          'webpack', 'vite', 'rollup',
+          'jest', 'vitest', 'cypress', 'playwright',
+          'eslint', 'prettier',
+          'tsc', 'babel',
+          'sass', 'postcss'
+        ],
+        restrictedDirectories: ['/etc', '/usr', '/sys', '/proc'],
+        allowFileOperations: true,
+        allowGitOperations: true,
+        allowNetworkAccess: true
+      }
+    },
+    codex_agent_select: { autoExecute: true, customDescription: 'Select and configure Codex agents for development tasks' },
+    codex_config: { autoExecute: true, customDescription: 'Configure Codex security settings and agent behavior' },
+    execute_command: {
+      autoExecute: false, // Require approval for direct command execution
+      customDescription: 'Execute terminal commands for development tasks'
+    },
+    browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
+    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
+    click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
+    input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
+    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
+    extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
+    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
+    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
+    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
+  },
+}
+
 const BROWSER_EXPLORER: AgentConfig = {
   id: 'browser-explorer',
   name: 'Browser Explorer',
@@ -249,7 +323,7 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   },
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT];
 
 @injectable()
 export class AgentManagementService {
@@ -403,15 +477,27 @@ export class AgentManagementService {
     }
   }
 
-  private generateVersion(): string {
-    return `v${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  private generateVersion(agentId?: string): number {
+    if (!agentId) {
+      // For new agents without history, start with version 1
+      return 1;
+    }
+
+    // For existing agents, find the highest version number and add 1
+    const versionHistory = this.agentVersions.get(agentId);
+    if (!versionHistory || versionHistory.versions.length === 0) {
+      return 1;
+    }
+
+    const maxVersion = Math.max(...versionHistory.versions.map(v => v.version));
+    return maxVersion + 1;
   }
 
-  private createVersionFromAgent(agent: AgentConfig, changelog?: string, parentVersion?: string): AgentVersion {
+  private createVersionFromAgent(agent: AgentConfig, changelog?: string, parentVersion?: number): AgentVersion {
     const now = new Date().toISOString();
     return {
       ...agent,
-      version: agent.version || this.generateVersion(),
+      version: agent.version || this.generateVersion(agent.id),
       createdAt: agent.createdAt || now,
       changelog: changelog || 'Agent created',
       parentVersion: parentVersion,
@@ -426,12 +512,12 @@ export class AgentManagementService {
       versionHistory = {
         agentId: agentId,
         versions: [],
-        currentVersion: version.version || 'v1'
+        currentVersion: version.version || 1
       };
     }
 
     versionHistory.versions.push(version);
-    versionHistory.currentVersion = version.version || 'v1';
+    versionHistory.currentVersion = version.version || 1;
 
     // Keep only the last 10 versions to prevent unlimited growth
     if (versionHistory.versions.length > 10) {
@@ -442,7 +528,7 @@ export class AgentManagementService {
     this.saveVersionsToDisk();
   }
 
-  compareAgentVersions(agentId: string, fromVersion: string, toVersion: string): AgentVersionDelta | null {
+  compareAgentVersions(agentId: string, fromVersion: number, toVersion: number): AgentVersionDelta | null {
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory) return null;
 
@@ -531,7 +617,7 @@ export class AgentManagementService {
     return this.agentVersions.get(agentId) || null;
   }
 
-  getAgentVersion(agentId: string, version: string): AgentVersion | null {
+  getAgentVersion(agentId: string, version: number): AgentVersion | null {
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory) return null;
 
@@ -543,7 +629,7 @@ export class AgentManagementService {
     DEFAULT_AGENTS.forEach(agent => {
       if (!this.agentVersions.has(agent.id)) {
         const initialVersion: AgentVersion = {
-          version: '1.0.0',
+          version: 1,
           createdAt: new Date().toISOString(),
           createdBy: 'system',
           changelog: 'Initial default agent configuration',
@@ -554,11 +640,11 @@ export class AgentManagementService {
         const versionHistory: AgentVersionHistory = {
           agentId: agent.id,
           versions: [initialVersion],
-          currentVersion: '1.0.0'
+          currentVersion: 1
         };
 
         this.agentVersions.set(agent.id, versionHistory);
-        console.log(`📦 Initialized version history for default agent: ${agent.id} v1.0.0`);
+        console.log(`📦 Initialized version history for default agent: ${agent.id} v1`);
       }
     });
 
@@ -600,7 +686,7 @@ export class AgentManagementService {
   }
 
   // Get agent by specific version
-  async getAgentByVersion(agentId: string, version: string): Promise<AgentConfig | null> {
+  async getAgentByVersion(agentId: string, version: string | number): Promise<AgentConfig | null> {
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory) {
       // Fallback to current agent if no version history
@@ -612,8 +698,15 @@ export class AgentManagementService {
       return this.getLatestAgentVersion(agentId);
     }
 
+    // Convert string version to number if needed
+    const versionNum = typeof version === 'string' ? parseInt(version, 10) : version;
+    if (isNaN(versionNum)) {
+      console.warn(`Invalid version format: ${version}`);
+      return this.getLatestAgentVersion(agentId);
+    }
+
     // Find specific version
-    const agentVersion = versionHistory.versions.find(v => v.version === version);
+    const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
     if (agentVersion) {
       return {
         ...agentVersion,
@@ -647,24 +740,28 @@ export class AgentManagementService {
     const versionHistory = this.agentVersions.get(agentId);
 
     if (!requestedVersion || requestedVersion === 'latest') {
-      return versionHistory?.currentVersion || 'latest';
+      return String(versionHistory?.currentVersion || 'latest');
     }
 
-    // Check if specific version exists
-    if (versionHistory && versionHistory.versions.some(v => v.version === requestedVersion)) {
-      return requestedVersion;
+    // Convert to number for comparison
+    const versionNum = parseInt(requestedVersion, 10);
+    if (!isNaN(versionNum)) {
+      // Check if specific version exists
+      if (versionHistory && versionHistory.versions.some(v => v.version === versionNum)) {
+        return requestedVersion;
+      }
     }
 
     // Fallback to latest
     console.warn(`⚠️ Version ${requestedVersion} not found for agent ${agentId}, resolving to latest`);
-    return versionHistory?.currentVersion || 'latest';
+    return String(versionHistory?.currentVersion || 'latest');
   }
 
   // Create a new agent configuration
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
     const agentId = agentConfig.id || `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const now = new Date().toISOString();
-    const version = this.generateVersion();
+    const version = this.generateVersion(agentId);
 
     const newAgent: AgentConfig = {
       ...agentConfig,
@@ -703,7 +800,7 @@ export class AgentManagementService {
     }
 
     const previousVersion = existingAgent.version;
-    const newVersion = this.generateVersion();
+    const newVersion = this.generateVersion(agentId);
     const now = new Date().toISOString();
 
     // Apply updates while preserving the ID and updating version info
@@ -1023,7 +1120,7 @@ export class AgentManagementService {
       // Handle versioned agent lookup
       const requestedVersion = _meta.agentVersion;
       const agentConfig = requestedVersion
-        ? await this.getAgentByVersion(agentId, requestedVersion)
+        ? await this.getAgentByVersion(agentId, String(requestedVersion))
         : await this.getAgent(agentId);
 
       if (!agentConfig) {

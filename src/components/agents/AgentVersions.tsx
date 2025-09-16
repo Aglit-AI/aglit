@@ -13,16 +13,16 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [versionHistory, setVersionHistory] = useState<{
     agentId: string;
-    versions: Array<{ version: string; createdAt: string; createdBy: string; changelog?: string }>;
-    currentVersion: string;
+    versions: Array<{ version: number; createdAt: string; createdBy: string; changelog?: string }>;
+    currentVersion: number;
   } | null>(null);
-  const [fromVersion, setFromVersion] = useState<string | null>(null);
-  const [toVersion, setToVersion] = useState<string | null>(null);
+  const [fromVersion, setFromVersion] = useState<number | null>(null);
+  const [toVersion, setToVersion] = useState<number | null>(null);
   const [deltaLoading, setDeltaLoading] = useState(false);
   const [deltaError, setDeltaError] = useState<string | null>(null);
   const [delta, setDelta] = useState<{
-    fromVersion: string;
-    toVersion: string;
+    fromVersion: number;
+    toVersion: number;
     changes: Array<{
       field: string;
       type: 'added' | 'removed' | 'modified';
@@ -47,26 +47,30 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         if (aborted) return;
         setVersionHistory(data);
 
-        // Pick default compare range: latest and second-to-latest versions
-        const versions = data?.versions || [];
-        if (versions.length >= 2) {
-          // Sort versions by creation date (most recent first)
-          const sortedVersions = [...versions].sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-          setToVersion(sortedVersions[0].version); // Latest version
-          setFromVersion(sortedVersions[1].version); // Second-to-latest version
-        } else if (versions.length === 1) {
-          // If only 1 version, compare latest to latest
-          setToVersion(versions[0].version);
-          setFromVersion(versions[0].version);
-        } else {
-          // No versions available
-          setToVersion(null);
-          setFromVersion(null);
-        }
+        // Version selection is now handled by separate useEffect
       } catch (e: any) {
-        if (!aborted) setVersionsError(e?.message || 'Failed to load versions');
+        if (!aborted) {
+          // For 404 errors (no version history), create a default version entry
+          if (e?.message?.includes('404') || e?.message?.includes('version history')) {
+            const defaultVersionHistory = {
+              agentId: agent.id,
+              versions: [
+                {
+                  version: 1,
+                  createdAt: new Date().toISOString(),
+                  createdBy: 'system',
+                  changelog: 'Initial version',
+                },
+              ],
+              currentVersion: 1,
+            };
+            setVersionHistory(defaultVersionHistory);
+            // Clear any error state since we successfully created default version
+            setVersionsError(null);
+          } else {
+            setVersionsError(e?.message || 'Failed to load versions');
+          }
+        }
       } finally {
         if (!aborted) setVersionsLoading(false);
       }
@@ -106,6 +110,25 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     };
   }, [agent?.id, fromVersion, toVersion]);
 
+  // Set default version selections when version history changes
+  useEffect(() => {
+    if (!versionHistory?.versions?.length) return;
+
+    const versions = versionHistory.versions;
+    if (versions.length >= 2) {
+      // Sort versions by creation date (most recent first)
+      const sortedVersions = [...versions].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setToVersion(sortedVersions[0].version); // Latest version
+      setFromVersion(sortedVersions[1].version); // Second-to-latest version
+    } else if (versions.length === 1) {
+      // If only 1 version, compare latest to latest
+      setToVersion(versions[0].version);
+      setFromVersion(versions[0].version);
+    }
+  }, [versionHistory]);
+
   const versionOptions = useMemo(() => versionHistory?.versions ?? [], [versionHistory]);
 
   return (
@@ -121,7 +144,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
               <div className="space-y-2">
                 <div>
                   This agent is currently on version{' '}
-                  <span className="font-medium text-neutral-800 dark:text-neutral-200">v1.0</span>
+                  <span className="font-medium text-neutral-800 dark:text-neutral-200">v1</span>
                 </div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   Making changes to tools or description will create version v1.1
@@ -153,7 +176,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             <select
               className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800"
               value={fromVersion || ''}
-              onChange={e => setFromVersion(e.target.value || null)}
+              onChange={e => setFromVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
               <option value="">Select from…</option>
               {versionOptions.map(v => (
@@ -166,7 +189,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             <select
               className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800"
               value={toVersion || ''}
-              onChange={e => setToVersion(e.target.value || null)}
+              onChange={e => setToVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
               <option value="">Select to…</option>
               {versionOptions.map(v => (
