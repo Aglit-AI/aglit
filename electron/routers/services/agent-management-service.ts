@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { injectable } from 'tsyringe';
+import { injectable, inject } from 'tsyringe';
 
 import {
   UpdatedChatContext,
@@ -25,6 +25,7 @@ import {
   CompareVersionsResponse
 } from '../../../shared/types/agent-types.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
+import { StorageManager } from '../../services/storage-manager.js';
 
 // Helper function to get tool context with fallback to default
 const getToolContext = (toolName: ToolName, agentConfig: AgentConfig): string => {
@@ -260,10 +261,13 @@ export class AgentManagementService {
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
   private versionsStoragePath: string;
 
-  constructor(private toolRegistry: ToolRegistry) {
-    // Set up persistent storage paths
-    this.agentsStoragePath = path.join(os.homedir(), '.enterprise-desktop', 'agents.json');
-    this.versionsStoragePath = path.join(os.homedir(), '.enterprise-desktop', 'agent-versions.json');
+  constructor(
+    private toolRegistry: ToolRegistry,
+    @inject('StorageManager') private storageManager: StorageManager
+  ) {
+    // Set up persistent storage paths using StorageManager
+    this.agentsStoragePath = this.storageManager.getAgentsPath();
+    this.versionsStoragePath = this.storageManager.getAgentVersionsPath();
 
     // Load existing data from disk
     this.loadAgentsFromDisk();

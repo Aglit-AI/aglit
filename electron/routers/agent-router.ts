@@ -22,8 +22,8 @@ export interface AgentRouterDependencies {
 export function createAgentRouter(deps: AgentRouterDependencies) {
   const router = Router();
 
-  // Initialize services - use provided AgentManagementService or create new one
-  const agentManagementService = deps.agentManagementService || new AgentManagementService(deps.toolRegistry);
+  // Initialize services - use provided AgentManagementService or resolve from container
+  const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
   const agentChatService = container.resolve(AgentChatService);
 
   // Get all agents

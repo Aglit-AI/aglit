@@ -1,3 +1,4 @@
+import { container } from 'tsyringe';
 import { OAuthManager } from '../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
@@ -15,7 +16,7 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
   });
 
   // Initialize services
-  const userToolsService = new UserToolsService(deps.oauthManager, deps.toolRegistry);
+  const userToolsService = container.resolve(UserToolsService);
 
   // Get all available tools for a user (using default user ID)
   const getUserToolsHandler = async (req: any, res: any) => {

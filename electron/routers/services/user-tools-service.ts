@@ -6,6 +6,7 @@ import { injectable, inject } from 'tsyringe';
 
 import { OAuthManager } from '../../tools/auth/oauth-manager.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
+import { StorageManager } from '../../services/storage-manager.js';
 
 // Interface for custom tools created via create_tool MCP
 export interface CustomTool {
@@ -43,17 +44,12 @@ export class UserToolsService {
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
-    @inject('ToolRegistry') private toolRegistry: ToolRegistry
+    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
+    @inject('StorageManager') private storageManager: StorageManager
   ) {
-    // Initialize custom tools storage path
-    const appDataDir = path.join(os.homedir(), '.enterprise-desktop');
-    this.customToolsFilePath = path.join(appDataDir, 'custom-tools.json');
-    
-    // Ensure directory exists
-    if (!fs.existsSync(appDataDir)) {
-      fs.mkdirSync(appDataDir, { recursive: true });
-    }
-    
+    // Initialize custom tools storage path using StorageManager
+    this.customToolsFilePath = this.storageManager.getCustomToolsPath();
+
     // Initialize storage file if it doesn't exist
     if (!fs.existsSync(this.customToolsFilePath)) {
       this.saveCustomToolsStorage({});

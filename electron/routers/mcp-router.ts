@@ -21,6 +21,7 @@ import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider.js';
 import { ChatService } from '../services/chat-service.js';
 import { UserToolsService } from './services/user-tools-service.js';
+import { StorageManager } from '../services/storage-manager.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
@@ -214,12 +215,16 @@ export function createMCPRouter(config: MCPRouterConfig) {
     next();
   });
 
+  // Create and register StorageManager first (required by all other services)
+  const storageManager = new StorageManager();
+  container.registerInstance('StorageManager', storageManager);
+
   // Initialize OAuth manager and tool registry
-  const oauthManager = new OAuthManager();
+  const oauthManager = container.resolve(OAuthManager);
   const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
 
   // Initialize AgentManagementService for dependency injection
-  const agentManagementService = new AgentManagementService(toolRegistry);
+  const agentManagementService = container.resolve(AgentManagementService);
 
   // Register services in DI container for injectable providers
   container.registerInstance('ToolRegistry', toolRegistry);
@@ -368,7 +373,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
       // Register Agent Builder tools provider
       try {
         // Create UserToolsService for custom tool storage
-        const userToolsService = new UserToolsService(oauthManager, toolRegistry);
+        const userToolsService = container.resolve(UserToolsService);
         const agentBuilderProvider = new AgentBuilderProvider(toolRegistry, agentManagementService, userToolsService);
         await toolRegistry.registerProvider(agentBuilderProvider);
         console.log('✅ Agent Builder tools provider registered with custom tool storage');

@@ -404,64 +404,6 @@ export function AgentsPage() {
                         </p>
                       )}
                     </div>
-                    <div className="flex justify-start" style={{ pointerEvents: 'none' }}>
-                      <div className="flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
-                        <GradientButton
-                          onClick={(e: React.MouseEvent) => {
-                            e.stopPropagation();
-                            setCurrentAgent(agent.id);
-                            setShowPublishModal(true);
-                          }}
-                          variant="light"
-                          size="sm"
-                          className=""
-                          title={`Enable ${agent.name} for Claude Desktop`}
-                        >
-                          <Upload size={12} />
-                          Enable
-                        </GradientButton>
-                        <button
-                          onClick={e => {
-                            e.stopPropagation();
-                            setCurrentAgent(agent.id);
-                            setActiveTab('metrics');
-                          }}
-                          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
-                          title={`View metrics for ${agent.name}`}
-                        >
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                          >
-                            <path
-                              d="M9 3V21H15V3H9Z"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                            <path
-                              d="M3 12V21H8V12H3Z"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                            <path
-                              d="M16 9V21H21V9H16Z"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                          Metrics
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 ))}
                 {filteredAgents.length === 0 && (

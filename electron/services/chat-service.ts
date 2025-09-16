@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { injectable } from 'tsyringe';
+import { injectable, inject } from 'tsyringe';
 
 import { Message, Chat } from '../../shared/types/message-types';
+import { StorageManager } from './storage-manager.js';
 
 @injectable()
 export class ChatService {
@@ -10,15 +11,9 @@ export class ChatService {
   private chats: Map<string, Chat> = new Map();
   private chatUpdateListeners: ((eventData: any) => void)[] = [];
 
-  constructor() {
-    // Create data directory in user's home directory
-    const userHome = process.env.HOME || process.env.USERPROFILE || '.';
-    this.dataDir = path.join(userHome, '.enterprise-desktop', 'chats');
-
-    // Ensure data directory exists
-    if (!fs.existsSync(this.dataDir)) {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-    }
+  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+    // Use StorageManager for chat storage directory
+    this.dataDir = this.storageManager.getChatsPath();
 
     // Load existing chats
     this.loadChats();
