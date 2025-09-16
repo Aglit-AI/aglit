@@ -27,231 +27,230 @@ import {
 import { ToolRegistry } from '../../tools/tool-registry.js';
 import { StorageManager } from '../../services/storage-manager.js';
 
-// Helper function to get tool context with fallback to default
-const getToolContext = (toolName: ToolName, agentConfig: AgentConfig): string => {
-  return AgentConfigHelpers.getToolContext(agentConfig, toolName);
-};
+const AGENT_BUILDER: AgentConfig = {
+  id: 'agent-builder',
+  name: 'Agent Builder',
+  description:
+    'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    // Core system tools
+    'get_system_prompt',
+    'conversation_complete',
+    'conversation_failed',
+    'prompt_user',
+    // Tool discovery and analysis tools
+    'list_tool_names',
+    'get_tool_details',
+    // Meta tool for active testing
+    'execute_tool',
+    // Agent management tools
+    'create_agent',
+    'update_agent',
+    // Custom tool generation
+    'create_tool',
+    // Comprehensive Browser Automation Tools (superset of Browser Explorer)
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'close_browser_session',
+    'execute_javascript',
+  ],
+  agentSpecificToolContext: {
+    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
+    conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
+    conversation_failed: { autoExecute: true, customDescription: 'Mark conversations as failed' },
+    prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
+    list_tool_names: { autoExecute: true, customDescription: 'List available tools for agent building' },
+    get_tool_details: { autoExecute: true, customDescription: 'Get detailed tool specifications' },
+    execute_tool: { autoExecute: true, customDescription: 'Execute tools for active testing' },
+    create_agent: { autoExecute: true, customDescription: 'Create new AI agents' },
+    update_agent: { autoExecute: true, customDescription: 'Update existing AI agents' },
+    create_tool: { autoExecute: true, customDescription: 'Create custom tools for agents' },
+    browse_website: { autoExecute: true, customDescription: 'Browse websites for integration research' },
+    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for automation' },
+    click_element: { autoExecute: true, customDescription: 'Click elements for workflow testing' },
+    input_text: { autoExecute: true, customDescription: 'Input text for form automation' },
+    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for content discovery' },
+    extract_page_content: { autoExecute: true, customDescription: 'Extract content for analysis' },
+    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for API discovery' },
+    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions cleanly' },
+    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced automation' },
+  },
+}
 
-const DEFAULT_AGENTS: AgentConfig[] = [
-  {
-    id: 'executive-assistant-default',
-    name: 'Executive Assistant',
-    description:
-      'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
-    model: 'qwen3:4b-instruct',
-    toolIds: [
-      'google_drive_list',
-      'google_drive_read_file',
-      'gmail_list_messages',
-      'gmail_send_message',
-    ],
-    agentSpecificToolContext: {
-      google_drive_list: {
-        autoExecute: true,
-        customDescription: 'Organize and locate important documents in Google Drive'
-      },
-      google_drive_read_file: {
-        autoExecute: true,
-        customDescription: 'Read and analyze important documents from Google Drive'
-      },
-      gmail_list_messages: {
-        autoExecute: true,
-        customDescription: 'Help with professional email management and reading'
-      },
-      gmail_send_message: {
-        autoExecute: false, // Email sending requires approval
-        customDescription: 'Send professional emails and manage communication'
-      },
+const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
+{
+  id: 'web-development-agent-claude',
+  name: 'Web Development Agent (Claude)',
+  description:
+    'You are a sophisticated web development specialist powered by Claude Code CLI and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, plus browser automation for testing your creations.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    // Core system tools
+    'get_system_prompt',
+    'conversation_complete',
+    'conversation_failed',
+    'prompt_user',
+    // Claude Code tool
+    'claude_code',
+    // Terminal tools for command execution
+    'execute_command',
+    // Browser automation tools for testing
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'close_browser_session',
+    'execute_javascript',
+  ],
+  agentSpecificToolContext: {
+    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
+    conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
+    conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
+    prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
+    claude_code: {
+      autoExecute: false, // Require approval for code execution
+      customDescription: 'Execute Claude Code CLI for development tasks',
+      securitySettings: {
+        cliFlags: [
+          '--dangerously-skip-permissions',
+          '--scope', 'local',
+          '--mcp-config', JSON.stringify({
+            "browser-tools": {
+              "command": "node",
+              "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
+              "env": {}
+            }
+          })
+        ],
+        timeout: null
+      }
+    },
+    execute_command: {
+      autoExecute: false, // Require approval for command execution
+      customDescription: 'Execute terminal commands for development tasks'
+    },
+    browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
+    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
+    click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
+    input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
+    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
+    extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
+    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
+    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
+    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
+  },
+}
+
+const BROWSER_EXPLORER: AgentConfig = {
+  id: 'browser-explorer',
+  name: 'Browser Explorer',
+  description:
+    'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    // Anthropic tools for advanced workflows
+    'claude_code',
+    // Comprehensive Browser Automation Tools (ModularBrowserProvider)
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'close_browser_session',
+    // Agent Builder Tools
+    'execute_javascript',
+  ],
+  agentSpecificToolContext: {
+    claude_code: {
+      autoExecute: true,
+      customDescription: 'Execute Claude CLI for seamless workflows',
+      securitySettings: {
+        cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
+      }
+    },
+    browse_website: {
+      autoExecute: true,
+      customDescription: 'Navigate websites and capture screenshots for analysis'
+    },
+    get_page_elements: {
+      autoExecute: true,
+      customDescription: 'Discover and analyze page elements for interaction'
+    },
+    click_element: {
+      autoExecute: true,
+      customDescription: 'Click on page elements for user interaction'
+    },
+    input_text: {
+      autoExecute: true,
+      customDescription: 'Input text into forms and fields'
+    },
+    scroll_page: {
+      autoExecute: true,
+      customDescription: 'Scroll pages to reveal content'
+    },
+    extract_page_content: {
+      autoExecute: true,
+      customDescription: 'Extract and analyze page content'
+    },
+    search_network_logs: {
+      autoExecute: true,
+      customDescription: 'Search network logs for API calls and data'
+    },
+    close_browser_session: {
+      autoExecute: true,
+      customDescription: 'Close browser sessions when done'
+    },
+    execute_javascript: {
+      autoExecute: true,
+      customDescription: 'Execute JavaScript with network search capabilities'
     },
   },
-  {
-    id: 'browser-explorer',
-    name: 'Browser Explorer',
-    description:
-      'You are a web browsing and research specialist powered by BrowserMCP. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
-    model: 'qwen3:4b-instruct',
-    toolIds: [
-      // Anthropic tools for advanced workflows
-      'claude_code',
-      // Comprehensive Browser Automation Tools (ModularBrowserProvider)
-      'browse_website',
-      'get_page_elements',
-      'click_element',
-      'input_text',
-      'scroll_page',
-      'extract_page_content',
-      'search_network_logs',
-      'close_browser_session',
-      // Agent Builder Tools
-      'execute_javascript',
-    ],
-    agentSpecificToolContext: {
-      claude_code: {
-        autoExecute: true,
-        customDescription: 'Execute Claude CLI for seamless workflows',
-        securitySettings: {
-          cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
-        }
-      },
-      browse_website: {
-        autoExecute: true,
-        customDescription: 'Navigate websites and capture screenshots for analysis'
-      },
-      get_page_elements: {
-        autoExecute: true,
-        customDescription: 'Discover and analyze page elements for interaction'
-      },
-      click_element: {
-        autoExecute: true,
-        customDescription: 'Click on page elements for user interaction'
-      },
-      input_text: {
-        autoExecute: true,
-        customDescription: 'Input text into forms and fields'
-      },
-      scroll_page: {
-        autoExecute: true,
-        customDescription: 'Scroll pages to reveal content'
-      },
-      extract_page_content: {
-        autoExecute: true,
-        customDescription: 'Extract and analyze page content'
-      },
-      search_network_logs: {
-        autoExecute: true,
-        customDescription: 'Search network logs for API calls and data'
-      },
-      close_browser_session: {
-        autoExecute: true,
-        customDescription: 'Close browser sessions when done'
-      },
-      execute_javascript: {
-        autoExecute: true,
-        customDescription: 'Execute JavaScript with network search capabilities'
-      },
+}
+
+const EXECUTIVE_ASSISTANT: AgentConfig = {
+  id: 'executive-assistant-default',
+  name: 'Executive Assistant',
+  description:
+    'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    'google_drive_list',
+    'google_drive_read_file',
+    'gmail_list_messages',
+    'gmail_send_message',
+  ],
+  agentSpecificToolContext: {
+    google_drive_list: {
+      autoExecute: true,
+      customDescription: 'Organize and locate important documents in Google Drive'
+    },
+    google_drive_read_file: {
+      autoExecute: true,
+      customDescription: 'Read and analyze important documents from Google Drive'
+    },
+    gmail_list_messages: {
+      autoExecute: true,
+      customDescription: 'Help with professional email management and reading'
+    },
+    gmail_send_message: {
+      autoExecute: false, // Email sending requires approval
+      customDescription: 'Send professional emails and manage communication'
     },
   },
-  {
-    id: 'agent-builder',
-    name: 'Agent Builder',
-    description:
-      'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
-    model: 'qwen3:4b-instruct',
-    toolIds: [
-      // Core system tools
-      'get_system_prompt',
-      'conversation_complete',
-      'conversation_failed',
-      'prompt_user',
-      // Tool discovery and analysis tools
-      'list_tool_names',
-      'get_tool_details',
-      // Meta tool for active testing
-      'execute_tool',
-      // Agent management tools
-      'create_agent',
-      'update_agent',
-      // Custom tool generation
-      'create_tool',
-      // Comprehensive Browser Automation Tools (superset of Browser Explorer)
-      'browse_website',
-      'get_page_elements',
-      'click_element',
-      'input_text',
-      'scroll_page',
-      'extract_page_content',
-      'search_network_logs',
-      'close_browser_session',
-      'execute_javascript',
-    ],
-    agentSpecificToolContext: {
-      get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
-      conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
-      conversation_failed: { autoExecute: true, customDescription: 'Mark conversations as failed' },
-      prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
-      list_tool_names: { autoExecute: true, customDescription: 'List available tools for agent building' },
-      get_tool_details: { autoExecute: true, customDescription: 'Get detailed tool specifications' },
-      execute_tool: { autoExecute: true, customDescription: 'Execute tools for active testing' },
-      create_agent: { autoExecute: true, customDescription: 'Create new AI agents' },
-      update_agent: { autoExecute: true, customDescription: 'Update existing AI agents' },
-      create_tool: { autoExecute: true, customDescription: 'Create custom tools for agents' },
-      browse_website: { autoExecute: true, customDescription: 'Browse websites for integration research' },
-      get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for automation' },
-      click_element: { autoExecute: true, customDescription: 'Click elements for workflow testing' },
-      input_text: { autoExecute: true, customDescription: 'Input text for form automation' },
-      scroll_page: { autoExecute: true, customDescription: 'Scroll pages for content discovery' },
-      extract_page_content: { autoExecute: true, customDescription: 'Extract content for analysis' },
-      search_network_logs: { autoExecute: true, customDescription: 'Search network logs for API discovery' },
-      close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions cleanly' },
-      execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced automation' },
-    },
-  },
-  {
-    id: 'web-development-agent-claude',
-    name: 'Web Development Agent (Claude)',
-    description:
-      'You are a sophisticated web development specialist powered by Claude Code CLI and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, plus browser automation for testing your creations.',
-    model: 'qwen3:4b-instruct',
-    toolIds: [
-      // Core system tools
-      'get_system_prompt',
-      'conversation_complete',
-      'conversation_failed',
-      'prompt_user',
-      // Claude Code tool
-      'claude_code',
-      // Terminal tools for command execution
-      'execute_command',
-      // Browser automation tools for testing
-      'browse_website',
-      'get_page_elements',
-      'click_element',
-      'input_text',
-      'scroll_page',
-      'extract_page_content',
-      'search_network_logs',
-      'close_browser_session',
-      'execute_javascript',
-    ],
-    agentSpecificToolContext: {
-      get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
-      conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-      conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
-      prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
-      claude_code: {
-        autoExecute: false, // Require approval for code execution
-        customDescription: 'Execute Claude Code CLI for development tasks',
-        securitySettings: {
-          cliFlags: [
-            '--dangerously-skip-permissions',
-            '--scope', 'local',
-            '--mcp-config', JSON.stringify({
-              "browser-tools": {
-                "command": "node",
-                "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
-                "env": {}
-              }
-            })
-          ],
-          timeout: null
-        }
-      },
-      execute_command: {
-        autoExecute: false, // Require approval for command execution
-        customDescription: 'Execute terminal commands for development tasks'
-      },
-      browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
-      get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
-      click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
-      input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
-      scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
-      extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
-      search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
-      close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
-      execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
-    },
-  },
-];
+}
+
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT];
 
 @injectable()
 export class AgentManagementService {
@@ -564,9 +563,9 @@ export class AgentManagementService {
     const agent = this.userCreatedAgents.get(agentId);
     return agent
       ? {
-          ...agent,
-          agentSpecificToolContext: agent.agentSpecificToolContext || {},
-        }
+        ...agent,
+        agentSpecificToolContext: agent.agentSpecificToolContext || {},
+      }
       : null;
   }
 

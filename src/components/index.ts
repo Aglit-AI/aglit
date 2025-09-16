@@ -6,5 +6,4 @@ export { ChatView } from './chat/ChatView';
 export { Sidebar } from './universal/Sidebar';
 export { ToolExecution } from './chat/ToolExecution';
 export { ToolsList } from './chat/ToolsList';
-export { CreateAgentModal } from './agent/CreateAgentModal';
 export type { Chat, Provider, Assistant, RecentItem } from './types';

@@ -4,10 +4,8 @@ import ReactDOM from 'react-dom';
 import { Building, HardDrive, Settings, Upload, User, Users } from 'lucide-react';
 
 import { AgentConfigHelpers, AgentToolContext, ToolName } from '../../shared/types/agent-types';
-import { CreateAgentModal } from '../components';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
-import { PlusIcon } from '../components/universal/CustomIcons';
 import { GradientButton } from '../components/universal/GradientButton';
 import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import {
@@ -164,9 +162,6 @@ export function AgentsPage() {
     });
   }, [allTools, agentConfig?.agentSpecificToolContext]);
 
-  // Shared New Agent modal
-  const [showCreateAgent, setShowCreateAgent] = useState(false);
-
   useEffect(() => {
     if (!current || !agentConfig || agentLoading) return;
 
@@ -207,8 +202,6 @@ export function AgentsPage() {
     renameAgent,
     setAgentDescription,
   ]);
-
-  const openCreateAgentModal = () => setShowCreateAgent(true);
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
   const handleToolContextChange = (toolId: string, context: Partial<AgentToolContext>) => {
@@ -336,15 +329,8 @@ export function AgentsPage() {
           'w-72 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
-        {/* Create Agent Button */}
-        <div className="flex items-center p-4 pb-3">
-          <GradientButton onClick={openCreateAgentModal} variant="subtle" className="ml-auto !py-1">
-            <PlusIcon size={16} /> Create
-          </GradientButton>
-        </div>
-
         {/* Agent Scope Pills */}
-        <div className="px-4 pb-3">
+        <div className="px-4 pt-4 pb-3">
           <div className="overflow-x-auto">
             <div className="flex items-center gap-2 min-w-max">
               {agentScopePills.map(pill => {
@@ -362,9 +348,9 @@ export function AgentsPage() {
                     disabled={!canAccess}
                     className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
                       isActive
-                        ? 'bg-neutral-700 text-white shadow-sm'
+                        ? 'sidebar-selected text-white shadow-sm'
                         : canAccess
-                          ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
+                          ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
                           : 'bg-neutral-50 dark:bg-neutral-800 text-neutral-400 dark:text-neutral-500 cursor-not-allowed'
                     }`}
                   >
@@ -385,7 +371,7 @@ export function AgentsPage() {
                 {filteredAgents.map(agent => (
                   <div
                     key={agent.id}
-                    className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${currentAgentId === agent.id ? 'bg-neutral-700 dark:bg-neutral-600 text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
+                    className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${currentAgentId === agent.id ? 'sidebar-selected text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
                   >
                     <div className="cursor-pointer" onClick={() => setCurrentAgent(agent.id)}>
                       <div className="flex items-center justify-between mb-1">
@@ -639,8 +625,6 @@ export function AgentsPage() {
           </>
         ) : null}
       </div>
-
-      <CreateAgentModal open={showCreateAgent} onClose={() => setShowCreateAgent(false)} />
     </div>
   );
 }
