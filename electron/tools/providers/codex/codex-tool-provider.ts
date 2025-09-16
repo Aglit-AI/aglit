@@ -6,6 +6,7 @@
 import { injectable, inject } from 'tsyringe';
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup.js';
 import { CodexTool } from './base-codex-tool.js';
 
 // Import individual tool classes
@@ -277,5 +278,301 @@ export class CodexToolProvider implements ToolProvider {
     }
 
     console.log(`📦 [CODEX-PROVIDER] Registered ${this.tools.size} Codex provider tools`);
+  }
+
+  // Setup system implementation
+  getSetupConfig(): CLISetupConfig {
+    return {
+      type: 'cli',
+      name: 'Codex CLI',
+      description: 'Codex CLI for advanced code generation and agent-specific configurations',
+      guide: `I'll help you set up Codex CLI for advanced code generation and development workflows. This enables:
+
+**What you'll get access to:**
+- Advanced AI-powered code generation and completion
+- Agent-specific configurations and workflows
+- Multi-language code analysis and refactoring
+- Integrated development environment features
+- Custom tool configurations and extensions
+- Automated code review and optimization
+- Context-aware development assistance
+
+**Prerequisites included in setup:**
+- A Codex account and API access
+- Internet connection for CLI download and authentication
+- Admin privileges to install software on your system
+- Development environment setup (optional but recommended)
+
+**The setup process:**
+1. Install Codex CLI for your operating system
+2. Configure authentication with your Codex account
+3. Set up agent configurations and preferences
+4. Verify connection and available tools
+5. Test code generation capabilities
+
+I can detect your operating system and provide specific installation commands. I'll also help configure agent-specific settings and troubleshoot any authentication or connectivity issues.
+
+**Advanced features:**
+- Agent selection and configuration management
+- Custom tool execution environments
+- Integration with local development tools
+- Secure API key management
+- Performance optimization settings
+- Multi-project workspace support`,
+      cliName: 'codex',
+      installCommands: {
+        macos: [
+          'brew install codex-cli',
+          '# Alternative: Download from https://codex.example.com/releases'
+        ],
+        windows: [
+          'winget install Codex.CLI',
+          '# Alternative: Download installer from https://codex.example.com/releases'
+        ],
+        linux: [
+          'curl -fsSL https://codex.example.com/install.sh | sh',
+          '# Or download binary from https://codex.example.com/releases'
+        ]
+      },
+      authCommands: [
+        'codex auth login',
+        '# Follow the prompts to authenticate with your account'
+      ],
+      verificationCommand: 'codex --version && codex auth status',
+      environmentVariables: {
+        'CODEX_CLI_NAME': 'Optional: Custom CLI executable name (default: codex)',
+        'CODEX_API_TOKEN': 'Optional: API token for headless authentication',
+        'CODEX_CONFIG_PATH': 'Optional: Custom configuration file path'
+      },
+      troubleshootingSteps: [
+        'Verify Codex CLI is installed: codex --version',
+        'Check authentication status: codex auth status',
+        'Try re-authenticating: codex auth logout && codex auth login',
+        'For network issues: check firewall and proxy settings',
+        'Verify API access: check account permissions and limits',
+        'For installation issues: try manual download and installation',
+        'Check system requirements: ensure compatible OS and architecture',
+        'For config issues: try resetting: codex config reset'
+      ]
+    };
+  }
+
+  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+    try {
+      const isAvailable = await this.checkCodexAvailability();
+
+      if (!isAvailable) {
+        return {
+          isConfigured: false,
+          isAuthenticated: false,
+          lastChecked: new Date(),
+          errors: ['Codex CLI is not installed or not accessible in PATH']
+        };
+      }
+
+      // Get detailed Codex information
+      const info = await this.getCodexInfo();
+
+      return {
+        isConfigured: isAvailable,
+        isAuthenticated: info.available, // Assumes availability indicates proper auth
+        lastChecked: new Date(),
+        version: info.version || 'Unknown',
+        capabilities: [
+          'Code Generation',
+          'Agent Configuration',
+          'Custom Tool Execution',
+          'Multi-language Support',
+          'Development Workflows',
+          'Code Analysis',
+          'Automated Refactoring',
+          'Context-aware Assistance'
+        ],
+        connectionInfo: {
+          cliName: info.cliName,
+          availableTools: info.availableTools || [],
+          toolCount: info.toolCount || 0,
+          registeredTools: info.registeredCodexTools || []
+        }
+      };
+    } catch (error) {
+      return {
+        isConfigured: false,
+        isAuthenticated: false,
+        lastChecked: new Date(),
+        errors: [error instanceof Error ? error.message : 'Unknown Codex setup error']
+      };
+    }
+  }
+
+  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      const status = await this.checkSetupStatus(context);
+
+      if (!status.isConfigured) {
+        // Get OS-specific install commands
+        const os = context?.operatingSystem || this.detectOperatingSystem();
+        const setupConfig = this.getSetupConfig();
+        const installCommands = setupConfig.installCommands[os] || setupConfig.installCommands.macos;
+
+        return {
+          success: false,
+          message: 'Codex CLI not installed',
+          errors: ['Codex CLI is not installed or not accessible'],
+          nextSteps: [
+            `Install Codex CLI for ${os}:`,
+            ...(installCommands || []),
+            'Restart your terminal/command prompt',
+            'Run setup again to continue with authentication'
+          ],
+          status
+        };
+      }
+
+      if (!status.isAuthenticated) {
+        return {
+          success: true,
+          message: 'Codex CLI is installed. Ready for authentication.',
+          nextSteps: [
+            'Run: codex auth login',
+            'Follow the authentication prompts',
+            'Configure your preferred agent settings',
+            'Return here to verify the connection'
+          ],
+          status
+        };
+      }
+
+      return {
+        success: true,
+        message: 'Codex CLI is already set up and authenticated!',
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
+      return {
+        success: false,
+        message: `Failed to initiate Codex setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Verify the setup is working
+      const status = await this.checkSetupStatus(context);
+
+      if (!status.isConfigured) {
+        return {
+          success: false,
+          message: 'Codex CLI is still not installed',
+          errors: ['Please install Codex CLI first'],
+          status
+        };
+      }
+
+      if (!status.isAuthenticated) {
+        return {
+          success: false,
+          message: 'Codex CLI authentication not completed',
+          errors: ['Please run: codex auth login'],
+          nextSteps: [
+            'Run: codex auth login',
+            'Complete the authentication process',
+            'Try setup completion again'
+          ],
+          status
+        };
+      }
+
+      // Test the connection by getting Codex info
+      try {
+        const info = await this.getCodexInfo();
+
+        if (!info.available) {
+          return {
+            success: false,
+            message: 'Codex CLI connection test failed',
+            errors: [`Test failed: ${info.error || 'Unknown error'}`],
+            status
+          };
+        }
+      } catch (error) {
+        return {
+          success: false,
+          message: 'Failed to test Codex CLI connection',
+          errors: [error instanceof Error ? error.message : 'Unknown test error'],
+          status
+        };
+      }
+
+      return {
+        success: true,
+        message: 'Codex CLI setup completed successfully! You can now use advanced code generation and agent configurations.',
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown completion error';
+      return {
+        success: false,
+        message: `Failed to complete Codex setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async resetSetup(context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Attempt to logout from Codex CLI
+      const codexCliName = process.env.CODEX_CLI_NAME || 'codex';
+
+      try {
+        await this.toolRegistry.executeTool(
+          'execute_command',
+          {
+            command: `${codexCliName} auth logout`,
+            timeout: 10000
+          },
+          'system'
+        );
+      } catch (error) {
+        console.warn('Failed to logout from Codex CLI:', error);
+        // Continue with reset even if logout fails
+      }
+
+      const status = await this.checkSetupStatus(context);
+
+      return {
+        success: true,
+        message: 'Codex CLI authentication has been reset. You will need to re-authenticate.',
+        nextSteps: [
+          'Run: codex auth login',
+          'Complete authentication process',
+          'Configure your agent preferences',
+          'Verify connection works correctly'
+        ],
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
+      return {
+        success: false,
+        message: `Failed to reset Codex setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  private detectOperatingSystem(): 'macos' | 'windows' | 'linux' {
+    const platform = process.platform;
+    switch (platform) {
+      case 'darwin': return 'macos';
+      case 'win32': return 'windows';
+      default: return 'linux';
+    }
   }
 }

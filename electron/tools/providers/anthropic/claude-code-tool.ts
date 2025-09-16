@@ -6,6 +6,7 @@
 import { injectable, inject } from 'tsyringe';
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup.js';
 import { AgentManagementService } from '../../../routers/services/agent-management-service.js';
 
 @injectable()
@@ -309,5 +310,336 @@ ${output}
     }
 
     return 'No output generated';
+  }
+
+  // Setup system implementation
+  getSetupConfig(): CLISetupConfig {
+    return {
+      type: 'cli',
+      name: 'Claude Code CLI',
+      description: 'Claude Code CLI for AI-powered development workflows and code generation',
+      guide: `I'll help you set up Claude Code CLI for AI-powered development workflows. This enables:
+
+**What you'll get access to:**
+- AI-powered code generation and completion
+- Intelligent code analysis and refactoring
+- Multi-file context awareness and repository understanding
+- Advanced debugging and problem-solving assistance
+- Integration with local development environments
+- Secure terminal execution with MCP server support
+- Custom tool configurations and workflow automation
+
+**Prerequisites included in setup:**
+- Claude AI account with API access
+- Internet connection for CLI download and authentication
+- Admin privileges to install software on your system
+- Development environment (recommended for best experience)
+
+**The setup process:**
+1. Install Claude Code CLI for your operating system
+2. Authenticate with your Claude AI account
+3. Configure local repository permissions and access
+4. Set up MCP server integration (optional but recommended)
+5. Test code generation and analysis capabilities
+
+I can detect your operating system and provide specific installation commands. I'll also help configure security settings, repository access, and troubleshoot any authentication or permission issues.
+
+**Advanced features:**
+- Local MCP server support with --scope local flag
+- Secure file operations with configurable directory access
+- Integration with git workflows and version control
+- Custom tool and extension development
+- Multi-language support and context switching
+- Performance optimization for large codebases`,
+      cliName: 'claude',
+      installCommands: {
+        macos: [
+          'brew install claude-code',
+          '# Alternative: Download from https://claude.ai/code/downloads'
+        ],
+        windows: [
+          'winget install Anthropic.ClaudeCode',
+          '# Alternative: Download installer from https://claude.ai/code/downloads'
+        ],
+        linux: [
+          'curl -fsSL https://claude.ai/code/install.sh | sh',
+          '# Or download binary from https://claude.ai/code/downloads'
+        ]
+      },
+      authCommands: [
+        'claude auth login',
+        '# Follow the browser prompts to authenticate with Claude'
+      ],
+      verificationCommand: 'claude --version && claude auth status',
+      environmentVariables: {
+        'CLAUDE_CLI_NAME': 'Optional: Custom CLI executable name (default: claude)',
+        'CLAUDE_API_KEY': 'Optional: API key for headless authentication',
+        'CLAUDE_HOME': 'Optional: Custom configuration directory'
+      },
+      troubleshootingSteps: [
+        'Verify Claude CLI is installed: claude --version',
+        'Check authentication status: claude auth status',
+        'Try re-authenticating: claude auth logout && claude auth login',
+        'For permission issues: check directory access with --add-dir flags',
+        'For network issues: verify HTTPS connectivity and proxy settings',
+        'For MCP issues: ensure port availability and firewall configuration',
+        'Check API limits: verify account has sufficient usage allowance',
+        'For large repos: consider using .claudeignore for performance'
+      ]
+    };
+  }
+
+  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+    try {
+      const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
+
+      // Test if Claude CLI is available
+      let isAvailable = false;
+      let version = 'Unknown';
+      let authStatus = false;
+
+      try {
+        const versionResult = await this.toolRegistry.executeTool(
+          'execute_command',
+          {
+            command: `${claudeCliName} --version`,
+            timeout: 5000
+          },
+          'system'
+        );
+
+        if (!versionResult.isError && versionResult.content?.[0]?.text) {
+          isAvailable = true;
+          version = versionResult.content[0].text.trim();
+        }
+      } catch (error) {
+        console.warn('Claude CLI version check failed:', error);
+      }
+
+      if (isAvailable) {
+        try {
+          const authResult = await this.toolRegistry.executeTool(
+            'execute_command',
+            {
+              command: `${claudeCliName} auth status`,
+              timeout: 5000
+            },
+            'system'
+          );
+
+          authStatus = !authResult.isError;
+        } catch (error) {
+          console.warn('Claude CLI auth status check failed:', error);
+        }
+      }
+
+      return {
+        isConfigured: isAvailable,
+        isAuthenticated: authStatus,
+        lastChecked: new Date(),
+        version,
+        capabilities: [
+          'AI Code Generation',
+          'Code Analysis',
+          'Repository Understanding',
+          'Multi-file Context',
+          'Debugging Assistance',
+          'MCP Server Integration',
+          'Security Controls',
+          'Custom Workflows'
+        ],
+        connectionInfo: {
+          cliName: claudeCliName,
+          hasCliAccess: isAvailable,
+          authenticationWorking: authStatus
+        }
+      };
+    } catch (error) {
+      return {
+        isConfigured: false,
+        isAuthenticated: false,
+        lastChecked: new Date(),
+        errors: [error instanceof Error ? error.message : 'Unknown Claude CLI setup error']
+      };
+    }
+  }
+
+  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      const status = await this.checkSetupStatus(context);
+
+      if (!status.isConfigured) {
+        // Get OS-specific install commands
+        const os = context?.operatingSystem || this.detectOperatingSystem();
+        const setupConfig = this.getSetupConfig();
+        const installCommands = setupConfig.installCommands[os] || setupConfig.installCommands.macos;
+
+        return {
+          success: false,
+          message: 'Claude Code CLI not installed',
+          errors: ['Claude Code CLI is not installed or not accessible'],
+          nextSteps: [
+            `Install Claude Code CLI for ${os}:`,
+            ...(installCommands || []),
+            'Restart your terminal/command prompt',
+            'Run setup again to continue with authentication'
+          ],
+          status
+        };
+      }
+
+      if (!status.isAuthenticated) {
+        return {
+          success: true,
+          message: 'Claude Code CLI is installed. Ready for authentication.',
+          nextSteps: [
+            'Run: claude auth login',
+            'Follow the browser prompts to authenticate',
+            'Grant necessary permissions for code access',
+            'Return here to verify the connection'
+          ],
+          status
+        };
+      }
+
+      return {
+        success: true,
+        message: 'Claude Code CLI is already set up and authenticated!',
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
+      return {
+        success: false,
+        message: `Failed to initiate Claude Code setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Verify the setup is working
+      const status = await this.checkSetupStatus(context);
+
+      if (!status.isConfigured) {
+        return {
+          success: false,
+          message: 'Claude Code CLI is still not installed',
+          errors: ['Please install Claude Code CLI first'],
+          status
+        };
+      }
+
+      if (!status.isAuthenticated) {
+        return {
+          success: false,
+          message: 'Claude Code CLI authentication not completed',
+          errors: ['Please run: claude auth login'],
+          nextSteps: [
+            'Run: claude auth login',
+            'Complete the authentication in your browser',
+            'Try setup completion again'
+          ],
+          status
+        };
+      }
+
+      // Test the CLI with a simple command
+      try {
+        const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
+        const testResult = await this.toolRegistry.executeTool(
+          'execute_command',
+          {
+            command: `echo "test" | ${claudeCliName} --print "Echo the input"`,
+            timeout: 10000
+          },
+          'system'
+        );
+
+        if (testResult.isError) {
+          return {
+            success: false,
+            message: 'Claude Code CLI functionality test failed',
+            errors: ['Basic CLI test failed - authentication or permissions issue'],
+            status
+          };
+        }
+      } catch (error) {
+        return {
+          success: false,
+          message: 'Failed to test Claude Code CLI functionality',
+          errors: [error instanceof Error ? error.message : 'Unknown test error'],
+          status
+        };
+      }
+
+      return {
+        success: true,
+        message: 'Claude Code CLI setup completed successfully! You can now use AI-powered code generation and analysis.',
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown completion error';
+      return {
+        success: false,
+        message: `Failed to complete Claude Code setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  async resetSetup(context?: SetupContext): Promise<SetupResult> {
+    try {
+      // Attempt to logout from Claude CLI
+      const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
+
+      try {
+        await this.toolRegistry.executeTool(
+          'execute_command',
+          {
+            command: `${claudeCliName} auth logout`,
+            timeout: 5000
+          },
+          'system'
+        );
+      } catch (error) {
+        console.warn('Failed to logout from Claude CLI:', error);
+        // Continue with reset even if logout fails
+      }
+
+      const status = await this.checkSetupStatus(context);
+
+      return {
+        success: true,
+        message: 'Claude Code CLI authentication has been reset. You will need to re-authenticate.',
+        nextSteps: [
+          'Run: claude auth login',
+          'Complete authentication in your browser',
+          'Configure repository access permissions',
+          'Verify connection works correctly'
+        ],
+        status
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
+      return {
+        success: false,
+        message: `Failed to reset Claude Code setup: ${errorMessage}`,
+        errors: [errorMessage],
+        status: await this.checkSetupStatus(context)
+      };
+    }
+  }
+
+  private detectOperatingSystem(): 'macos' | 'windows' | 'linux' {
+    const platform = process.platform;
+    switch (platform) {
+      case 'darwin': return 'macos';
+      case 'win32': return 'windows';
+      default: return 'linux';
+    }
   }
 }
