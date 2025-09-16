@@ -29,6 +29,7 @@ import { UserToolsService } from './services/user-tools-service.js';
 import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
+import { GitHubProvider } from '../tools/providers/github/github-provider.js';
 
 export interface MCPRouterServiceConfig {
   chatService: ChatService;
@@ -214,6 +215,11 @@ export class MCPRouterService {
       const terminalProvider = container.resolve(TerminalProvider);
       await this.toolRegistry.registerProvider(terminalProvider);
       console.log('✅ Terminal tools provider registered');
+
+      // Register GitHub tools provider (with media upload support)
+      const githubProvider = container.resolve(GitHubProvider);
+      await this.toolRegistry.registerProvider(githubProvider);
+      console.log('✅ GitHub tools provider registered');
 
       console.log(`🔧 Final providers map size: ${this.toolRegistry.getProviders().length}`);
 
