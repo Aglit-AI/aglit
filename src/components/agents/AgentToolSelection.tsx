@@ -10,7 +10,7 @@ import { ToolConfigureDialog } from './ToolConfigureDialog';
 import { ToolsPagination } from './ToolsPagination';
 
 // System tools to hide from the UI
-const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete', 'conversation_failed'];
+const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete'];
 
 interface AgentToolSelectionProps {
   tools: MCPTool[];
@@ -95,7 +95,6 @@ export function AgentToolSelection({
     // System tools
     get_system_prompt: 'Get System Prompt',
     conversation_complete: 'Mark Complete',
-    conversation_failed: 'Mark Failed',
     prompt_user: 'Prompt User',
     delegate: 'Delegate Task',
     cite_document: 'Cite Document',

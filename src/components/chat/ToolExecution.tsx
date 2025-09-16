@@ -6,12 +6,14 @@ import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react'
 import { AgentConfigHelpers, ToolName } from '../../../shared/types/agent-types';
 import { ExtendedJSONSchema } from '../../../shared/types/api';
 import { useGetAgent } from '../../hooks/useAgents';
-import { useToolExecution } from '../../hooks/useToolExecution';
+import { useBackgroundToolMonitoring, useToolExecution } from '../../hooks/useToolExecution';
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import api from '../../services/api';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
+import BackgroundExecutionNotification from '../background/BackgroundExecutionNotification';
+import BackgroundTaskMonitor from '../background/BackgroundTaskMonitor';
 import { ToolCard } from '../tools/ui';
 import { Message } from '../types';
 import { ToolOutput } from './components/ToolOutput';
@@ -35,11 +37,16 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   messageIndex,
 }) => {
   const [toolCall, setToolCall] = useState<any>(null);
-  const [status, setStatus] = useState<'parsing' | 'pending' | 'executing' | 'completed' | 'error'>(
-    'parsing'
-  );
+  const [status, setStatus] = useState<
+    'parsing' | 'pending' | 'executing' | 'completed' | 'error' | 'background'
+  >('parsing');
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backgroundExecutionId, setBackgroundExecutionId] = useState<string | null>(null);
+  const [showBackgroundNotification, setShowBackgroundNotification] = useState(false);
+  const [backgroundSwitchReason, setBackgroundSwitchReason] = useState<
+    'timeout' | 'default' | 'user_requested'
+  >('default');
 
   // Extract values from either interface
   const currentChatId = chatId || message?.chatId;
@@ -51,6 +58,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   const currentAgentId = agentId || chat?.agentId || 'executive-assistant-default';
 
   const { executeTool } = useToolExecution();
+  const { monitorBackgroundExecution } = useBackgroundToolMonitoring();
   const { data: agent } = useGetAgent(currentAgentId);
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat || undefined);
   const isStreamingFn = useMessageStore(state => state.isStreaming);
@@ -290,8 +298,43 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         throw new Error(errorMessage);
       }
 
-      setResult(response);
-      setStatus('completed');
+      // Check if this is a background execution response
+      const resultData = response?.result || response;
+      if (resultData?.isBackgroundExecution) {
+        setBackgroundExecutionId(resultData.backgroundExecutionId);
+        setStatus('background');
+        setResult(response);
+
+        // Determine the reason for background execution
+        if (resultData.wasTimeoutSwitch) {
+          setBackgroundSwitchReason('timeout');
+        } else {
+          setBackgroundSwitchReason('default');
+        }
+
+        // Show notification
+        setShowBackgroundNotification(true);
+
+        // Start monitoring the background execution
+        if (resultData.backgroundExecutionId) {
+          monitorBackgroundExecution(
+            resultData.backgroundExecutionId,
+            currentAgentId,
+            execution => {
+              if (execution.status === 'completed') {
+                setResult(execution.result);
+                setStatus('completed');
+              } else if (['failed', 'cancelled', 'timeout'].includes(execution.status)) {
+                setError(execution.error || `Execution ${execution.status}`);
+                setStatus('error');
+              }
+            }
+          );
+        }
+      } else {
+        setResult(response);
+        setStatus('completed');
+      }
 
       // Send tool result using replaceWithVariableValue (matching working pattern from e84576a)
       const messageStore = useMessageStore.getState();
@@ -495,6 +538,33 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         </div>
       )}
 
+      {/* Background Execution Notification */}
+      {showBackgroundNotification && backgroundExecutionId && (
+        <BackgroundExecutionNotification
+          toolName={toolDisplayName}
+          reason={backgroundSwitchReason}
+          executionId={backgroundExecutionId}
+          onDismiss={() => setShowBackgroundNotification(false)}
+        />
+      )}
+
+      {/* Background Execution State */}
+      {status === 'background' && backgroundExecutionId && (
+        <BackgroundTaskMonitor
+          executionId={backgroundExecutionId}
+          agentId={currentAgentId}
+          showInline={true}
+          onComplete={result => {
+            setResult(result);
+            setStatus('completed');
+          }}
+          onError={error => {
+            setError(error);
+            setStatus('error');
+          }}
+        />
+      )}
+
       {/* Tool Result */}
       {status === 'completed' && result && <ToolOutput result={result} toolName={toolCall.name} />}
     </ToolCard>
@@ -507,6 +577,8 @@ const StatusIcon: React.FC<{ status: string }> = ({ status }) => {
       return <Clock className="h-4 w-4 text-yellow-600" />;
     case 'executing':
       return <Loader2 className="h-4 w-4 animate-spin text-blue-600" />;
+    case 'background':
+      return <Clock className="h-4 w-4 text-purple-600 animate-pulse" />;
     case 'completed':
       return <CheckCircle className="h-4 w-4 text-green-600" />;
     case 'error':

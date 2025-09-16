@@ -26,6 +26,7 @@ import {
 } from '../../../shared/types/agent-types.js';
 import { ToolRegistry } from '../../tools/tool-registry.js';
 import { StorageManager } from '../../services/storage-manager.js';
+import { BackgroundExecutionManager } from '../../services/background-execution-manager.js';
 
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
@@ -37,8 +38,11 @@ const AGENT_BUILDER: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    'conversation_failed',
     'prompt_user',
+    // Background monitoring tools
+    'tool_output',
+    'kill_tool_execution',
+    'list_active_tools',
     // Tool discovery and analysis tools
     'list_tool_names',
     'get_tool_details',
@@ -63,7 +67,6 @@ const AGENT_BUILDER: AgentConfig = {
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
-    conversation_failed: { autoExecute: true, customDescription: 'Mark conversations as failed' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
     list_tool_names: { autoExecute: true, customDescription: 'List available tools for agent building' },
     get_tool_details: { autoExecute: true, customDescription: 'Get detailed tool specifications' },
@@ -88,14 +91,12 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   id: 'web-development-agent-claude',
   name: 'Web Development Agent (Claude)',
   description:
-    'You are a sophisticated web development specialist powered by Claude Code CLI, GitHub integration, and browser automation. You can perform complex, multi-step web development operations including file manipulation, git operations, code generation, refactoring, testing, deployment, and browser testing tasks. You have access to the full Claude Code toolkit with automated permissions for rapid development workflows, GitHub tools for creating PRs with automatic media compression and upload, plus browser automation for testing your creations.',
+    'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container.',
   model: 'qwen3:4b-instruct',
   toolIds: [
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    'conversation_failed',
-    'prompt_user',
     // Claude Code tool
     'claude_code',
     // Terminal tools for command execution
@@ -119,7 +120,6 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-    conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
     claude_code: {
       autoExecute: false, // Require approval for code execution
@@ -175,7 +175,6 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    'conversation_failed',
     'prompt_user',
     // Codex tools
     'codex_execute',
@@ -199,7 +198,6 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
   agentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-    conversation_failed: { autoExecute: true, customDescription: 'Mark development tasks as failed' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
     codex_execute: {
       autoExecute: false, // Require approval for code execution
@@ -250,8 +248,6 @@ const BROWSER_EXPLORER: AgentConfig = {
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
   model: 'qwen3:4b-instruct',
   toolIds: [
-    // Anthropic tools for advanced workflows
-    'claude_code',
     // Comprehensive Browser Automation Tools (ModularBrowserProvider)
     'browse_website',
     'get_page_elements',
@@ -262,6 +258,13 @@ const BROWSER_EXPLORER: AgentConfig = {
     'search_network_logs',
     'close_browser_session',
     'execute_javascript',
+    // Recording tools
+    'start_record',
+    'end_record',
+    // Background monitoring tools
+    'tool_output',
+    'kill_tool_execution',
+    'list_active_tools',
   ],
   agentSpecificToolContext: {
     claude_code: {
@@ -351,6 +354,7 @@ export class AgentManagementService {
   private agentsStoragePath: string;
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
   private versionsStoragePath: string;
+  private backgroundManager: BackgroundExecutionManager;
 
   constructor(
     private toolRegistry: ToolRegistry,
@@ -360,12 +364,26 @@ export class AgentManagementService {
     this.agentsStoragePath = this.storageManager.getAgentsPath();
     this.versionsStoragePath = this.storageManager.getAgentVersionsPath();
 
+    // Initialize background execution manager
+    this.backgroundManager = new BackgroundExecutionManager({
+      defaultTimeout: 300000, // 5 minutes default for agent tools
+      maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
+      cleanupInterval: 600000 // 10 minutes cleanup interval
+    });
+
     // Load existing data from disk
     this.loadAgentsFromDisk();
     this.loadVersionsFromDisk();
 
     // Initialize version history for default agents
     this.initializeDefaultAgentVersions();
+  }
+
+  /**
+   * Get the background execution manager for monitoring and control
+   */
+  getBackgroundManager(): BackgroundExecutionManager {
+    return this.backgroundManager;
   }
 
   private extractToolContext(meta: any): AgentToolContext | undefined {
@@ -1011,8 +1029,6 @@ export class AgentManagementService {
         toolFlags: req.body?._meta?.toolFlags || req.body?.toolFlags,
       });
 
-      // Parameters now properly extracted
-
       if (!toolName || !userId) {
         res.status(400).json({ error: 'toolName and userId are required' });
         return;
@@ -1043,9 +1059,7 @@ export class AgentManagementService {
 
       // For dynamically loaded tools, verify the agent is allowed to use them
       if (!hasStaticAccess && toolExists) {
-        // Define agents that have dynamic tool access
         const agentsWithDynamicAccess = ['browser-explorer'];
-
         if (!agentsWithDynamicAccess.includes(agentId)) {
           res.status(403).json({
             error: `Agent ${agentId} does not have access to tool: ${toolName}`,
@@ -1053,8 +1067,6 @@ export class AgentManagementService {
           });
           return;
         }
-
-        // Browser Explorer has access to dynamically loaded tools that match its purpose
       }
 
       // Set up Server-Sent Events streaming

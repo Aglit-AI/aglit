@@ -157,14 +157,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   ];
 
   return (
-    <div className="relative flex min-h-full flex-col overflow-hidden">
+    <div className="relative flex h-full flex-col overflow-hidden">
       {/* Soft background glow */}
       <div className="absolute inset-0 -z-10 bg-gradient-to-br from-emerald-50 via-white to-slate-100" />
       <div className="absolute inset-y-0 right-0 -z-10 w-2/3 bg-[radial-gradient(circle_at_top,_rgba(45,212,191,0.45),_transparent_55%)]" />
       <div className="absolute inset-y-0 left-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_bottom,_rgba(56,189,248,0.35),_transparent_60%)]" />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-10 sm:px-10 lg:px-16">
-        <section className="relative overflow-hidden rounded-3xl border border-neutral-200/60 bg-white/80 p-6 shadow-[0_35px_60px_-25px_rgba(15,23,42,0.35)] backdrop-blur-sm sm:p-8">
+      <div className="relative z-10 mx-auto flex h-full w-full max-w-6xl flex-col gap-4 p-6 sm:px-10 lg:px-16">
+        <section className="relative flex-none overflow-hidden rounded-3xl border border-neutral-200/60 bg-white/80 p-6 shadow-[0_35px_60px_-25px_rgba(15,23,42,0.35)] backdrop-blur-sm sm:p-8">
           <span
             className="pointer-events-none absolute -top-24 right-12 h-56 w-56 rounded-full bg-emerald-200/60 blur-3xl"
             aria-hidden
@@ -261,8 +261,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </div>
         </section>
 
-        <section className="pb-6">
-          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <section className="flex-1 overflow-auto pb-4">
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-min content-start">
             {quickLaunchCards.map(card => (
               <button
                 key={card.id}
@@ -278,7 +278,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   className="pointer-events-none absolute -top-24 right-0 h-40 w-40 translate-x-1/3 rounded-full bg-white/60 opacity-0 blur-3xl transition duration-500 group-hover:opacity-70"
                   aria-hidden
                 />
-                <div className="relative flex h-full flex-col justify-between gap-6 rounded-[1.45rem] border border-neutral-200/70 bg-white/90 p-6 shadow-sm backdrop-blur">
+                <div className="relative flex flex-col justify-between gap-4 rounded-[1.45rem] border border-neutral-200/70 bg-white/90 p-6 shadow-sm backdrop-blur">
                   <div className="flex items-center justify-between">
                     <span
                       className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${card.chipClass}`}

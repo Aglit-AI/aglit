@@ -5,6 +5,8 @@ import { injectable } from 'tsyringe';
 import { BrowserSessionManager } from './session-manager.js';
 import { BrowserSession } from './types.js';
 import { BrowserTool } from './base-browser-tool.js';
+import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
 import { NavigateTool } from './tools/navigate.js';
 import { SearchNetworkLogsTool } from './tools/search-network-logs.js';
 import { GetPageElementsTool } from './tools/get-page-elements.js';
@@ -22,10 +24,16 @@ export class BrowserProvider implements ToolProvider {
   name = 'browser-provider';
   requiresAuth = false;
   private sessionManager: BrowserSessionManager;
+  private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, BrowserTool> = new Map();
 
   constructor() {
     this.sessionManager = new BrowserSessionManager();
+    this.backgroundManager = new BackgroundExecutionManager({
+      defaultTimeout: 60000, // 60 seconds default for browser operations
+      maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
+      cleanupInterval: 300000 // 5 minutes cleanup interval
+    });
 
     // Register all browser tools dynamically
     this.registerTools([
@@ -73,8 +81,21 @@ export class BrowserProvider implements ToolProvider {
     }
   }
 
-  async callTool(toolName: string, args: any): Promise<CallToolResult> {
+  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
+      // Extract execution options from args
+      const executionOptions: ToolExecutionOptions = {
+        run_in_background: args.run_in_background,
+        timeout_ms: args.timeout_ms,
+        process_id: args.process_id
+      };
+
+      // Remove execution options from tool args
+      const toolArgs = { ...args };
+      delete toolArgs.run_in_background;
+      delete toolArgs.timeout_ms;
+      delete toolArgs.process_id;
+
       // Special handling for browse_website as it creates sessions
       if (toolName === 'browse_website') {
         const tool = this.tools.get(toolName);
@@ -83,14 +104,49 @@ export class BrowserProvider implements ToolProvider {
         }
 
         // Validate arguments using tool's validation
-        tool.validateArgs?.(args);
+        tool.validateArgs?.(toolArgs);
 
-        // Handle session creation for browse_website
-        const sessionId = args.sessionId || this.sessionManager.generateUniqueSessionId();
-        const profileMode = args.profileMode || 'existing';
+        // Check if should run in background
+        if (executionOptions.run_in_background && context?.userId) {
+          const executeFunction = async () => {
+            const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
+            const profileMode = toolArgs.profileMode || 'existing';
+            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode);
+            return await tool.execute(session, toolArgs);
+          };
+
+          const execution = await this.backgroundManager.startBackgroundExecution(
+            toolName,
+            toolArgs,
+            executeFunction,
+            {
+              ...executionOptions,
+              userId: context.userId,
+              chatId: context.chatId,
+              agentId: context.agentId,
+              timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 60000
+            }
+          );
+
+          return {
+            content: [{
+              type: 'text',
+              text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}\nUse tool_output to monitor progress.`
+            }],
+            isError: false,
+            _meta: {
+              backgroundExecution: execution,
+              executionId: execution.id
+            }
+          };
+        }
+
+        // Handle session creation for browse_website (synchronous execution)
+        const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
+        const profileMode = toolArgs.profileMode || 'existing';
         const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode);
 
-        return await tool.execute(session, args);
+        return await tool.execute(session, toolArgs);
       }
 
       // Handle close_browser_session specially as it doesn't need a tool
@@ -117,18 +173,60 @@ export class BrowserProvider implements ToolProvider {
       }
 
       // Validate arguments using tool's validation method
-      tool.validateArgs?.(args);
+      tool.validateArgs?.(toolArgs);
 
+      // Check if should run in background
+      if (executionOptions.run_in_background && context?.userId) {
+        const executeFunction = async () => {
+          // Get session for the tool (all other tools require an existing session)
+          const browserSession = toolArgs.sessionId
+            ? this.sessionManager.getSession(toolArgs.sessionId)
+            : Array.from(this.sessionManager.sessions.values())[0]; // Fallback to any available session
+
+          if (!browserSession) {
+            throw new Error(`Session not found. Use 'browse_website' first to create a browser session${toolArgs.sessionId ? ` or provide a valid sessionId` : ''}`);
+          }
+
+          return await tool.execute(browserSession, toolArgs);
+        };
+
+        const execution = await this.backgroundManager.startBackgroundExecution(
+          toolName,
+          toolArgs,
+          executeFunction,
+          {
+            ...executionOptions,
+            userId: context.userId,
+            chatId: context.chatId,
+            agentId: context.agentId,
+            timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 30000
+          }
+        );
+
+        return {
+          content: [{
+            type: 'text',
+            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}\nUse tool_output to monitor progress.`
+          }],
+          isError: false,
+          _meta: {
+            backgroundExecution: execution,
+            executionId: execution.id
+          }
+        };
+      }
+
+      // Synchronous execution
       // Get session for the tool (all other tools require an existing session)
-      const browserSession = args.sessionId
-        ? this.sessionManager.getSession(args.sessionId)
+      const browserSession = toolArgs.sessionId
+        ? this.sessionManager.getSession(toolArgs.sessionId)
         : Array.from(this.sessionManager.sessions.values())[0]; // Fallback to any available session
 
       if (!browserSession) {
-        throw new Error(`Session not found. Use 'browse_website' first to create a browser session${args.sessionId ? ` or provide a valid sessionId` : ''}`);
+        throw new Error(`Session not found. Use 'browse_website' first to create a browser session${toolArgs.sessionId ? ` or provide a valid sessionId` : ''}`);
       }
 
-      return await tool.execute(browserSession, args);
+      return await tool.execute(browserSession, toolArgs);
 
     } catch (error) {
       console.error(`❌ [ModularBrowserProvider] Error in ${toolName}:`, error);
@@ -171,6 +269,21 @@ export class BrowserProvider implements ToolProvider {
 
   async cleanup() {
     await this.sessionManager.closeAllSessions();
+    this.backgroundManager.shutdown();
+  }
+
+  /**
+   * Cleanup background executions for a specific conversation
+   */
+  async cleanupConversation(chatId: string) {
+    this.backgroundManager.cleanupConversation(chatId);
+  }
+
+  /**
+   * Get background execution manager for monitoring tools
+   */
+  getBackgroundManager(): BackgroundExecutionManager {
+    return this.backgroundManager;
   }
 
   // ToolProvider interface implementation
@@ -207,7 +320,7 @@ export class BrowserProvider implements ToolProvider {
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
-    return await this.callTool(toolName, args);
+    return await this.callTool(toolName, args, context);
   }
 
   // Setup system implementation
