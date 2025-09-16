@@ -111,7 +111,8 @@ export class BrowserProvider implements ToolProvider {
           const executeFunction = async () => {
             const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
             const profileMode = toolArgs.profileMode || 'existing';
-            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode);
+            const headless = toolArgs.headless || false;
+            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless);
             return await tool.execute(session, toolArgs);
           };
 
@@ -144,7 +145,8 @@ export class BrowserProvider implements ToolProvider {
         // Handle session creation for browse_website (synchronous execution)
         const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
         const profileMode = toolArgs.profileMode || 'existing';
-        const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode);
+        const headless = toolArgs.headless || false;
+        const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless);
 
         return await tool.execute(session, toolArgs);
       }
@@ -473,7 +475,7 @@ export class BrowserProvider implements ToolProvider {
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.sessionManager.getOrCreateSession(testSessionId, 'existing');
+        const testSession = await this.sessionManager.getOrCreateSession(testSessionId, 'existing', false);
 
         // Clean up test session
         await this.sessionManager.closeSession(testSessionId);

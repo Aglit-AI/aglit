@@ -47,7 +47,7 @@ export function OutputStructureTab({ tool }: OutputStructureTabProps) {
                   {Object.entries(tool.outputSchema.properties).map(
                     ([key, value]: [string, any]) => (
                       <div
-                        key={key}
+                        key={`output-param-${key}`}
                         className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 bg-white dark:bg-neutral-800/50"
                       >
                         <div className="flex items-start justify-between mb-2">

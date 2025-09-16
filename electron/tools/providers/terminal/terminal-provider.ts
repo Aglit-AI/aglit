@@ -6,8 +6,11 @@
 import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup.js';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
 import { injectable } from 'tsyringe';
 import { ExecuteCommandTool } from './tools/execute-command.js';
+import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
+import { extractBackgroundOptions } from '../../utils/background-schema-utils.js';
 
 @injectable()
 export class TerminalProvider implements ToolProvider {
@@ -15,12 +18,20 @@ export class TerminalProvider implements ToolProvider {
   requiresAuth = false;
 
   private executeCommandTool: ExecuteCommandTool;
+  private backgroundManager: BackgroundExecutionManager;
 
   constructor() {
     // Initialize tool instance
     this.executeCommandTool = new ExecuteCommandTool();
 
-    console.log('🔧 [TERMINAL-PROVIDER] Initialized with command execution');
+    // Initialize background execution manager
+    this.backgroundManager = new BackgroundExecutionManager({
+      defaultTimeout: 120000, // 2 minutes default for terminal commands
+      maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
+      cleanupInterval: 300000 // 5 minutes cleanup interval
+    });
+
+    console.log('🔧 [TERMINAL-PROVIDER] Initialized with command execution and background support');
   }
 
   getTools(): Tool[] {
@@ -38,9 +49,91 @@ export class TerminalProvider implements ToolProvider {
     try {
       console.log(`🖥️  [TERMINAL-PROVIDER] Executing tool: ${toolName}`);
 
+      // Extract background execution options
+      const { executionOptions, toolArgs } = extractBackgroundOptions(args);
+
+      // Helper function to detect long-running commands
+      const isLongRunningCommand = (command: string): boolean => {
+        const longRunningPatterns = [
+          /npm\s+run\s+dev/,
+          /npm\s+run\s+start/,
+          /npm\s+start/,
+          /npm\s+run\s+serve/,
+          /npm\s+run\s+watch/,
+          /yarn\s+dev/,
+          /yarn\s+start/,
+          /yarn\s+serve/,
+          /pnpm\s+dev/,
+          /pnpm\s+start/,
+          /ng\s+serve/,
+          /react-scripts\s+start/,
+          /vite\s+dev/,
+          /vite\s+serve/,
+          /webpack-dev-server/,
+          /nodemon/,
+          /pm2\s+start/,
+          /python.*-m.*http\.server/,
+          /python.*-m.*flask/,
+          /rails\s+server/,
+          /php\s+artisan\s+serve/,
+          /docker\s+run.*-d/,
+          /docker-compose\s+up/,
+          /watchify/,
+          /rollup.*--watch/,
+          /parcel.*watch/,
+          /gtimeout/,
+          /timeout.*\d+/
+        ];
+
+        return longRunningPatterns.some(pattern => pattern.test(command.toLowerCase()));
+      };
+
       switch (toolName) {
         case 'execute_command':
-          return await this.executeCommandTool.execute(args, context);
+          // Auto-detect background execution for long-running commands
+          const isLongRunning = toolArgs.command && isLongRunningCommand(toolArgs.command);
+          const shouldRunInBackground = executionOptions.run_in_background || isLongRunning;
+
+          if (isLongRunning && !executionOptions.run_in_background) {
+            console.log(`🚀 [TERMINAL-PROVIDER] Auto-detected long-running command, enabling background execution: ${toolArgs.command}`);
+          }
+
+          // Check if should run in background
+          if (shouldRunInBackground && context?.userId) {
+            const executeFunction = async () => {
+              return await this.executeCommandTool.execute(toolArgs, context);
+            };
+
+            const execution = await this.backgroundManager.startBackgroundExecution(
+              toolName,
+              toolArgs,
+              executeFunction,
+              {
+                ...executionOptions,
+                userId: context.userId,
+                chatId: context.chatId,
+                agentId: context.agentId,
+                timeout_ms: executionOptions.timeout_ms || 120000 // 2 minutes default
+              }
+            );
+
+            return {
+              content: [{
+                type: 'text',
+                text: `🔄 Terminal command started in background\n\nCommand: \`${toolArgs.command}\`\nExecution ID: ${execution.id}\nStatus: ${execution.status}\n\nUse tool_output to monitor progress or kill_tool_execution to cancel.`
+              }],
+              isError: false,
+              _meta: {
+                backgroundExecution: execution,
+                executionId: execution.id,
+                toolName: 'execute_command',
+                command: toolArgs.command
+              }
+            };
+          }
+
+          // Execute synchronously (existing behavior)
+          return await this.executeCommandTool.execute(toolArgs, context);
 
         default:
           throw new Error(`Unknown terminal tool: ${toolName}`);
@@ -88,11 +181,19 @@ If the issue persists, try running the operation manually in your terminal.`
   }
 
   /**
+   * Get the background execution manager for monitoring tools
+   */
+  public getBackgroundManager(): BackgroundExecutionManager {
+    return this.backgroundManager;
+  }
+
+  /**
    * Clean up all resources
    */
   public cleanup(): void {
     console.log('🧹 [TERMINAL-PROVIDER] Cleaning up resources');
     this.executeCommandTool.cleanup();
+    this.backgroundManager.shutdown();
   }
 
   // Setup system implementation

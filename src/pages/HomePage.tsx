@@ -20,13 +20,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return () => clearInterval(timer);
   }, []);
 
-  const getTimeBasedGreeting = () => {
-    const hour = currentTime.getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  };
-
   const handleCreateNewChat = async (message: string) => {
     console.log('🚀 HomePage: Starting handleCreateNewChat with message:', message);
 
@@ -145,11 +138,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     []
   );
 
-  const heroHighlights = [
-    'Context-aware prompts',
-    'Repo & toolchain sync',
-    'Automated quality checks',
-  ];
   const heroStats = [
     { label: 'Avg setup time', value: '45s', hint: 'from launch to first prompt' },
     { label: 'Playbooks shipped', value: '128', hint: 'ready-to-run templates' },
@@ -180,9 +168,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   Live launchpad
                 </div>
                 <h1 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">
-                  {getTimeBasedGreeting()}, Allen.
                   <span className="block bg-gradient-to-r from-emerald-500 via-sky-500 to-indigo-500 bg-clip-text text-transparent">
-                    Meet the featured agents redefining your delivery speed.
+                    Always on. Always for you.
                   </span>
                 </h1>
                 <p className="text-sm text-neutral-600 sm:text-base">
@@ -190,17 +177,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   launch context-rich workspaces in seconds.
                 </p>
               </div>
-              <ul className="flex flex-wrap gap-2">
-                {heroHighlights.map(item => (
-                  <li
-                    key={item}
-                    className="inline-flex items-center gap-2 rounded-full border border-neutral-200/80 bg-white/80 px-3 py-1 text-xs font-medium text-neutral-600 shadow-sm"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-                    {item}
-                  </li>
-                ))}
-              </ul>
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"

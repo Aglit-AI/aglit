@@ -110,7 +110,7 @@ export function FlagsTab({ tool }: FlagsTabProps) {
 
         <div className="space-y-6">
           {flagSections.map((section, sectionIndex) => (
-            <div key={sectionIndex} className="space-y-3">
+            <div key={`flag-section-${section.title}`} className="space-y-3">
               <div className="flex items-center gap-2">
                 {section.icon}
                 <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -121,7 +121,7 @@ export function FlagsTab({ tool }: FlagsTabProps) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {section.items.map((item: any, itemIndex: number) => (
                   <div
-                    key={itemIndex}
+                    key={`flag-item-${section.title}-${item.label}`}
                     className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 bg-white dark:bg-neutral-800/50"
                   >
                     <div className="flex items-start justify-between">

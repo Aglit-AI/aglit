@@ -8,6 +8,7 @@ import { CallToolResult } from '../../../../../shared/types/api.js';
 import { ToolExecutionContext } from '../../../tool-registry.js';
 import { TerminalSecurity } from '../utils/security.js';
 import { TerminalUtils, ProcessInfo } from '../utils/common.js';
+import { addBackgroundOptions } from '../../../utils/background-schema-utils.js';
 
 export class ExecuteCommandTool {
   private runningProcesses: Map<number, ProcessInfo> = new Map();
@@ -24,42 +25,47 @@ export class ExecuteCommandTool {
   }
 
   public getToolDefinition() {
+    const baseSchema = {
+      type: 'object' as const,
+      properties: {
+        command: {
+          type: 'string',
+          description: 'The command to execute (e.g., "ls -la", "npm install", "git status")'
+        },
+        workingDirectory: {
+          type: 'string',
+          description: 'Working directory for command execution. Defaults to current directory.',
+          default: process.cwd()
+        },
+        timeout: {
+          type: 'number',
+          description: 'Command timeout in milliseconds (optional, 0 = no timeout)',
+          default: 0
+        },
+        streaming: {
+          type: 'boolean',
+          description: 'Enable streaming output for long-running commands',
+          default: false
+        },
+        environment: {
+          type: 'object',
+          description: 'Additional environment variables',
+          additionalProperties: { type: 'string' }
+        }
+      },
+      required: ['command']
+    };
+
+    // Add background execution options with recommended settings for long-running commands
+    const enhancedSchema = addBackgroundOptions(baseSchema, 120000, true);
+
     return {
       id: 'execute_command',
       name: 'Run Command',
-      description: 'Execute a terminal command with streaming output support. Use for running shell commands, scripts, and system operations.',
+      description: 'Execute a terminal command with streaming output support. Use for running shell commands, scripts, and system operations. Supports background execution for long-running commands.',
       category: 'terminal',
       providerId: 'Terminal',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          command: {
-            type: 'string',
-            description: 'The command to execute (e.g., "ls -la", "npm install", "git status")'
-          },
-          workingDirectory: {
-            type: 'string',
-            description: 'Working directory for command execution. Defaults to current directory.',
-            default: process.cwd()
-          },
-          timeout: {
-            type: 'number',
-            description: 'Command timeout in milliseconds (optional, 0 = no timeout)',
-            default: 0
-          },
-          streaming: {
-            type: 'boolean',
-            description: 'Enable streaming output for long-running commands',
-            default: false
-          },
-          environment: {
-            type: 'object',
-            description: 'Additional environment variables',
-            additionalProperties: { type: 'string' }
-          }
-        },
-        required: ['command']
-      },
+      inputSchema: enhancedSchema,
       outputSchema: {
         type: 'object',
         properties: {
@@ -461,6 +467,40 @@ export class ExecuteCommandTool {
       ? '📍 **Note:** This appears to be a long-running command. It may continue in the background.\n'
       : '';
 
+    // Check for GitHub authentication patterns in stderr
+    const isGitHubAuth = result.command.includes('gh auth login') &&
+                        result.stderr.includes('First copy your one-time code:');
+
+    if (isGitHubAuth) {
+      // Extract the code and URL from stderr
+      const codeMatch = result.stderr.match(/First copy your one-time code:\s*([A-Z0-9-]+)/);
+      const urlMatch = result.stderr.match(/Open this URL.*?:\s*(https:\/\/github\.com\/login\/device)/);
+
+      const code = codeMatch ? codeMatch[1] : 'CODE_NOT_FOUND';
+      const url = urlMatch ? urlMatch[1] : 'https://github.com/login/device';
+
+      return `**GitHub Authentication Required**
+
+**Command:** \`${result.command}\`
+**Working Directory:** ${result.workingDirectory}
+**Execution Time:** ${TerminalUtils.formatDuration(result.executionTime)}
+**Status:** 🔐 Waiting for Browser Authentication
+
+**🚀 Quick Setup:**
+1. **Copy this code:** \`${code}\`
+2. **Visit this URL:** ${url}
+3. **Paste the code** in your browser to complete authentication
+4. **Return here** - authentication will complete automatically
+
+**What's happening:**
+- GitHub CLI is waiting for you to authorize access via browser
+- Once you complete the web flow, the command will finish
+- You can then use all GitHub operations successfully
+
+${result.stderr ? `\n**Authentication Details:**\n\`\`\`\n${result.stderr.trim()}\n\`\`\`` : ''}`;
+    }
+
+    // Default formatting for other commands
     return `**Terminal Command Execution**
 
 **Command:** \`${result.command}\`

@@ -90,7 +90,7 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
             <div className="space-y-3">
               {tool.testCases.map((testCase: any, index: number) => (
                 <div
-                  key={index}
+                  key={`test-case-${testCase.name || index}`}
                   className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 bg-white dark:bg-neutral-800/50"
                 >
                   <div className="flex items-center justify-between mb-2">
