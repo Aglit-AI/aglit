@@ -27,11 +27,13 @@ const DEFAULT_AGENT_ID = 'executive-assistant-default';
 // Parse command line arguments
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
+let agentVersion: string | undefined;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
     agentId = args[i + 1];
-    break;
+  } else if (args[i] === '--version' && i + 1 < args.length) {
+    agentVersion = args[i + 1];
   }
 }
 
@@ -107,13 +109,19 @@ let server: Server | null = null;
 function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     try {
-      process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}\n`);
+      process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`);
 
-      // Make request to our HTTP endpoint
-      const url = `http://${SERVER_HOST}:${SERVER_PORT}/${agentId}/mcp/tools`;
+      // Make request to our HTTP endpoint with version support
+      const versionPath = agentVersion ? `/versions/${agentVersion}` : '';
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/${agentId}${versionPath}/mcp/tools`;
       const response = await makeHttpRequest(url);
 
-      process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools\n`);
+      // Log version information if available
+      if (response.version) {
+        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools for version ${response.version}\n`);
+      } else {
+        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools\n`);
+      }
 
       return {
         tools: response.tools || [],
@@ -129,10 +137,11 @@ function setupMCPHandlers(server: Server) {
       const toolName = request.params.name;
       const args = request.params.arguments || {};
 
-      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolName} with args: ${JSON.stringify(args)}\n`);
+      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolName} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
 
-      // Call the agent tool execution endpoint
-      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/tools/execute`;
+      // Call the agent tool execution endpoint with version support
+      const versionPath = agentVersion ? `/${agentVersion}` : '';
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;
       const response = await makeHttpRequest(url, {
         method: 'POST',
         body: {
@@ -209,7 +218,7 @@ function setupMCPHandlers(server: Server) {
 // Start the server
 async function main() {
   try {
-    process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}\n`);
+    process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`);
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
 
     // Test connection to backend
@@ -223,6 +232,25 @@ async function main() {
 
     // Load agent configuration
     await getAgentConfig();
+
+    // Validate version if specified
+    if (agentVersion && agentVersion !== 'latest') {
+      try {
+        const versionsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/versions`;
+        const versionsResponse = await makeHttpRequest(versionsUrl);
+
+        const availableVersions = versionsResponse.availableVersions?.map((v: any) => v.version) || [];
+        if (!availableVersions.includes(agentVersion)) {
+          process.stderr.write(`⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${agentId}\n`);
+          process.stderr.write(`📋 [MCP Stdio] Available versions: ${availableVersions.join(', ')}\n`);
+          process.stderr.write(`🔄 [MCP Stdio] Falling back to latest version\n`);
+        } else {
+          process.stderr.write(`✅ [MCP Stdio] Version ${agentVersion} validated for agent ${agentId}\n`);
+        }
+      } catch (error) {
+        process.stderr.write(`⚠️  [MCP Stdio] Could not validate version, continuing: ${error}\n`);
+      }
+    }
 
     // Create server with proper agent name
     const serverName = agentName.toLowerCase().replace(/\s+/g, '-');
@@ -247,7 +275,7 @@ async function main() {
     await server.connect(transport);
 
     process.stderr.write(`✅ [MCP Stdio] MCP server connected via stdio\n`);
-    process.stderr.write(`📋 [MCP Stdio] Agent: ${agentName} (${agentId})\n`);
+    process.stderr.write(`📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`);
     process.stderr.write(`🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`);
 
   } catch (error) {

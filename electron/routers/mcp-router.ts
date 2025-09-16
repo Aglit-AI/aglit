@@ -204,13 +204,25 @@ export interface MCPRouterDependencies {
 export function createMCPRouter(config: MCPRouterConfig) {
   const router = Router({ mergeParams: true });
 
-  // Router-level middleware to capture agentId from parent route
+  // Router-level middleware to capture agentId and version from parent route
   router.use((req: any, res: any, next: any) => {
     // The agentId should be available in the original URL
     const urlPath = req.originalUrl || req.url;
-    const matches = urlPath.match(/\/([^\/]+)\/mcp/);
-    if (matches) {
-      req.agentId = matches[1];
+
+    // Check for versioned URL pattern: /agent-id/versions/version-id/mcp
+    const versionedMatches = urlPath.match(/\/([^\/]+)\/versions\/([^\/]+)\/mcp/);
+    if (versionedMatches) {
+      req.agentId = versionedMatches[1];
+      req.agentVersion = versionedMatches[2];
+      console.log(`🔍 [MCP Middleware] Captured versioned route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+    } else {
+      // Legacy URL pattern: /agent-id/mcp
+      const legacyMatches = urlPath.match(/\/([^\/]+)\/mcp/);
+      if (legacyMatches) {
+        req.agentId = legacyMatches[1];
+        req.agentVersion = req.agentVersion || 'latest'; // Use version from main middleware or default to latest
+        console.log(`🔍 [MCP Middleware] Captured legacy route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+      }
     }
     next();
   });
@@ -559,19 +571,24 @@ export function createMCPRouter(config: MCPRouterConfig) {
     }
   });
 
-  // New route for the desired URL structure: /agent-id/mcp/tools
+  // Main tools endpoint with version support: /agent-id/mcp/tools or /agent-id/versions/version/mcp/tools
   router.get('/tools', async (req: Request, res: Response) => {
     try {
-      // AgentId comes from router middleware that parses the URL
+      // AgentId and version come from router middleware that parses the URL
       const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
-      console.log('🔍 [MCP] Agent ID from middleware:', agentId, 'Params:', req.params);
+      const version = (req as any).agentVersion;
+      console.log('🔍 [MCP] Tools for agent:', agentId, 'version:', version || 'latest');
+
       const allTools = toolRegistry.getAllTools();
 
-      // Get agent configuration to filter tools
-      const agent = await agentManagementService.getAgent(agentId);
+      // Get agent configuration (versioned or current)
+      const agent = version && version !== 'latest' && version !== 'current'
+        ? await agentManagementService.getAgentByVersion(agentId, version)
+        : await agentManagementService.getAgent(agentId);
 
       if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
+        const versionInfo = version ? ` version ${version}` : '';
+        return res.status(404).json({ error: `Agent ${agentId}${versionInfo} not found` });
       }
 
       // Filter tools based on agent configuration
@@ -590,10 +607,45 @@ export function createMCPRouter(config: MCPRouterConfig) {
         inputSchema: tool.inputSchema,
       }));
 
-      res.json({ tools: mcpTools });
+      // Include version metadata in response
+      res.json({
+        tools: mcpTools,
+        version: agent.version || version || 'latest',
+        agentId: agentId
+      });
     } catch (error) {
       console.error('List tools error:', error);
       res.status(500).json({ error: 'Failed to list tools' });
+    }
+  });
+
+
+  // Version listing endpoint: /agent-id/versions
+  router.get('/versions', async (req: Request, res: Response) => {
+    try {
+      const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+      console.log('🔍 [MCP] Listing versions for agent:', agentId);
+
+      const versionHistory = agentManagementService.getAgentVersionHistory(agentId);
+
+      if (!versionHistory) {
+        return res.status(404).json({ error: `No version history found for agent ${agentId}` });
+      }
+
+      // Return version metadata
+      res.json({
+        agentId: versionHistory.agentId,
+        currentVersion: versionHistory.currentVersion,
+        availableVersions: versionHistory.versions.map(v => ({
+          version: v.version,
+          createdAt: v.createdAt,
+          changelog: v.changelog,
+          toolCount: v.toolIds.length
+        }))
+      });
+    } catch (error) {
+      console.error('List versions error:', error);
+      res.status(500).json({ error: 'Failed to list versions' });
     }
   });
 

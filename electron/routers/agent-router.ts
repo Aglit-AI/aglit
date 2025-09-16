@@ -137,6 +137,19 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   // MCP-compliant tools execution endpoint with optional streaming
   router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
 
+  // Versioned tool execution endpoints
+  router.post('/:agentId/v:version/tools/execute', (req, res) => {
+    // Add version to request for processing
+    req.body._meta = { ...req.body._meta, agentVersion: req.params.version };
+    return agentManagementService.executeAgentTool(req, res);
+  });
+
+  router.post('/:agentId/latest/tools/execute', (req, res) => {
+    // Add 'latest' version to request for processing
+    req.body._meta = { ...req.body._meta, agentVersion: 'latest' };
+    return agentManagementService.executeAgentTool(req, res);
+  });
+
   // // Send message to agent
   // router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));
 
@@ -144,7 +157,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.post('/:agentId/configure-claude', async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const { autoRestart = false } = req.body;
+      const { autoRestart = false, version } = req.body;
 
       // Get agent details to create a proper name
       const agent = await agentManagementService.getAgent(agentId);
@@ -190,14 +203,20 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         }
       }
 
-      // Add or update the MCP server for this agent
-      const serverName = agent.name || 'Unnamed Agent';
+      // Add or update the MCP server for this agent with version support
+      const versionSuffix = version ? ` (${version})` : '';
+      const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
       const projectRoot = process.cwd();
       const standaloneMcp = path.join(projectRoot, 'dist-electron', 'electron', 'mcp-server', 'standalone.js');
 
+      const serverArgs = ["--agent-id", agentId];
+      if (version) {
+        serverArgs.push("--version", version);
+      }
+
       config.mcpServers[serverName] = {
         command: "node",
-        args: [standaloneMcp, "--agent-id", agentId],
+        args: [standaloneMcp, ...serverArgs],
         env: {}
       };
 
@@ -211,7 +230,8 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
 
       let restartResult: any = null;
-      let message = `Claude Desktop has been configured with MCP server '${serverName}'.`;
+      const versionInfo = version ? ` (version: ${version})` : ' (latest version)';
+      let message = `Claude Desktop has been configured with MCP server '${serverName}'${versionInfo}.`;
 
       // Auto-restart functionality disabled pending ClaudeDesktopManager refactoring
       if (autoRestart) {
