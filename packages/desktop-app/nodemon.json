@@ -1,0 +1,24 @@
+{
+  "watch": ["electron/**/*", "shared/**/*"],
+  "ext": "ts",
+  "ignore": [
+    "node_modules/**/*",
+    "dist-electron/**/*",
+    "*.log",
+    "test-results/**/*",
+    "playwright-report/**/*",
+    "test-artifacts/**/*",
+    ".coverage/**/*",
+    "coverage/**/*"
+  ],
+  "delay": 1000,
+  "env": {
+    "NODE_ENV": "development"
+  },
+  "restartable": "rs",
+  "verbose": true,
+  "exec": "tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/electron/main.js",
+  "events": {
+    "restart": "echo '🔄 Electron process restarted due to changes'"
+  }
+}

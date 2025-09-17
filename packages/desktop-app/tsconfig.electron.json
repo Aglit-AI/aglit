@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "outDir": "dist-electron",
+    "moduleResolution": "Node",
+    "useDefineForClassFields": false,
+    "paths": {
+      "@electron/*": ["electron/*"],
+      "@electron/routers/*": ["electron/routers/*"],
+      "@electron/services/*": ["electron/services/*"],
+      "@electron/tools/*": ["electron/tools/*"],
+      "@shared/*": ["shared/*"],
+      "@modelcontextprotocol/sdk/server": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
+      ],
+      "@modelcontextprotocol/sdk/server/stdio": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/stdio"
+      ],
+      "@modelcontextprotocol/sdk/types": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/types"
+      ]
+    }
+  },
+  "include": ["electron", "shared"],
+  "exclude": ["dist-electron"]
+}

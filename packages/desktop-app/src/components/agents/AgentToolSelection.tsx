@@ -1,0 +1,317 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+import { Filter, Search } from 'lucide-react';
+
+import { AgentToolContext } from '../../../shared/types/agent-types';
+import { MCPTool } from '../../types/toolTypes';
+import { CategoryFilter } from './CategoryFilter';
+import { ToolCard } from './ToolCard';
+import { ToolConfigureDialog } from './ToolConfigureDialog';
+import { ToolsPagination } from './ToolsPagination';
+
+// System tools to hide from the UI
+const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete'];
+
+interface AgentToolSelectionProps {
+  tools: MCPTool[];
+  selectedTools: Record<string, boolean>;
+  agentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  onToggleTool: (toolId: string) => void;
+  onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
+  onTestTool?: (tool: MCPTool) => Promise<any>;
+  showTestButtons?: boolean;
+  onConfigureTool?: (tool: MCPTool) => void;
+}
+
+export function AgentToolSelection({
+  tools,
+  selectedTools,
+  agentSpecificToolContext,
+  onToggleTool,
+  onToolContextChange,
+  onTestTool,
+  showTestButtons = false,
+  onConfigureTool,
+}: AgentToolSelectionProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [showOnlySelected, setShowOnlySelected] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 6;
+
+  // Configure dialog state
+  const [showConfigureDialog, setShowConfigureDialog] = useState(false);
+  const [selectedConfigureTool, setSelectedConfigureTool] = useState<MCPTool | null>(null);
+
+  // Hidden categories that should not appear as filters
+  const HIDDEN_CATEGORIES = new Set(['system']);
+
+  // Priority order for filter badges (these appear first)
+  const PRIORITY_CATEGORIES = ['selected', 'all', 'terminal', 'filesystem', 'Browser Automation'];
+
+  // Human-readable category names
+  const CATEGORY_NAMES: Record<string, string> = {
+    all: 'All',
+    selected: 'Selected',
+    terminal: 'Terminal',
+    'agent-builder': 'Agent',
+    'Browser Automation': 'Browser',
+    google: 'Google',
+    drive: 'Google Drive',
+    gmail: 'Gmail',
+    calendar: 'Calendar',
+    filesystem: 'Filesystem',
+    system: 'System',
+  };
+
+  // Human-readable tool names for technical IDs
+  const TOOL_NAMES: Record<string, string> = {
+    // Browser tools
+    browse_website: 'Browse Website',
+    search_network_logs: 'Search Network Logs',
+    get_page_elements: 'Get Page Elements',
+    click_element: 'Click Element',
+    input_text: 'Input Text',
+    scroll_actions: 'Scroll Actions',
+    extract_page_content: 'Extract Page Content',
+    execute_javascript: 'Execute JavaScript',
+    get_console_logs: 'Get Console Logs',
+
+    // Google tools
+    google_drive_list: 'Google Drive Search',
+    google_drive_read_file: 'Google Drive Read File',
+    google_drive_write_file: 'Google Drive Write File',
+    google_gmail_list: 'Gmail List',
+    google_gmail_send: 'Gmail Send',
+    google_find_contact: 'Google Find Contact',
+
+    // Terminal tools
+    execute_command: 'Terminal Command',
+    file_operations: 'File Operations',
+
+    // Anthropic tools
+    claude_code: 'Claude Code',
+
+    // System tools
+    get_system_prompt: 'Get System Prompt',
+    conversation_complete: 'Mark Complete',
+    prompt_user: 'Prompt User',
+    delegate: 'Delegate Task',
+    cite_document: 'Cite Document',
+  };
+
+  // Get display name for tool
+  const getToolDisplayName = (tool: MCPTool): string => {
+    return tool.name || TOOL_NAMES[tool.id] || tool.id;
+  };
+
+  // Get unique categories and generate dynamic badges
+  const { categories, categoryBadges } = useMemo(() => {
+    const toolCategories = Array.from(new Set(tools.map(t => t.category).filter(Boolean)));
+
+    // Create category groups
+    const allCategories = new Set(toolCategories);
+
+    // Filter out hidden categories
+    const visibleCategories = Array.from(allCategories).filter(cat => !HIDDEN_CATEGORIES.has(cat));
+
+    // Separate priority and remaining categories
+    const priorityCategories = PRIORITY_CATEGORIES.filter(
+      cat => cat === 'selected' || cat === 'all' || visibleCategories.includes(cat)
+    );
+    const remainingCategories = visibleCategories
+      .filter(cat => !PRIORITY_CATEGORIES.includes(cat))
+      .sort();
+
+    const sortedCategories = ['all', ...visibleCategories.sort()];
+
+    // Generate badges with priority order
+    const badges = [
+      ...priorityCategories.map(cat => ({
+        id: cat,
+        name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
+      })),
+      ...remainingCategories.map(cat => ({
+        id: cat,
+        name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
+      })),
+    ];
+
+    return { categories: sortedCategories, categoryBadges: badges };
+  }, [tools]);
+
+  // Filter tools based on search and filters
+  const filteredTools = useMemo(() => {
+    return tools.filter(tool => {
+      // Hide system tools
+      if (HIDDEN_TOOLS.includes(tool.name) || HIDDEN_TOOLS.includes(tool.id)) {
+        return false;
+      }
+
+      // Search filter
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        const matchesSearch =
+          tool.name?.toLowerCase().includes(query) ||
+          tool.id.toLowerCase().includes(query) ||
+          tool.description?.toLowerCase().includes(query);
+        if (!matchesSearch) return false;
+      }
+
+      // Category filter - exact category match
+      if (selectedCategory !== 'all') {
+        if (tool.category !== selectedCategory) {
+          return false;
+        }
+      }
+
+      // Show only selected filter
+      if (showOnlySelected && !selectedTools[tool.id]) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [tools, searchQuery, selectedCategory, showOnlySelected, selectedTools]);
+
+  // Pagination
+  const totalPages = Math.ceil(filteredTools.length / itemsPerPage);
+  const paginatedTools = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return filteredTools.slice(startIndex, startIndex + itemsPerPage);
+  }, [filteredTools, currentPage, itemsPerPage]);
+
+  // Reset to first page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedCategory, showOnlySelected]);
+
+  const handleTestTool = async (tool: MCPTool) => {
+    if (onTestTool) {
+      try {
+        await onTestTool(tool);
+      } catch (error) {
+        console.error('Tool test failed:', error);
+      }
+    }
+  };
+
+  const handleConfigureTool = (tool: MCPTool) => {
+    setSelectedConfigureTool(tool);
+    setShowConfigureDialog(true);
+  };
+
+  const handleCloseConfigureDialog = () => {
+    setShowConfigureDialog(false);
+    setSelectedConfigureTool(null);
+  };
+
+  const handleSaveConfiguration = () => {
+    // Configuration is already saved via context and flags handlers
+    setShowConfigureDialog(false);
+    setSelectedConfigureTool(null);
+  };
+
+  const handleCategoryBadgeClick = (categoryId: string) => {
+    if (categoryId === 'selected') {
+      setShowOnlySelected(true);
+      setSelectedCategory('all');
+    } else {
+      setShowOnlySelected(false);
+      setSelectedCategory(categoryId);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Header with search and category badges */}
+      <div className="pb-4 space-y-3">
+        {/* Search bar */}
+        <div className="flex items-center gap-3">
+          <div className="flex-1 relative">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400"
+            />
+            <input
+              type="text"
+              placeholder="Search tools..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-white dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm focus:shadow-md focus:ring-2 focus:ring-neutral-500 transition-all duration-200 text-sm text-neutral-900 dark:text-neutral-100"
+            />
+          </div>
+        </div>
+
+        {/* Category badges */}
+        <CategoryFilter
+          categoryBadges={categoryBadges}
+          selectedCategory={selectedCategory}
+          showOnlySelected={showOnlySelected}
+          onCategoryBadgeClick={handleCategoryBadgeClick}
+        />
+      </div>
+
+      {/* Tools list */}
+      <div className="flex-1 flex flex-col min-h-0">
+        {filteredTools.length === 0 ? (
+          <div className="flex items-center justify-center py-12">
+            <div className="text-center">
+              <Filter size={20} className="mx-auto text-neutral-400 mb-2" />
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                No tools match your filters
+              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1">
+                Try adjusting your search or filters
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex-1 overflow-auto">
+              <div className="grid grid-cols-2 gap-3">
+                {paginatedTools.map(tool => (
+                  <ToolCard
+                    key={tool.id}
+                    tool={tool}
+                    isSelected={selectedTools[tool.id]}
+                    toolContext={agentSpecificToolContext[tool.id]}
+                    showTestButtons={showTestButtons}
+                    onToggle={() => onToggleTool(tool.id)}
+                    onTestTool={() => handleTestTool(tool)}
+                    onConfigureTool={() => handleConfigureTool(tool)}
+                    onToolContextChange={context => onToolContextChange(tool.id, context)}
+                    getToolDisplayName={getToolDisplayName}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* Pagination */}
+            <ToolsPagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setCurrentPage}
+            />
+          </>
+        )}
+      </div>
+
+      {/* Configure Dialog */}
+      <ToolConfigureDialog
+        isOpen={showConfigureDialog}
+        onClose={handleCloseConfigureDialog}
+        tool={selectedConfigureTool}
+        toolContext={
+          selectedConfigureTool ? agentSpecificToolContext[selectedConfigureTool.id] || {} : {}
+        }
+        onToolContextChange={context => {
+          if (selectedConfigureTool) {
+            onToolContextChange(selectedConfigureTool.id, context);
+          }
+        }}
+        onSave={handleSaveConfiguration}
+      />
+    </div>
+  );
+}
