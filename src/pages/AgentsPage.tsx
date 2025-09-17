@@ -150,7 +150,6 @@ export function AgentsPage() {
   const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
     'idle' | 'configuring' | 'success' | 'error'
   >('idle');
-  const [chatgptInstructions, setChatgptInstructions] = useState('');
 
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -195,18 +194,17 @@ export function AgentsPage() {
     if (!current) return;
     try {
       setChatgptConfigStatus('configuring');
-      const result = await api.configureChatGPT(current.id, { type: 'instruction' });
+      const result = await api.configureChatGPTDesktop();
       if (result.success) {
         setChatgptConfigStatus('success');
-        setChatgptInstructions(result.instructions || '');
-        setTimeout(() => setChatgptConfigStatus('idle'), 3000);
+        setTimeout(() => setChatgptConfigStatus('idle'), 5000);
       } else {
-        console.error('Configure ChatGPT failed:', result.error || 'Unknown error');
+        console.error('Configure ChatGPT Desktop failed:', result.error || 'Unknown error');
         setChatgptConfigStatus('error');
         setTimeout(() => setChatgptConfigStatus('idle'), 5000);
       }
     } catch (error) {
-      console.error('Failed to configure ChatGPT:', error);
+      console.error('Failed to configure ChatGPT Desktop:', error);
       setChatgptConfigStatus('error');
       setTimeout(() => setChatgptConfigStatus('idle'), 5000);
     }
@@ -846,20 +844,24 @@ export function AgentsPage() {
                           id: 'claude',
                           name: 'Claude',
                           icon: (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">
-                              C
-                            </span>
+                            <img
+                              src="/claude.png"
+                              alt="Claude"
+                              className="w-5 h-5 rounded"
+                            />
                           )
                         },
-                        {
-                          id: 'chatgpt',
-                          name: 'ChatGPT',
-                          icon: (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-[10px] font-bold">
-                              G
-                            </span>
-                          )
-                        }
+                        // {
+                        //   id: 'chatgpt',
+                        //   name: 'ChatGPT',
+                        //   icon: (
+                        //     <img
+                        //       src="/chat-gpt.png"
+                        //       alt="ChatGPT"
+                        //       className="w-5 h-5 rounded"
+                        //     />
+                        //   )
+                        // }
                       ]}
                       activeTab={enableLocallyActiveTab}
                       onTabChange={(tabId) => setEnableLocallyActiveTab(tabId as 'claude' | 'chatgpt')}
@@ -876,8 +878,15 @@ export function AgentsPage() {
                           </h3>
                           <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
                             Enabling will restart Claude Desktop. After it restarts, manually enable
-                            this agent in Claude Desktop's Tools section.
+                            this agent in Claude's Tool section.
                           </p>
+                          <div className="mb-4">
+                            <img
+                              src="/anthropic-local-guide.png"
+                              alt="Claude Desktop Tool Enable Guide"
+                              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600"
+                            />
+                          </div>
                           <GradientButton
                             variant="light"
                             className="w-full shine-button"
@@ -897,10 +906,10 @@ export function AgentsPage() {
                       {enableLocallyActiveTab === 'chatgpt' && (
                         <div>
                           <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                            ChatGPT (Custom Instructions)
+                            ChatGPT (MCP Server)
                           </h3>
                           <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                            Generate custom GPT instructions that you can copy and paste into ChatGPT to create a custom GPT with this agent's capabilities.
+                            ChatGPT Desktop requires manual setup. Click below to prepare the MCP server, then manually add it in ChatGPT Settings &gt; Connectors.
                           </p>
                           <GradientButton
                             variant="light"
@@ -909,32 +918,29 @@ export function AgentsPage() {
                             onClick={enableForChatGPT}
                             disabled={chatgptConfigStatus === 'configuring'}
                           >
-                            {chatgptConfigStatus === 'configuring' && 'Generating Instructions...'}
-                            {chatgptConfigStatus === 'success' && '✅ Instructions Generated'}
-                            {chatgptConfigStatus === 'error' && '❌ Generation Failed - Try Again'}
-                            {chatgptConfigStatus === 'idle' && 'Generate ChatGPT Instructions'}
+                            {chatgptConfigStatus === 'configuring' && 'Configuring...'}
+                            {chatgptConfigStatus === 'success' && '✅ Configured'}
+                            {chatgptConfigStatus === 'error' && '❌ Failed - Try Again'}
+                            {chatgptConfigStatus === 'idle' && 'Enable for ChatGPT'}
                           </GradientButton>
 
-                          {/* Show instructions when generated */}
-                          {chatgptConfigStatus === 'success' && chatgptInstructions && (
-                            <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                              <div className="flex items-center justify-between mb-2">
-                                <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                                  Custom GPT Instructions
+                          {/* Show success message */}
+                          {chatgptConfigStatus === 'success' && (
+                            <div className="mt-4 p-4 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
+                              <div className="flex items-center gap-2 mb-2">
+                                <span className="text-green-600 dark:text-green-400">✅</span>
+                                <h4 className="text-xs font-semibold text-green-900 dark:text-green-100">
+                                  Configuration Complete
                                 </h4>
-                                <button
-                                  onClick={() => navigator.clipboard.writeText(chatgptInstructions)}
-                                  className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
-                                >
-                                  Copy
-                                </button>
                               </div>
-                              <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                                {chatgptInstructions}
-                              </pre>
-                              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                                Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                              <p className="text-xs text-green-700 dark:text-green-300 mb-2">
+                                ChatGPT Desktop has been configured to use this agent. Please restart ChatGPT Desktop to see the new MCP tools.
                               </p>
+                              <div className="text-xs text-green-600 dark:text-green-400">
+                                <p>• Configuration written to ChatGPT Desktop</p>
+                                <p>• Agent tools available after restart</p>
+                                <p>• Requires ChatGPT Plus/Pro/Team/Enterprise</p>
+                              </div>
                             </div>
                           )}
                         </div>

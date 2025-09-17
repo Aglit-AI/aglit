@@ -36,10 +36,12 @@ import { createSystemRouter } from './routers/system-router.js';
 import { createUserRouter } from './routers/user-router.js';
 import { createSetupRouter } from './routers/setup-router.js';
 import { createBrowserProfileRouter } from './routers/browser-profile-router.js';
+import { createTerminalProfileRouter } from './routers/terminal-profile-router.js';
 import { ChatService } from './services/chat-service.js';
 import { ProxyService } from './services/proxy-service.js';
 import { StorageManager } from './services/storage-manager.js';
 import { BrowserProfileService } from './services/browser-profile-service.js';
+import { TerminalProfileService } from './services/terminal-profile-service.js';
 
 dotenv.config();
 
@@ -218,11 +220,13 @@ async function initializeServices() {
       const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
       const browserProfileService = container.resolve(BrowserProfileService);
+      const terminalProfileService = container.resolve(TerminalProfileService);
 
       // Register core services in container first
       container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('BrowserProfileService', browserProfileService);
+      container.registerInstance('TerminalProfileService', terminalProfileService);
 
       // Initialize ToolRegistry with dependencies (not injectable due to Object param)
       const toolRegistry = new ToolRegistry({ oauthManager, chatService });
@@ -351,6 +355,11 @@ async function initializeServices() {
         browserProfileService
       });
 
+      // Create and mount the terminal profile router
+      const terminalProfileRouter = createTerminalProfileRouter({
+        terminalProfileService
+      });
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -386,6 +395,30 @@ async function initializeServices() {
         }
       });
 
+      // Add ChatGPT Desktop configuration endpoint
+      expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
+        try {
+          const { ChatGPTDesktopManager } = await import('./services/chatgpt-desktop-manager.js');
+          // Use the shared AgentManagementService from MCP router
+          const chatgptDesktopManager = new ChatGPTDesktopManager(mcpRouter.getAgentManagementService());
+
+          const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
+
+          res.json({
+            success: true,
+            configPath,
+            message: 'ChatGPT Desktop configuration updated successfully',
+            mcpServers: await chatgptDesktopManager.getMCPServerStatus()
+          });
+        } catch (error: any) {
+          console.error('Failed to configure ChatGPT Desktop:', error);
+          res.status(500).json({
+            success: false,
+            message: 'Failed to configure ChatGPT Desktop',
+            error: error.message
+          });
+        }
+      });
 
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
@@ -451,6 +484,7 @@ async function initializeServices() {
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
+      validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
 
       console.log('✅ All routers mounted successfully');
 

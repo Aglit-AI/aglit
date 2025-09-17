@@ -7,9 +7,9 @@ import {
   Building,
   ChevronLeft,
   ChevronRight,
-  Chrome,
   Clock,
   Edit2,
+  Globe,
   Home,
   Mail,
   MessageSquare,
@@ -218,7 +218,7 @@ export function Sidebar({
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('browser') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Browsers' : undefined}
           >
-            <Chrome size={14} />
+            <Globe size={14} />
             {!collapsed && 'Browsers'}
           </button>
           <button

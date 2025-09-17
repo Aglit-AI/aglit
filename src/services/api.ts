@@ -61,9 +61,28 @@ class UnifiedAPIService {
       console.log(`✅ [API] ${ipcMethod} via REST:`, result);
       return result;
     } catch (restError) {
-      console.error(`❌ [API] ${ipcMethod} failed via both IPC and REST:`, restError);
+      // Suppress console errors for known optional features with 404 errors
+      const isOptionalFeature = this.isOptionalFeature(restConfig.path);
+      const is404Error = restError instanceof Error &&
+        (restError.message.includes('404') || restError.message.includes('Not Found'));
+
+      if (isOptionalFeature && is404Error) {
+        console.warn(`⚠️ [API] Optional feature not available: ${restConfig.path}`);
+      } else {
+        console.error(`❌ [API] ${ipcMethod} failed via both IPC and REST:`, restError);
+      }
+
       throw restError;
     }
+  }
+
+  private isOptionalFeature(path: string): boolean {
+    const optionalFeaturePaths = [
+      '/terminals/profiles',
+      '/terminals',
+      '/mcp/experimental'
+    ];
+    return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }
 
   /**
@@ -522,6 +541,29 @@ class UnifiedAPIService {
         body: { type: options.type || 'instruction' },
       },
       [agentId, options]
+    );
+  }
+
+  // ChatGPT Desktop configuration method (MCP Server)
+  async configureChatGPTDesktop(): Promise<{
+    success: boolean;
+    message?: string;
+    error?: string;
+    configPath?: string;
+    mcpServers?: Array<{agentId: string, name: string, port: number, running: boolean}>;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      message?: string;
+      error?: string;
+      configPath?: string;
+      mcpServers?: Array<{agentId: string, name: string, port: number, running: boolean}>;
+    }>(
+      'configureChatGPTDesktop',
+      {
+        method: 'POST',
+        path: '/configure-chatgpt-desktop',
+      }
     );
   }
 
