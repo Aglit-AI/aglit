@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+
+/**
+ * Release script for Aglit AI
+ * Handles version bumping, git tagging, and release preparation
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { execSync } = require('child_process');
+
+const packagePath = path.join(__dirname, '..', 'package.json');
+const package = require(packagePath);
+
+function getCurrentVersion() {
+  return package.version;
+}
+
+function updateVersion(newVersion) {
+  package.version = newVersion;
+  fs.writeFileSync(packagePath, JSON.stringify(package, null, 2) + '\n');
+  console.log(`✅ Updated package.json version to ${newVersion}`);
+}
+
+function createGitTag(version) {
+  try {
+    execSync(`git add package.json`, { stdio: 'inherit' });
+    execSync(`git commit -m "chore: bump version to ${version}"`, { stdio: 'inherit' });
+    execSync(`git tag -a v${version} -m "Release v${version}"`, { stdio: 'inherit' });
+    console.log(`✅ Created git tag v${version}`);
+  } catch (error) {
+    console.error('❌ Failed to create git tag:', error.message);
+    process.exit(1);
+  }
+}
+
+function pushToRemote() {
+  try {
+    execSync('git push origin main', { stdio: 'inherit' });
+    execSync('git push origin --tags', { stdio: 'inherit' });
+    console.log('✅ Pushed changes and tags to remote');
+  } catch (error) {
+    console.error('❌ Failed to push to remote:', error.message);
+    process.exit(1);
+  }
+}
+
+function incrementVersion(version, type) {
+  const parts = version.split('.').map(Number);
+
+  switch (type) {
+    case 'patch':
+      parts[2]++;
+      break;
+    case 'minor':
+      parts[1]++;
+      parts[2] = 0;
+      break;
+    case 'major':
+      parts[0]++;
+      parts[1] = 0;
+      parts[2] = 0;
+      break;
+    default:
+      throw new Error('Invalid version type. Use: patch, minor, or major');
+  }
+
+  return parts.join('.');
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const command = args[0];
+
+  if (!command) {
+    console.log(`
+Usage: node scripts/release.js <command> [options]
+
+Commands:
+  patch       Increment patch version (0.0.x)
+  minor       Increment minor version (0.x.0)
+  major       Increment major version (x.0.0)
+  version     Set specific version
+  current     Show current version
+
+Examples:
+  node scripts/release.js patch
+  node scripts/release.js minor
+  node scripts/release.js version 1.2.3
+  node scripts/release.js current
+`);
+    process.exit(0);
+  }
+
+  const currentVersion = getCurrentVersion();
+  console.log(`📦 Current version: ${currentVersion}`);
+
+  switch (command) {
+    case 'current':
+      // Just show current version
+      break;
+
+    case 'patch':
+    case 'minor':
+    case 'major':
+      const newVersion = incrementVersion(currentVersion, command);
+      console.log(`🚀 Releasing version ${newVersion} (${command} update)`);
+
+      updateVersion(newVersion);
+      createGitTag(newVersion);
+
+      console.log(`
+🎉 Release prepared! Next steps:
+
+1. Push to remote to trigger GitHub Actions:
+   npm run release:push
+
+2. Or push manually:
+   git push origin main
+   git push origin --tags
+
+3. GitHub Actions will automatically:
+   - Build for all platforms
+   - Create signed releases
+   - Publish to GitHub Releases
+   - Update electron-updater feeds
+`);
+      break;
+
+    case 'version':
+      const specifiedVersion = args[1];
+      if (!specifiedVersion) {
+        console.error('❌ Please specify a version number');
+        process.exit(1);
+      }
+
+      if (!/^\d+\.\d+\.\d+$/.test(specifiedVersion)) {
+        console.error('❌ Version must be in format x.y.z');
+        process.exit(1);
+      }
+
+      console.log(`🚀 Setting version to ${specifiedVersion}`);
+      updateVersion(specifiedVersion);
+      createGitTag(specifiedVersion);
+      break;
+
+    default:
+      console.error(`❌ Unknown command: ${command}`);
+      process.exit(1);
+  }
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  getCurrentVersion,
+  updateVersion,
+  incrementVersion
+};

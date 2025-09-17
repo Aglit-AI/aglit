@@ -103,9 +103,43 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
   
   // Notification support
-  showNotification: (args: { title?: string, body?: string, silent?: boolean }) => 
+  showNotification: (args: { title?: string, body?: string, silent?: boolean }) =>
     ipcRenderer.invoke('showNotification', args),
-  
+
+  // Auto-updater API
+  updater: {
+    checkForUpdates: () => ipcRenderer.invoke('updater:check-for-updates'),
+    downloadUpdate: () => ipcRenderer.invoke('updater:download-update'),
+    installUpdate: () => ipcRenderer.invoke('updater:install-update'),
+    getStatus: () => ipcRenderer.invoke('updater:get-status'),
+    onUpdateChecking: (callback: () => void) => {
+      ipcRenderer.on('update-checking', callback);
+    },
+    onUpdateAvailable: (callback: (info: any) => void) => {
+      ipcRenderer.on('update-available', (_event, info) => callback(info));
+    },
+    onUpdateNotAvailable: (callback: () => void) => {
+      ipcRenderer.on('update-not-available', callback);
+    },
+    onUpdateDownloaded: (callback: (info: any) => void) => {
+      ipcRenderer.on('update-downloaded', (_event, info) => callback(info));
+    },
+    onDownloadProgress: (callback: (progress: any) => void) => {
+      ipcRenderer.on('update-download-progress', (_event, progress) => callback(progress));
+    },
+    onUpdateError: (callback: (error: any) => void) => {
+      ipcRenderer.on('update-error', (_event, error) => callback(error));
+    },
+    removeAllListeners: () => {
+      ipcRenderer.removeAllListeners('update-checking');
+      ipcRenderer.removeAllListeners('update-available');
+      ipcRenderer.removeAllListeners('update-not-available');
+      ipcRenderer.removeAllListeners('update-downloaded');
+      ipcRenderer.removeAllListeners('update-download-progress');
+      ipcRenderer.removeAllListeners('update-error');
+    }
+  },
+
   // General IPC send method for simple events
   send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args)
 })

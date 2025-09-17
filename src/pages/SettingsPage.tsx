@@ -1,9 +1,33 @@
-import React from 'react';
-import { Settings, User, Bell, Shield, Palette, Database } from 'lucide-react';
+import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+
+import {
+  Bell,
+  CheckCircle,
+  Database,
+  Download,
+  Palette,
+  Settings,
+  Shield,
+  User,
+} from 'lucide-react';
 import remarkGfm from 'remark-gfm';
 
+import { useAutoUpdater } from '../hooks/useAutoUpdater';
+
 export function SettingsPage() {
+  const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+
+  const handleCheckForUpdates = async () => {
+    setIsCheckingUpdates(true);
+    try {
+      await checkForUpdates();
+    } finally {
+      setTimeout(() => setIsCheckingUpdates(false), 2000); // Show for at least 2 seconds
+    }
+  };
+
   return (
     <div className="h-full overflow-auto">
       {/* Header */}
@@ -22,7 +46,6 @@ export function SettingsPage() {
       {/* Settings Content */}
       <div className="p-6">
         <div className="max-w-3xl mx-auto space-y-8">
-          
           {/* Profile Section */}
           <section>
             <div className="flex items-center gap-2 mb-4">
@@ -40,9 +63,7 @@ export function SettingsPage() {
                   <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
                     Guest User
                   </h3>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                    Free Plan
-                  </p>
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">Free Plan</p>
                 </div>
               </div>
             </div>
@@ -61,9 +82,9 @@ export function SettingsPage() {
                 <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Desktop Notifications
                 </span>
-                <input 
-                  type="checkbox" 
-                  defaultChecked 
+                <input
+                  type="checkbox"
+                  defaultChecked
                   className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                 />
               </label>
@@ -71,8 +92,8 @@ export function SettingsPage() {
                 <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Sound Notifications
                 </span>
-                <input 
-                  type="checkbox" 
+                <input
+                  type="checkbox"
                   defaultChecked={false}
                   className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                 />
@@ -93,9 +114,9 @@ export function SettingsPage() {
                 <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Analytics & Telemetry
                 </span>
-                <input 
-                  type="checkbox" 
-                  defaultChecked 
+                <input
+                  type="checkbox"
+                  defaultChecked
                   className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                 />
               </label>
@@ -103,9 +124,9 @@ export function SettingsPage() {
                 <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Crash Reports
                 </span>
-                <input 
-                  type="checkbox" 
-                  defaultChecked 
+                <input
+                  type="checkbox"
+                  defaultChecked
                   className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                 />
               </label>
@@ -134,13 +155,74 @@ export function SettingsPage() {
             </div>
           </section>
 
+          {/* Updates Section */}
+          {isElectron && (
+            <section>
+              <div className="flex items-center gap-2 mb-4">
+                <Download size={20} className="text-neutral-700 dark:text-neutral-300" />
+                <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+                  Updates
+                </h2>
+              </div>
+              <div className="glass-light p-4 rounded-lg border border-primary-200/30 dark:border-primary-700/30 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                      Aglit AI v{process.env.REACT_APP_VERSION || '0.3.0'}
+                    </p>
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                      {updateStatus.updateDownloaded
+                        ? 'Update ready to install'
+                        : updateStatus.isChecking
+                          ? 'Checking for updates...'
+                          : 'Application is up to date'}
+                    </p>
+                  </div>
+                  {updateStatus.updateDownloaded ? (
+                    <CheckCircle size={20} className="text-green-600" />
+                  ) : (
+                    <button
+                      onClick={handleCheckForUpdates}
+                      disabled={isCheckingUpdates || updateStatus.isChecking}
+                      className="px-4 py-2 text-sm bg-primary-600 hover:bg-primary-700 disabled:bg-primary-400 text-white rounded-md transition-colors flex items-center gap-2"
+                    >
+                      <Download
+                        size={16}
+                        className={
+                          isCheckingUpdates || updateStatus.isChecking ? 'animate-pulse' : ''
+                        }
+                      />
+                      {isCheckingUpdates || updateStatus.isChecking
+                        ? 'Checking...'
+                        : 'Check for Updates'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                      Automatic Updates
+                    </span>
+                    <input
+                      type="checkbox"
+                      defaultChecked
+                      className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                    />
+                  </label>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    Automatically check for and download updates in the background
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Data Section */}
           <section>
             <div className="flex items-center gap-2 mb-4">
               <Database size={20} className="text-neutral-700 dark:text-neutral-300" />
-              <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
-                Data
-              </h2>
+              <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">Data</h2>
             </div>
             <div className="glass-light p-4 rounded-lg border border-primary-200/30 dark:border-primary-700/30 space-y-3">
               <button className="w-full px-4 py-2 text-sm bg-primary-600 hover:bg-primary-700 text-white rounded-md transition-colors">
@@ -181,7 +263,7 @@ export function SettingsPage() {
                     Test Table (With Custom Components like ChatMessage):
                   </h3>
                   <div className="markdown-content text-sm text-neutral-800 dark:text-neutral-200">
-                    <ReactMarkdown 
+                    <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
                         table: ({ children }) => (
@@ -194,7 +276,9 @@ export function SettingsPage() {
                         thead: ({ children }) => (
                           <thead className="bg-gray-100 dark:bg-gray-800">{children}</thead>
                         ),
-                        tbody: ({ children }) => <tbody className="bg-white dark:bg-gray-900">{children}</tbody>,
+                        tbody: ({ children }) => (
+                          <tbody className="bg-white dark:bg-gray-900">{children}</tbody>
+                        ),
                         tr: ({ children }) => (
                           <tr className="border-b border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800">
                             {children}
@@ -222,7 +306,6 @@ export function SettingsPage() {
               </div>
             </div>
           </section>
-
         </div>
       </div>
     </div>

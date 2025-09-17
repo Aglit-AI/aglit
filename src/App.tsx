@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
+import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
+import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
 import { BrowserPage } from './pages/BrowserPage';
@@ -37,6 +39,14 @@ export default function App() {
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
+
+  // Auto-updater notifications
+  const {
+    notifications: updateNotifications,
+    removeNotification: removeUpdateNotification,
+    downloadUpdate,
+    installUpdate,
+  } = useAutoUpdater();
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
@@ -206,6 +216,14 @@ export default function App() {
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
+
+      {/* Update Notification Container */}
+      <UpdateNotificationContainer
+        notifications={updateNotifications}
+        onRemoveNotification={removeUpdateNotification}
+        onDownload={downloadUpdate}
+        onInstall={installUpdate}
+      />
     </div>
   );
 }

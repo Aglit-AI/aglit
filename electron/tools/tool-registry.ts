@@ -1,4 +1,4 @@
-import { injectable } from 'tsyringe';
+// Removed injectable import - ToolRegistry is manually managed
 import { OAuthManager } from './auth/oauth-manager';
 import { ChatService } from '../services/chat-service';
 import { ExtendedJSONSchema } from '../../shared/types/api';
@@ -64,7 +64,7 @@ export interface ToolRegistryDependencies {
 
 const CHAT_ID_DESCRIPTION = "Current chat ID for conversation context. This is a required field. You should have obtained it from get_sytem_prompt tool."
 
-@injectable()
+// ToolRegistry is manually managed, not auto-injected
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
