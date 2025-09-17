@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "main": "dist-electron/electron/main.js",
   "type": "commonjs",
@@ -47,6 +47,7 @@
     "test:all": "npm run test && npm run test:integration"
   },
   "dependencies": {
+    "@aglit-ai/api": "*",
     "@aglit-ai/shared-ui": "*",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
