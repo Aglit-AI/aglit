@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Monitor, Maximize2, ExternalLink, RefreshCw, Globe } from 'lucide-react';
+
+import { ExternalLink, Globe, Maximize2, Monitor, RefreshCw } from 'lucide-react';
+
+import { api } from '../../services/api';
 
 interface BrowserPreviewData {
   screenshot: string;
@@ -23,15 +26,52 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
     setTimeout(() => setRefreshing(false), 1000); // Placeholder animation
   };
 
-  const handleOpenLiveBrowser = () => {
-    // TODO: Implement live browser opening
-    // This would connect to the actual playwright browser instance
-    alert('Live browser access coming soon! This would open the actual browser session for direct interaction.');
+  const handleOpenLiveBrowser = async () => {
+    try {
+      console.log('🌐 Opening live browser session...');
+
+      // Determine which agent to use based on current session visibility
+      const agentId = previewData.visible
+        ? 'hidden-browser-launcher-visible'
+        : 'hidden-browser-launcher';
+
+      // Use the same URL that was already opened (we can extract this from the session if needed)
+      // For now, we'll open to a generic page, but this could be enhanced to continue the exact session
+      const defaultUrl = 'about:blank'; // This will create a browser session the user can navigate
+
+      const result = await api.executeTool(
+        'browse_website',
+        {
+          url: defaultUrl,
+          sessionId: previewData.sessionId, // Reuse the same session if possible
+          headless: false, // Force visible browser
+          profileMode: 'existing', // Use existing profile for login persistence
+        },
+        'default-user',
+        agentId,
+        'browser-tools'
+      );
+
+      console.log('✅ Live browser session opened:', result);
+
+      // Optional: Show a toast notification
+      // You could add a toast component here to show success
+    } catch (error) {
+      console.error('❌ Failed to open live browser session:', error);
+      // Fallback to alert for error
+      alert(
+        `Failed to open live browser: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
   };
 
   const handleExpandToWindow = () => {
     // Create a new window to show the browser preview
-    const newWindow = window.open('', '_blank', 'width=1200,height=800,scrollbars=yes,resizable=yes');
+    const newWindow = window.open(
+      '',
+      '_blank',
+      'width=1200,height=800,scrollbars=yes,resizable=yes'
+    );
     if (newWindow) {
       newWindow.document.write(`
         <!DOCTYPE html>
@@ -98,12 +138,14 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
         <div className="flex items-center gap-2">
           <Monitor size={16} className="text-gray-600" />
           <span className="text-sm font-medium text-gray-700">Browser Preview</span>
-          <div className={`w-2 h-2 rounded-full ${previewData.visible ? 'bg-green-500' : 'bg-red-500'}`}></div>
+          <div
+            className={`w-2 h-2 rounded-full ${previewData.visible ? 'bg-green-500' : 'bg-red-500'}`}
+          ></div>
           <span className="text-xs text-gray-500">
             {previewData.visible ? 'Visible' : 'Headless'}
           </span>
         </div>
-        
+
         <div className="flex items-center gap-2">
           <button
             onClick={handleRefreshScreenshot}
@@ -142,12 +184,17 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
       <div className="text-xs text-gray-500 mb-2 space-y-1">
         <div>Captured: {new Date(previewData.timestamp).toLocaleString()}</div>
         {previewData.sessionId && (
-          <div>Session: {previewData.sessionId.split('-').slice(-1)[0]} {previewData.chatId && `(${previewData.chatId})`}</div>
+          <div>
+            Session: {previewData.sessionId.split('-').slice(-1)[0]}{' '}
+            {previewData.chatId && `(${previewData.chatId})`}
+          </div>
         )}
       </div>
 
       {/* Preview Image */}
-      <div className={`transition-all duration-300 ${expanded ? 'max-h-screen' : 'max-h-64'} overflow-hidden`}>
+      <div
+        className={`transition-all duration-300 ${expanded ? 'max-h-screen' : 'max-h-64'} overflow-hidden`}
+      >
         <img
           src={`data:image/png;base64,${previewData.screenshot}`}
           alt="Browser Screenshot"

@@ -5,6 +5,7 @@ import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskS
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
+import { BrowserPage } from './pages/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -142,6 +143,11 @@ export default function App() {
             {currentView === 'tools' && (
               <div className="absolute inset-0 animate-page-transition">
                 <ToolsPage />
+              </div>
+            )}
+            {currentView === 'browser' && (
+              <div className="absolute inset-0 animate-page-transition">
+                <BrowserPage />
               </div>
             )}
             {currentView === 'settings' && (

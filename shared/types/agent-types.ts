@@ -111,6 +111,7 @@ export interface AgentConfig {
   name?: string;
   description?: string;
   model?: string;
+  hidden?: boolean; // Whether this agent should be hidden from UI
   // Versioning metadata
   version?: number;
   createdAt?: string;

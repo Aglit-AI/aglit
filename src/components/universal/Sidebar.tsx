@@ -7,6 +7,7 @@ import {
   Building,
   ChevronLeft,
   ChevronRight,
+  Chrome,
   Clock,
   Edit2,
   Home,
@@ -78,13 +79,20 @@ export function Sidebar({
   // Memoize deduplicated chats to avoid recalculating on every render
   const deduplicatedChats = React.useMemo(() => {
     return Object.values(
-      chats.reduce((acc, chat) => {
-        const existing = acc[chat.id];
-        if (!existing || new Date(chat.updatedAt || chat.createdAt) > new Date(existing.updatedAt || existing.createdAt)) {
-          acc[chat.id] = chat;
-        }
-        return acc;
-      }, {} as Record<string, typeof chats[0]>)
+      chats.reduce(
+        (acc, chat) => {
+          const existing = acc[chat.id];
+          if (
+            !existing ||
+            new Date(chat.updatedAt || chat.createdAt) >
+              new Date(existing.updatedAt || existing.createdAt)
+          ) {
+            acc[chat.id] = chat;
+          }
+          return acc;
+        },
+        {} as Record<string, (typeof chats)[0]>
+      )
     );
   }, [chats]);
 
@@ -203,6 +211,14 @@ export function Sidebar({
           >
             <Wrench size={14} />
             {!collapsed && 'Tools'}
+          </button>
+          <button
+            onClick={() => onNavigate?.('browser')}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('browser') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Browser' : undefined}
+          >
+            <Chrome size={14} />
+            {!collapsed && 'Browser'}
           </button>
         </nav>
 
@@ -395,82 +411,94 @@ export function Sidebar({
       />
 
       {/* User Settings Modal */}
-      {showUserModal && ReactDOM.createPortal(
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-          onClick={() => setShowUserModal(false)}
-        >
+      {showUserModal &&
+        ReactDOM.createPortal(
           <div
-            className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-96 max-w-[90vw] max-h-[90vh] overflow-hidden"
-            onClick={e => e.stopPropagation()}
+            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+            onClick={() => setShowUserModal(false)}
           >
-            <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-              <button
-                onClick={() => setShowUserModal(false)}
-                className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-                aria-label="Close"
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-lg">
-                  G
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                    Guest Settings
-                  </h2>
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                    Guest user • Free plan
-                  </p>
+            <div
+              className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-96 max-w-[90vw] max-h-[90vh] overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
+                <button
+                  onClick={() => setShowUserModal(false)}
+                  className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+                  aria-label="Close"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M12 4L4 12M4 4l8 8"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-lg">
+                    G
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                      Guest Settings
+                    </h2>
+                    <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                      Guest user • Free plan
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="p-6 space-y-4">
-              <button
-                onClick={() => {
-                  onNavigate?.('settings');
-                  setShowUserModal(false);
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors text-left"
-              >
-                <Settings size={20} className="text-neutral-600 dark:text-neutral-400" />
-                <div>
-                  <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                    Settings
+              <div className="p-6 space-y-4">
+                <button
+                  onClick={() => {
+                    onNavigate?.('settings');
+                    setShowUserModal(false);
+                  }}
+                  className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors text-left"
+                >
+                  <Settings size={20} className="text-neutral-600 dark:text-neutral-400" />
+                  <div>
+                    <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                      Settings
+                    </div>
+                    <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                      Manage your preferences
+                    </div>
                   </div>
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Manage your preferences
-                  </div>
-                </div>
-              </button>
+                </button>
 
-              <button
-                onClick={() => {
-                  setShowUserModal(false);
-                  handleDeleteAllClick();
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors text-left"
-              >
-                <Trash2 size={20} className="text-red-600 dark:text-red-400" />
-                <div>
-                  <div className="text-sm font-medium text-red-600 dark:text-red-400">
-                    Delete All Conversations
+                <button
+                  onClick={() => {
+                    setShowUserModal(false);
+                    handleDeleteAllClick();
+                  }}
+                  className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors text-left"
+                >
+                  <Trash2 size={20} className="text-red-600 dark:text-red-400" />
+                  <div>
+                    <div className="text-sm font-medium text-red-600 dark:text-red-400">
+                      Delete All Conversations
+                    </div>
+                    <div className="text-xs text-red-500 dark:text-red-500">
+                      Permanently delete all chat history
+                    </div>
                   </div>
-                  <div className="text-xs text-red-500 dark:text-red-500">
-                    Permanently delete all chat history
-                  </div>
-                </div>
-              </button>
+                </button>
+              </div>
             </div>
-            
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

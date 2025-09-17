@@ -389,6 +389,93 @@ export class GitHubCLIWrapper {
   }
 
   /**
+   * Create a GitHub release
+   */
+  async createRelease(options: {
+    tag: string;
+    title?: string;
+    notes?: string;
+    draft?: boolean;
+    prerelease?: boolean;
+    workingDirectory?: string;
+  }): Promise<GHCommandResult> {
+    const args = ['release', 'create', options.tag];
+
+    if (options.title) {
+      args.push('--title', options.title);
+    }
+
+    if (options.notes) {
+      args.push('--notes', options.notes);
+    }
+
+    if (options.draft) {
+      args.push('--draft');
+    }
+
+    if (options.prerelease) {
+      args.push('--prerelease');
+    }
+
+    return this.executeCommand(args, {
+      workingDirectory: options.workingDirectory
+    });
+  }
+
+  /**
+   * Upload assets to a GitHub release
+   */
+  async uploadReleaseAsset(options: {
+    tag: string;
+    files: string[];
+    clobber?: boolean;
+    workingDirectory?: string;
+  }): Promise<GHCommandResult> {
+    const args = ['release', 'upload', options.tag, ...options.files];
+
+    if (options.clobber) {
+      args.push('--clobber');
+    }
+
+    return this.executeCommand(args, {
+      workingDirectory: options.workingDirectory
+    });
+  }
+
+  /**
+   * Check if a release exists
+   */
+  async checkReleaseExists(tag: string, workingDirectory?: string): Promise<{ exists: boolean; url?: string }> {
+    try {
+      const result = await this.executeCommand(['release', 'view', tag, '--json', 'url'], {
+        workingDirectory
+      });
+
+      if (result.success) {
+        const releaseData = this.parseJsonOutput(result.stdout);
+        return {
+          exists: true,
+          url: releaseData?.url
+        };
+      }
+
+      return { exists: false };
+    } catch (error) {
+      return { exists: false };
+    }
+  }
+
+  /**
+   * Generate a GitHub asset URL for a release
+   */
+  generateAssetUrl(repoUrl: string, tag: string, filename: string): string {
+    // Convert repo URL to raw asset URL format
+    // https://github.com/owner/repo -> https://github.com/owner/repo/releases/download/tag/filename
+    const baseUrl = repoUrl.replace(/\.git$/, '');
+    return `${baseUrl}/releases/download/${tag}/${filename}`;
+  }
+
+  /**
    * Parse JSON output from gh CLI
    */
   parseJsonOutput<T = any>(output: string): T | null {

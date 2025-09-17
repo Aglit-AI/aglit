@@ -1,11 +1,12 @@
 import { CallToolResult } from '../../../../shared/types/api.js';
 import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
 import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup.js';
-import { injectable } from 'tsyringe';
+import { injectable, inject } from 'tsyringe';
 import { BrowserSessionManager } from './session-manager.js';
 import { BrowserSession } from './types.js';
 import { BrowserTool } from './base-browser-tool.js';
 import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
+import { BrowserProfileService } from '../../../services/browser-profile-service.js';
 import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
 import { NavigateTool } from './tools/navigate.js';
 import { SearchNetworkLogsTool } from './tools/search-network-logs.js';
@@ -27,8 +28,8 @@ export class BrowserProvider implements ToolProvider {
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, BrowserTool> = new Map();
 
-  constructor() {
-    this.sessionManager = new BrowserSessionManager();
+  constructor(@inject('BrowserProfileService') private browserProfileService: BrowserProfileService) {
+    this.sessionManager = new BrowserSessionManager(this.browserProfileService);
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 60000, // 60 seconds default for browser operations
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
@@ -112,7 +113,8 @@ export class BrowserProvider implements ToolProvider {
             const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
             const profileMode = toolArgs.profileMode || 'existing';
             const headless = toolArgs.headless || false;
-            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless);
+            const browserProfile = toolArgs.browserProfile;
+            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
             return await tool.execute(session, toolArgs);
           };
 
@@ -146,7 +148,8 @@ export class BrowserProvider implements ToolProvider {
         const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
         const profileMode = toolArgs.profileMode || 'existing';
         const headless = toolArgs.headless || false;
-        const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless);
+        const browserProfile = toolArgs.browserProfile;
+        const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
 
         return await tool.execute(session, toolArgs);
       }
@@ -342,6 +345,8 @@ export class BrowserProvider implements ToolProvider {
 - Console log capture and debugging
 - Session recording capabilities
 - Multi-tab and session management
+- Browser profile management with persistent logins
+- Network access controls and security settings
 
 **No authentication needed:**
 - All browser tools work locally without external accounts
@@ -380,6 +385,11 @@ export class BrowserProvider implements ToolProvider {
           optional: true
         },
         {
+          title: 'Configure Browser Profiles (Optional)',
+          description: 'Set up browser profiles for persistent logins and network access controls in the Browser tab',
+          optional: true
+        },
+        {
           title: 'Test Basic Navigation',
           description: 'Try navigating to a simple website to verify browser automation is working',
           optional: false
@@ -389,7 +399,8 @@ export class BrowserProvider implements ToolProvider {
         'Test navigation to https://example.com',
         'Verify screenshot capture works',
         'Check element interaction functionality',
-        'Confirm session management operates correctly'
+        'Confirm session management operates correctly',
+        'Test browser profile creation and usage (if configured)'
       ],
       troubleshootingSteps: [
         'Check system memory availability (browser automation is memory-intensive)',
@@ -411,6 +422,10 @@ export class BrowserProvider implements ToolProvider {
       // Test basic functionality by checking if we can create a session manager
       const canCreateSessions = !!this.sessionManager;
 
+      // Get browser profile information
+      const profiles = await this.browserProfileService.listProfiles();
+      const profileCount = profiles.length;
+
       return {
         isConfigured: true, // Always configured - no external dependencies
         isAuthenticated: true, // No authentication required
@@ -425,12 +440,16 @@ export class BrowserProvider implements ToolProvider {
           'Console Log Capture',
           'Session Management',
           'Multi-tab Support',
-          'Recording Capabilities'
+          'Recording Capabilities',
+          'Browser Profile Management',
+          'Network Access Controls'
         ],
         connectionInfo: {
           activeSessions,
           availableTools: this.tools.size,
-          sessionManagerReady: canCreateSessions
+          sessionManagerReady: canCreateSessions,
+          browserProfiles: profileCount,
+          profileServiceReady: !!this.browserProfileService
         }
       };
     } catch (error) {

@@ -54,6 +54,17 @@ export class MediaCompressor {
       const stats = await fs.stat(filePath);
       const originalSize = stats.size;
 
+      // Safety check: prevent extremely large files that could crash the system
+      const maxFileSize = 100 * 1024 * 1024; // 100MB max
+      if (originalSize > maxFileSize) {
+        throw new Error(`File too large: ${this.formatBytes(originalSize)} (max ${this.formatBytes(maxFileSize)})`);
+      }
+
+      // Check for minimum file size
+      if (originalSize < 100) {
+        throw new Error(`File too small: ${this.formatBytes(originalSize)} (min 100 bytes)`);
+      }
+
       console.log(`🗜️ Compressing ${type} file: ${filePath} (${this.formatBytes(originalSize)})`);
 
       if (type === 'image') {
@@ -98,10 +109,35 @@ export class MediaCompressor {
     const outputPath = path.join(this.tempDir, `${baseName}_compressed.${this.options.images.format}`);
 
     try {
-      let sharpInstance = sharp(imagePath);
+      // Read file as buffer first to avoid Sharp from crashing on corrupted/invalid files
+      const imageBuffer = await fs.readFile(imagePath);
 
-      // Get image metadata
-      const metadata = await sharpInstance.metadata();
+      // Create Sharp instance from buffer with error handling
+      let sharpInstance;
+      try {
+        sharpInstance = sharp(imageBuffer);
+      } catch (sharpError) {
+        throw new Error(`Invalid image format or corrupted file: ${sharpError}`);
+      }
+
+      // Get image metadata with timeout and validation
+      const metadata = await Promise.race([
+        sharpInstance.metadata(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Metadata extraction timeout')), 10000)
+        )
+      ]) as any;
+
+      // Validate metadata
+      if (!metadata || !metadata.width || !metadata.height) {
+        throw new Error('Invalid image: Missing width/height metadata');
+      }
+
+      // Check for reasonable image dimensions
+      if (metadata.width > 20000 || metadata.height > 20000) {
+        throw new Error(`Image too large: ${metadata.width}x${metadata.height} (max 20000x20000)`);
+      }
+
       console.log(`📸 Image metadata: ${metadata.width}x${metadata.height}, format: ${metadata.format}`);
 
       // Resize if image is too large (width > 1920px)
@@ -123,8 +159,13 @@ export class MediaCompressor {
         sharpInstance = sharpInstance.webp({ quality: this.options.images.quality });
       }
 
-      // Save compressed image
-      await sharpInstance.toFile(outputPath);
+      // Save compressed image with timeout
+      await Promise.race([
+        sharpInstance.toFile(outputPath),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Image compression timeout')), 30000)
+        )
+      ]);
 
       const compressedStats = await fs.stat(outputPath);
       const finalSize = compressedStats.size;

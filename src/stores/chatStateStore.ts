@@ -62,7 +62,7 @@ const saveChatToBackend = async (chat: Chat) => {
   }
 };
 
-export type View = 'home' | 'agents' | 'tools' | 'chat' | 'settings';
+export type View = 'home' | 'agents' | 'tools' | 'browser' | 'chat' | 'settings';
 
 // Allowed fields for updateChat - only basic chat metadata
 interface ChatUpdateData {
