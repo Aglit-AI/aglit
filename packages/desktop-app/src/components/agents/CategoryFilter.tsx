@@ -1,0 +1,46 @@
+import React from 'react';
+
+interface CategoryBadge {
+  id: string;
+  name: string;
+}
+
+interface CategoryFilterProps {
+  categoryBadges: CategoryBadge[];
+  selectedCategory: string;
+  showOnlySelected: boolean;
+  onCategoryBadgeClick: (categoryId: string) => void;
+}
+
+export function CategoryFilter({
+  categoryBadges,
+  selectedCategory,
+  showOnlySelected,
+  onCategoryBadgeClick,
+}: CategoryFilterProps) {
+  return (
+    <div className="overflow-x-auto pb-2">
+      <div className="flex items-center gap-2 min-w-max">
+        {categoryBadges.map(badge => {
+          const isActive =
+            (badge.id === 'selected' && showOnlySelected) ||
+            (badge.id !== 'selected' && !showOnlySelected && selectedCategory === badge.id);
+
+          return (
+            <button
+              key={badge.id}
+              onClick={() => onCategoryBadgeClick(badge.id)}
+              className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
+                isActive
+                  ? 'bg-neutral-700 text-white shadow-sm'
+                  : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
+              }`}
+            >
+              {badge.name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

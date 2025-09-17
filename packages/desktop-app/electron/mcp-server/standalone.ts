@@ -1,0 +1,324 @@
+#!/usr/bin/env node
+
+/**
+ * Standalone MCP Server for Claude Desktop Integration
+ *
+ * This server acts as a bridge between Claude Desktop (stdio MCP protocol)
+ * and your existing HTTP-based MCP implementation. It allows Claude Desktop
+ * to access your tools while keeping your existing frontend/backend architecture.
+ */
+
+import { Server } from '@modelcontextprotocol/sdk/server';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import * as http from 'http';
+import { URL } from 'url';
+
+// Configuration
+const SERVER_HOST = process.env.SERVER_HOST || '127.0.0.1'; // Use IPv4 explicitly
+const SERVER_PORT = process.env.SERVER_PORT || '8081';
+const DEFAULT_AGENT_ID = 'executive-assistant-default';
+
+// Parse command line arguments
+const args = process.argv.slice(2);
+let agentId = DEFAULT_AGENT_ID;
+let agentVersion: string | undefined;
+
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--agent-id' && i + 1 < args.length) {
+    agentId = args[i + 1];
+  } else if (args[i] === '--version' && i + 1 < args.length) {
+    agentVersion = args[i + 1];
+  }
+}
+
+// HTTP client helper function
+function makeHttpRequest(url: string, options: any = {}): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const parsedUrl = new URL(url);
+    const requestOptions = {
+      hostname: parsedUrl.hostname,
+      port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
+      path: parsedUrl.pathname + parsedUrl.search,
+      method: options.method || 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...options.headers,
+      },
+    };
+
+    const req = http.request(requestOptions, (res) => {
+      let data = '';
+      res.on('data', (chunk) => {
+        data += chunk;
+      });
+
+      res.on('end', () => {
+        try {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            const result = data ? JSON.parse(data) : {};
+            resolve(result);
+          } else {
+            reject(new Error(`HTTP ${res.statusCode}: ${data}`));
+          }
+        } catch (error) {
+          reject(new Error(`Failed to parse response: ${error}`));
+        }
+      });
+    });
+
+    req.on('error', (error) => {
+      reject(error);
+    });
+
+    if (options.body) {
+      req.write(JSON.stringify(options.body));
+    }
+
+    req.end();
+  });
+}
+
+// Get agent configuration for proper naming
+let agentName = 'Aglit AI';
+let agentConfig: any = null;
+
+async function getAgentConfig() {
+  try {
+    // Try to fetch agent config from the backend
+    const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+    const response = await makeHttpRequest(url);
+    agentConfig = response;
+    agentName = response.name || 'Executive Assistant';
+    process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`);
+  }
+}
+
+// Server will be created after loading agent config
+let server: Server | null = null;
+
+// Setup MCP handlers function
+function setupMCPHandlers(server: Server) {
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    try {
+      process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`);
+
+      // Make request to our HTTP endpoint with version support
+      const versionPath = agentVersion ? `/versions/${agentVersion}` : '';
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/${agentId}${versionPath}/mcp/tools`;
+      const response = await makeHttpRequest(url);
+
+      // Log version information if available
+      if (response.version) {
+        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools for version ${response.version}\n`);
+      } else {
+        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools\n`);
+      }
+
+      return {
+        tools: response.tools || [],
+      };
+    } catch (error) {
+      process.stderr.write(`❌ [MCP Stdio] Failed to fetch tools: ${error}\n`);
+      throw new Error(`Failed to fetch tools: ${error instanceof Error ? error.message : error}`);
+    }
+  });
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    try {
+      const toolName = request.params.name;
+      const args = request.params.arguments || {};
+
+      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolName} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
+
+      // Call the agent tool execution endpoint with version support
+      const versionPath = agentVersion ? `/${agentVersion}` : '';
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;
+      const response = await makeHttpRequest(url, {
+        method: 'POST',
+        body: {
+          jsonrpc: '2.0',
+          id: 1,
+          params: {
+            name: toolName,
+            arguments: args,
+          },
+          _meta: {
+            userId: '3p-integration', // Default user for Claude Desktop
+          }
+        },
+      });
+
+      process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolName}\n`);
+
+      // The backend now returns properly formatted MCP responses via ToolRegistry
+      // We can use the response directly
+      if (response.result && response.result.content && Array.isArray(response.result.content)) {
+        // Backend returned properly formatted MCP response
+        return {
+          content: response.result.content,
+          isError: response.result.isError || false,
+        };
+      }
+
+      // Fallback for any legacy responses that aren't properly formatted
+      let textContent = '';
+      if (typeof response.result === 'string') {
+        textContent = response.result;
+      } else if (response.result && typeof response.result === 'object') {
+        textContent = JSON.stringify(response.result, null, 2);
+      } else {
+        textContent = String(response.result || 'No content');
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: textContent,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: response.result?.isError || false,
+      };
+
+    } catch (error) {
+      process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${error}\n`);
+
+      // Return error in MCP format
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Tool execution failed: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+  });
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    return { resources: [] };
+  });
+
+  server.setRequestHandler(ReadResourceRequestSchema, async () => {
+    throw new Error('Resource reading not implemented');
+  });
+}
+
+// Start the server
+async function main() {
+  try {
+    process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`);
+    process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
+
+    // Test connection to backend
+    try {
+      const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
+      await makeHttpRequest(healthUrl);
+      process.stderr.write(`✅ [MCP Stdio] Backend health check passed\n`);
+    } catch (error) {
+      process.stderr.write(`⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`);
+    }
+
+    // Load agent configuration
+    await getAgentConfig();
+
+    // Validate version if specified
+    if (agentVersion && agentVersion !== 'latest') {
+      try {
+        const versionsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/versions`;
+        const versionsResponse = await makeHttpRequest(versionsUrl);
+
+        const availableVersions = versionsResponse.availableVersions?.map((v: any) => v.version) || [];
+        if (!availableVersions.includes(agentVersion)) {
+          process.stderr.write(`⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${agentId}\n`);
+          process.stderr.write(`📋 [MCP Stdio] Available versions: ${availableVersions.join(', ')}\n`);
+          process.stderr.write(`🔄 [MCP Stdio] Falling back to latest version\n`);
+        } else {
+          process.stderr.write(`✅ [MCP Stdio] Version ${agentVersion} validated for agent ${agentId}\n`);
+        }
+      } catch (error) {
+        process.stderr.write(`⚠️  [MCP Stdio] Could not validate version, continuing: ${error}\n`);
+      }
+    }
+
+    // Create server with proper agent name
+    const serverName = agentName.toLowerCase().replace(/\s+/g, '-');
+    server = new Server(
+      {
+        name: serverName,
+        version: '1.0.0',
+        description: `${agentName} - MCP Server for Claude Desktop`,
+      },
+      {
+        capabilities: {
+          tools: {},
+          resources: {},
+        },
+      }
+    );
+
+    // Setup handlers
+    setupMCPHandlers(server);
+
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+
+    process.stderr.write(`✅ [MCP Stdio] MCP server connected via stdio\n`);
+    process.stderr.write(`📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`);
+    process.stderr.write(`🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`);
+
+  } catch (error) {
+    process.stderr.write(`❌ [MCP Stdio] Failed to start server: ${error}\n`);
+    process.exit(1);
+  }
+}
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+  process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
+
+  // Cleanup background processes and browser sessions
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
+  }
+
+  process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+  process.stderr.write(`\n🛑 [MCP Stdio] Shutting down MCP server...\n`);
+
+  // Cleanup background processes and browser sessions
+  try {
+    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
+  } catch (error) {
+    process.stderr.write(`⚠️ [MCP Stdio] Cleanup failed: ${error}\n`);
+  }
+
+  process.exit(0);
+});
+
+// Start the server
+if (require.main === module) {
+  main().catch((error) => {
+    process.stderr.write(`❌ [MCP Stdio] Startup failed: ${error}\n`);
+    process.exit(1);
+  });
+}
