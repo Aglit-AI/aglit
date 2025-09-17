@@ -32,14 +32,14 @@ export default defineConfig({
   base: './', // Use relative paths for Electron
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src'),
+      '@/shared': path.resolve(__dirname, 'shared'),
       '@/components': path.resolve(__dirname, 'src/components'),
       '@/hooks': path.resolve(__dirname, 'src/hooks'),
       '@/pages': path.resolve(__dirname, 'src/pages'),
       '@/services': path.resolve(__dirname, 'src/services'),
       '@/stores': path.resolve(__dirname, 'src/stores'),
       '@/types': path.resolve(__dirname, 'src/types'),
-      '@/shared': path.resolve(__dirname, 'shared'),
+      '@': path.resolve(__dirname, 'src'),
     },
   },
   optimizeDeps: {
