@@ -233,10 +233,24 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       const versionInfo = version ? ` (version: ${version})` : ' (latest version)';
       let message = `Claude Desktop has been configured with MCP server '${serverName}'${versionInfo}.`;
 
-      // Auto-restart functionality disabled pending ClaudeDesktopManager refactoring
+      // Auto-restart functionality
       if (autoRestart) {
-        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName} (disabled pending dependency injection refactor)`);
-        message += ` Please restart Claude Desktop manually to see the changes (auto-restart disabled).`;
+        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
+        try {
+          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager.js');
+          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
+          restartResult = await claudeDesktopManager.restartClaudeDesktop();
+
+          if (restartResult.success) {
+            message += ` Claude Desktop restarted successfully using ${restartResult.method} method.`;
+          } else {
+            message += ` Failed to restart Claude Desktop automatically: ${restartResult.message}. Please restart manually.`;
+          }
+        } catch (restartError) {
+          console.error('Failed to restart Claude Desktop:', restartError);
+          message += ` Failed to restart Claude Desktop automatically. Please restart manually.`;
+          restartResult = { success: false, error: String(restartError) };
+        }
       } else {
         message += ` Please restart Claude Desktop to see the changes.`;
       }
@@ -259,6 +273,96 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     } catch (error) {
       // Avoid console.error to prevent EPIPE issues
       const errorMessage = error instanceof Error ? error.message : 'Failed to configure Claude Desktop';
+      res.status(500).json({
+        success: false,
+        error: errorMessage
+      });
+    }
+  });
+
+  // Configure ChatGPT/OpenAI with custom action/instruction for this agent
+  router.post('/:agentId/configure-chatgpt', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { type = 'instruction' } = req.body; // 'instruction' or 'action'
+
+      // Get agent details
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({
+          success: false,
+          error: `Agent with ID ${agentId} not found`
+        });
+      }
+
+      // Generate ChatGPT configuration
+      const agentName = agent.name || 'Custom Agent';
+      const agentDescription = agent.description || 'A specialized AI agent';
+
+      let configuration: any;
+      let instructions: string = '';
+
+      if (type === 'instruction') {
+        // Generate custom GPT instructions
+        instructions = `You are "${agentName}", ${agentDescription}
+
+Available Tools:
+${agent.toolIds.map((toolId, index) => `${index + 1}. ${toolId}`).join('\n')}
+
+Instructions:
+- Follow the agent's specific guidelines and context
+- Use the available tools to accomplish tasks effectively
+- Maintain the agent's personality and expertise focus
+- Provide clear, actionable responses based on your capabilities
+
+Agent Context:
+${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
+  `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`
+).join('\n')}`;
+
+        configuration = {
+          type: 'custom_gpt_instructions',
+          name: agentName,
+          description: agentDescription,
+          instructions: instructions,
+          capabilities: agent.toolIds,
+          setup_guide: [
+            '1. Copy the instructions below',
+            '2. Create a new Custom GPT in ChatGPT',
+            '3. Paste the instructions in the "Instructions" field',
+            '4. Configure any additional settings as needed',
+            '5. Save your Custom GPT'
+          ]
+        };
+      } else {
+        // Generate OpenAI action configuration (for future use)
+        configuration = {
+          type: 'openai_action',
+          name: agentName,
+          description: agentDescription,
+          schema: {
+            // This would contain OpenAI Actions schema
+            // For now, provide placeholder
+          },
+          setup_guide: [
+            '1. This feature is coming soon',
+            '2. OpenAI Actions integration will be available in a future update'
+          ]
+        };
+      }
+
+      res.json({
+        success: true,
+        message: `${agentName} configuration generated for ChatGPT`,
+        configuration: configuration,
+        type: type,
+        agentId: agentId,
+        instructions: type === 'instruction' ? instructions : undefined
+      });
+
+    } catch (error) {
+      console.warn('Failed to configure ChatGPT:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to configure ChatGPT';
       res.status(500).json({
         success: false,
         error: errorMessage

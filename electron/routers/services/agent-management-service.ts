@@ -275,6 +275,7 @@ const BROWSER_EXPLORER: AgentConfig = {
     'search_network_logs',
     'get_console_logs',
     'close_browser_session',
+    'close_all_browser_sessions',
     'execute_javascript',
     // Recording tools
     'start_record',

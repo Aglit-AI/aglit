@@ -171,6 +171,19 @@ export class BrowserProvider implements ToolProvider {
         };
       }
 
+      // Handle close_all_browser_sessions specially
+      if (toolName === 'close_all_browser_sessions') {
+        const sessionIds = Array.from(this.sessionManager.sessions.keys());
+        await this.sessionManager.closeAllSessions();
+        return {
+          content: [{
+            type: 'text',
+            text: `🔄 All browser sessions closed successfully. Closed ${sessionIds.length} session(s).`
+          }],
+          isError: false
+        };
+      }
+
       // Dynamic tool lookup and execution
       const tool = this.tools.get(toolName);
       if (!tool) {
@@ -269,6 +282,17 @@ export class BrowserProvider implements ToolProvider {
       }
     });
 
+    // Add close_all_browser_sessions as it's handled specially
+    toolsList.push({
+      name: 'close_all_browser_sessions',
+      description: 'Close all active browser sessions',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        required: []
+      }
+    });
+
     return toolsList;
   }
 
@@ -317,6 +341,20 @@ export class BrowserProvider implements ToolProvider {
           }
         },
         required: ['sessionId']
+      } as any,
+      providerId: this.name
+    });
+
+    // Add close_all_browser_sessions as it's handled specially
+    tools.push({
+      id: 'close_all_browser_sessions',
+      name: 'close_all_browser_sessions',
+      description: 'Close all active browser sessions',
+      category: 'Browser Automation',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        required: []
       } as any,
       providerId: this.name
     });

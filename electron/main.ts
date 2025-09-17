@@ -35,7 +35,7 @@ import { createProxyRouter } from './routers/proxy-router.js';
 import { createSystemRouter } from './routers/system-router.js';
 import { createUserRouter } from './routers/user-router.js';
 import { createSetupRouter } from './routers/setup-router.js';
-import { createBrowserRouter } from './routers/browser-router.js';
+import { createBrowserProfileRouter } from './routers/browser-profile-router.js';
 import { ChatService } from './services/chat-service.js';
 import { ProxyService } from './services/proxy-service.js';
 import { StorageManager } from './services/storage-manager.js';
@@ -346,8 +346,8 @@ async function initializeServices() {
         enableSetupAPI: true
       });
 
-      // Create and mount the simple browser router
-      const browserRouter = createBrowserRouter({
+      // Create and mount the browser profile router
+      const browserProfileRouter = createBrowserProfileRouter({
         browserProfileService
       });
 
@@ -450,7 +450,7 @@ async function initializeServices() {
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
-      validateAndMountRouter('/browser', browserRouter, 'Browser');
+      validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
 
       console.log('✅ All routers mounted successfully');
 

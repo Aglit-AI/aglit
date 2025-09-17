@@ -39,6 +39,7 @@ export type ToolName =
   | 'get_page_url'
   | 'take_screenshot'
   | 'close_browser_session'
+  | 'close_all_browser_sessions'
   // BrowserMCP tools
   | 'browse_website'
   | 'close_browser_mcp'
@@ -100,6 +101,12 @@ export interface AgentToolContext {
   autoExecute?: boolean;
 }
 
+// Security configuration for agents
+export interface AgentSecurityConfig {
+  browserProfileId?: string; // Optional - defaults to system default
+  terminalProfileId?: string; // Optional - defaults to system default
+}
+
 export interface AgentConfig {
   id: string;
   toolIds: ToolName[];
@@ -107,11 +114,16 @@ export interface AgentConfig {
   // Consolidated tool context structure
   agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
 
+  // Security configuration
+  securityConfig?: AgentSecurityConfig;
+
   // Agent metadata
   name?: string;
   description?: string;
   model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
+  picture?: string; // URL or path to agent profile picture
+  categories?: string[]; // Array of category tags for the agent
   // Versioning metadata
   version?: number;
   createdAt?: string;
@@ -173,6 +185,8 @@ export interface AgentMetadata {
   name: string;
   description?: string;
   model?: string;
+  picture?: string;
+  categories?: string[];
 }
 
 // API Response types

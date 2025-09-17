@@ -352,10 +352,10 @@ export function ChatInput({
           {/* Create Agent Button */}
           <button
             onClick={() => onNavigateToAgents?.()}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-gradient-to-r from-emerald-100 via-cyan-100 to-blue-100 dark:from-emerald-900/30 dark:via-cyan-900/30 dark:to-blue-900/30 border border-emerald-300/50 dark:border-emerald-600/30 text-[13px] text-emerald-700 dark:text-emerald-300 hover:from-emerald-200 hover:via-cyan-200 hover:to-blue-200 dark:hover:from-emerald-800/40 dark:hover:via-cyan-800/40 dark:hover:to-blue-800/40 transition font-medium"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[13px] font-medium transition accent-pill"
             title="Create new agency"
           >
-            <Plus size={14} className="text-emerald-600 dark:text-emerald-400" />
+            <Plus size={14} className="accent-plus-icon" />
             New Agency
           </button>
 
@@ -374,7 +374,7 @@ export function ChatInput({
           ) : (
             <button
               onClick={handleSendMessage}
-              className="grid place-items-center rounded-full bg-gradient-to-br from-emerald-500 to-blue-500 hover:from-emerald-600 hover:to-blue-600 w-9 h-9 text-white shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 border border-emerald-400"
+              className="grid place-items-center rounded-full w-9 h-9 shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 accent-send-button disabled:opacity-60 disabled:cursor-not-allowed"
               title="Send"
               disabled={!currentInput.trim() && attachedFiles.length === 0}
             >

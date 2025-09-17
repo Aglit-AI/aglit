@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentConfigHelpers, AgentToolContext, ToolName } from '../../shared/types/agent-types';
+import { AgentConfigHelpers, AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { getApiUrl } from '../config/api';
 import api from '../services/api';
 
@@ -37,9 +37,12 @@ export interface Agent {
   failureCriteria?: string;
   toolIds: ToolName[];
   agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  securityConfig?: AgentSecurityConfig; // Security configuration
   systemPrompt?: string;
   model?: string; // Add model configuration for the agent
   scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
+  picture?: string; // URL or path to agent profile picture
+  categories?: string[]; // Array of category tags for the agent
 }
 
 interface AgentState {
@@ -57,6 +60,9 @@ interface AgentState {
   setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
   setAgentModel: (id: string, model: string) => void;
   setAgentScope: (id: string, scope: AgentScope) => void;
+  setAgentPicture: (id: string, picture: string) => void;
+  setAgentCategories: (id: string, categories: string[]) => void;
+  setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
   getLocalAgents: () => Agent[];
@@ -225,6 +231,15 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentScope: (id: string, scope: AgentScope) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));
+      },
+      setAgentPicture: (id: string, picture: string) => {
+        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, picture } : a)) }));
+      },
+      setAgentCategories: (id: string, categories: string[]) => {
+        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
+      },
+      setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
+        set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)) }));
       },
       // Filter methods
       getAgentsByScope: (scope: AgentScope) => {
