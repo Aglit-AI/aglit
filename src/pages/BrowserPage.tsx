@@ -204,7 +204,10 @@ export function BrowserPage() {
   };
 
   return (
-    <div className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900">
+    <div
+      className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900"
+      data-testid="browser-profiles-page"
+    >
       {/* Header */}
       <div className="flex-shrink-0 p-6 border-b border-neutral-200 dark:border-neutral-700">
         <div className="flex items-center justify-between">
