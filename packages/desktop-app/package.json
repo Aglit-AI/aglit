@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "main": "dist-electron/electron/main.js",
   "type": "commonjs",
@@ -31,7 +31,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "type-check": "tsc --noEmit",
-    "test": "jest",
+    "test": "NODE_OPTIONS='--max-old-space-size=4096' jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:integration": "npx jest --config='{\"preset\": \"ts-jest\", \"testEnvironment\": \"node\", \"testMatch\": [\"**/tests/integration/**/*.+(ts|tsx|js)\"], \"testTimeout\": 330000, \"moduleFileExtensions\": [\"ts\", \"tsx\", \"js\", \"jsx\", \"json\"], \"transform\": {\"^.+\\\\.(ts|tsx)$\": \"ts-jest\"}}' ../../tests/integration/",
