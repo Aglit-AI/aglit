@@ -1,5 +1,15 @@
 import { Request, Response } from 'express';
-import { createAgentRouter } from '../../electron/routers/agent-router';
+import { createAgentRouter } from '../../../electron/routers/agent-router';
+import { container } from 'tsyringe';
+
+// Mock the DI container
+jest.mock('tsyringe', () => ({
+  container: {
+    resolve: jest.fn(),
+  },
+}));
+
+const mockContainer = container as jest.Mocked<typeof container>;
 
 // Mock dependencies
 const mockOAuthManager = {
@@ -12,9 +22,24 @@ const mockToolRegistry = {
   getProviders: jest.fn(),
 };
 
+const mockAgentManagementService = {
+  getAllAgents: jest.fn(),
+  setAgentTools: jest.fn(),
+  getAgentTools: jest.fn(),
+  setAgentContext: jest.fn(),
+  getAgentContext: jest.fn(),
+  removeAgentTools: jest.fn(),
+};
+
+const mockAgentChatService = {
+  sendMessage: jest.fn(),
+  cancelStream: jest.fn(),
+};
+
 const mockDeps = {
   oauthManager: mockOAuthManager,
   toolRegistry: mockToolRegistry,
+  agentManagementService: mockAgentManagementService,
 };
 
 describe('Agent Router', () => {
@@ -26,7 +51,15 @@ describe('Agent Router', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    
+
+    // Set up container mock to return our mocked services
+    mockContainer.resolve.mockImplementation((token: any) => {
+      if (token.name === 'AgentChatService') {
+        return mockAgentChatService;
+      }
+      return {};
+    });
+
     router = createAgentRouter(mockDeps as any);
     
     mockJson = jest.fn();

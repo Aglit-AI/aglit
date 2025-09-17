@@ -1,4 +1,4 @@
-import { CodexSecuritySettings } from '../base-codex-tool.js';
+import { CodexSecuritySettings } from '../base-codex-tool';
 
 /**
  * Default security settings for Codex tools
@@ -99,7 +99,7 @@ export class CodexSecurityValidator {
     const baseCommand = commandParts[0];
 
     // Check if command is in allowed list
-    return settings.allowedCommands.some(allowed => {
+    return settings.allowedCommands.some((allowed: string) => {
       if (allowed.includes('*')) {
         const pattern = allowed.replace(/\*/g, '.*');
         return new RegExp(`^${pattern}$`).test(baseCommand);
@@ -112,7 +112,7 @@ export class CodexSecurityValidator {
    * Validate directory access
    */
   static validateDirectory(directory: string, settings: CodexSecuritySettings): boolean {
-    return !settings.restrictedDirectories.some(restricted =>
+    return !settings.restrictedDirectories.some((restricted: string) =>
       directory.startsWith(restricted)
     );
   }

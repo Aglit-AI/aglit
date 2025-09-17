@@ -9,7 +9,7 @@ import {
   WEB_DEV_SECURITY,
   RESTRICTED_CODEX_SECURITY,
   SECURITY_PRESETS
-} from '../../../electron/tools/providers/codex/utils/security.js';
+} from '../../../electron/tools/providers/codex/utils/security';
 
 describe('Codex Security Framework', () => {
   describe('Security Presets', () => {
@@ -53,19 +53,20 @@ describe('Codex Security Framework', () => {
       });
 
       it('should reject disallowed commands', () => {
-        const isValid = CodexSecurityValidator.validateCommand('rm -rf /', DEFAULT_CODEX_SECURITY);
+        const isValid = CodexSecurityValidator.validateCommand('malicious-command', DEFAULT_CODEX_SECURITY);
         expect(isValid).toBe(false);
       });
 
       it('should handle wildcard patterns', () => {
         const settings = {
           ...DEFAULT_CODEX_SECURITY,
-          allowedCommands: ['npm*', 'git*']
+          allowedCommands: ['test*', 'build*']
         };
 
-        expect(CodexSecurityValidator.validateCommand('npm', settings)).toBe(true);
-        expect(CodexSecurityValidator.validateCommand('npx', settings)).toBe(true);
-        expect(CodexSecurityValidator.validateCommand('git', settings)).toBe(true);
+        expect(CodexSecurityValidator.validateCommand('test', settings)).toBe(true);
+        expect(CodexSecurityValidator.validateCommand('test-runner', settings)).toBe(true);
+        expect(CodexSecurityValidator.validateCommand('build', settings)).toBe(true);
+        expect(CodexSecurityValidator.validateCommand('build-prod', settings)).toBe(true);
         expect(CodexSecurityValidator.validateCommand('wget', settings)).toBe(false);
       });
 
@@ -224,8 +225,8 @@ describe('Codex Security Framework', () => {
 
     it('should have sensible timeout values', () => {
       expect(DEFAULT_CODEX_SECURITY.timeout).toBeGreaterThan(0);
-      expect(WEB_DEV_SECURITY.timeout).toBeGreaterThan(DEFAULT_CODEX_SECURITY.timeout);
-      expect(RESTRICTED_CODEX_SECURITY.timeout).toBeLessThan(DEFAULT_CODEX_SECURITY.timeout);
+      expect(WEB_DEV_SECURITY.timeout).toBeGreaterThan(DEFAULT_CODEX_SECURITY.timeout!);
+      expect(RESTRICTED_CODEX_SECURITY.timeout).toBeLessThan(DEFAULT_CODEX_SECURITY.timeout!);
     });
 
     it('should have essential commands in allowed lists', () => {

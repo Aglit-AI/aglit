@@ -4,15 +4,15 @@
  */
 
 import { injectable, inject } from 'tsyringe';
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup.js';
-import { CodexTool } from './base-codex-tool.js';
+import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup';
+import { CodexTool } from './base-codex-tool';
 
 // Import individual tool classes
-import { CodexExecuteTool } from './tools/codex-execute.js';
-import { CodexAgentSelectTool } from './tools/codex-agent-select.js';
-import { CodexConfigTool } from './tools/codex-config.js';
+import { CodexExecuteTool } from './tools/codex-execute';
+import { CodexAgentSelectTool } from './tools/codex-agent-select';
+import { CodexConfigTool } from './tools/codex-config';
 
 @injectable()
 export class CodexToolProvider implements ToolProvider {
@@ -67,12 +67,12 @@ export class CodexToolProvider implements ToolProvider {
 
   getTools(): Tool[] {
     return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      description: tool.description,
-      category: tool.category,
-      inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema,
+      id: (tool as any).id,
+      name: (tool as any).name,
+      description: (tool as any).description,
+      category: (tool as any).category,
+      inputSchema: (tool as any).inputSchema,
+      outputSchema: (tool as any).outputSchema,
       providerId: this.name
     }));
   }
@@ -100,7 +100,7 @@ export class CodexToolProvider implements ToolProvider {
         tool.validateWithSecurity(args, selectedAgent.securitySettings);
       } else {
         // Standard validation
-        tool.validateArgs?.(args);
+        (tool as any).validateArgs?.(args);
       }
 
       // Send initial execution update
@@ -162,12 +162,12 @@ export class CodexToolProvider implements ToolProvider {
    */
   getAvailableTools() {
     return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      description: tool.description,
-      category: tool.category,
-      inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema
+      id: (tool as any).id,
+      name: (tool as any).name,
+      description: (tool as any).description,
+      category: (tool as any).category,
+      inputSchema: (tool as any).inputSchema,
+      outputSchema: (tool as any).outputSchema
     }));
   }
 

@@ -1,4 +1,5 @@
 // Test setup file for Jest
+import 'reflect-metadata';
 import '@testing-library/jest-dom';
 
 // Mock fetch globally for tests
@@ -32,6 +33,9 @@ Object.defineProperty(global, 'crypto', {
     randomUUID: () => 'test-uuid-' + Math.random().toString(36).substr(2, 9),
   },
 });
+
+// Mock setImmediate for Node.js compatibility in tests
+global.setImmediate = global.setImmediate || ((fn: any, ...args: any[]) => setTimeout(fn, 0, ...args));
 
 // Suppress console.log in tests unless explicitly needed
 const originalConsoleLog = console.log;

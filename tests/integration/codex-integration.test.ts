@@ -3,9 +3,9 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
-import { CodexToolProvider } from '../../electron/tools/providers/codex/codex-tool-provider.js';
-import { ToolRegistry } from '../../electron/tools/tool-registry.js';
-import { AgentManagementService } from '../../electron/routers/services/agent-management-service.js';
+import { CodexToolProvider } from '../../electron/tools/providers/codex/codex-tool-provider';
+import { ToolRegistry } from '../../electron/tools/tool-registry';
+import { AgentManagementService } from '../../electron/routers/services/agent-management-service';
 
 // Mock the tool registry for integration testing
 class MockToolRegistry extends ToolRegistry {

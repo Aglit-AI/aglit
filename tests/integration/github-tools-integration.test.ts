@@ -187,13 +187,13 @@ describe('GitHub Tools Integration', () => {
     });
 
     test('should generate correct asset URLs', async () => {
-      const repoUrl = 'https://github.com/allenywang/enterprise-desktop';
+      const repoUrl = 'https://github.com/allenywang/aglit-ai';
       const tag = 'test-tag';
       const filename = 'test-file.jpg';
 
       const url = ghCli.generateAssetUrl(repoUrl, tag, filename);
 
-      expect(url).toBe('https://github.com/allenywang/enterprise-desktop/releases/download/test-tag/test-file.jpg');
+      expect(url).toBe('https://github.com/allenywang/aglit-ai/releases/download/test-tag/test-file.jpg');
     });
   });
 

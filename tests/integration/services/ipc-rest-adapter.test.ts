@@ -1,4 +1,4 @@
-import { IPCRestAdapter, createCommonIPCHandlers } from '../../electron/adapters/ipc-rest-adapter';
+import { IPCRestAdapter, createCommonIPCHandlers } from '../../../electron/adapters/ipc-rest-adapter';
 
 // Mock electron
 jest.mock('electron', () => ({
@@ -85,7 +85,7 @@ describe('createCommonIPCHandlers', () => {
     
     // Find the sendChatMessage handler call
     const sendChatMessageCall = mockIpcMain.handle.mock.calls.find(
-      call => call[0] === 'sendChatMessage'
+      (call: any) => call[0] === 'sendChatMessage'
     );
     
     expect(sendChatMessageCall).toBeDefined();
