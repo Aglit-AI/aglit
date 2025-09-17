@@ -2,20 +2,20 @@
 
 /**
  * Standalone MCP Server for Claude Desktop Integration
- * 
- * This server acts as a bridge between Claude Desktop (stdio MCP protocol) 
+ *
+ * This server acts as a bridge between Claude Desktop (stdio MCP protocol)
  * and your existing HTTP-based MCP implementation. It allows Claude Desktop
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { Server } from '@modelcontextprotocol/sdk/server/index';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
+import { Server } from '@modelcontextprotocol/sdk/server';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types';
+} from '@modelcontextprotocol/sdk/types.js';
 import * as http from 'http';
 import { URL } from 'url';
 

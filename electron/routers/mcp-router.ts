@@ -1,31 +1,31 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
+import { Server } from '@modelcontextprotocol/sdk/server';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types';
+} from '@modelcontextprotocol/sdk/types.js';
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
 
+import { ChatService } from '../services/chat-service';
+import { StorageManager } from '../services/storage-manager';
 import { OAuthManager } from '../tools/auth/oauth-manager';
-import { AgentManagementService } from './services/agent-management-service';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
 import { googleDriveListTool } from '../tools/providers/google/google-drive-list';
 import { googleDriveReadTool } from '../tools/providers/google/google-drive-read';
 import { gmailListTool } from '../tools/providers/google/google-gmail-list';
 import { gmailSendTool } from '../tools/providers/google/google-gmail-send';
-import { ToolRegistry } from '../tools/tool-registry';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
-import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
-import { ChatService } from '../services/chat-service';
-import { UserToolsService } from './services/user-tools-service';
-import { StorageManager } from '../services/storage-manager';
-import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider';
-import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
-import { GitHubProvider } from '../tools/providers/github/github-provider';
+import { ToolRegistry } from '../tools/tool-registry';
+import { AgentManagementService } from './services/agent-management-service';
+import { UserToolsService } from './services/user-tools-service';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -78,20 +78,20 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
         body { font-family: 'Inter', sans-serif; }
-        
+
         .fade-in {
             animation: fadeIn 0.5s ease-in;
         }
-        
+
         @keyframes fadeIn {
             from '{ opacity: 0'; transform: translateY(20px)'; }
             to { opacity: 1; transform: translateY(0); }
         }
-        
+
         .pulse-once {
             animation: pulseOnce 0.6s ease-in-out;
         }
-        
+
         @keyframes pulseOnce {
             0%, 100% { transform: scale(1); }
             50% { transform: scale(1.05); }
@@ -115,16 +115,16 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
                     </div>
                 </div>
             </div>
-            
+
             <!-- Content -->
             <div class="p-6 text-center">
                 <div class="pulse-once">
                     ${statusIcon}
                 </div>
-                
+
                 <h2 class="text-xl font-semibold ${textColor} mb-3">${title}</h2>
                 <p class="text-warm-700 mb-6 leading-relaxed">${message}</p>
-                
+
                 <div class="space-y-3">
                     <button onclick="window.close()" class="w-full ${buttonColor} text-white px-4 py-3 rounded-lg font-medium transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-opacity-50">
                         Close Window
@@ -139,7 +139,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
     }
                 </div>
             </div>
-            
+
             <!-- Footer -->
             <div class="bg-warm-50 px-6 py-3 border-t border-warm-200">
                 <p class="text-xs text-warm-500 text-center">
@@ -148,7 +148,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
             </div>
         </div>
     </div>
-    
+
     <script>
         // Auto-close after 5 seconds on success
         ${success
@@ -156,25 +156,25 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
         let countdown = 5;
         const button = document.querySelector('button');
         const originalText = button.textContent;
-        
+
         function updateCountdown() {
             button.textContent = \`Close Window (\${countdown}s)\`;
             countdown--;
-            
+
             if (countdown < 0) {
                 window.close();
             } else {
                 setTimeout(updateCountdown, 1000);
             }
         }
-        
+
         setTimeout(() => {
             updateCountdown();
         }, 2000);
         `
       : ''
     }
-        
+
         // Handle keyboard shortcuts
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' || e.key === 'Enter') {
