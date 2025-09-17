@@ -363,7 +363,60 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   },
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT];
+// Hidden browser launcher agents for programmatic use (not visible in UI)
+const HIDDEN_BROWSER_LAUNCHER: AgentConfig = {
+  id: 'hidden-browser-launcher',
+  name: 'Hidden Browser Launcher',
+  description: 'Hidden agent for programmatic browser launching. Not visible in UI.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'get_console_logs',
+    'close_browser_session',
+    'execute_javascript'
+  ],
+  agentSpecificToolContext: {
+    browse_website: {
+      autoExecute: true,
+      customDescription: 'Launch browser sessions programmatically'
+    }
+  },
+  hidden: true // Mark as hidden so it doesn't appear in UI
+}
+
+const HIDDEN_BROWSER_LAUNCHER_VISIBLE: AgentConfig = {
+  id: 'hidden-browser-launcher-visible',
+  name: 'Hidden Browser Launcher (Visible)',
+  description: 'Hidden agent for launching visible browser sessions. Not visible in UI.',
+  model: 'qwen3:4b-instruct',
+  toolIds: [
+    'browse_website',
+    'get_page_elements',
+    'click_element',
+    'input_text',
+    'scroll_page',
+    'extract_page_content',
+    'search_network_logs',
+    'get_console_logs',
+    'close_browser_session',
+    'execute_javascript'
+  ],
+  agentSpecificToolContext: {
+    browse_website: {
+      autoExecute: true,
+      customDescription: 'Launch visible browser sessions programmatically'
+    }
+  },
+  hidden: true // Mark as hidden so it doesn't appear in UI
+}
+
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, HIDDEN_BROWSER_LAUNCHER, HIDDEN_BROWSER_LAUNCHER_VISIBLE];
 
 @injectable()
 export class AgentManagementService {
@@ -711,17 +764,27 @@ export class AgentManagementService {
     return DEFAULT_AGENTS.find(agent => agent.id === agentId);
   }
 
-  // Get all agents
-  async getAllAgents(): Promise<AgentConfig[]> {
+  // Get all agents (excludes hidden agents by default)
+  async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
     // Combine default agents with user-created agents
     const userAgents = Array.from(this.userCreatedAgents.values());
-    return [...DEFAULT_AGENTS, ...userAgents].map(agent => ({
+    const allAgents = [...DEFAULT_AGENTS, ...userAgents];
+
+    // Filter out hidden agents unless explicitly requested
+    const filteredAgents = includeHidden ? allAgents : allAgents.filter(agent => !agent.hidden);
+
+    return filteredAgents.map(agent => ({
       ...agent,
       agentSpecificToolContext: agent.agentSpecificToolContext || {},
     }));
   }
 
-  // Get agent data
+  // Get hidden agents only
+  async getHiddenAgents(): Promise<AgentConfig[]> {
+    return this.getAllAgents(true).then(agents => agents.filter(agent => agent.hidden));
+  }
+
+  // Get agent data (includes hidden agents)
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {

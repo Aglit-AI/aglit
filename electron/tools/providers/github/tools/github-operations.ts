@@ -7,26 +7,26 @@ import { CallToolResult } from '../../../../../shared/types/api.js';
 import { ToolExecutionContext } from '../../../tool-registry.js';
 import { GitHubCLIWrapper } from '../utils/gh-cli-wrapper.js';
 import { MediaCompressor } from '../utils/compression.js';
-import { UploadServiceManager } from '../utils/upload-services.js';
+import { GitHubAssetManager } from '../utils/github-asset-manager.js';
 import { GitHubCommandResult, MediaFile, CompressedMedia } from '../types.js';
 import path from 'path';
 
 export class GitHubOperationsTool {
   private ghCli: GitHubCLIWrapper;
   private compressor: MediaCompressor;
-  private uploadManager: UploadServiceManager;
+  private assetManager: GitHubAssetManager;
 
   constructor() {
     this.ghCli = new GitHubCLIWrapper();
     this.compressor = new MediaCompressor();
-    this.uploadManager = new UploadServiceManager();
+    this.assetManager = new GitHubAssetManager();
   }
 
   public getToolDefinition() {
     return {
       id: 'github_operations',
       name: 'GitHub Operations',
-      description: 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and upload support',
+      description: 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and GitHub release asset upload',
       category: 'github',
       providerId: 'GitHub',
       inputSchema: {
@@ -93,13 +93,11 @@ export class GitHubOperationsTool {
               },
               required: ['path', 'type']
             },
-            description: 'Media files to compress and upload'
+            description: 'Media files to compress and upload to GitHub release assets'
           },
-          uploadService: {
+          releaseTag: {
             type: 'string',
-            description: 'Upload service to use',
-            default: 'file.io',
-            enum: ['file.io', '0x0.st', 'transfer.sh']
+            description: 'GitHub release tag to upload assets to (auto-generated if not provided)'
           },
           workingDirectory: {
             type: 'string',
@@ -150,7 +148,7 @@ export class GitHubOperationsTool {
       prNumber,
       issueNumber,
       mediaFiles = [],
-      uploadService = 'file.io',
+      releaseTag,
       workingDirectory = process.cwd()
     } = args;
 
@@ -236,8 +234,8 @@ After setup is complete, try running the GitHub operation again.`
         // Compress media files
         const compressedMedia = await this.compressor.compressFiles(mediaFileObjects);
 
-        // Upload compressed files
-        processedMediaResults = await this.uploadManager.uploadFiles(compressedMedia, uploadService);
+        // Upload compressed files to GitHub release
+        processedMediaResults = await this.assetManager.uploadFiles(compressedMedia, workingDirectory);
 
         // Add media to body
         const mediaMarkdown = processedMediaResults

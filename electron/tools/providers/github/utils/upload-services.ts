@@ -137,6 +137,14 @@ export class UploadServiceManager {
    * Upload to file.io service
    */
   private async uploadToFileIO(filePath: string, service: UploadServiceConfig): Promise<string> {
+    // Safety check: limit buffer size to prevent memory issues
+    const stats = await fs.stat(filePath);
+    const maxBufferSize = 100 * 1024 * 1024; // 100MB max buffer
+
+    if (stats.size > maxBufferSize) {
+      throw new Error(`File too large for buffer: ${this.formatBytes(stats.size)} (max ${this.formatBytes(maxBufferSize)})`);
+    }
+
     const fileBuffer = await fs.readFile(filePath);
     const fileName = filePath.split('/').pop() || 'file';
 
@@ -166,6 +174,14 @@ export class UploadServiceManager {
    * Upload to 0x0.st service
    */
   private async uploadTo0x0(filePath: string, service: UploadServiceConfig): Promise<string> {
+    // Safety check: limit buffer size to prevent memory issues
+    const stats = await fs.stat(filePath);
+    const maxBufferSize = 100 * 1024 * 1024; // 100MB max buffer
+
+    if (stats.size > maxBufferSize) {
+      throw new Error(`File too large for buffer: ${this.formatBytes(stats.size)} (max ${this.formatBytes(maxBufferSize)})`);
+    }
+
     const fileBuffer = await fs.readFile(filePath);
     const fileName = filePath.split('/').pop() || 'file';
 

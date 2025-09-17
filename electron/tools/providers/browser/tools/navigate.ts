@@ -5,6 +5,20 @@ import * as path from 'path';
 import * as os from 'os';
 import sharp from 'sharp';
 
+/**
+ * Timeout wrapper for operations that might hang
+ */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`${operation} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    })
+  ]);
+}
+
 export class NavigateTool extends BaseBrowserTool {
   get id(): string {
     return 'browse_website';
@@ -15,7 +29,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Navigate to a website and capture a screenshot. Entry point that creates a browser session and returns session ID for use with other browser tools.';
+    return 'Navigate to a website and capture a screenshot. Entry point that creates a browser session and returns session ID for use with other browser tools. HINT: For persistent login sessions, configure a browser profile in the Browser tab of the application first, then use the browserProfile parameter.';
   }
 
   // Navigation can take longer, especially for slow sites
@@ -57,6 +71,10 @@ export class NavigateTool extends BaseBrowserTool {
           type: 'boolean',
           description: 'Run browser in headless mode (recommended for most tasks unless debugging). Headless mode is faster and more resource efficient.',
           default: false
+        },
+        browserProfile: {
+          type: 'string',
+          description: 'ID of the managed browser profile to use. If provided, uses the configured profile with its network access controls and persistent data. If not provided, creates an isolated session.'
         }
       },
       required: ['url']
@@ -72,6 +90,30 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   async execute(session: BrowserSession, args: any): Promise<CallToolResult> {
+    // Get user-specified timeout or use environment-aware default
+    const userTimeout = args.timeout_ms;
+    const environmentTimeout = this.getEnvironmentAwareTimeout(args.url, 'navigate');
+    const overallTimeout = userTimeout || environmentTimeout;
+
+    console.log(`🌐 [Navigate] Starting navigation with ${overallTimeout}ms overall timeout`);
+
+    try {
+      // Wrap entire execution in timeout to prevent indefinite hanging
+      return await withTimeout(this.executeNavigation(session, args), overallTimeout, 'Overall navigation');
+    } catch (error) {
+      console.error(`❌ [Navigate] Overall navigation timeout or error for: ${args.url}`);
+      console.error(`🔍 [Navigate] Error details: ${error}`);
+
+      // Return enhanced error with timeout context
+      return this.handleExecutionError(error, {
+        url: args.url,
+        operation: `navigate_with_timeout_${overallTimeout}ms`,
+        sessionId: session.sessionId
+      });
+    }
+  }
+
+  private async executeNavigation(session: BrowserSession, args: any): Promise<CallToolResult> {
     try {
       console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
 
@@ -114,9 +156,10 @@ export class NavigateTool extends BaseBrowserTool {
     let lastError: Error | null = null;
 
     // Try each strategy until one succeeds
-    for (const {strategy, timeout} of strategies) {
+    for (let i = 0; i < strategies.length; i++) {
+      const {strategy, timeout} = strategies[i];
       try {
-        console.log(`⏰ [Navigate] Attempting ${strategy} strategy with ${timeout}ms timeout`);
+        console.log(`⏰ [Navigate] Attempting ${strategy} strategy with ${timeout}ms timeout (${i + 1}/${strategies.length})`);
         await session.page.goto(args.url, {
           waitUntil: strategy,
           timeout: timeout
@@ -128,7 +171,7 @@ export class NavigateTool extends BaseBrowserTool {
         console.warn(`⚠️ [Navigate] ${strategy} strategy failed: ${lastError.message}`);
 
         // If this isn't the last strategy, continue to next one
-        if (strategies.indexOf({strategy, timeout}) < strategies.length - 1) {
+        if (i < strategies.length - 1) {
           console.log(`🔄 [Navigate] Trying next strategy...`);
           continue;
         }
@@ -143,26 +186,88 @@ export class NavigateTool extends BaseBrowserTool {
       }
     }
 
-    // Minimal wait for JavaScript execution - reduced for localhost
-    const jsWaitTime = isDevelopmentServer ? 500 : 1000;
-    console.log(`🔄 [Navigate] Waiting ${jsWaitTime}ms for JavaScript execution...`);
-    await session.page.waitForTimeout(jsWaitTime);
+    // Adaptive wait for JavaScript execution and dynamic content
+    console.log(`🔄 [Navigate] Waiting for page to stabilize...`);
+    try {
+      if (isDevelopmentServer) {
+        // For dev servers, use a shorter networkidle timeout since they're fast
+        await withTimeout(
+          session.page.waitForLoadState('networkidle', { timeout: 3000 }),
+          3000,
+          'Network idle wait (dev server)'
+        );
+      } else {
+        // For external sites, try networkidle first, fallback to fixed timeout
+        try {
+          await withTimeout(
+            session.page.waitForLoadState('networkidle', { timeout: 2000 }),
+            2000,
+            'Network idle wait'
+          );
+        } catch {
+          // Fallback to domcontentloaded if networkidle times out
+          await withTimeout(
+            session.page.waitForLoadState('domcontentloaded', { timeout: 1000 }),
+            1000,
+            'DOM content loaded wait'
+          );
+        }
+      }
+      console.log(`✅ [Navigate] Page stabilized`);
+    } catch (error) {
+      console.warn(`⚠️ [Navigate] Page stabilization timeout, continuing: ${error}`);
+      // Continue anyway - page might still be functional
+    }
 
-    const title = await session.page.title();
-    const currentUrl = session.page.url();
+    // Get page information with timeout protection
+    let title = 'Unknown Title';
+    let currentUrl = args.url;
+    let screenshotBase64 = '';
+
+    try {
+      title = await withTimeout(session.page.title(), 5000, 'Page title retrieval');
+    } catch (error) {
+      console.warn(`⚠️ [Navigate] Failed to get page title: ${error}`);
+      title = 'Title unavailable';
+    }
+
+    try {
+      currentUrl = session.page.url();
+    } catch (error) {
+      console.warn(`⚠️ [Navigate] Failed to get current URL: ${error}`);
+      // currentUrl already set to args.url as fallback
+    }
 
     // Log how many console logs have been captured so far
     console.log(`📊 [Navigate] Captured ${session.consoleLogs.length} console logs so far`);
 
-    // Take a screenshot for context
-    const screenshot = await session.page.screenshot({ type: 'png', fullPage: false });
-    const compressedBuffer = await sharp(screenshot).jpeg({ quality: 70 }).toBuffer();
-    const screenshotBase64 = compressedBuffer.toString('base64');
+    // Take a screenshot for context with timeout protection
+    try {
+      console.log(`📸 [Navigate] Taking screenshot...`);
+      const screenshot = await withTimeout(
+        session.page.screenshot({ type: 'png', fullPage: false }),
+        15000,
+        'Screenshot capture'
+      );
+      const compressedBuffer = await withTimeout(
+        sharp(screenshot).jpeg({ quality: 70 }).toBuffer(),
+        10000,
+        'Screenshot compression'
+      );
+      screenshotBase64 = compressedBuffer.toString('base64');
+      console.log(`✅ [Navigate] Screenshot captured successfully`);
+    } catch (error) {
+      console.warn(`⚠️ [Navigate] Screenshot failed: ${error}`);
+      // screenshotBase64 remains empty string, tool continues without screenshot
+    }
+
+      console.log(`✅ [Navigate] Navigation completed successfully for: ${args.url}`);
+      console.log(`📊 [Navigate] Final status - Title: "${title}", URL: ${currentUrl}, Screenshot: ${screenshotBase64 ? 'captured' : 'unavailable'}`);
 
       return {
         content: [{
           type: 'text',
-          text: `🌐 Successfully navigated to ${args.url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.`
+          text: `🌐 Successfully navigated to ${args.url}\n\nPage Title: ${title}\nCurrent URL: ${currentUrl}\n\nSession ID: ${session.sessionId}\nPlaywright browser is now controlling the page and ready for automation.${screenshotBase64 ? '\n\n📸 Screenshot captured for context.' : '\n\n⚠️ Screenshot unavailable due to page loading issues.'}`
         }],
         isError: false,
         _meta: {

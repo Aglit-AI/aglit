@@ -5,12 +5,14 @@ import * as os from 'os';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types.js';
+import { BrowserProfileService, BrowserProfile } from '../../../services/browser-profile-service.js';
 
 const execAsync = promisify(exec);
 
 export class BrowserSessionManager {
   public sessions: Map<string, BrowserSession> = new Map();
   private defaultSessionId = 'default';
+  private browserProfileService?: BrowserProfileService;
 
   // Network logging constants - preserve logs like Chrome DevTools "Preserve log" option
   private static readonly MAX_NETWORK_LOGS = 50000; // Chrome DevTools typically shows ~1000-2000
@@ -20,7 +22,8 @@ export class BrowserSessionManager {
   private static readonly REMOTE_DEBUG_PORT = 9222;
   private static readonly REMOTE_DEBUG_URL = `http://localhost:${BrowserSessionManager.REMOTE_DEBUG_PORT}`;
 
-  constructor() {
+  constructor(browserProfileService?: BrowserProfileService) {
+    this.browserProfileService = browserProfileService;
     console.log('🔧 [BrowserSessionManager] Initialized with persistent logging and remote debugging support');
   }
 
@@ -521,22 +524,22 @@ export class BrowserSessionManager {
     }
   }
 
-  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false): Promise<BrowserSession> {
+  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false, browserProfileId?: string): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}`);
+    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''}`);
 
     // Always create a new independent browser instance for this session
-    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless);
+    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless, browserProfileId);
   }
 
   /**
    * Create a new concurrent browser session - each session gets its own independent browser process
    */
-  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false): Promise<BrowserSession> {
+  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false, browserProfileId?: string): Promise<BrowserSession> {
     // Validate Chrome installation
     try {
       const chromePath = this.getChromePath();
@@ -544,6 +547,22 @@ export class BrowserSessionManager {
     } catch (error) {
       console.error(`❌ [BrowserSessionManager] Chrome validation failed: ${error}`);
       throw error;
+    }
+
+    // Load browser profile settings if provided
+    let browserProfile: BrowserProfile | null = null;
+    if (browserProfileId && this.browserProfileService) {
+      try {
+        browserProfile = await this.browserProfileService.getProfile(browserProfileId);
+        if (browserProfile) {
+          console.log(`🎯 [BrowserSessionManager] Using managed browser profile: ${browserProfile.name} (${browserProfileId})`);
+          await this.browserProfileService.markProfileAsUsed(browserProfileId);
+        } else {
+          console.warn(`⚠️ [BrowserSessionManager] Browser profile not found: ${browserProfileId}, using default settings`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [BrowserSessionManager] Failed to load browser profile ${browserProfileId}: ${error}`);
+      }
     }
 
     // Allocate unique debugging port for this session

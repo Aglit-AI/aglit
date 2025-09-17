@@ -398,7 +398,7 @@ export function createMCPRouter(config: MCPRouterConfig) {
 
       // Register Browser provider (modular architecture with enhanced network logging)
       try {
-        const browserProvider = new BrowserProvider();
+        const browserProvider = container.resolve(BrowserProvider);
         await toolRegistry.registerProvider(browserProvider);
         console.log('✅ Browser provider registered');
       } catch (error) {
