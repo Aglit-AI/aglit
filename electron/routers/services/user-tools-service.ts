@@ -4,9 +4,9 @@ import * as path from 'path';
 import * as os from 'os';
 import { injectable, inject } from 'tsyringe';
 
-import { OAuthManager } from '../../tools/auth/oauth-manager.js';
-import { ToolRegistry } from '../../tools/tool-registry.js';
-import { StorageManager } from '../../services/storage-manager.js';
+import { OAuthManager } from '../../tools/auth/oauth-manager';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { StorageManager } from '../../services/storage-manager';
 
 // Interface for custom tools created via create_tool MCP
 export interface CustomTool {

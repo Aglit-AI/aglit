@@ -1,7 +1,7 @@
-import { CallToolResult } from '../../../shared/types/api.js';
-import { Chat } from '../../../shared/types/message-types.js';
-import { UserConnection } from './auth.js';
-import { ToolExecutionContext } from '../tool-registry.js';
+import { CallToolResult } from '../../../shared/types/api';
+import { Chat } from '../../../shared/types/message-types';
+import { UserConnection } from './auth';
+import { ToolExecutionContext } from '../tool-registry';
 
 export interface ExtendedTool {
   id: string;

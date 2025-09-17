@@ -22,26 +22,31 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 
 // import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js'; // Now using BaseRouter system
-import { OllamaInstaller } from './llm/ollama-installer.js';
-import { createAgentRouter } from './routers/agent-router.js';
-import { createChatRouter } from './routers/chat-router.js';
-import { createMCPRouter } from './routers/mcp-router.js';
-import { MCPRouterService } from './routers/mcp-router-service.js';
-import { OAuthManager } from './tools/auth/oauth-manager.js';
-import { ToolRegistry } from './tools/tool-registry.js';
-import { AgentManagementService } from './routers/services/agent-management-service.js';
-import { createModelRouter } from './routers/model-router.js';
-import { createProxyRouter } from './routers/proxy-router.js';
-import { createSystemRouter } from './routers/system-router.js';
-import { createUserRouter } from './routers/user-router.js';
-import { createSetupRouter } from './routers/setup-router.js';
-import { createBrowserProfileRouter } from './routers/browser-profile-router.js';
-import { createTerminalProfileRouter } from './routers/terminal-profile-router.js';
-import { ChatService } from './services/chat-service.js';
-import { ProxyService } from './services/proxy-service.js';
-import { StorageManager } from './services/storage-manager.js';
-import { BrowserProfileService } from './services/browser-profile-service.js';
-import { TerminalProfileService } from './services/terminal-profile-service.js';
+import { OllamaInstaller } from './llm/ollama-installer';
+import { createAgentRouter } from './routers/agent-router';
+import { createChatRouter } from './routers/chat-router';
+import { createMCPRouter } from './routers/mcp-router';
+import { MCPRouterService } from './routers/mcp-router-service';
+import { OAuthManager } from './tools/auth/oauth-manager';
+import { ToolRegistry } from './tools/tool-registry';
+import { AgentManagementService } from './routers/services/agent-management-service';
+import { createModelRouter } from './routers/model-router';
+import { createProxyRouter } from './routers/proxy-router';
+import { createSystemRouter } from './routers/system-router';
+import { createUserRouter } from './routers/user-router';
+import { createSetupRouter } from './routers/setup-router';
+import { createBrowserProfileRouter } from './routers/browser-profile-router';
+import { createTerminalProfileRouter } from './routers/terminal-profile-router';
+import { createOAuthRouter } from './routers/oauth-router';
+import { createRemoteMCPRouter } from './routers/remote-mcp-router';
+import { createGeminiRouter } from './routers/gemini-router';
+import { ChatService } from './services/chat-service';
+import { ProxyService } from './services/proxy-service';
+import { StorageManager } from './services/storage-manager';
+import { BrowserProfileService } from './services/browser-profile-service';
+import { TerminalProfileService } from './services/terminal-profile-service';
+import { OAuthProxyService } from './services/oauth-proxy-service';
+import { UserAuthService } from './services/user-auth-service';
 
 dotenv.config();
 
@@ -57,7 +62,7 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
   const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   
   try {
-    console.log(`🚀 Creating browser view from tool for URL: ${url}`);
+    console.log(`🚀 Creating browser view from 'tool for URL: ${url}`)';
     
     // Configure browser view with optional user profile support
     const webPreferences: any = {
@@ -127,9 +132,10 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
-const isMCPOnly = process.argv.includes('--mcp-only') ||
+const isMCPOnly = (process.argv.includes('--mcp-only') ||
   process.env.MCP_MODE === 'true' ||
-  !isElectronContext; // Running as pure Node.js (Claude Desktop scenario)
+  !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
+  process.env.FORCE_EXPRESS_SERVER !== 'true'; // Allow forcing Express server even in Node.js mode
 
 // Debug logging for mode detection
 console.log('🔍 [DEBUG] Mode detection:', {
@@ -235,6 +241,12 @@ async function initializeServices() {
       // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
       const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
       container.registerInstance('AgentManagementService', agentManagementService);
+
+      // Initialize OAuth and Remote MCP services
+      const oauthProxyService = new OAuthProxyService();
+      const userAuthService = new UserAuthService();
+      container.registerInstance('OAuthProxyService', oauthProxyService);
+      container.registerInstance('UserAuthService', userAuthService);
 
       // Create MCPRouterService config
       const mcpConfig = { chatService, enableStdio: true };
@@ -345,6 +357,7 @@ async function initializeServices() {
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
+
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
         enableSetupAPI: true
@@ -360,6 +373,155 @@ async function initializeServices() {
         terminalProfileService
       });
 
+      console.log('🔧 Creating Gemini router...');
+      const geminiRouter = createGeminiRouter();
+      console.log('✅ Gemini router created');
+
+      // Remote MCP state management (security-first: disabled by default)
+      let remoteMCPEnabled = false;
+      let oauthRouter: any = null;
+      let remoteMCPRouter: any = null;
+      let remoteMCPService: any = null;
+      let activeRouterPaths: string[] = [];
+
+      // Lazy-initialize RemoteMCPService only when needed
+      const getRemoteMCPService = () => {
+        if (!remoteMCPService) {
+          const { RemoteMCPService } = require('./services/remote-mcp-service.js');
+          const domain = process.env.CLOUDFLARE_DOMAIN || '';
+          remoteMCPService = new RemoteMCPService(agentManagementService, domain);
+        }
+        return remoteMCPService;
+      };
+
+      // Security-first: only enable remote MCP when explicitly requested
+      const enableRemoteMCP = async () => {
+        if (remoteMCPEnabled) {
+          console.log('⚠️ Remote MCP already enabled');
+          return { success: false, message: 'Remote MCP already enabled' };
+        }
+
+        try {
+          console.log('🔐 Enabling remote MCP access...');
+
+          // Initialize RemoteMCPService if needed
+          remoteMCPService = getRemoteMCPService();
+
+          // Create routers
+          oauthRouter = createOAuthRouter(oauthProxyService);
+          remoteMCPRouter = createRemoteMCPRouter();
+
+          // Mount routers
+          validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
+          validateAndMountRouter('/', remoteMCPRouter, 'Remote MCP'); // Mount at root since it handles /system/* routes
+
+          activeRouterPaths = ['/oauth', '/remote-mcp'];
+          remoteMCPEnabled = true;
+
+          console.log('✅ Remote MCP access enabled');
+          return {
+            success: true,
+            message: 'Remote MCP access enabled',
+            timestamp: new Date().toISOString(),
+            endpoints: activeRouterPaths
+          };
+        } catch (error) {
+          console.error('❌ Failed to enable remote MCP:', error);
+          return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+        }
+      };
+
+      // Security: immediate disable capability
+      const disableRemoteMCP = async () => {
+        if (!remoteMCPEnabled) {
+          console.log('⚠️ Remote MCP already disabled');
+          return { success: false, message: 'Remote MCP already disabled' };
+        }
+
+        try {
+          console.log('🛑 Disabling remote MCP access...');
+
+          // Close all active tunnels and sessions
+          if (remoteMCPService) {
+            await remoteMCPService.closeAllServers();
+          }
+
+          // Revoke all OAuth tokens
+          if (oauthProxyService) {
+            const userIds = ['default-user']; // In real implementation, get all active users
+            for (const userId of userIds) {
+              await oauthProxyService.revokeAllTokensForUser(userId);
+            }
+          }
+
+          // Remove routers from Express app (note: this is a simplified approach)
+          // In production, you'd want a more sophisticated router management system
+          activeRouterPaths.forEach(path => {
+            try {
+              const routerIndex = (expressApp._router?.stack || []).findIndex(
+                (layer: any) => layer.regexp && layer.regexp.test(path)
+              );
+              if (routerIndex !== -1) {
+                expressApp._router.stack.splice(routerIndex, 1);
+              }
+            } catch (routerError) {
+              console.warn(`⚠️ Could not remove router for path ${path}:`, routerError);
+            }
+          });
+
+          // Reset state
+          remoteMCPEnabled = false;
+          oauthRouter = null;
+          remoteMCPRouter = null;
+          activeRouterPaths = [];
+
+          console.log('✅ Remote MCP access disabled');
+          return {
+            success: true,
+            message: 'Remote MCP access disabled',
+            timestamp: new Date().toISOString()
+          };
+        } catch (error) {
+          console.error('❌ Failed to disable remote MCP:', error);
+          return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+        }
+      };
+
+      // Emergency kill switch
+      const emergencyKillRemoteMCP = async () => {
+        console.log('🚨 EMERGENCY: Terminating all remote MCP access');
+        const result = await disableRemoteMCP();
+
+        // Additional emergency measures
+        try {
+          // Kill any localtunnel processes
+          const { execSync } = require('child_process');
+          execSync('pkill -f "localtunnel"', { stdio: 'ignore' });
+        } catch (killError) {
+          // Ignore errors - process might not exist
+        }
+
+        return { ...result, emergency: true };
+      };
+
+      // Connect remote MCP control functions to system router
+      if (typeof (systemRouter as any).setRemoteMCPCallbacks === 'function') {
+        (systemRouter as any).setRemoteMCPCallbacks({
+          enable: enableRemoteMCP,
+          disable: disableRemoteMCP,
+          emergency: emergencyKillRemoteMCP,
+          status: () => ({
+            enabled: remoteMCPEnabled,
+            available: true,
+            activeRouterPaths: activeRouterPaths,
+            timestamp: new Date().toISOString()
+          })
+        });
+        console.log('✅ Remote MCP control callbacks registered with system router');
+      } else {
+        console.warn('⚠️ System router does not support remote MCP callbacks');
+      }
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -373,7 +535,7 @@ async function initializeServices() {
       // Add Claude Desktop configuration endpoint
       expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
         try {
-          const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager.js');
+          const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager');
           // Use the shared AgentManagementService from MCP router
           const claudeDesktopManager = new ClaudeDesktopManager(mcpRouter.getAgentManagementService());
 
@@ -398,7 +560,7 @@ async function initializeServices() {
       // Add ChatGPT Desktop configuration endpoint
       expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
         try {
-          const { ChatGPTDesktopManager } = await import('./services/chatgpt-desktop-manager.js');
+          const { ChatGPTDesktopManager } = await import('./services/chatgpt-desktop-manager');
           // Use the shared AgentManagementService from MCP router
           const chatgptDesktopManager = new ChatGPTDesktopManager(mcpRouter.getAgentManagementService());
 
@@ -485,11 +647,12 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
 
       console.log('✅ All routers mounted successfully');
 
       // Serve screenshots statically
-      const screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');
+      const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
       expressApp.use('/screenshots', express.static(screenshotDir, {
         maxAge: '1h', // Cache for 1 hour
         setHeaders: (res: any) => {
@@ -533,7 +696,7 @@ async function initializeServices() {
               // Check if notifications are supported
               if (Notification.isSupported()) {
                 const notification = new Notification({
-                  title: title || 'Enterprise Desktop',
+                  title: title || 'Aglit AI',
                   body: body || 'Message completed',
                   silent: silent,
                   timeoutType: 'default',
@@ -624,7 +787,7 @@ async function createWindow() {
     width: 1400,
     height: 900,
     backgroundColor: '#f1f5f9',
-    title: 'Enterprise Desktop',
+    title: 'Aglit AI',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 4, y: 4 } as any,
     resizable: true,

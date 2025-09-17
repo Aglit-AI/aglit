@@ -3,20 +3,20 @@
  * Provides specialized tools for agent builders to discover, analyze, and create tools and agents
  */
 
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { UserToolsService } from '../../../routers/services/user-tools-service.js';
-import { AgentBuilderTool } from './agent-builder-tool.interface.js';
+import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { UserToolsService } from '../../../routers/services/user-tools-service';
+import { AgentBuilderTool } from './agent-builder-tool.interface';
 
 // Import individual tool classes
-import { ListToolNamesTool } from './tools/list-tool-names.js';
-import { GetToolDetailsTool } from './tools/get-tool-details.js';
-import { ExecuteToolTool } from './tools/execute-tool.js';
-import { CreateAgentTool } from './tools/create-agent.js';
-import { UpdateAgentTool } from './tools/update-agent.js';
-import { ListAgentsTool } from './tools/list-agents.js';
-import { GetAgentTool } from './tools/get-agent.js';
-import { CreateToolTool } from './tools/create-tool.js';
+import { ListToolNamesTool } from './tools/list-tool-names';
+import { GetToolDetailsTool } from './tools/get-tool-details';
+import { ExecuteToolTool } from './tools/execute-tool';
+import { CreateAgentTool } from './tools/create-agent';
+import { UpdateAgentTool } from './tools/update-agent';
+import { ListAgentsTool } from './tools/list-agents';
+import { GetAgentTool } from './tools/get-agent';
+import { CreateToolTool } from './tools/create-tool';
 
 export class AgentBuilderProvider implements ToolProvider {
   name = 'AgentBuilder';

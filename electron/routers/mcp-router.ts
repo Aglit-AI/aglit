@@ -1,31 +1,31 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/sdk/types';
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
 
-import { OAuthManager } from '../tools/auth/oauth-manager.js';
-import { AgentManagementService } from './services/agent-management-service.js';
-import { GoogleAuthProvider } from '../tools/providers/google/google-auth.js';
-import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
-import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
-import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
-import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
-import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
-import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider.js';
-import { ChatService } from '../services/chat-service.js';
-import { UserToolsService } from './services/user-tools-service.js';
-import { StorageManager } from '../services/storage-manager.js';
-import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
-import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
-import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
-import { GitHubProvider } from '../tools/providers/github/github-provider.js';
+import { OAuthManager } from '../tools/auth/oauth-manager';
+import { AgentManagementService } from './services/agent-management-service';
+import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
+import { googleDriveListTool } from '../tools/providers/google/google-drive-list';
+import { googleDriveReadTool } from '../tools/providers/google/google-drive-read';
+import { gmailListTool } from '../tools/providers/google/google-gmail-list';
+import { gmailSendTool } from '../tools/providers/google/google-gmail-send';
+import { ToolRegistry } from '../tools/tool-registry';
+import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { ChatService } from '../services/chat-service';
+import { UserToolsService } from './services/user-tools-service';
+import { StorageManager } from '../services/storage-manager';
+import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -50,7 +50,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title} - Enterprise Desktop</title>
+    <title>${title} - Aglit AI</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -84,7 +84,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
         }
         
         @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(20px); }
+            from '{ opacity: 0'; transform: translateY(20px)'; }
             to { opacity: 1; transform: translateY(0); }
         }
         
@@ -110,7 +110,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
                         </svg>
                     </div>
                     <div>
-                        <h1 class="text-lg font-semibold text-warm-900">Enterprise Desktop</h1>
+                        <h1 class="text-lg font-semibold text-warm-900">Aglit AI</h1>
                         <p class="text-sm text-warm-600">${providerName} Authentication</p>
                     </div>
                 </div>
@@ -143,7 +143,7 @@ function generateOAuthCompletePage(provider: string, success: boolean, error?: s
             <!-- Footer -->
             <div class="bg-warm-50 px-6 py-3 border-t border-warm-200">
                 <p class="text-xs text-warm-500 text-center">
-                    ${success ? 'Return to Enterprise Desktop to continue.' : 'If you continue to have issues, please contact support.'}
+                    ${success ? 'Return to Aglit AI to continue.' : 'If you continue to have issues, please contact support.'}
                 </p>
             </div>
         </div>
@@ -247,9 +247,9 @@ export function createMCPRouter(config: MCPRouterConfig) {
   // Initialize MCP server
   const mcpServer = new Server(
     {
-      name: 'enterprise-desktop-mcp',
+      name: 'aglit-ai-mcp',
       version: '1.0.0',
-      description: 'MCP Server for Enterprise Desktop with Google and Microsoft integrations',
+      description: 'MCP Server for Aglit AI with Google and Microsoft integrations',
     },
     {
       capabilities: {

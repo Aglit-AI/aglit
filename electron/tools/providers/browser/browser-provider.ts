@@ -1,24 +1,24 @@
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup.js';
+import { CallToolResult } from '../../../../shared/types/api';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup';
 import { injectable, inject } from 'tsyringe';
-import { BrowserSessionManager } from './session-manager.js';
-import { BrowserSession } from './types.js';
-import { BrowserTool } from './base-browser-tool.js';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
-import { BrowserProfileService } from '../../../services/browser-profile-service.js';
-import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
-import { NavigateTool } from './tools/navigate.js';
-import { SearchNetworkLogsTool } from './tools/search-network-logs.js';
-import { GetPageElementsTool } from './tools/get-page-elements.js';
-import { ClickElementTool } from './tools/click-element.js';
-import { InputTextTool } from './tools/input-text.js';
-import { ScrollActionsTool } from './tools/scroll-actions.js';
-import { ExtractPageContentTool } from './tools/extract-page-content.js';
-import { ExecuteJavaScriptTool } from './tools/execute-javascript.js';
-import { GetConsoleLogsTool } from './tools/get-console-logs.js';
-import { StartRecordTool } from './tools/start-record.js';
-import { EndRecordTool } from './tools/end-record.js';
+import { BrowserSessionManager } from './session-manager';
+import { BrowserSession } from './types';
+import { BrowserTool } from './base-browser-tool';
+import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
+import { BrowserProfileService } from '../../../services/browser-profile-service';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types';
+import { NavigateTool } from './tools/navigate';
+import { SearchNetworkLogsTool } from './tools/search-network-logs';
+import { GetPageElementsTool } from './tools/get-page-elements';
+import { ClickElementTool } from './tools/click-element';
+import { InputTextTool } from './tools/input-text';
+import { ScrollActionsTool } from './tools/scroll-actions';
+import { ExtractPageContentTool } from './tools/extract-page-content';
+import { ExecuteJavaScriptTool } from './tools/execute-javascript';
+import { GetConsoleLogsTool } from './tools/get-console-logs';
+import { StartRecordTool } from './tools/start-record';
+import { EndRecordTool } from './tools/end-record';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {

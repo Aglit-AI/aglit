@@ -1,9 +1,9 @@
+import { AgentToolContext } from '@/shared/types/agent-types';
+import { MCPTool } from '@/types/toolTypes';
+
 import React, { useState } from 'react';
 
 import { Check, ChevronDown, Play, Settings } from 'lucide-react';
-
-import { AgentToolContext } from '../../../shared/types/agent-types';
-import { MCPTool } from '../../types/toolTypes';
 
 interface ToolCardProps {
   tool: MCPTool;

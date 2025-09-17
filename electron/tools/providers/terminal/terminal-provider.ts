@@ -3,14 +3,14 @@
  * Main provider class for terminal operations including command execution and file operations
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup.js';
-import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '../../types/setup';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types';
 import { injectable } from 'tsyringe';
-import { ExecuteCommandTool } from './tools/execute-command.js';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
-import { extractBackgroundOptions } from '../../utils/background-schema-utils.js';
+import { ExecuteCommandTool } from './tools/execute-command';
+import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
+import { extractBackgroundOptions } from '../../utils/background-schema-utils';
 
 @injectable()
 export class TerminalProvider implements ToolProvider {

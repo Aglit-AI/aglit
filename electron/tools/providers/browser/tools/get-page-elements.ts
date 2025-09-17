@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { BrowserSession } from '../types.js';
-import { BaseBrowserTool } from '../base-browser-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { BrowserSession } from '../types';
+import { BaseBrowserTool } from '../base-browser-tool';
 import sharp from 'sharp';
 
 interface PageElement {

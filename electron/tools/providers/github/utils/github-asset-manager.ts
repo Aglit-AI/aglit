@@ -5,8 +5,8 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
-import { CompressedMedia } from '../types.js';
-import { GitHubCLIWrapper } from './gh-cli-wrapper.js';
+import { CompressedMedia } from '../types';
+import { GitHubCLIWrapper } from './gh-cli-wrapper';
 
 export class GitHubAssetManager {
   private ghCli: GitHubCLIWrapper;

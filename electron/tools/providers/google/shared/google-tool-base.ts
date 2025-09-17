@@ -1,6 +1,6 @@
 import { google } from 'googleapis';
-import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
-import { Tool, ToolProvider, ToolExecutionContext } from '../../../tool-registry.js';
+import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types';
+import { Tool, ToolProvider, ToolExecutionContext } from '../../../tool-registry';
 
 /**
  * Abstract base class for Google tools providing common functionality

@@ -3,13 +3,13 @@
  * Main provider class for GitHub operations with media upload support
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup';
 import { injectable } from 'tsyringe';
-import { GitHubOperationsTool } from './tools/github-operations.js';
-import { EnhancedPRTool } from './tools/pr-enhanced.js';
-import { GitHubCLIWrapper } from './utils/gh-cli-wrapper.js';
+import { GitHubOperationsTool } from './tools/github-operations';
+import { EnhancedPRTool } from './tools/pr-enhanced';
+import { GitHubCLIWrapper } from './utils/gh-cli-wrapper';
 
 @injectable()
 export class GitHubProvider implements ToolProvider {

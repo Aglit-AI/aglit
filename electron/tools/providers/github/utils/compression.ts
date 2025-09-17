@@ -8,7 +8,7 @@ import { promises as fs } from 'fs';
 import { spawn } from 'child_process';
 import path from 'path';
 import os from 'os';
-import { MediaFile, CompressedMedia, CompressionOptions } from '../types.js';
+import { MediaFile, CompressedMedia, CompressionOptions } from '../types';
 
 export class MediaCompressor {
   private options: CompressionOptions;
@@ -94,7 +94,7 @@ export class MediaCompressor {
     const compressionPromises = mediaFiles.map(file => this.compressFile(file));
     const results = await Promise.all(compressionPromises);
 
-    const successful = results.filter(r => !r.error).length;
+    const successful = results.filter((r: any) => !r.error).length;
     console.log(`✅ Compressed ${successful}/${mediaFiles.length} files successfully`);
 
     return results;

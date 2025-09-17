@@ -1,7 +1,7 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { AgentToolContext } from '../../../../../shared/types/agent-types.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { AgentToolContext } from '../../../../../shared/types/agent-types';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
  * Tool for creating new agent configurations with specified tools and settings

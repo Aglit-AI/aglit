@@ -3,7 +3,7 @@ import * as path from 'path';
 import { injectable, inject } from 'tsyringe';
 import { randomUUID } from 'crypto';
 
-import { StorageManager } from './storage-manager.js';
+import { StorageManager } from './storage-manager';
 
 export interface TerminalSecuritySettings {
   shell?: string; // Shell to use (bash, rbash, zsh, etc.)

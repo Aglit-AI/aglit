@@ -1,7 +1,7 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { BrowserSession } from '../types.js';
-import { BaseBrowserTool } from '../base-browser-tool.js';
-import { INTERACTIVE_ELEMENT_SELECTORS } from '../constants.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { BrowserSession } from '../types';
+import { BaseBrowserTool } from '../base-browser-tool';
+import { INTERACTIVE_ELEMENT_SELECTORS } from '../constants';
 import sharp from 'sharp';
 
 export class ScrollActionsTool extends BaseBrowserTool {

@@ -3,9 +3,9 @@
  * Simplified interface for creating PRs with automatic media handling
  */
 
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { GitHubOperationsTool } from './github-operations.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { GitHubOperationsTool } from './github-operations';
 
 export class EnhancedPRTool {
   private githubOps: GitHubOperationsTool;

@@ -1,8 +1,8 @@
 import { container } from 'tsyringe';
-import { OAuthManager } from '../tools/auth/oauth-manager.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
-import { UserToolsService } from './services/user-tools-service.js';
+import { OAuthManager } from '../tools/auth/oauth-manager';
+import { ToolRegistry } from '../tools/tool-registry';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { UserToolsService } from './services/user-tools-service';
 
 export interface UserRouterDependencies {
   oauthManager: OAuthManager;

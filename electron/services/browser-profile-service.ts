@@ -3,7 +3,7 @@ import * as path from 'path';
 import { injectable, inject } from 'tsyringe';
 import { randomUUID } from 'crypto';
 
-import { StorageManager } from './storage-manager.js';
+import { StorageManager } from './storage-manager';
 
 export interface NetworkAccessControls {
   allowedDomains?: string[]; // Allowlist of domains (e.g., ["*.company.com", "google.com"])

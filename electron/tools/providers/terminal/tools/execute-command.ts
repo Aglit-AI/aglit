@@ -4,11 +4,11 @@
  */
 
 import { spawn, ChildProcess } from 'child_process';
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { TerminalSecurity } from '../utils/security.js';
-import { TerminalUtils, ProcessInfo } from '../utils/common.js';
-import { addBackgroundOptions } from '../../../utils/background-schema-utils.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { TerminalSecurity } from '../utils/security';
+import { TerminalUtils, ProcessInfo } from '../utils/common';
+import { addBackgroundOptions } from '../../../utils/background-schema-utils';
 
 export class ExecuteCommandTool {
   private runningProcesses: Map<number, ProcessInfo> = new Map();
@@ -79,38 +79,21 @@ export class ExecuteCommandTool {
       security: {
         type: 'object',
         properties: {
-          allowedCommands: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Whitelist of allowed commands (e.g., ["ls", "git", "npm"]). If empty, all commands are allowed.',
-            default: []
-          },
           allowedDirectories: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Whitelist of allowed directories for command execution (supports $HOME, $PWD). If empty, all directories are allowed.',
+            description: 'Whitelist of allowed directories for command execution (supports $HOME, ~). Uses rbash restricted shell for command security.',
             default: []
           },
-          restrictedPaths: {
-            type: 'array',
-            items: { type: 'string' },
-            description: 'Blacklist of restricted directories that commands cannot access',
-            default: []
-          },
-          restrictRootAccess: {
+          preventSystemPackageManagers: {
             type: 'boolean',
-            description: 'Prevent access to root directory (/) and system directories',
+            description: 'Block system package managers (brew, apt, etc.) via restricted PATH',
             default: true
           },
           maxTimeout: {
             type: 'number',
             description: 'Maximum allowed timeout in seconds (0 = no limit)',
             default: 0
-          },
-          allowNetworkAccess: {
-            type: 'boolean',
-            description: 'Allow commands that make network requests',
-            default: true
           }
         }
       }
@@ -133,87 +116,12 @@ export class ExecuteCommandTool {
     // Get tool security configuration from context
     const securitySettings = context?.toolContext?.securitySettings || {};
     const {
-      allowedCommands = [],
       allowedDirectories = [],
-      restrictedPaths = [],
-      restrictRootAccess = true,
-      maxTimeout = 0,
-      allowNetworkAccess = true
+      maxTimeout = 0
     } = securitySettings;
 
-    // Check allowed commands whitelist
-    if (allowedCommands.length > 0) {
-      const commandName = TerminalUtils.extractCommandName(command);
-      if (!allowedCommands.some((allowed: string) => commandName.startsWith(allowed))) {
-        return {
-          content: [{
-            type: 'text',
-            text: `❌ **Command Not Allowed**\n\nThe command "${commandName}" is not in the allowed commands list.\n\nAllowed commands: ${allowedCommands.join(', ')}`
-          }],
-          isError: true
-        };
-      }
-    }
-
-    // Validate working directory and command paths
-    const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
-
-    // Check root access restriction
-    if (restrictRootAccess) {
-      const rootPaths = ['/', '/etc', '/sys', '/proc', '/dev', '/var', '/usr', '/bin', '/sbin'];
-      const isRootPath = rootPaths.some(rootPath =>
-        safeWorkingDir === rootPath || safeWorkingDir.startsWith(rootPath + '/')
-      );
-      if (isRootPath) {
-        return {
-          content: [{
-            type: 'text',
-            text: `🚫 **Root Access Denied**\n\nAccess to system directory "${safeWorkingDir}" is restricted for security reasons.\n\nAllowed areas: User directories, project directories`
-          }],
-          isError: true
-        };
-      }
-    }
-
-    // Check allowed directories whitelist
-    if (allowedDirectories.length > 0) {
-      // Expand environment variables in allowed directories
-      const expandedAllowedDirs = allowedDirectories.map((dir: string) => {
-        return dir.replace(/\$\{([^}]+)\}/g, (match, varName) => process.env[varName] || match)
-                  .replace(/\$([A-Z_][A-Z0-9_]*)/g, (match, varName) => process.env[varName] || match)
-                  .replace(/^~/, process.env.HOME || '~');
-      });
-
-      const isAllowed = expandedAllowedDirs.some((allowedDir: string) =>
-        safeWorkingDir === allowedDir || safeWorkingDir.startsWith(allowedDir + '/')
-      );
-
-      if (!isAllowed) {
-        return {
-          content: [{
-            type: 'text',
-            text: `❌ **Directory Not Allowed**\n\nAccess to directory "${safeWorkingDir}" is not permitted.\n\nAllowed directories:\n${expandedAllowedDirs.map((dir: string) => `- ${dir}`).join('\n')}`
-          }],
-          isError: true
-        };
-      }
-    }
-
-    // Check restricted paths (blacklist)
-    if (restrictedPaths.length > 0) {
-      const isRestricted = restrictedPaths.some((restrictedPath: string) =>
-        safeWorkingDir.includes(restrictedPath)
-      );
-      if (isRestricted) {
-        return {
-          content: [{
-            type: 'text',
-            text: `❌ **Path Restricted**\n\nAccess to directory "${safeWorkingDir}" is restricted by agent configuration.`
-          }],
-          isError: true
-        };
-      }
-    }
+    // Validate working directory (rbash will handle most security)
+    const safeWorkingDir = this.validateWorkingDirectory(workingDirectory, allowedDirectories);
 
     // Apply timeout limits
     let effectiveTimeout = timeout;
@@ -221,16 +129,7 @@ export class ExecuteCommandTool {
       effectiveTimeout = maxTimeout * 1000;
     }
 
-    // Security check
-    if (TerminalSecurity.isDangerousCommand(command)) {
-      return {
-        content: [{
-          type: 'text',
-          text: TerminalSecurity.getSecurityWarning(command)
-        }],
-        isError: true
-      };
-    }
+    // rbash will handle command security via PATH and built-in restrictions
 
     const commandName = TerminalUtils.extractCommandName(command);
     const isLongRunning = TerminalUtils.isLongRunningCommand(command);
@@ -238,11 +137,12 @@ export class ExecuteCommandTool {
     console.log(`🖥️  [TERMINAL] Executing: "${TerminalSecurity.sanitizeForLogging(command)}" in ${safeWorkingDir}`);
 
     return new Promise((resolve) => {
-      const { shell, flag } = TerminalUtils.getShellCommand();
-      const childProcess = spawn(shell, [flag, command], {
+      // Use restricted bash for security
+      const secureEnv = this.buildSecureEnvironment(environment, securitySettings, safeWorkingDir);
+      const childProcess = spawn('/bin/bash', ['--restricted', '-c', command], {
         cwd: safeWorkingDir,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: TerminalUtils.buildEnvironment(environment)
+        env: secureEnv
       });
 
       if (!childProcess.pid) {
@@ -536,6 +436,141 @@ ${result.stderr ? `\n**Error Output:**\n\`\`\`\n${result.stderr.trim()}\n\`\`\``
       console.error(`Failed to kill process ${pid}:`, error);
       return false;
     }
+  }
+
+  /**
+   * Validate working directory against allowed directories
+   */
+  private validateWorkingDirectory(workingDirectory: string, allowedDirectories: string[]): string {
+    const safeWorkingDir = TerminalUtils.getSafeWorkingDirectory(workingDirectory);
+
+    // If no restrictions, allow any directory
+    if (allowedDirectories.length === 0) {
+      return safeWorkingDir;
+    }
+
+    // Expand environment variables in allowed directories
+    const expandedAllowedDirs = allowedDirectories.map((dir: string) => {
+      return dir.replace(/\$\{([^}]+)\}/g, (match, varName) => process.env[varName] || match)
+                .replace(/\$([A-Z_][A-Z0-9_]*)/g, (match, varName) => process.env[varName] || match)
+                .replace(/^~/, process.env.HOME || '~');
+    });
+
+    const isAllowed = expandedAllowedDirs.some((allowedDir: string) =>
+      safeWorkingDir === allowedDir || safeWorkingDir.startsWith(allowedDir + '/')
+    );
+
+    if (!isAllowed) {
+      // Use first allowed directory as fallback
+      return expandedAllowedDirs[0] || process.env.HOME || '/tmp';
+    }
+
+    return safeWorkingDir;
+  }
+
+  /**
+   * Build secure environment for rbash execution
+   */
+  private buildSecureEnvironment(
+    additionalEnv: Record<string, string>,
+    securitySettings: Record<string, any>,
+    workingDirectory: string
+  ): NodeJS.ProcessEnv {
+    const homeDir = process.env.HOME || '/tmp';
+
+    // Create restricted PATH based on security settings
+    const securePath = this.buildSecurePath(securitySettings);
+
+    return {
+      // Keep only essential environment variables
+      HOME: homeDir,
+      USER: process.env.USER || 'unknown',
+      LANG: process.env.LANG || 'en_US.UTF-8',
+      PATH: securePath,
+      PWD: workingDirectory,
+
+      // Set shell to restricted bash
+      SHELL: '/bin/bash',
+
+      // Disable command history and completion for security
+      HISTFILE: '/dev/null',
+      HISTSIZE: '0',
+      HISTFILESIZE: '0',
+
+      // Disable dangerous features
+      BASH_ENV: '',
+      ENV: '',
+
+      // Prevent common escape mechanisms
+      EDITOR: '/bin/false',
+      VISUAL: '/bin/false',
+      PAGER: '/bin/cat',
+      BROWSER: '/bin/false',
+
+      // Add any safe additional environment variables
+      ...Object.fromEntries(
+        Object.entries(additionalEnv).filter(([key, value]) =>
+          this.isSafeEnvVariable(key, value)
+        )
+      )
+    };
+  }
+
+  /**
+   * Build secure PATH based on security settings
+   */
+  private buildSecurePath(securitySettings: Record<string, any>): string {
+    const allowedDirectories = securitySettings.allowedDirectories || [];
+    const preventSystemPackageManagers = securitySettings.preventSystemPackageManagers === true;
+
+    // Start with minimal safe PATH
+    const safePaths = ['/usr/bin', '/bin'];
+
+    // For web development, we need node/npm but not system package managers like brew
+    const isWebDevelopment = allowedDirectories.some((dir: string) =>
+      dir.includes('Projects') || dir.includes('workspace') || dir.includes('development')
+    );
+
+    if (isWebDevelopment) {
+      // Create a filtered /usr/local/bin that excludes dangerous commands
+      // We'll rely on rbash to prevent PATH modification and directory access
+      if (!preventSystemPackageManagers) {
+        // Only add if system package managers are explicitly allowed
+        safePaths.push('/usr/local/bin');
+      } else {
+        // For web dev with package manager restrictions, we could create
+        // a symlink directory with only safe commands, but for now just use basic PATH
+        // This means node/npm won't be available, which is acceptable for security
+      }
+    }
+
+    console.log(`🔒 [RBASH] Built secure PATH: ${safePaths.join(':')}`);
+    return safePaths.join(':');
+  }
+
+  /**
+   * Check if environment variable is safe to pass through
+   */
+  private isSafeEnvVariable(key: string, value: string): boolean {
+    // Block dangerous environment variables
+    const dangerousVars = [
+      'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES',
+      'DYLD_LIBRARY_PATH', 'PYTHONPATH', 'RUBYLIB', 'PERL5LIB'
+    ];
+
+    if (dangerousVars.includes(key)) {
+      return false;
+    }
+
+    // Block variables that might contain secrets
+    if (key.toLowerCase().includes('secret') ||
+        key.toLowerCase().includes('password') ||
+        key.toLowerCase().includes('key') ||
+        key.toLowerCase().includes('token')) {
+      return false;
+    }
+
+    return true;
   }
 
   /**

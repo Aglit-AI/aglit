@@ -5,32 +5,32 @@
 
 import { injectable, inject, container } from 'tsyringe';
 import { Router } from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/sdk/types';
 
-import { OAuthManager } from '../tools/auth/oauth-manager.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
-import { AgentManagementService } from './services/agent-management-service.js';
-import { ChatService } from '../services/chat-service.js';
-import { GoogleAuthProvider } from '../tools/providers/google/google-auth.js';
-import { googleDriveListTool } from '../tools/providers/google/google-drive-list.js';
-import { googleDriveReadTool } from '../tools/providers/google/google-drive-read.js';
-import { gmailListTool } from '../tools/providers/google/google-gmail-list.js';
-import { gmailSendTool } from '../tools/providers/google/google-gmail-send.js';
-import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p.js';
-import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider.js';
-import { UserToolsService } from './services/user-tools-service.js';
-import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider.js';
-import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool.js';
-import { TerminalProvider } from '../tools/providers/terminal/terminal-provider.js';
-import { GitHubProvider } from '../tools/providers/github/github-provider.js';
-import { BackgroundMonitoringProvider } from '../tools/providers/system/background-monitoring-tools.js';
+import { OAuthManager } from '../tools/auth/oauth-manager';
+import { ToolRegistry } from '../tools/tool-registry';
+import { AgentManagementService } from './services/agent-management-service';
+import { ChatService } from '../services/chat-service';
+import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
+import { googleDriveListTool } from '../tools/providers/google/google-drive-list';
+import { googleDriveReadTool } from '../tools/providers/google/google-drive-read';
+import { gmailListTool } from '../tools/providers/google/google-gmail-list';
+import { gmailSendTool } from '../tools/providers/google/google-gmail-send';
+import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { UserToolsService } from './services/user-tools-service';
+import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
+import { BackgroundMonitoringProvider } from '../tools/providers/system/background-monitoring-tools';
 
 export interface MCPRouterServiceConfig {
   chatService: ChatService;
@@ -77,9 +77,9 @@ export class MCPRouterService {
   private async initializeMCPServer(): Promise<void> {
     this.mcpServer = new Server(
       {
-        name: 'enterprise-desktop-mcp',
+        name: 'aglit-ai-mcp',
         version: '1.0.0',
-        description: 'MCP Server for Enterprise Desktop with Google and Microsoft integrations',
+        description: 'MCP Server for Aglit AI with Google and Microsoft integrations',
       },
       {
         capabilities: {

@@ -11,7 +11,7 @@ import {
   CallToolResultChunk,
   TextContent,
   JSONRPCResponse
-} from '../../../shared/types/api.js';
+} from '../../../shared/types/api';
 import {
   AgentConfig,
   AgentToolContext,
@@ -23,10 +23,10 @@ import {
   VersionChange,
   CompareVersionsRequest,
   CompareVersionsResponse
-} from '../../../shared/types/agent-types.js';
-import { ToolRegistry } from '../../tools/tool-registry.js';
-import { StorageManager } from '../../services/storage-manager.js';
-import { BackgroundExecutionManager } from '../../services/background-execution-manager.js';
+} from '../../../shared/types/agent-types';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { StorageManager } from '../../services/storage-manager';
+import { BackgroundExecutionManager } from '../../services/background-execution-manager';
 
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
@@ -149,10 +149,9 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
       customDescription: 'Execute terminal commands for development tasks. IMPORTANT: Always use run_in_background=true for long-running commands like npm run dev, server starts, or commands that do not terminate quickly.',
       securitySettings: {
         timeout: 120000, // 2 minutes default timeout
-        allowNetworkAccess: true,
-        allowedCommands: [], // Allow all commands
-        allowedDirectories: [process.cwd()], // Allow project directory
-        restrictRootAccess: true
+        allowedDirectories: [process.cwd(), process.env.HOME || '~'], // Allow project directory and home
+        preventSystemPackageManagers: true, // Block brew, apt, etc via restricted PATH
+        maxTimeout: 300 // 5 minutes maximum
       }
     },
     github_operations: {

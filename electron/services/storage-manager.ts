@@ -73,7 +73,7 @@ export class StorageManager {
       }
     } else {
       // Development or standalone: Use manual home directory
-      baseUserDataPath = path.join(os.homedir(), '.enterprise-desktop');
+      baseUserDataPath = path.join(os.homedir(), '.aglit-ai');
     }
 
     const paths: StoragePaths = {
@@ -104,7 +104,7 @@ export class StorageManager {
       case 'linux':
         return path.join(process.env.XDG_CONFIG_HOME || path.join(homedir, '.config'), 'EnterpriseDesktop');
       default:
-        return path.join(homedir, '.enterprise-desktop');
+        return path.join(homedir, '.aglit-ai');
     }
   }
 
@@ -124,12 +124,12 @@ export class StorageManager {
     if (this.isElectronContext && !this.isDevelopment) {
       try {
         const { app } = require('electron');
-        return path.join(app.getPath('temp'), 'enterprise-desktop');
+        return path.join(app.getPath('temp'), 'aglit-ai');
       } catch (error) {
         // Fallback
       }
     }
-    return path.join(os.tmpdir(), 'enterprise-desktop');
+    return path.join(os.tmpdir(), 'aglit-ai');
   }
 
   private ensureDirectories(): void {
@@ -241,7 +241,7 @@ export class StorageManager {
     results: MigrationResult[];
   }> {
     const results: MigrationResult[] = [];
-    const legacyBasePath = path.join(os.homedir(), '.enterprise-desktop');
+    const legacyBasePath = path.join(os.homedir(), '.aglit-ai');
 
     // Skip migration if we're already using the legacy path or in development
     if (this.paths.userData === legacyBasePath || this.isDevelopment) {

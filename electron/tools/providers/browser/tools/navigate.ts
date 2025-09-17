@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { BrowserSession } from '../types.js';
-import { BaseBrowserTool } from '../base-browser-tool.js';
+import { CallToolResult } from '@shared/types/api';
+import { BrowserSession } from '../types';
+import { BaseBrowserTool } from '../base-browser-tool';
 import * as path from 'path';
 import * as os from 'os';
 import sharp from 'sharp';
@@ -86,7 +86,7 @@ export class NavigateTool extends BaseBrowserTool {
   constructor() {
     super();
     // Create screenshots directory
-    this.screenshotDir = path.join(os.tmpdir(), 'enterprise-desktop-screenshots');
+    this.screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
   }
 
   async execute(session: BrowserSession, args: any): Promise<CallToolResult> {

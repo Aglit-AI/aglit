@@ -5,9 +5,9 @@
 
 import { Router, Request, Response } from 'express';
 import { container } from 'tsyringe';
-import { SetupManager } from '../services/setup-manager.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
-import { SetupContext } from '../tools/types/setup.js';
+import { SetupManager } from '../services/setup-manager';
+import { ToolRegistry } from '../tools/tool-registry';
+import { SetupContext } from '../tools/types/setup';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;

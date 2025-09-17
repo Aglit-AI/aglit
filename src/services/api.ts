@@ -63,7 +63,8 @@ class UnifiedAPIService {
     } catch (restError) {
       // Suppress console errors for known optional features with 404 errors
       const isOptionalFeature = this.isOptionalFeature(restConfig.path);
-      const is404Error = restError instanceof Error &&
+      const is404Error =
+        restError instanceof Error &&
         (restError.message.includes('404') || restError.message.includes('Not Found'));
 
       if (isOptionalFeature && is404Error) {
@@ -77,11 +78,7 @@ class UnifiedAPIService {
   }
 
   private isOptionalFeature(path: string): boolean {
-    const optionalFeaturePaths = [
-      '/terminals/profiles',
-      '/terminals',
-      '/mcp/experimental'
-    ];
+    const optionalFeaturePaths = ['/terminals/profiles', '/terminals', '/mcp/experimental'];
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }
 
@@ -288,11 +285,7 @@ class UnifiedAPIService {
     );
   }
 
-  async executeAgentTool(
-    agentId: string,
-    toolName: string,
-    args: any = {}
-  ): Promise<any> {
+  async executeAgentTool(agentId: string, toolName: string, args: any = {}): Promise<any> {
     return this.callAPI<any>(
       'executeAgentTool',
       {
@@ -301,8 +294,8 @@ class UnifiedAPIService {
         body: {
           params: {
             name: toolName,
-            arguments: args
-          }
+            arguments: args,
+          },
         },
       },
       [agentId, toolName, args]
@@ -480,7 +473,7 @@ class UnifiedAPIService {
 
   // Claude Desktop configuration method
   async configureClaudeDesktop(
-    agentId: string, 
+    agentId: string,
     options: { autoRestart?: boolean } = {}
   ): Promise<{
     success: boolean;
@@ -550,32 +543,26 @@ class UnifiedAPIService {
     message?: string;
     error?: string;
     configPath?: string;
-    mcpServers?: Array<{agentId: string, name: string, port: number, running: boolean}>;
+    mcpServers?: Array<{ agentId: string; name: string; port: number; running: boolean }>;
   }> {
     return this.callAPI<{
       success: boolean;
       message?: string;
       error?: string;
       configPath?: string;
-      mcpServers?: Array<{agentId: string, name: string, port: number, running: boolean}>;
-    }>(
-      'configureChatGPTDesktop',
-      {
-        method: 'POST',
-        path: '/configure-chatgpt-desktop',
-      }
-    );
+      mcpServers?: Array<{ agentId: string; name: string; port: number; running: boolean }>;
+    }>('configureChatGPTDesktop', {
+      method: 'POST',
+      path: '/configure-chatgpt-desktop',
+    });
   }
 
   // Browser Profile API methods
   async listBrowserProfiles(): Promise<any> {
-    return this.callAPI<any>(
-      'listBrowserProfiles',
-      {
-        method: 'GET',
-        path: '/browser-profiles',
-      }
-    );
+    return this.callAPI<any>('listBrowserProfiles', {
+      method: 'GET',
+      path: '/browser-profiles',
+    });
   }
 
   async createBrowserProfile(profileData: {
@@ -630,13 +617,10 @@ class UnifiedAPIService {
 
   // Terminal Profile API methods (using /terminals/profiles/<id> pattern)
   async listTerminalProfiles(): Promise<any> {
-    return this.callAPI<any>(
-      'listTerminalProfiles',
-      {
-        method: 'GET',
-        path: '/terminals/profiles',
-      }
-    );
+    return this.callAPI<any>('listTerminalProfiles', {
+      method: 'GET',
+      path: '/terminals/profiles',
+    });
   }
 
   async createTerminalProfile(profileData: {
@@ -703,15 +687,42 @@ class UnifiedAPIService {
   }
 
   async closeAllTerminalSessions(): Promise<any> {
-    return this.callAPI<any>(
-      'closeAllTerminalSessions',
-      {
-        method: 'POST',
-        path: '/terminals/sessions/close-all',
-      }
-    );
+    return this.callAPI<any>('closeAllTerminalSessions', {
+      method: 'POST',
+      path: '/terminals/sessions/close-all',
+    });
   }
 
+  // Generic HTTP methods for direct API calls
+  async get<T = any>(path: string): Promise<T> {
+    return this.callAPI<T>(`get_${path.replace(/[^a-zA-Z0-9]/g, '_')}`, {
+      method: 'GET',
+      path: path,
+    });
+  }
+
+  async post<T = any>(path: string, body?: any): Promise<T> {
+    return this.callAPI<T>(`post_${path.replace(/[^a-zA-Z0-9]/g, '_')}`, {
+      method: 'POST',
+      path: path,
+      body: body,
+    });
+  }
+
+  async put<T = any>(path: string, body?: any): Promise<T> {
+    return this.callAPI<T>(`put_${path.replace(/[^a-zA-Z0-9]/g, '_')}`, {
+      method: 'PUT',
+      path: path,
+      body: body,
+    });
+  }
+
+  async delete<T = any>(path: string): Promise<T> {
+    return this.callAPI<T>(`delete_${path.replace(/[^a-zA-Z0-9]/g, '_')}`, {
+      method: 'DELETE',
+      path: path,
+    });
+  }
 }
 
 // Export singleton instance

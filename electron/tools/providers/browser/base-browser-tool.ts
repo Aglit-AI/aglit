@@ -1,9 +1,9 @@
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { BaseTool, BaseToolImplementation } from '../../base-tool.interface.js';
-import { BrowserSession } from './types.js';
-import { INTERACTIVE_ELEMENT_SELECTORS } from './constants.js';
-import { ToolExecutionOptions } from '../../../../shared/types/tool-types.js';
-import { addBackgroundOptions } from '../../utils/background-schema-utils.js';
+import { CallToolResult } from '../../../../shared/types/api';
+import { BaseTool, BaseToolImplementation } from '../../base-tool.interface';
+import { BrowserSession } from './types';
+import { INTERACTIVE_ELEMENT_SELECTORS } from './constants';
+import { ToolExecutionOptions } from '../../../../shared/types/tool-types';
+import { addBackgroundOptions } from '../../utils/background-schema-utils';
 
 /**
  * Filtered element data that matches the get-page-elements processing

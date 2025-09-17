@@ -167,8 +167,8 @@ export function MessageIcon({ size = 16, className = '' }: IconProps) {
   );
 }
 
-// Nanoa Logo - Simple 4 Squares
-export function NanoaIcon({ size = 16, className = '' }: IconProps) {
+// Aglit AI Logo - Simple 4 Squares
+export function AglitIcon({ size = 16, className = '' }: IconProps) {
   return (
     <svg
       width={size}

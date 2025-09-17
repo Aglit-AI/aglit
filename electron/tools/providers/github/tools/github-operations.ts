@@ -3,12 +3,12 @@
  * Core GitHub CLI wrapper tool with media support
  */
 
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { GitHubCLIWrapper } from '../utils/gh-cli-wrapper.js';
-import { MediaCompressor } from '../utils/compression.js';
-import { GitHubAssetManager } from '../utils/github-asset-manager.js';
-import { GitHubCommandResult, MediaFile, CompressedMedia } from '../types.js';
+import { CallToolResult } from '@shared/types/api';
+import { ToolExecutionContext } from '@electron/tools/tool-registry';
+import { GitHubCLIWrapper } from '../utils/gh-cli-wrapper';
+import { MediaCompressor } from '../utils/compression';
+import { GitHubAssetManager } from '../utils/github-asset-manager';
+import { GitHubCommandResult, MediaFile, CompressedMedia } from '../types';
 import path from 'path';
 
 export class GitHubOperationsTool {

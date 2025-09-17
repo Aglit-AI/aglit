@@ -16,7 +16,7 @@ import { View, useChatStateStore } from './stores/chatStateStore';
 
 // Window typings are declared in src/electron.d.ts
 
-// Nanoa - AI-powered workspace with modern design and chat functionality
+// Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
   const {
     currentView,
@@ -37,6 +37,27 @@ export default function App() {
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
+
+  // Global keyboard shortcuts for input fields
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      // Only handle shortcuts for input and textarea elements
+      const target = e.target as HTMLElement;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+        return;
+      }
+
+      // Handle Cmd+A (macOS) or Ctrl+A (Windows/Linux) for select all
+      if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        target.select();
+        return;
+      }
+    };
+
+    document.addEventListener('keydown', handleGlobalKeyDown);
+    return () => document.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   // Handle traffic light hover
   useEffect(() => {

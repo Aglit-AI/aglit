@@ -6,7 +6,7 @@
 import { promises as fs } from 'fs';
 import fetch from 'node-fetch';
 import { FormData } from 'formdata-node';
-import { CompressedMedia, UploadServiceConfig } from '../types.js';
+import { CompressedMedia, UploadServiceConfig } from '../types';
 
 export class UploadServiceManager {
   private services: Map<string, UploadServiceConfig> = new Map();
