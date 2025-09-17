@@ -598,6 +598,13 @@ export class BrowserSessionManager {
         // --disable-extensions-file-access-check (may interfere with auth extensions)
       ];
 
+      // Add security arguments from browser profile
+      if (browserProfile && this.browserProfileService) {
+        const securityArgs = this.browserProfileService.getSecurityArguments(browserProfile.id);
+        commonArgs.push(...securityArgs);
+        console.log(`🔒 [BrowserSessionManager] Applied security restrictions:`, securityArgs);
+      }
+
       if (profileMode === 'existing' || profileMode === 'dedicated') {
         // Use persistent context with profile access
         console.log(`🔗 [BrowserSessionManager] Creating persistent context for session: ${sessionId} (mode: ${profileMode})`);

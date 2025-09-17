@@ -5,16 +5,9 @@ import { randomUUID } from 'crypto';
 
 import { StorageManager } from './storage-manager';
 
-export interface NetworkAccessControls {
-  allowedDomains?: string[]; // Allowlist of domains (e.g., ["*.company.com", "google.com"])
-  blockedDomains?: string[]; // Blocklist of domains (e.g., ["*.ads.com", "malicious-site.com"])
-  allowedURLPatterns?: string[]; // URL patterns using wildcards
-  blockedURLPatterns?: string[]; // Blocked URL patterns
-  allowAllByDefault: boolean; // Default to allow all (true) or deny all (false)
-  blockExternalImages?: boolean; // Block loading external images
-  blockExternalScripts?: boolean; // Block loading external scripts
-  blockThirdPartyCookies?: boolean; // Block third-party cookies
-  customHeaders?: { [key: string]: string }; // Custom headers to add to requests
+export interface BrowserSecuritySettings {
+  allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
+  blockedOrigins?: string[]; // e.g., ["https://*.ads.com", "https://malicious.com"] - checked first
 }
 
 export interface BrowserProfile {
@@ -26,7 +19,7 @@ export interface BrowserProfile {
   lastUsed?: Date;
   isActive: boolean;
   settings: {
-    networkAccessControls?: NetworkAccessControls;
+    securitySettings?: BrowserSecuritySettings;
     // Future extensibility for profile-specific settings
     [key: string]: any;
   };
@@ -288,7 +281,8 @@ export class BrowserProfileService {
     }
 
     // Mark all other profiles as inactive
-    for (const p of this.profiles.values()) {
+    const profiles = Array.from(this.profiles.values());
+    for (const p of profiles) {
       if (p.id !== profileId && p.isActive) {
         p.isActive = false;
         this.saveProfile(p);
@@ -310,83 +304,31 @@ export class BrowserProfileService {
     return this.getProfileDataPath(profileId);
   }
 
-  public validateNetworkAccess(profileId: string, url: string): { allowed: boolean; reason?: string } {
+  public getSecurityArguments(profileId: string): string[] {
     const profile = this.profiles.get(profileId);
-    if (!profile || !profile.settings.networkAccessControls) {
-      return { allowed: true }; // No restrictions if no profile or no access controls
+    if (!profile?.settings.securitySettings) {
+      return []; // No security restrictions
     }
 
-    const controls = profile.settings.networkAccessControls;
-    const urlObj = new URL(url);
-    const domain = urlObj.hostname;
+    const settings = profile.settings.securitySettings;
+    const args: string[] = [];
 
-    // Check blocklist first (takes precedence)
-    if (controls.blockedDomains?.length) {
-      for (const blockedDomain of controls.blockedDomains) {
-        if (this.matchesDomainPattern(domain, blockedDomain)) {
-          return { allowed: false, reason: `Domain ${domain} is blocked` };
-        }
-      }
+    // Add blocked origins (checked first by Chromium)
+    if (settings.blockedOrigins?.length) {
+      args.push(`--blocked-origins=${settings.blockedOrigins.join(',')}`);
     }
 
-    if (controls.blockedURLPatterns?.length) {
-      for (const pattern of controls.blockedURLPatterns) {
-        if (this.matchesURLPattern(url, pattern)) {
-          return { allowed: false, reason: `URL matches blocked pattern: ${pattern}` };
-        }
-      }
+    // Add allowed origins (only if specified - empty means allow all)
+    if (settings.allowedOrigins?.length) {
+      args.push(`--allowed-origins=${settings.allowedOrigins.join(',')}`);
     }
 
-    // If allowAllByDefault is true, only check allowlist if it exists
-    if (controls.allowAllByDefault) {
-      return { allowed: true };
-    }
-
-    // If allowAllByDefault is false, must be on allowlist
-    if (controls.allowedDomains?.length) {
-      for (const allowedDomain of controls.allowedDomains) {
-        if (this.matchesDomainPattern(domain, allowedDomain)) {
-          return { allowed: true };
-        }
-      }
-    }
-
-    if (controls.allowedURLPatterns?.length) {
-      for (const pattern of controls.allowedURLPatterns) {
-        if (this.matchesURLPattern(url, pattern)) {
-          return { allowed: true };
-        }
-      }
-    }
-
-    // If we reach here and allowAllByDefault is false, deny access
-    return { allowed: false, reason: `Domain ${domain} is not on the allowlist` };
+    return args;
   }
 
-  private matchesDomainPattern(domain: string, pattern: string): boolean {
-    // Convert wildcard pattern to regex
-    // *.example.com -> ^.*\.example\.com$
-    // example.com -> ^example\.com$
-    const escapedPattern = pattern
-      .replace(/\./g, '\\.')
-      .replace(/\*/g, '.*');
-    const regex = new RegExp(`^${escapedPattern}$`, 'i');
-    return regex.test(domain);
-  }
-
-  private matchesURLPattern(url: string, pattern: string): boolean {
-    // Simple wildcard matching for URL patterns
-    const escapedPattern = pattern
-      .replace(/\./g, '\\.')
-      .replace(/\*/g, '.*')
-      .replace(/\?/g, '\\?');
-    const regex = new RegExp(`^${escapedPattern}$`, 'i');
-    return regex.test(url);
-  }
-
-  public getNetworkAccessControls(profileId: string): NetworkAccessControls | null {
+  public getSecuritySettings(profileId: string): BrowserSecuritySettings | null {
     const profile = this.profiles.get(profileId);
-    return profile?.settings.networkAccessControls || null;
+    return profile?.settings.securitySettings || null;
   }
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
@@ -402,30 +344,31 @@ export class BrowserProfileService {
         name: 'Local Browser Profile',
         description: 'Restricted to localhost endpoints only',
         settings: {
-          networkAccessControls: {
-            allowAllByDefault: false,
-            allowedDomains: ['localhost', '127.0.0.1', '*.local'],
-            blockedDomains: [],
-            allowedURLPatterns: ['http://localhost:*', 'http://127.0.0.1:*', 'https://localhost:*', 'https://127.0.0.1:*'],
-            blockExternalImages: false,
-            blockExternalScripts: false,
-            blockThirdPartyCookies: true
+          securitySettings: {
+            allowedOrigins: [
+              'http://localhost:*',
+              'https://localhost:*',
+              'http://127.0.0.1:*',
+              'https://127.0.0.1:*',
+              'http://*.local:*',
+              'https://*.local:*'
+            ]
           }
         }
       });
 
-      // Create Global Browser Profile (full internet access)
+      // Create Global Browser Profile (basic security)
       await this.createProfile({
         name: 'Global Browser Profile',
-        description: 'Full internet access with basic security',
+        description: 'Full internet access with basic ad/tracker blocking',
         settings: {
-          networkAccessControls: {
-            allowAllByDefault: true,
-            blockedDomains: ['*.ads.com', '*.tracker.com', '*.malware.com', '*.phishing.com'],
-            allowedDomains: [],
-            blockExternalImages: false,
-            blockExternalScripts: false,
-            blockThirdPartyCookies: true
+          securitySettings: {
+            blockedOrigins: [
+              'https://*.ads.com',
+              'https://*.doubleclick.net',
+              'https://*.googleadservices.com',
+              'https://*.googlesyndication.com'
+            ]
           }
         }
       });

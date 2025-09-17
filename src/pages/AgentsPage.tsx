@@ -1,8 +1,8 @@
 /* eslint-disable max-lines */
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Edit2, HardDrive, Search, Trash2, Upload } from 'lucide-react';
+import { Edit2, HardDrive, Search, Terminal, Trash2, Upload } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
@@ -10,7 +10,9 @@ import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
+import { API_CONFIG } from '../config/api';
 import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
 import { useGemini } from '../hooks/useGemini';
 import {
   canAccessOrgAgents,
@@ -40,6 +42,68 @@ const DEFAULT_AGENT_IDS = [
   'hidden-browser-launcher',
   'hidden-browser-launcher-visible',
 ];
+
+// Company configuration for Enable Locally modal
+const COMPANY_CONFIGS = {
+  anthropic: {
+    id: 'anthropic',
+    name: 'Anthropic',
+    icon: <img src="/anthropic.png" alt="Anthropic" className="w-5 h-5 rounded" />,
+    products: [
+      {
+        id: 'claude-desktop',
+        name: 'Claude Desktop',
+        description: 'MCP Server integration with Claude Desktop application',
+        icon: <img src="/claude.png" alt="Claude Desktop" className="w-4 h-4 rounded" />,
+      },
+      {
+        id: 'claude-cli',
+        name: 'Claude CLI',
+        description: 'Command line interface for Claude AI',
+        icon: <Terminal className="w-4 h-4 text-orange-600 dark:text-orange-400" />,
+      },
+    ],
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI',
+    icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-5 h-5 rounded" />,
+    products: [
+      {
+        id: 'codex-cli',
+        name: 'Codex CLI',
+        description: 'Code generation and completion via OpenAI CLI',
+        icon: <Terminal className="w-4 h-4 text-green-600 dark:text-green-400" />,
+      },
+    ],
+  },
+  google: {
+    id: 'google',
+    name: 'Google',
+    icon: <img src="/google.png" alt="Google" className="w-5 h-5 rounded" />,
+    products: [
+      {
+        id: 'gemini-cli',
+        name: 'Gemini CLI',
+        description: 'MCP server integration with Gemini AI',
+        icon: <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
+      },
+    ],
+  },
+  xai: {
+    id: 'xai',
+    name: 'xAI',
+    icon: <img src="/xai.png" alt="xAI" className="w-5 h-5 rounded" />,
+    products: [
+      {
+        id: 'grok-cli',
+        name: 'Grok CLI',
+        description: 'Future integration with Grok AI (coming soon)',
+        icon: <Terminal className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+      },
+    ],
+  },
+} as const;
 
 export function AgentsPage() {
   const {
@@ -146,18 +210,24 @@ export function AgentsPage() {
 
   // Publish modal state
   const [showPublishModal, setShowPublishModal] = useState(false);
-  const [claudeConfigStatus, setClaudeConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
 
   // Enable Locally modal state
   const [showEnableLocallyModal, setShowEnableLocallyModal] = useState(false);
-  const [enableLocallyActiveTab, setEnableLocallyActiveTab] = useState<
-    'claude' | 'chatgpt' | 'gemini'
-  >('claude');
-  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
+  const [activeCompanyTab, setActiveCompanyTab] = useState<
+    'anthropic' | 'openai' | 'google' | 'xai'
+  >('anthropic');
+  type ActiveProductsState = {
+    anthropic: 'claude-desktop' | 'claude-cli';
+    openai: 'codex-cli';
+    google: 'gemini-cli';
+    xai: 'grok-cli';
+  };
+  const [activeProducts, setActiveProducts] = useState<ActiveProductsState>({
+    anthropic: 'claude-desktop',
+    openai: 'codex-cli',
+    google: 'gemini-cli',
+    xai: 'grok-cli',
+  });
 
   useEffect(() => {
     if (!pendingAction) return;
@@ -192,8 +262,56 @@ export function AgentsPage() {
   const {
     configStatus: geminiConfigStatus,
     instructions: geminiInstructions,
+    mcpStatus,
     startGeminiCLI,
+    checkMCPStatus,
+    configureMCP,
+    disableMCP,
   } = useGemini();
+
+  // Use Claude Desktop hook
+  const {
+    configStatus: claudeConfigStatus,
+    claudeStatus,
+    checkClaudeDesktopStatus,
+    configureClaudeDesktop,
+    disableClaudeDesktop,
+  } = useClaudeDesktop();
+
+  // Check status when Enable Locally modal opens or company/product changes
+  useEffect(() => {
+    if (showEnableLocallyModal && current?.id) {
+      const checkCurrentProductStatus = async () => {
+        try {
+          if (activeCompanyTab === 'anthropic' && activeProducts.anthropic === 'claude-desktop') {
+            await checkClaudeDesktopStatus(current.id);
+          } else if (activeCompanyTab === 'google' && activeProducts.google === 'gemini-cli') {
+            await checkMCPStatus(current.id);
+          }
+          // TODO: Add status checking for other products when implemented
+        } catch (error) {
+          console.error(
+            'Failed to check status for',
+            activeCompanyTab,
+            activeProducts[activeCompanyTab],
+            ':',
+            error
+          );
+        }
+      };
+
+      // Add a small delay to prevent immediate requests on modal open
+      const timeoutId = setTimeout(checkCurrentProductStatus, 200);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [
+    showEnableLocallyModal,
+    current?.id,
+    activeCompanyTab,
+    activeProducts,
+    checkMCPStatus,
+    checkClaudeDesktopStatus,
+  ]);
 
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -212,51 +330,134 @@ export function AgentsPage() {
 
   const enableForClaude = async () => {
     if (!current) return;
-    try {
-      setClaudeConfigStatus('configuring');
-      const result = await api.configureClaudeDesktop(current.id, { autoRestart: true });
-      if (result.success) {
-        setClaudeConfigStatus('success');
-        let timeout = 3000;
-        if (result.cleanedUpServers && result.cleanedUpServers.length > 0) timeout = 5000;
-        if (result.restartAttempted && result.restartSucceeded) timeout = 4000;
-        else if (result.restartAttempted && !result.restartSucceeded) timeout = 6000;
-        setTimeout(() => setClaudeConfigStatus('idle'), timeout);
-      } else {
-        console.error('Configure Claude failed:', result.error || 'Unknown error');
-        setClaudeConfigStatus('error');
-        setTimeout(() => setClaudeConfigStatus('idle'), 5000);
-      }
-    } catch (error) {
-      console.error('Failed to configure Claude Desktop:', error);
-      setClaudeConfigStatus('error');
-      setTimeout(() => setClaudeConfigStatus('idle'), 5000);
-    }
-  };
-
-  const enableForChatGPT = async () => {
-    if (!current) return;
-    try {
-      setChatgptConfigStatus('configuring');
-      const result = await api.configureChatGPTDesktop();
-      if (result.success) {
-        setChatgptConfigStatus('success');
-        setTimeout(() => setChatgptConfigStatus('idle'), 5000);
-      } else {
-        console.error('Configure ChatGPT Desktop failed:', result.error || 'Unknown error');
-        setChatgptConfigStatus('error');
-        setTimeout(() => setChatgptConfigStatus('idle'), 5000);
-      }
-    } catch (error) {
-      console.error('Failed to configure ChatGPT Desktop:', error);
-      setChatgptConfigStatus('error');
-      setTimeout(() => setChatgptConfigStatus('idle'), 5000);
-    }
+    await configureClaudeDesktop(current.id, true);
   };
 
   const enableForGemini = async () => {
     if (!current) return;
-    await startGeminiCLI(current.id);
+    // Configure MCP and then automatically start Gemini CLI
+    await configureMCP(current.id, true); // Configure with auto-cleanup
+    await startGeminiCLI(current.id); // Automatically start after configuration
+  };
+
+  const disableForGemini = async () => {
+    if (!current) return;
+    await disableMCP(current.id);
+  };
+
+  const disableForClaude = async () => {
+    if (!current) return;
+    await disableClaudeDesktop(current.id, true);
+  };
+
+  const startClaudeDesktop = async () => {
+    if (!current) return;
+    // For now, just call configure with autoRestart=true to start Claude Desktop
+    await configureClaudeDesktop(current.id, true);
+  };
+
+  const baseApiUrl = useMemo(() => API_CONFIG.BASE_URL.replace(/\/$/, ''), []);
+
+  const handleCopy = (value: string | undefined) => {
+    if (!value) return;
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(value).catch(error => {
+        console.error('Failed to copy text:', error);
+      });
+    }
+  };
+
+  const cliSnippets = useMemo(() => {
+    if (!current)
+      return {} as Record<
+        string,
+        { description: string; command?: string; notes?: string[]; disabled?: boolean }
+      >;
+
+    const localMcpUrl = `${baseApiUrl}/${current.id}/mcp`;
+    const executeEndpoint = `${baseApiUrl}/agents/${current.id}/tools/execute`;
+    const defaultServerName = current.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+
+    return {
+      'claude-cli': {
+        description:
+          'Replace any existing aglit registrations, then add this agent under a consistent name.',
+        command: `claude mcp list | awk 'NR>1 {print $1}' | grep '^aglit-' | while read -r existing; do
+  claude mcp remove "$existing"
+done
+claude mcp add aglit-${defaultServerName} \\
+  "node dist-electron/electron/mcp-server/standalone.js --agent-id ${current.id}"`,
+        notes: [
+          'Run from the project root so the standalone MCP server path resolves correctly.',
+          'Requires Claude CLI 0.3.0+ with the MCP beta turned on in Anthropic settings.',
+          `Manual fallback: POST JSON-RPC payloads to ${executeEndpoint}.`,
+        ],
+      },
+      'gemini-cli': {
+        description: "Start Gemini CLI restricted to this agent's MCP server.",
+        command: `gemini --allowed-mcp-server-names ${mcpStatus?.serverName || defaultServerName}`,
+        notes: [
+          'The server name comes from `gemini mcp list`. Use the command above after configuring MCP for this agent.',
+        ],
+      },
+      'codex-cli': {
+        description: "Invoke OpenAI's CLI with a direct MCP tool call to this agent.",
+        command: `openai responses create \\
+  --model gpt-4.1-mini \\
+  --input "List the tools you can call." \\
+  --tools '[{"type":"mcp","name":"${defaultServerName}","server":{"url":"${localMcpUrl}","transport":"http"}}]'`,
+        notes: ['Set OPENAI_API_KEY in your environment before running this command.'],
+      },
+      'grok-cli': {
+        description:
+          'Grok CLI integration is coming soon. Use the SDK snippet once xAI releases MCP tooling.',
+        disabled: true,
+      },
+    } satisfies Record<
+      string,
+      { description: string; command?: string; notes?: string[]; disabled?: boolean }
+    >;
+  }, [baseApiUrl, current, mcpStatus?.serverName]);
+
+  const renderCliSnippet = (productId: string) => {
+    const snippet = cliSnippets[productId];
+    if (!snippet) return null;
+
+    return (
+      <div className="mt-4 space-y-2">
+        <p className="text-xs text-neutral-700 dark:text-neutral-300">{snippet.description}</p>
+        {snippet.command && !snippet.disabled ? (
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Run in terminal
+              </span>
+              <button
+                onClick={() => handleCopy(snippet.command)}
+                className="px-2 py-1 text-xs bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded hover:bg-neutral-300 dark:hover:bg-neutral-700 transition-colors"
+              >
+                Copy
+              </button>
+            </div>
+            <pre className="text-xs text-neutral-800 dark:text-neutral-200 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 whitespace-pre overflow-x-auto">
+              {snippet.command}
+            </pre>
+          </div>
+        ) : null}
+        {snippet.notes && snippet.notes.length > 0 && (
+          <ul className="text-xs text-neutral-600 dark:text-neutral-400 space-y-1 list-disc list-inside">
+            {snippet.notes.map((note, index) => (
+              <li key={`${productId}-note-${index}`}>{note}</li>
+            ))}
+          </ul>
+        )}
+        {snippet.disabled && (
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            Command templates will appear here once the CLI is available.
+          </p>
+        )}
+      </div>
+    );
   };
 
   // Get all available tools from the tools endpoint for tool selection
@@ -852,180 +1053,409 @@ export function AgentsPage() {
                       </button>
                     </div>
 
-                    {/* Tab Navigation */}
+                    {/* Company Tab Navigation */}
                     <FlexibleTabs
-                      tabs={[
-                        {
-                          id: 'claude',
-                          name: 'Claude',
-                          icon: <img src="/claude.png" alt="Claude" className="w-5 h-5 rounded" />,
-                        },
-                        // {
-                        //   id: 'chatgpt',
-                        //   name: 'ChatGPT',
-                        //   icon: (
-                        //     <img
-                        //       src="/chat-gpt.png"
-                        //       alt="ChatGPT"
-                        //       className="w-5 h-5 rounded"
-                        //     />
-                        //   )
-                        // },
-                        {
-                          id: 'gemini',
-                          name: 'Gemini',
-                          icon: (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 text-[10px] font-bold">
-                              G
-                            </span>
-                          ),
-                        },
-                      ]}
-                      activeTab={enableLocallyActiveTab}
+                      tabs={Object.values(COMPANY_CONFIGS).map(company => ({
+                        id: company.id,
+                        name: company.name,
+                        icon: company.icon,
+                      }))}
+                      activeTab={activeCompanyTab}
                       onTabChange={tabId =>
-                        setEnableLocallyActiveTab(tabId as 'claude' | 'chatgpt' | 'gemini')
+                        setActiveCompanyTab(tabId as 'anthropic' | 'openai' | 'google' | 'xai')
                       }
                       variant="pills"
                     />
 
                     {/* Content */}
-                    <div className="p-6">
-                      {/* Claude Section */}
-                      {enableLocallyActiveTab === 'claude' && (
-                        <div>
-                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                            Claude (MCP Server)
-                          </h3>
-                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                            Enabling will restart Claude Desktop. After it restarts, manually enable
-                            this agent in Claude's Tool section.
-                          </p>
-                          <div className="mb-4">
-                            <img
-                              src="/anthropic-local-guide.png"
-                              alt="Claude Desktop Tool Enable Guide"
-                              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600"
-                            />
-                          </div>
-                          <GradientButton
-                            variant="light"
-                            className="w-full shine-button"
-                            size="md"
-                            onClick={enableForClaude}
-                            disabled={claudeConfigStatus === 'configuring'}
-                          >
-                            {claudeConfigStatus === 'configuring' && 'Publishing & Restarting...'}
-                            {claudeConfigStatus === 'success' && '✅ Published to Claude'}
-                            {claudeConfigStatus === 'error' && '❌ Enable Failed - Try Again'}
-                            {claudeConfigStatus === 'idle' && 'Enable for Claude'}
-                          </GradientButton>
-                        </div>
-                      )}
-
-                      {/* ChatGPT Section */}
-                      {enableLocallyActiveTab === 'chatgpt' && (
-                        <div>
-                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                            ChatGPT (MCP Server)
-                          </h3>
-                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                            ChatGPT Desktop requires manual setup. Click below to prepare the MCP
-                            server, then manually add it in ChatGPT Settings &gt; Connectors.
-                          </p>
-                          <GradientButton
-                            variant="light"
-                            className="w-full shine-button"
-                            size="md"
-                            onClick={enableForChatGPT}
-                            disabled={chatgptConfigStatus === 'configuring'}
-                          >
-                            {chatgptConfigStatus === 'configuring' && 'Configuring...'}
-                            {chatgptConfigStatus === 'success' && '✅ Configured'}
-                            {chatgptConfigStatus === 'error' && '❌ Failed - Try Again'}
-                            {chatgptConfigStatus === 'idle' && 'Enable for ChatGPT'}
-                          </GradientButton>
-
-                          {/* Show success message */}
-                          {chatgptConfigStatus === 'success' && (
-                            <div className="mt-4 p-4 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
-                              <div className="flex items-center gap-2 mb-2">
-                                <span className="text-green-600 dark:text-green-400">✅</span>
-                                <h4 className="text-xs font-semibold text-green-900 dark:text-green-100">
-                                  Configuration Complete
-                                </h4>
+                    <div className="p-6 bg-neutral-50 dark:bg-neutral-900">
+                      {/* Current Company Content */}
+                      {Object.entries(COMPANY_CONFIGS).map(
+                        ([companyId, company]) =>
+                          activeCompanyTab === companyId && (
+                            <div key={companyId}>
+                              {/* Product Pills Navigation */}
+                              <div className="mb-4">
+                                <div className="flex gap-2">
+                                  {company.products.map(product => (
+                                    <button
+                                      key={product.id}
+                                      onClick={() =>
+                                        setActiveProducts(prev => {
+                                          const key = companyId as keyof ActiveProductsState;
+                                          return {
+                                            ...prev,
+                                            [key]: product.id,
+                                          } as ActiveProductsState;
+                                        })
+                                      }
+                                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                                        activeProducts[companyId as keyof typeof activeProducts] ===
+                                        product.id
+                                          ? 'bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300'
+                                          : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                                      }`}
+                                    >
+                                      {product.icon}
+                                      {product.name}
+                                    </button>
+                                  ))}
+                                </div>
                               </div>
-                              <p className="text-xs text-green-700 dark:text-green-300 mb-2">
-                                ChatGPT Desktop has been configured to use this agent. Please
-                                restart ChatGPT Desktop to see the new MCP tools.
-                              </p>
-                              <div className="text-xs text-green-600 dark:text-green-400">
-                                <p>• Configuration written to ChatGPT Desktop</p>
-                                <p>• Agent tools available after restart</p>
-                                <p>• Requires ChatGPT Plus/Pro/Team/Enterprise</p>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
 
-                      {/* Gemini Section */}
-                      {enableLocallyActiveTab === 'gemini' && (
-                        <div>
-                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                            Gemini CLI (MCP Server)
-                          </h3>
-                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                            Launch Gemini CLI with your agent's MCP server in a new terminal window.
-                            This enables testing your agent locally with Google's Gemini models.
-                          </p>
-                          <GradientButton
-                            variant="light"
-                            className="w-full shine-button"
-                            size="md"
-                            onClick={enableForGemini}
-                            disabled={geminiConfigStatus === 'configuring'}
-                          >
-                            {geminiConfigStatus === 'configuring' && 'Launching Terminal...'}
-                            {geminiConfigStatus === 'success' && '✅ Terminal Launched'}
-                            {geminiConfigStatus === 'error' && '❌ Launch Failed - Try Again'}
-                            {geminiConfigStatus === 'idle' && 'Launch Gemini CLI'}
-                          </GradientButton>
+                              {/* Product Content */}
+                              {company.products.map(
+                                product =>
+                                  activeProducts[companyId as keyof typeof activeProducts] ===
+                                    product.id && (
+                                    <div key={product.id}>
+                                      <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                                        {product.name}
+                                      </h3>
+                                      <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                                        {product.description}
+                                      </p>
 
-                          {/* Show instructions when available */}
-                          {geminiInstructions && (
-                            <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                              <div className="flex items-center justify-between mb-2">
-                                <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                                  {geminiConfigStatus === 'success'
-                                    ? 'Terminal Launched Successfully'
-                                    : 'Manual Setup Instructions'}
-                                </h4>
-                                <button
-                                  onClick={() => navigator.clipboard.writeText(geminiInstructions)}
-                                  className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
-                                >
-                                  Copy
-                                </button>
-                              </div>
-                              <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                                {geminiInstructions}
-                              </pre>
-                              {geminiConfigStatus === 'success' && (
-                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                                  Gemini CLI is now running in a new terminal window. Your agent's
-                                  tools are available for testing.
-                                </p>
+                                      {/* Product-specific content */}
+                                      {companyId === 'anthropic' &&
+                                        product.id === 'claude-desktop' && (
+                                          <div>
+                                            {/* Claude Desktop Status */}
+                                            {claudeStatus && (
+                                              <div className="mb-3">
+                                                {!claudeStatus.available && (
+                                                  <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">
+                                                    ⚠️ Claude Desktop configuration not found.
+                                                    Install Claude Desktop from claude.ai
+                                                  </p>
+                                                )}
+                                                {claudeStatus.available &&
+                                                  claudeStatus.configured && (
+                                                    <p className="text-xs text-green-600 dark:text-green-400 mb-2">
+                                                      ✅ MCP server configured as "
+                                                      {claudeStatus.serverName}"
+                                                      {claudeStatus.otherServers &&
+                                                        claudeStatus.otherServers.length > 0 && (
+                                                          <span className="text-neutral-600 dark:text-neutral-400">
+                                                            {' '}
+                                                            ({claudeStatus.totalServers} total
+                                                            server
+                                                            {claudeStatus.totalServers! > 1
+                                                              ? 's'
+                                                              : ''}
+                                                            )
+                                                          </span>
+                                                        )}
+                                                    </p>
+                                                  )}
+                                                {claudeStatus.available &&
+                                                  !claudeStatus.configured && (
+                                                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
+                                                      Ready to configure MCP server for this agent
+                                                    </p>
+                                                  )}
+                                              </div>
+                                            )}
+
+                                            <div className="mb-4">
+                                              <img
+                                                src="/anthropic-local-guide.png"
+                                                alt="Claude Desktop Tool Enable Guide"
+                                                className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600"
+                                              />
+                                            </div>
+
+                                            {/* Status messages */}
+                                            {claudeConfigStatus === 'success' && (
+                                              <div className="mb-3 p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
+                                                <p className="text-xs text-green-600 dark:text-green-400">
+                                                  ✅ Published to Claude Desktop. Enable this agent
+                                                  in Claude's Tool section.
+                                                </p>
+                                              </div>
+                                            )}
+
+                                            {claudeConfigStatus === 'error' && (
+                                              <div className="mb-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
+                                                <p className="text-xs text-red-600 dark:text-red-400">
+                                                  ❌ Configuration failed. Please try again.
+                                                </p>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+
+                                      {companyId === 'anthropic' && product.id === 'claude-cli' && (
+                                        <div>
+                                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                                            Launch Claude CLI in your terminal with this agent's
+                                            context for local development and testing.
+                                          </p>
+                                          {renderCliSnippet('claude-cli')}
+                                        </div>
+                                      )}
+
+                                      {companyId === 'google' && product.id === 'gemini-cli' && (
+                                        <div>
+                                          {/* Gemini Status */}
+                                          {mcpStatus && (
+                                            <div className="mb-3">
+                                              {!mcpStatus.available && (
+                                                <p className="text-xs text-amber-600 dark:text-amber-400 mb-2">
+                                                  ⚠️ Gemini CLI not installed. Install with: npm
+                                                  install -g @google-ai/generative-ai-cli
+                                                </p>
+                                              )}
+                                              {mcpStatus.available && mcpStatus.configured && (
+                                                <p className="text-xs text-green-600 dark:text-green-400 mb-2">
+                                                  ✅ MCP server configured as "
+                                                  {mcpStatus.serverName}"
+                                                  {mcpStatus.otherServers &&
+                                                    mcpStatus.otherServers.length > 0 && (
+                                                      <span className="text-neutral-600 dark:text-neutral-400">
+                                                        {' '}
+                                                        (removed {
+                                                          mcpStatus.otherServers.length
+                                                        }{' '}
+                                                        other server
+                                                        {mcpStatus.otherServers.length > 1
+                                                          ? 's'
+                                                          : ''}
+                                                        )
+                                                      </span>
+                                                    )}
+                                                </p>
+                                              )}
+                                              {mcpStatus.available && !mcpStatus.configured && (
+                                                <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
+                                                  Ready to configure MCP server for this agent
+                                                </p>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                                            {mcpStatus?.configured
+                                              ? "Your agent is configured with Gemini CLI. Use the Start button below to launch Gemini with only this agent's tools."
+                                              : 'Configure this agent with Gemini CLI to enable local testing. This will remove other MCP servers to ensure tool isolation.'}
+                                          </p>
+
+                                          {/* Show instructions when available */}
+                                          {geminiInstructions && (
+                                            <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                                              <div className="flex items-center justify-between mb-2">
+                                                <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                                                  {geminiConfigStatus === 'success'
+                                                    ? 'Terminal Launched Successfully'
+                                                    : 'Manual Setup Instructions'}
+                                                </h4>
+                                                <button
+                                                  onClick={() =>
+                                                    navigator.clipboard.writeText(
+                                                      geminiInstructions
+                                                    )
+                                                  }
+                                                  className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                                                >
+                                                  Copy
+                                                </button>
+                                              </div>
+                                              <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                                                {geminiInstructions}
+                                              </pre>
+                                              {geminiConfigStatus === 'success' && (
+                                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                                                  Gemini CLI is now running in a new terminal
+                                                  window. Your agent's tools are available for
+                                                  testing.
+                                                </p>
+                                              )}
+                                              {geminiConfigStatus === 'error' && (
+                                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                                                  Terminal launch failed. Please run the command
+                                                  above manually in your terminal.
+                                                </p>
+                                              )}
+                                            </div>
+                                          )}
+                                          {renderCliSnippet('gemini-cli')}
+                                        </div>
+                                      )}
+
+                                      {companyId === 'openai' && product.id === 'codex-cli' && (
+                                        <div>
+                                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                                            Launch OpenAI CLI with Codex model for code generation
+                                            and completion tasks.
+                                          </p>
+                                          {renderCliSnippet('codex-cli')}
+                                        </div>
+                                      )}
+
+                                      {companyId === 'xai' && product.id === 'grok-cli' && (
+                                        <div>
+                                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                                            Grok CLI integration coming soon. Stay tuned for xAI's
+                                            developer tools.
+                                          </p>
+                                          {renderCliSnippet('grok-cli')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
                               )}
-                              {geminiConfigStatus === 'error' && (
-                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                                  Terminal launch failed. Please run the command above manually in
-                                  your terminal.
-                                </p>
-                              )}
                             </div>
-                          )}
-                        </div>
+                          )
                       )}
+                    </div>
+
+                    {/* Modal Footer with Action Buttons */}
+                    <div className="border-t border-neutral-200 dark:border-neutral-700 px-6 py-4">
+                      <div className="flex items-center justify-between">
+                        {/* Company/Product Footer */}
+                        {Object.entries(COMPANY_CONFIGS).map(
+                          ([companyId, company]) =>
+                            activeCompanyTab === companyId && (
+                              <React.Fragment key={companyId}>
+                                {/* Anthropic Footer */}
+                                {companyId === 'anthropic' && (
+                                  <>
+                                    <button
+                                      onClick={disableForClaude}
+                                      disabled={claudeConfigStatus === 'configuring'}
+                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                    >
+                                      {claudeConfigStatus === 'configuring'
+                                        ? 'Removing...'
+                                        : 'Disable Agent'}
+                                    </button>
+                                    <div className="flex gap-2">
+                                      {activeProducts.anthropic === 'claude-desktop' && (
+                                        <GradientButton
+                                          onClick={enableForClaude}
+                                          disabled={
+                                            claudeConfigStatus === 'configuring' ||
+                                            !claudeStatus?.available
+                                          }
+                                          variant="light"
+                                          size="md"
+                                          className="shine-button"
+                                        >
+                                          {claudeConfigStatus === 'configuring' && 'Enabling...'}
+                                          {claudeConfigStatus === 'success' && '✅ Enabled'}
+                                          {claudeConfigStatus === 'error' &&
+                                            'Enable for Claude Desktop'}
+                                          {claudeConfigStatus === 'idle' &&
+                                            (!claudeStatus?.available
+                                              ? 'Install Claude Desktop'
+                                              : 'Enable for Claude Desktop')}
+                                        </GradientButton>
+                                      )}
+                                      {activeProducts.anthropic === 'claude-cli' && (
+                                        <GradientButton
+                                          onClick={() => {
+                                            /* TODO: Implement startClaudeCLI */
+                                          }}
+                                          disabled={false}
+                                          variant="light"
+                                          size="md"
+                                          className="shine-button"
+                                        >
+                                          Enable for Claude CLI
+                                        </GradientButton>
+                                      )}
+                                    </div>
+                                  </>
+                                )}
+
+                                {/* Google Footer */}
+                                {companyId === 'google' && (
+                                  <>
+                                    <button
+                                      onClick={disableForGemini}
+                                      disabled={
+                                        geminiConfigStatus === 'configuring' ||
+                                        !mcpStatus?.configured
+                                      }
+                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                    >
+                                      {geminiConfigStatus === 'configuring'
+                                        ? 'Removing...'
+                                        : 'Disable Agent'}
+                                    </button>
+                                    <GradientButton
+                                      onClick={enableForGemini}
+                                      disabled={
+                                        geminiConfigStatus === 'configuring' ||
+                                        !mcpStatus?.available
+                                      }
+                                      variant="light"
+                                      size="md"
+                                      className="shine-button"
+                                    >
+                                      {geminiConfigStatus === 'configuring' && 'Enabling...'}
+                                      {geminiConfigStatus === 'success' && '✅ Enabled'}
+                                      {geminiConfigStatus === 'error' && 'Enable for Gemini CLI'}
+                                      {geminiConfigStatus === 'idle' &&
+                                        (!mcpStatus?.available
+                                          ? 'Install Gemini CLI'
+                                          : 'Enable for Gemini CLI')}
+                                    </GradientButton>
+                                  </>
+                                )}
+
+                                {/* OpenAI Footer */}
+                                {companyId === 'openai' && (
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        /* TODO: Implement disableOpenAI */
+                                      }}
+                                      disabled={false}
+                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                    >
+                                      Disable Agent
+                                    </button>
+                                    <GradientButton
+                                      onClick={() => {
+                                        /* TODO: Implement startCodexCLI */
+                                      }}
+                                      disabled={false}
+                                      variant="light"
+                                      size="md"
+                                      className="shine-button"
+                                    >
+                                      Enable for Codex CLI
+                                    </GradientButton>
+                                  </>
+                                )}
+
+                                {/* xAI Footer */}
+                                {companyId === 'xai' && (
+                                  <>
+                                    <button
+                                      disabled={true}
+                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                    >
+                                      Coming Soon
+                                    </button>
+                                    <GradientButton
+                                      onClick={() => {
+                                        /* TODO: Future implementation */
+                                      }}
+                                      disabled={true}
+                                      variant="light"
+                                      size="md"
+                                      className="shine-button"
+                                    >
+                                      Enable for Grok CLI
+                                    </GradientButton>
+                                  </>
+                                )}
+                              </React.Fragment>
+                            )
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>,

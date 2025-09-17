@@ -5,7 +5,7 @@
 
 import { promises as fs } from 'fs';
 import fetch from 'node-fetch';
-import { FormData } from 'formdata-node';
+// Use Node.js built-in FormData (available in Node 18+)
 import { CompressedMedia, UploadServiceConfig } from '../types';
 
 export class UploadServiceManager {
@@ -149,7 +149,9 @@ export class UploadServiceManager {
     const fileName = filePath.split('/').pop() || 'file';
 
     const formData = new FormData();
-    formData.append('file', fileBuffer, fileName);
+    // Convert Buffer to Blob for Node.js FormData compatibility
+    const fileBlob = new Blob([new Uint8Array(fileBuffer)]);
+    formData.append('file', fileBlob, fileName);
 
     const response = await fetch(service.endpoint, {
       method: 'POST',
@@ -186,7 +188,9 @@ export class UploadServiceManager {
     const fileName = filePath.split('/').pop() || 'file';
 
     const formData = new FormData();
-    formData.append('file', fileBuffer, fileName);
+    // Convert Buffer to Blob for Node.js FormData compatibility
+    const fileBlob = new Blob([new Uint8Array(fileBuffer)]);
+    formData.append('file', fileBlob, fileName);
 
     const response = await fetch(service.endpoint, {
       method: 'POST',
@@ -234,7 +238,9 @@ export class UploadServiceManager {
     const fileName = filePath.split('/').pop() || 'file';
 
     const formData = new FormData();
-    formData.append('file', fileBuffer, fileName);
+    // Convert Buffer to Blob for Node.js FormData compatibility
+    const fileBlob = new Blob([new Uint8Array(fileBuffer)]);
+    formData.append('file', fileBlob, fileName);
 
     const response = await fetch(service.endpoint, {
       method: 'POST',

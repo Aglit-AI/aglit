@@ -2,6 +2,26 @@ import { useState } from 'react';
 
 import { getApiUrl } from '../config/api';
 
+interface GeminiStatusResult {
+  success: boolean;
+  configured: boolean;
+  available: boolean;
+  reason?: string;
+  serverName?: string;
+  totalServers?: number;
+  otherServers?: string[];
+}
+
+interface GeminiConfigureResult {
+  success: boolean;
+  message?: string;
+  error?: string;
+  serverName?: string;
+  removedServers?: string[];
+  isolationCommand?: string;
+  installInstructions?: string;
+}
+
 interface GeminiStartResult {
   success: boolean;
   message?: string;
@@ -40,6 +60,7 @@ export function useGemini() {
     'idle'
   );
   const [instructions, setInstructions] = useState('');
+  const [mcpStatus, setMcpStatus] = useState<GeminiStatusResult | null>(null);
 
   const startGeminiCLI = async (agentId: string): Promise<GeminiStartResult> => {
     setConfigStatus('configuring');
@@ -139,16 +160,152 @@ export function useGemini() {
     }
   };
 
+  const checkMCPStatus = async (agentId: string): Promise<GeminiStatusResult> => {
+    try {
+      const response = await fetch(getApiUrl(`/gemini/mcp-status/${agentId}`), {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      const result: GeminiStatusResult = await response.json();
+      setMcpStatus(result);
+      return result;
+    } catch (error) {
+      // Handle network errors gracefully
+      const isNetworkError =
+        error instanceof Error &&
+        (error.message.includes('Failed to fetch') ||
+          error.message.includes('ERR_INSUFFICIENT_RESOURCES'));
+
+      if (isNetworkError) {
+        console.warn('Network error checking MCP status, will retry later:', error.message);
+      } else {
+        console.error('Failed to check MCP status:', error);
+      }
+
+      const errorResult: GeminiStatusResult = {
+        success: false,
+        configured: false,
+        available: false,
+        reason: isNetworkError ? 'Network error, retrying...' : 'Failed to check status',
+      };
+      setMcpStatus(errorResult);
+      return errorResult;
+    }
+  };
+
+  const configureMCP = async (
+    agentId: string,
+    cleanupOthers = true
+  ): Promise<GeminiConfigureResult> => {
+    setConfigStatus('configuring');
+
+    try {
+      const response = await fetch(getApiUrl(`/gemini/mcp-configure/${agentId}`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ cleanupOthers }),
+      });
+
+      const result: GeminiConfigureResult = await response.json();
+
+      if (result.success) {
+        setConfigStatus('success');
+
+        let message = result.message || 'MCP server configured successfully';
+        if (result.removedServers && result.removedServers.length > 0) {
+          message += `\n\nRemoved ${result.removedServers.length} other MCP server(s): ${result.removedServers.join(', ')}`;
+        }
+        if (result.isolationCommand) {
+          message += `\n\nTo run with only this agent's tools:\n${result.isolationCommand}`;
+        }
+
+        setInstructions(message);
+
+        // Refresh status
+        await checkMCPStatus(agentId);
+
+        setTimeout(() => setConfigStatus('idle'), 5000);
+      } else {
+        setConfigStatus('error');
+        setInstructions(result.error || 'Failed to configure MCP server');
+        setTimeout(() => setConfigStatus('idle'), 5000);
+      }
+
+      return result;
+    } catch (error) {
+      console.error('Failed to configure MCP:', error);
+      setConfigStatus('error');
+      setInstructions('Failed to configure MCP server');
+      setTimeout(() => setConfigStatus('idle'), 5000);
+
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
+      };
+    }
+  };
+
+  const disableMCP = async (agentId: string): Promise<GeminiConfigureResult> => {
+    setConfigStatus('configuring');
+
+    try {
+      const response = await fetch(getApiUrl(`/gemini/mcp-configure/${agentId}`), {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      const result: GeminiConfigureResult = await response.json();
+
+      if (result.success) {
+        setConfigStatus('success');
+        setInstructions(result.message || 'MCP server removed successfully');
+
+        // Refresh status
+        await checkMCPStatus(agentId);
+
+        setTimeout(() => setConfigStatus('idle'), 3000);
+      } else {
+        setConfigStatus('error');
+        setInstructions(result.error || 'Failed to remove MCP server');
+        setTimeout(() => setConfigStatus('idle'), 5000);
+      }
+
+      return result;
+    } catch (error) {
+      console.error('Failed to disable MCP:', error);
+      setConfigStatus('error');
+      setInstructions('Failed to remove MCP server');
+      setTimeout(() => setConfigStatus('idle'), 5000);
+
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
+      };
+    }
+  };
+
   const resetState = () => {
     setConfigStatus('idle');
     setInstructions('');
+    setMcpStatus(null);
   };
 
   return {
     configStatus,
     instructions,
+    mcpStatus,
     startGeminiCLI,
     getGeminiInstructions,
+    checkMCPStatus,
+    configureMCP,
+    disableMCP,
     resetState,
   };
 }

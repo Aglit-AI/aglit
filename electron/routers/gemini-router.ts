@@ -67,10 +67,56 @@ export function createGeminiRouter(): Router {
       }
 
       // Construct the Gemini CLI command with MCP server
-      // Construct the Gemini CLI commands to setup and run with MCP server
-      const mcpServerName = `agent-${agentId}`;
-      const addServerCommand = `gemini mcp add ${mcpServerName} "node ${mcpServerPath} --agent-id ${agentId}"`;
-      const geminiCommand = `${addServerCommand} && gemini`;
+      // Use the new MCP server naming and isolation approach
+      const mcpServerName = `aglit-${agentId}`;
+
+      // Check if MCP server is configured
+      let serverConfigured = false;
+      try {
+        const { stdout } = await execAsync('gemini mcp list');
+        serverConfigured = stdout.includes(mcpServerName);
+      } catch (error) {
+        console.warn('Failed to check MCP server status:', error);
+      }
+
+      // If not configured, configure it first (with cleanup)
+      if (!serverConfigured) {
+        try {
+          const configResponse = await fetch(`http://localhost:8081/gemini/mcp-configure/${agentId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cleanupOthers: true })
+          });
+
+          if (!configResponse.ok) {
+            const configError = await configResponse.json();
+            throw new Error(`Failed to configure MCP server: ${configError.error || 'Unknown error'}`);
+          }
+        } catch (configError) {
+          console.error('Failed to configure MCP server:', configError);
+          return res.json({
+            success: false,
+            error: 'Failed to configure MCP server before starting',
+            fallbackInstructions: {
+              message: 'Please configure the MCP server first using the Configure button.',
+              command: 'Configure the agent first, then try starting again.',
+              steps: ['1. Click Configure Gemini button', '2. Wait for configuration to complete', '3. Try Start Gemini again']
+            }
+          });
+        }
+      }
+
+      // Get the full path to gemini to ensure it works in new Terminal windows
+      let geminiPath = 'gemini';
+      try {
+        const { stdout } = await execAsync('which gemini');
+        geminiPath = stdout.trim();
+      } catch (error) {
+        console.warn('Could not determine gemini path, using fallback');
+      }
+
+      // Launch Gemini with isolation (only this agent's tools)
+      const geminiCommand = `"${geminiPath}" --allowed-mcp-server-names ${mcpServerName}`;
 
       // Different terminal commands based on platform
       let terminalCommand: string = '';
@@ -283,6 +329,195 @@ export function createGeminiRouter(): Router {
       agentId,
       instructions
     });
+  });
+
+  /**
+   * Check MCP configuration status for an agent
+   */
+  router.get('/mcp-status/:agentId', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const mcpServerName = `aglit-${agentId}`;
+
+      // Check if Gemini CLI is available
+      let geminiAvailable = false;
+      try {
+        await execAsync('gemini --version');
+        geminiAvailable = true;
+      } catch (error) {
+        // Gemini not available
+      }
+
+      if (!geminiAvailable) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'Gemini CLI not installed'
+        });
+      }
+
+      // List current MCP servers
+      let mcpServers: any[] = [];
+      let agentConfigured = false;
+
+      try {
+        const { stdout } = await execAsync('gemini mcp list');
+        // Parse the output to check if our agent is configured
+        agentConfigured = stdout.includes(mcpServerName);
+
+        // Count total configured servers (strip ANSI color codes)
+        const lines = stdout.split('\n').filter(line => line.trim() && !line.includes('Configured MCP servers:'));
+        mcpServers = lines.map(line => {
+          // Remove ANSI color codes first
+          const cleanLine = line.replace(/\x1B\[[0-9;]*m/g, '');
+          const match = cleanLine.match(/^[\s\S]*?([^:]+):/);
+          return match ? match[1].trim() : null;
+        }).filter(Boolean);
+      } catch (error) {
+        // Error listing servers
+      }
+
+      res.json({
+        success: true,
+        configured: agentConfigured,
+        available: geminiAvailable,
+        serverName: mcpServerName,
+        totalServers: mcpServers.length,
+        otherServers: mcpServers.filter(name => name !== mcpServerName)
+      });
+
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred'
+      });
+    }
+  });
+
+  /**
+   * Configure MCP agent (add and cleanup others)
+   */
+  router.post('/mcp-configure/:agentId', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const { cleanupOthers = true } = req.body;
+
+      const mcpServerName = `aglit-${agentId}`;
+      const projectRoot = process.cwd();
+      const mcpServerPath = path.join(projectRoot, 'scripts/mcp-server-wrapper.sh');
+
+      // Check if Gemini CLI is available
+      try {
+        await execAsync('gemini --version');
+      } catch (error) {
+        return res.status(400).json({
+          success: false,
+          error: 'Gemini CLI not installed',
+          installInstructions: 'Run: npm install -g @google-ai/generative-ai-cli'
+        });
+      }
+
+      let removedServers: string[] = [];
+
+      // Remove other MCP servers if requested
+      if (cleanupOthers) {
+        try {
+          const { stdout } = await execAsync('gemini mcp list');
+          const lines = stdout.split('\n').filter(line => line.trim() && !line.includes('Configured MCP servers:'));
+
+          for (const line of lines) {
+            // Remove ANSI color codes first
+            const cleanLine = line.replace(/\x1B\[[0-9;]*m/g, '');
+            const match = cleanLine.match(/^[\s\S]*?([^:]+):/);
+            if (match) {
+              const serverName = match[1].trim();
+              if (serverName !== mcpServerName) {
+                try {
+                  await execAsync(`gemini mcp remove "${serverName}"`);
+                  removedServers.push(serverName);
+                } catch (removeError) {
+                  console.warn(`Failed to remove MCP server ${serverName}:`, removeError);
+                }
+              }
+            }
+          }
+        } catch (listError) {
+          console.warn('Failed to list existing MCP servers:', listError);
+        }
+      }
+
+      // Add our MCP server
+      const addCommand = `gemini mcp add "${mcpServerName}" "${mcpServerPath}" "--agent-id" "${agentId}"`;
+
+      try {
+        await execAsync(addCommand);
+
+        res.json({
+          success: true,
+          message: `MCP server configured for agent ${agentId}`,
+          serverName: mcpServerName,
+          removedServers,
+          isolationCommand: `gemini --allowed-mcp-server-names ${mcpServerName}`
+        });
+
+      } catch (addError) {
+        res.status(500).json({
+          success: false,
+          error: `Failed to add MCP server: ${addError instanceof Error ? addError.message : addError}`,
+          removedServers // Still report what we cleaned up
+        });
+      }
+
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred'
+      });
+    }
+  });
+
+  /**
+   * Remove MCP agent configuration
+   */
+  router.delete('/mcp-configure/:agentId', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const mcpServerName = `aglit-${agentId}`;
+
+      // Check if Gemini CLI is available
+      try {
+        await execAsync('gemini --version');
+      } catch (error) {
+        return res.status(400).json({
+          success: false,
+          error: 'Gemini CLI not installed'
+        });
+      }
+
+      // Remove the MCP server
+      try {
+        await execAsync(`gemini mcp remove "${mcpServerName}"`);
+
+        res.json({
+          success: true,
+          message: `MCP server removed for agent ${agentId}`,
+          serverName: mcpServerName
+        });
+
+      } catch (removeError) {
+        res.status(500).json({
+          success: false,
+          error: `Failed to remove MCP server: ${removeError instanceof Error ? removeError.message : removeError}`
+        });
+      }
+
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error occurred'
+      });
+    }
   });
 
   /**

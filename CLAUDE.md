@@ -272,6 +272,11 @@ npm run type-check       # Run TypeScript checks
 npm run lint             # Run linting
 ```
 
+#### Import Guidelines
+- **AVOID dynamic imports**: Do not use `await import()` in router handlers or services
+- **Use static imports**: All dependencies should be imported at the top of files
+- **Rationale**: Dynamic imports can cause issues with module resolution and complicate dependency management
+
 #### Persistent Development Environment
 
 **🚨 IMPORTANT**: Do not use `npm run dev`, `npm run dev:web`, or `npm run dev:electron` for development. Instead, maintain persistent processes and monitor logs.

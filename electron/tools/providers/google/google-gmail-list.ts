@@ -1,6 +1,6 @@
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types';
-import { GoogleToolBase } from './shared/google-tool-base';
+import { GoogleToolBase } from './google-tool-base';
 
 /**
  * Gmail List Messages Tool - Search and list messages from Gmail
@@ -15,17 +15,17 @@ export class GmailListTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        query: { 
-          type: 'string', 
-          description: 'Gmail search query. Use Gmail search operators like "from:user@example.com", "subject:meeting", "in:inbox", "is:unread", "has:attachment", etc. Leave empty to get recent messages.' 
+        query: {
+          type: 'string',
+          description: 'Gmail search query. Use Gmail search operators like "from:user@example.com", "subject:meeting", "in:inbox", "is:unread", "has:attachment", etc. Leave empty to get recent messages.'
         },
-        maxResults: { 
-          type: 'number', 
-          description: 'Maximum number of messages to return (default: 10, max: 50)' 
+        maxResults: {
+          type: 'number',
+          description: 'Maximum number of messages to return (default: 10, max: 50)'
         },
-        offset: { 
-          type: 'number', 
-          description: 'Number of messages to skip (for pagination)' 
+        offset: {
+          type: 'number',
+          description: 'Number of messages to skip (for pagination)'
         }
       },
       required: []
@@ -101,9 +101,9 @@ export class GmailListTool extends GoogleToolBase {
         });
       }
 
-      return this.createSuccessResult({ 
+      return this.createSuccessResult({
         messages: detailedMessages,
-        totalMessages: messages.length 
+        totalMessages: messages.length
       });
 
     } catch (error: any) {

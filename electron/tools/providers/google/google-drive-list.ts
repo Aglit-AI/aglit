@@ -1,6 +1,6 @@
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types';
-import { GoogleToolBase } from './shared/google-tool-base';
+import { GoogleToolBase } from './google-tool-base';
 
 /**
  * Google Drive Search Tool - Search for files in Google Drive by name, content, or properties
@@ -15,17 +15,17 @@ export class GoogleDriveListTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        query: { 
-          type: 'string', 
-          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Be BROAD in your searches to find all relevant files. Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'report\'", "fullText contains \'quarterly\'". Avoid mimeType filters - keep queries simple.' 
+        query: {
+          type: 'string',
+          description: 'Google Drive search query. Use "name contains \'term\'" to search filenames, "fullText contains \'term\'" to search document content, or combine with "and"/"or". Be BROAD in your searches to find all relevant files. Examples: "name contains \'resume\'", "fullText contains \'contact information\'", "name contains \'report\'", "fullText contains \'quarterly\'". Avoid mimeType filters - keep queries simple.'
         },
-        limit: { 
-          type: 'number', 
-          description: 'Maximum number of files to return (default: 20, max: 100)' 
+        limit: {
+          type: 'number',
+          description: 'Maximum number of files to return (default: 20, max: 100)'
         },
-        offset: { 
-          type: 'number', 
-          description: 'Number of files to skip (for pagination)' 
+        offset: {
+          type: 'number',
+          description: 'Number of files to skip (for pagination)'
         }
       },
       required: ['query']

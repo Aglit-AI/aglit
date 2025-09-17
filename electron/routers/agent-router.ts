@@ -280,6 +280,199 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
     }
   });
 
+  // Disable Claude Desktop agent configuration
+  router.delete('/:agentId/configure-claude', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { autoRestart = false } = req.body;
+
+      // Get agent details to find the server name
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ success: false, error: 'Agent not found' });
+      }
+
+      // Read current Claude Desktop config
+      const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+
+      let config: any = { mcpServers: {} };
+      let configExists = false;
+
+      // Read existing config if it exists
+      try {
+        if (fs.existsSync(claudeConfigPath)) {
+          const configContent = fs.readFileSync(claudeConfigPath, 'utf8');
+          config = JSON.parse(configContent);
+          configExists = true;
+          if (!config.mcpServers) {
+            config.mcpServers = {};
+          }
+        }
+      } catch (readError) {
+        return res.status(400).json({
+          success: false,
+          error: 'Could not read Claude Desktop configuration'
+        });
+      }
+
+      if (!configExists) {
+        return res.status(404).json({
+          success: false,
+          error: 'Claude Desktop configuration not found'
+        });
+      }
+
+      // Create server name (same logic as configure endpoint)
+      const serverName = agent.name ? agent.name.toLowerCase().replace(/\s+/g, '-') : agentId;
+
+      // Check if server exists
+      if (!config.mcpServers[serverName]) {
+        return res.status(404).json({
+          success: false,
+          error: `Agent "${agent.name || agentId}" is not configured in Claude Desktop`
+        });
+      }
+
+      // Remove the server
+      delete config.mcpServers[serverName];
+
+      // Write the updated config
+      try {
+        const configDir = path.dirname(claudeConfigPath);
+        if (!fs.existsSync(configDir)) {
+          fs.mkdirSync(configDir, { recursive: true });
+        }
+        fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
+      } catch (writeError) {
+        return res.status(500).json({
+          success: false,
+          error: 'Failed to update Claude Desktop configuration'
+        });
+      }
+
+      let message = `Agent "${agent.name || agentId}" removed from Claude Desktop.`;
+      let restartResult: any = { success: false };
+
+      // Restart Claude Desktop if requested
+      if (autoRestart) {
+        try {
+          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager');
+          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
+          restartResult = await claudeDesktopManager.restartClaudeDesktop();
+          if (restartResult.success) {
+            message += ` Claude Desktop restarted successfully.`;
+          } else {
+            message += ` Failed to restart Claude Desktop automatically. Please restart manually.`;
+          }
+        } catch (restartError) {
+          message += ` Failed to restart Claude Desktop automatically. Please restart manually.`;
+          restartResult = { success: false, error: String(restartError) };
+        }
+      } else {
+        message += ` Please restart Claude Desktop to see the changes.`;
+      }
+
+      res.json({
+        success: true,
+        message,
+        serverName,
+        restartAttempted: autoRestart,
+        restartSucceeded: restartResult?.success || false,
+        restartMethod: restartResult?.method,
+        restartError: restartResult?.error
+      });
+
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Failed to remove agent from Claude Desktop';
+      res.status(500).json({
+        success: false,
+        error: errorMessage
+      });
+    }
+  });
+
+  // Check Claude Desktop configuration status for this agent
+  router.get('/:agentId/claude-status', async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({
+          success: false,
+          configured: false,
+          available: false,
+          error: `Agent not found: ${agentId}`
+        });
+      }
+
+      const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+
+      // Check if Claude Desktop config exists
+      if (!fs.existsSync(claudeConfigPath)) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'Claude Desktop configuration file not found'
+        });
+      }
+
+      // Read existing config
+      let config: any = {};
+      try {
+        const configContent = fs.readFileSync(claudeConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+      } catch (readError) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'Could not read Claude Desktop configuration'
+        });
+      }
+
+      // Check if MCP servers section exists
+      if (!config.mcpServers) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'No MCP servers configured in Claude Desktop'
+        });
+      }
+
+      // Create server name (same logic as configure endpoint)
+      const serverName = agent.name ? agent.name.toLowerCase().replace(/\s+/g, '-') : agentId;
+
+      // Check if this agent's server exists
+      const isConfigured = !!config.mcpServers[serverName];
+
+      // Count total servers and get other server names
+      const allServers = Object.keys(config.mcpServers);
+      const otherServers = allServers.filter(name => name !== serverName);
+
+      res.json({
+        success: true,
+        configured: isConfigured,
+        available: true,
+        serverName: isConfigured ? serverName : undefined,
+        totalServers: allServers.length,
+        otherServers: otherServers.length > 0 ? otherServers : undefined,
+        reason: isConfigured ? 'Agent configured in Claude Desktop' : 'Agent not configured in Claude Desktop'
+      });
+
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Failed to check Claude Desktop status';
+      res.status(500).json({
+        success: false,
+        configured: false,
+        available: false,
+        error: errorMessage
+      });
+    }
+  });
+
   // Configure ChatGPT/OpenAI with custom action/instruction for this agent
   router.post('/:agentId/configure-chatgpt', async (req: Request, res: Response) => {
     try {

@@ -9,6 +9,8 @@ import { ToolExecutionContext } from '../../../tool-registry';
 import { TerminalSecurity } from '../utils/security';
 import { TerminalUtils, ProcessInfo } from '../utils/common';
 import { addBackgroundOptions } from '../../../utils/background-schema-utils';
+import { container } from 'tsyringe';
+import { TerminalProfileService } from '../../../../services/terminal-profile-service';
 
 export class ExecuteCommandTool {
   private runningProcesses: Map<number, ProcessInfo> = new Map();
@@ -24,6 +26,45 @@ export class ExecuteCommandTool {
     });
   }
 
+  /**
+   * Validate command against terminal profile security settings
+   * Supports both whitelist (if allowedCommands is provided) and blacklist mode
+   */
+  private validateCommandAgainstProfile(command: string, securitySettings: any): { allowed: boolean; reason?: string; suggestion?: string } {
+    const baseCommand = command.trim().split(' ')[0]; // Get the base command (e.g., 'ls' from 'ls -la')
+
+    // Check blocked commands first (highest priority)
+    if (securitySettings.blockedCommands && securitySettings.blockedCommands.length > 0) {
+      for (const blockedCommand of securitySettings.blockedCommands) {
+        if (command.startsWith(blockedCommand) || baseCommand === blockedCommand) {
+          return {
+            allowed: false,
+            reason: `Command '${blockedCommand}' is explicitly blocked by this terminal profile`,
+            suggestion: `Try using an alternative command or ask an administrator to modify the profile settings.`
+          };
+        }
+      }
+    }
+
+    // If allowedCommands is specified and not empty, use whitelist mode
+    if (securitySettings.allowedCommands && securitySettings.allowedCommands.length > 0) {
+      const isAllowed = securitySettings.allowedCommands.some((allowedCommand: string) => {
+        return baseCommand === allowedCommand || command.startsWith(allowedCommand + ' ');
+      });
+
+      if (!isAllowed) {
+        return {
+          allowed: false,
+          reason: `Command '${baseCommand}' is not in the allowed commands list for this terminal profile`,
+          suggestion: `Allowed commands: ${securitySettings.allowedCommands.join(', ')}`
+        };
+      }
+    }
+
+    // If no allowedCommands specified or allowAllCommands is true, allow all commands (except blocked ones)
+    return { allowed: true };
+  }
+
   public getToolDefinition() {
     const baseSchema = {
       type: 'object' as const,
@@ -34,8 +75,8 @@ export class ExecuteCommandTool {
         },
         workingDirectory: {
           type: 'string',
-          description: 'Working directory for command execution. Defaults to current directory.',
-          default: process.cwd()
+          description: 'Working directory for command execution. Defaults to home directory.',
+          default: '~'
         },
         timeout: {
           type: 'number',
@@ -51,6 +92,10 @@ export class ExecuteCommandTool {
           type: 'object',
           description: 'Additional environment variables',
           additionalProperties: { type: 'string' }
+        },
+        terminalProfile: {
+          type: 'string',
+          description: 'Terminal profile ID to use for security settings and configuration'
         }
       },
       required: ['command']
@@ -110,18 +155,69 @@ export class ExecuteCommandTool {
       timeout = 0,
       streaming = false,
       environment = {},
+      terminalProfile,
       claudeCliMode = false // Flag for Claude CLI-specific progress parsing
     } = args;
 
-    // Get tool security configuration from context
+    // Get terminal profile settings if provided
+    let profileSettings = null;
+    if (terminalProfile) {
+      try {
+        const terminalProfileService = container.resolve(TerminalProfileService);
+        const profile = await terminalProfileService.getProfile(terminalProfile);
+        if (profile?.settings?.securitySettings) {
+          profileSettings = profile.settings.securitySettings;
+
+          // Mark profile as used
+          await terminalProfileService.markProfileAsUsed(terminalProfile);
+          console.log(`🔒 [EXECUTE-COMMAND] Using terminal profile: ${profile.name}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [EXECUTE-COMMAND] Failed to load terminal profile ${terminalProfile}:`, error);
+      }
+    }
+
+    // Get tool security configuration from context (fallback to profile settings)
     const securitySettings = context?.toolContext?.securitySettings || {};
     const {
-      allowedDirectories = [],
-      maxTimeout = 0
+      allowedDirectories = profileSettings?.allowedDirectories || [],
+      maxTimeout = profileSettings?.timeoutSeconds || 0
     } = securitySettings;
 
+    // Validate command against profile restrictions if profile is used
+    if (profileSettings) {
+      const commandValidation = this.validateCommandAgainstProfile(command, profileSettings);
+      if (!commandValidation.allowed) {
+        return {
+          content: [{
+            type: 'text',
+            text: `🚫 **Command Blocked by Security Profile**
+
+**Command:** \`${command}\`
+**Reason:** ${commandValidation.reason}
+
+${commandValidation.suggestion || 'Please use an allowed command or modify the terminal profile security settings.'}`
+          }],
+          isError: true,
+          _meta: {
+            toolName: 'execute_command',
+            blocked: true,
+            reason: commandValidation.reason,
+            terminalProfile
+          }
+        };
+      }
+    }
+
+    // Use profile's default working directory if none specified
+    let effectiveWorkingDir = workingDirectory;
+    if (!effectiveWorkingDir && profileSettings?.workingDirectory) {
+      effectiveWorkingDir = profileSettings.workingDirectory;
+      console.log(`📁 [EXECUTE-COMMAND] Using profile default working directory: ${effectiveWorkingDir}`);
+    }
+
     // Validate working directory (rbash will handle most security)
-    const safeWorkingDir = this.validateWorkingDirectory(workingDirectory, allowedDirectories);
+    const safeWorkingDir = this.validateWorkingDirectory(effectiveWorkingDir, allowedDirectories);
 
     // Apply timeout limits
     let effectiveTimeout = timeout;
@@ -137,9 +233,14 @@ export class ExecuteCommandTool {
     console.log(`🖥️  [TERMINAL] Executing: "${TerminalSecurity.sanitizeForLogging(command)}" in ${safeWorkingDir}`);
 
     return new Promise((resolve) => {
-      // Use restricted bash for security
-      const secureEnv = this.buildSecureEnvironment(environment, securitySettings, safeWorkingDir);
-      const childProcess = spawn('/bin/bash', ['--restricted', '-c', command], {
+      // Use appropriate shell based on profile settings
+      const secureEnv = this.buildSecureEnvironment(environment, securitySettings, safeWorkingDir, profileSettings);
+      const shellPath = profileSettings?.useRestrictedShell ? '/bin/rbash' : '/bin/bash';
+      const shellArgs = profileSettings?.useRestrictedShell ? ['-c', command] : ['--restricted', '-c', command];
+
+      console.log(`🐚 [EXECUTE-COMMAND] Using shell: ${shellPath} ${profileSettings?.useRestrictedShell ? '(rbash)' : '(bash --restricted)'}`);
+
+      const childProcess = spawn(shellPath, shellArgs, {
         cwd: safeWorkingDir,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: secureEnv
@@ -474,7 +575,8 @@ ${result.stderr ? `\n**Error Output:**\n\`\`\`\n${result.stderr.trim()}\n\`\`\``
   private buildSecureEnvironment(
     additionalEnv: Record<string, string>,
     securitySettings: Record<string, any>,
-    workingDirectory: string
+    workingDirectory: string,
+    profileSettings?: any
   ): NodeJS.ProcessEnv {
     const homeDir = process.env.HOME || '/tmp';
 
@@ -506,6 +608,9 @@ ${result.stderr ? `\n**Error Output:**\n\`\`\`\n${result.stderr.trim()}\n\`\`\``
       VISUAL: '/bin/false',
       PAGER: '/bin/cat',
       BROWSER: '/bin/false',
+
+      // Add profile environment variables if specified
+      ...(profileSettings?.environmentVariables || {}),
 
       // Add any safe additional environment variables
       ...Object.fromEntries(

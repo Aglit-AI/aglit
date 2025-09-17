@@ -1,6 +1,6 @@
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types';
-import { GoogleToolBase } from './shared/google-tool-base';
+import { GoogleToolBase } from './google-tool-base';
 
 /**
  * Gmail Send Message Tool - Send email messages via Gmail
@@ -15,25 +15,25 @@ export class GmailSendTool extends GoogleToolBase {
     return {
       type: 'object',
       properties: {
-        to: { 
-          type: 'string', 
-          description: 'Recipient email address (required)' 
+        to: {
+          type: 'string',
+          description: 'Recipient email address (required)'
         },
-        subject: { 
-          type: 'string', 
-          description: 'Email subject (required)' 
+        subject: {
+          type: 'string',
+          description: 'Email subject (required)'
         },
-        body: { 
-          type: 'string', 
-          description: 'Email body content (required)' 
+        body: {
+          type: 'string',
+          description: 'Email body content (required)'
         },
-        cc: { 
-          type: 'string', 
-          description: 'CC recipients (comma-separated email addresses)' 
+        cc: {
+          type: 'string',
+          description: 'CC recipients (comma-separated email addresses)'
         },
-        bcc: { 
-          type: 'string', 
-          description: 'BCC recipients (comma-separated email addresses)' 
+        bcc: {
+          type: 'string',
+          description: 'BCC recipients (comma-separated email addresses)'
         }
       },
       required: ['to', 'subject', 'body']
@@ -80,7 +80,7 @@ export class GmailSendTool extends GoogleToolBase {
       if (parameters.bcc) message += `Bcc: ${parameters.bcc}\r\n`;
       message += `Subject: ${parameters.subject}\r\n`;
       message += '\r\n';
-      
+
       // Convert escaped newlines to actual newlines in the email body
       const bodyContent = parameters.body || '';
       const formattedBody = typeof bodyContent === 'string' ? bodyContent.replace(/\\n/g, '\n') : bodyContent;
