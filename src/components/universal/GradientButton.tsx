@@ -22,9 +22,9 @@ export function GradientButton({
 
   const variantClasses = {
     light: 'sidebar-selected text-white hover:shadow-xl shadow-lg',
-    dark: 'bg-gradient-to-r from-emerald-700 to-blue-700 hover:from-emerald-800 hover:to-blue-800 text-white shadow-lg',
+    dark: 'bg-gradient-to-r from-sky-700 to-indigo-700 hover:from-sky-800 hover:to-indigo-800 text-white shadow-lg',
     subtle:
-      'bg-gradient-to-r from-emerald-100 via-cyan-100 to-blue-100 dark:from-emerald-900/30 dark:via-cyan-900/30 dark:to-blue-900/30 border border-emerald-300/50 dark:border-emerald-600/30 text-emerald-700 dark:text-emerald-300 hover:from-emerald-200 hover:via-cyan-200 hover:to-blue-200 dark:hover:from-emerald-800/40 dark:hover:via-cyan-800/40 dark:hover:to-blue-800/40',
+      'bg-gradient-to-r from-sky-100 via-blue-100 to-indigo-100 dark:from-sky-900/25 dark:via-blue-900/25 dark:to-indigo-900/25 border border-sky-200/60 dark:border-sky-700/40 text-sky-700 dark:text-sky-300 hover:from-sky-200 hover:via-blue-200 hover:to-indigo-200 dark:hover:from-sky-800/35 dark:hover:via-blue-800/35 dark:hover:to-indigo-800/35',
   };
 
   const sizeClasses = {

@@ -103,27 +103,6 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
     }
   };
 
-  // Launch a browser profile
-  const launchProfileHandler = async (req: Request, res: Response) => {
-    try {
-      const { profileId } = req.params;
-      const result = await deps.browserProfileService.launchProfile(profileId);
-
-      if (result.success) {
-        res.json(result);
-      } else {
-        res.status(500).json(result);
-      }
-    } catch (error) {
-      console.error('Launch profile error:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      if (errorMessage.includes('not found')) {
-        res.status(404).json({ error: 'Profile not found' });
-      } else {
-        res.status(500).json({ error: 'Failed to launch browser profile' });
-      }
-    }
-  };
 
   // Stream browser profile updates (similar to chat updates)
   const streamProfilesHandler = async (req: Request, res: Response) => {
@@ -203,12 +182,6 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       handler: deleteProfileHandler,
       ipcChannel: 'deleteBrowserProfile'
     },
-    {
-      path: '/:profileId/launch',
-      method: 'POST',
-      handler: launchProfileHandler,
-      ipcChannel: 'launchBrowserProfile'
-    }
   ]);
 
   return baseRouter.getRouter();

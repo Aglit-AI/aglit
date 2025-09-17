@@ -1,5 +1,5 @@
-/* Modern Manrope Font - Perfect for tech/startup UIs */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap');
+/* Bold geometric fonts suited for fintech aesthetics */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Sora:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -129,43 +129,40 @@ html {
   color-scheme: light dark;
 }
 
-/* Japanese Wave CSS Variables - Matching Umika logo colors */
+/* Tech-forward color system with deep charcoal base and electric blue accents */
 :root {
-  --bg1: #115e59; /* darker teal like logo */
-  --bg2: #14b8a6; /* lighter teal like logo */
-  --wave1: #0f766e; /* mid teal */
-  --wave2: #2dd4bf; /* bright aqua like logo */
-  --wave3: #0d9488; /* medium teal */
+  --bg1: #05070b; /* deep charcoal */
+  --bg2: #0f172a; /* ink blue */
+  --wave1: #111827; /* slate */
+  --wave2: #1d4ed8; /* accent blue */
+  --wave3: #0b1222; /* midnight blue */
+  --accent-electric: #2563eb;
+  --accent-electric-soft: rgba(37, 99, 235, 0.12);
+  --accent-electric-glow: rgba(56, 189, 248, 0.16);
+  --sidebar-gradient-start: #0b172a;
+  --sidebar-gradient-mid: #101f38;
+  --sidebar-gradient-end: #0a1629;
+  --sidebar-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
+  --tab-strip-bg: #ffffff;
+  --tab-strip-border: rgba(148, 163, 184, 0.25);
+  --tab-inactive-text: #475569;
+  --tab-hover-text: #0f172a;
+  --tab-hover-border: rgba(125, 211, 252, 0.7);
+  --tab-active-text: #0ea5e9;
+  --tab-active-border: #38bdf8;
+  --accent-primary: #38bdf8;
+  --accent-primary-strong: #2563eb;
+  --accent-primary-soft: rgba(56, 189, 248, 0.18);
+  --accent-primary-soft-strong: rgba(37, 99, 235, 0.2);
+  --accent-chip-border: rgba(125, 211, 252, 0.55);
+  --accent-chip-text: #0f172a;
+  --accent-cta-hover: #38bdf8;
 }
 
 body {
   margin: 0;
   font-family:
-    'Inter',
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    'Roboto',
-    'Helvetica Neue',
-    Arial,
-    sans-serif;
-  font-weight: 400;
-  letter-spacing: -0.015em;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  background-color: #ffffff;
-  color: #171717;
-}
-
-.dark body {
-  background-color: #0a0a0a;
-  color: #fafafa;
-}
-
-/* Modern font stack with Manrope as primary */
-body {
-  font-family:
+    'Sora',
     'Manrope',
     -apple-system,
     BlinkMacSystemFont,
@@ -175,9 +172,50 @@ body {
     'Helvetica Neue',
     Arial,
     sans-serif;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  background-color: #ffffff;
+  color: #171717;
   font-feature-settings:
     'liga' 1,
     'kern' 1;
+}
+
+.dark body {
+  background-color: #05070b;
+  color: #fafafa;
+}
+
+.dark {
+  --sidebar-shadow: 0 12px 48px -24px rgba(8, 15, 31, 0.85);
+  --tab-strip-bg: rgba(11, 23, 42, 0.92);
+  --tab-strip-border: rgba(51, 65, 85, 0.45);
+  --tab-inactive-text: #94a3b8;
+  --tab-hover-text: #e2e8f0;
+  --tab-hover-border: rgba(56, 189, 248, 0.45);
+  --tab-active-text: #38bdf8;
+  --tab-active-border: #38bdf8;
+  --accent-primary: #60a5fa;
+  --accent-primary-strong: #2563eb;
+  --accent-primary-soft: rgba(37, 99, 235, 0.3);
+  --accent-primary-soft-strong: rgba(37, 99, 235, 0.35);
+  --accent-chip-border: rgba(56, 189, 248, 0.35);
+  --accent-chip-text: #e0f2fe;
+  --accent-cta-hover: #60a5fa;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: 'Sora', 'Manrope', sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 /* Startup-style animations */
@@ -194,10 +232,10 @@ body {
 @keyframes pulse-glow {
   0%,
   100% {
-    box-shadow: 0 0 20px rgba(16, 185, 129, 0.3);
+    box-shadow: 0 0 24px rgba(37, 99, 235, 0.35);
   }
   50% {
-    box-shadow: 0 0 40px rgba(16, 185, 129, 0.5);
+    box-shadow: 0 0 48px rgba(56, 189, 248, 0.45);
   }
 }
 
@@ -302,63 +340,62 @@ body {
   animation: wave-flow 25s ease-in-out infinite alternate;
 }
 
-/* Glass morphism effect with teal theme matching Umika logo */
+/* Glass morphism effect tuned to electric blue accent */
 .glass {
-  background: rgba(20, 184, 166, 0.15);
+  background: var(--accent-electric-soft);
   backdrop-filter: blur(20px);
-  border: 1px solid rgba(20, 184, 166, 0.2);
+  border: 1px solid rgba(37, 99, 235, 0.25);
 }
 
 .glass-light {
-  background: rgba(20, 184, 166, 0.1);
+  background: rgba(37, 99, 235, 0.1);
   backdrop-filter: blur(20px);
-  border: 1px solid rgba(20, 184, 166, 0.15);
-  box-shadow: 0 8px 32px rgba(20, 184, 166, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  box-shadow: 0 8px 32px rgba(37, 99, 235, 0.12);
 }
 
-/* Modern gradients with teal theme matching Umika logo */
+/* Primary gradient tint used for hero elements */
 .gradient-bg {
   background: linear-gradient(
     135deg,
-    rgba(20, 184, 166, 0.12) 0%,
-    rgba(45, 212, 191, 0.08) 25%,
-    rgba(94, 234, 212, 0.12) 50%,
-    rgba(20, 184, 166, 0.08) 75%,
-    rgba(13, 148, 136, 0.12) 100%
+    rgba(37, 99, 235, 0.18) 0%,
+    rgba(59, 130, 246, 0.12) 35%,
+    rgba(56, 189, 248, 0.14) 65%,
+    rgba(30, 64, 175, 0.12) 100%
   );
 }
 
-/* Arc-style app background - darker gradient matching Umika logo */
+/* High-contrast app background with subtle blue undertones */
 .app-background {
   background: linear-gradient(
     135deg,
-    #115e59 0%,
-    /* teal-800 */ #0f766e 50%,
-    /* teal-700 */ #134e4a 100% /* teal-900 */
+    var(--sidebar-gradient-start) 0%,
+    var(--sidebar-gradient-mid) 50%,
+    var(--sidebar-gradient-end) 100%
   );
 }
 
 .app-background.dark {
   background: linear-gradient(
     135deg,
-    #134e4a 0%,
-    /* teal-900 */ #042f2e 50%,
-    /* teal-950 */ #064e3b 100% /* emerald-900 */
+    var(--sidebar-gradient-start) 0%,
+    #0e1b33 55%,
+    #081223 100%
   );
 }
 
 /* Sidebar selected item - lighter gradient */
 .sidebar-selected {
-  background: linear-gradient(90deg, #14b8a6 0%, /* teal-500 */ #0d9488 100% /* teal-600 */);
+  background: linear-gradient(90deg, #1d4ed8 0%, /* blue-600 */ #38bdf8 100% /* sky-400 */);
 }
 
 .sidebar-selected.dark {
-  background: linear-gradient(90deg, #5eead4 0%, /* teal-300 */ #2dd4bf 100% /* teal-400 */);
+  background: linear-gradient(90deg, #2563eb 0%, /* blue-600 */ #60a5fa 100% /* blue-400 */);
 }
 
 /* Sidebar selected text color for tabs */
 .sidebar-selected-text {
-  background: linear-gradient(90deg, #14b8a6 0%, /* teal-500 */ #0d9488 100% /* teal-600 */);
+  background: linear-gradient(90deg, #2563eb 0%, /* blue-600 */ #38bdf8 100% /* sky-400 */);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -370,6 +407,263 @@ body {
   border-radius: 12px;
 }
 
+/* Shared surfaces to centralize hard-coded color usage */
+.sidebar-surface {
+  background: linear-gradient(
+    180deg,
+    var(--sidebar-gradient-start) 0%,
+    var(--sidebar-gradient-mid) 55%,
+    var(--sidebar-gradient-end) 100%
+  );
+  backdrop-filter: blur(24px);
+  box-shadow: var(--sidebar-shadow);
+}
+
+.tab-strip {
+  background: var(--tab-strip-bg);
+  border-bottom: 1px solid var(--tab-strip-border);
+  backdrop-filter: blur(12px);
+}
+
+.tab-link {
+  border-color: transparent;
+  color: var(--tab-inactive-text);
+  transition: color 0.25s ease, border-color 0.25s ease;
+}
+
+.tab-link:hover {
+  color: var(--tab-hover-text);
+  border-color: var(--tab-hover-border);
+}
+
+.tab-link-active {
+  color: var(--tab-active-text);
+  border-color: var(--tab-active-border);
+}
+
+.accent-chip {
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-chip-border);
+  color: var(--accent-primary-strong);
+  font-weight: 600;
+}
+
+.dark .accent-chip {
+  color: var(--accent-chip-text);
+}
+
+.accent-chip-strong {
+  background: linear-gradient(90deg, var(--accent-primary-soft-strong) 0%, rgba(15, 23, 42, 0.3) 100%);
+}
+
+.dark .accent-chip-strong {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.32) 0%, rgba(8, 47, 73, 0.28) 100%);
+}
+
+.accent-gradient-text {
+  background: linear-gradient(90deg, var(--accent-primary-strong), var(--accent-primary), #a855f7);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  color: transparent;
+}
+
+.accent-button {
+  background: linear-gradient(135deg, var(--accent-primary-strong) 0%, var(--accent-primary) 100%);
+  color: #ffffff;
+  border: none;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.accent-button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 15px 35px -15px rgba(37, 99, 235, 0.6);
+}
+
+.accent-link {
+  color: var(--accent-primary-strong);
+  transition: color 0.2s ease;
+}
+
+.accent-link:hover {
+  color: var(--accent-cta-hover);
+}
+
+.accent-link-arrow {
+  color: var(--accent-primary-strong);
+  transition: color 0.2s ease;
+}
+
+.accent-link:hover .accent-link-arrow,
+.accent-link-arrow:hover {
+  color: var(--accent-cta-hover);
+}
+
+.group:hover .accent-link {
+  color: var(--accent-cta-hover);
+}
+
+.group:hover .accent-link-arrow {
+  color: var(--accent-cta-hover);
+}
+
+.accent-icon {
+  color: var(--accent-primary-strong);
+}
+
+.dark .accent-icon {
+  color: var(--accent-primary);
+}
+
+.accent-icon-wrapper {
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--accent-primary-strong);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2);
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dark .accent-icon-wrapper {
+  background: rgba(37, 99, 235, 0.24);
+  color: var(--accent-chip-text);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.35);
+}
+
+.accent-card-gradient {
+  background: linear-gradient(
+    135deg,
+    rgba(37, 99, 235, 0.22) 0%,
+    rgba(56, 189, 248, 0.16) 50%,
+    rgba(8, 47, 73, 0.15) 100%
+  );
+}
+
+.accent-dot {
+  background: var(--accent-primary-strong);
+}
+
+.input-surface {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.input-surface:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.input-surface:focus,
+.input-surface:focus-visible {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.6);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  background: #ffffff;
+}
+
+.dark .input-surface {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(71, 85, 105, 0.55);
+}
+
+.dark .input-surface:hover {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(15, 23, 42, 0.96);
+}
+
+.dark .input-surface:focus,
+.dark .input-surface:focus-visible {
+  border-color: rgba(96, 165, 250, 0.6);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25);
+  background: rgba(15, 23, 42, 0.98);
+}
+
+.accent-scope-pill {
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--accent-primary-strong);
+  border: 1px solid rgba(37, 99, 235, 0.12);
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.accent-scope-pill:hover,
+.accent-scope-pill:focus-visible {
+  background: rgba(37, 99, 235, 0.16);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--accent-primary);
+}
+
+.dark .accent-scope-pill {
+  background: rgba(37, 99, 235, 0.18);
+  color: var(--accent-chip-text);
+  border-color: rgba(56, 189, 248, 0.25);
+}
+
+.dark .accent-scope-pill:hover,
+.dark .accent-scope-pill:focus-visible {
+  background: rgba(37, 99, 235, 0.28);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: var(--accent-primary);
+}
+
+.panel-footer {
+  background: rgba(255, 255, 255, 0.95);
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+  backdrop-filter: blur(14px);
+}
+
+.dark .panel-footer {
+  background: rgba(14, 23, 40, 0.9);
+  border-top: 1px solid rgba(37, 99, 235, 0.25);
+}
+
+.accent-pill {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.16), rgba(56, 189, 248, 0.18));
+  border: 1px solid var(--accent-chip-border);
+  color: var(--accent-primary-strong);
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.accent-pill:hover {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.22), rgba(56, 189, 248, 0.24));
+  border-color: rgba(56, 189, 248, 0.65);
+  color: var(--accent-cta-hover);
+}
+
+.dark .accent-pill {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.3), rgba(56, 189, 248, 0.28));
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--accent-chip-text);
+}
+
+.dark .accent-pill:hover {
+  border-color: rgba(96, 165, 250, 0.6);
+  color: var(--accent-primary);
+}
+
+.accent-plus-icon {
+  color: var(--accent-primary-strong);
+}
+
+.dark .accent-plus-icon {
+  color: var(--accent-primary);
+}
+
+.accent-send-button {
+  background: linear-gradient(135deg, var(--accent-primary-strong) 0%, var(--accent-primary) 100%);
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  color: #ffffff;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.accent-send-button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-2px);
+  box-shadow: 0 18px 36px -18px rgba(37, 99, 235, 0.7);
+}
+
 .gradient-border::before {
   content: '';
   position: absolute;
@@ -377,10 +671,10 @@ body {
   padding: 1px;
   background: linear-gradient(
     135deg,
-    rgba(20, 184, 166, 0.8),
-    rgba(45, 212, 191, 0.7),
-    rgba(94, 234, 212, 0.8),
-    rgba(13, 148, 136, 0.7)
+    rgba(37, 99, 235, 0.85),
+    rgba(59, 130, 246, 0.75),
+    rgba(56, 189, 248, 0.85),
+    rgba(30, 64, 175, 0.65)
   );
   border-radius: 12px;
   mask:

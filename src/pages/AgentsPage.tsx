@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Building, HardDrive, Settings, Upload, User, Users } from 'lucide-react';
+import { Edit2, HardDrive, Search, Trash2, Upload } from 'lucide-react';
 
-import { AgentConfigHelpers, AgentToolContext, ToolName } from '../../shared/types/agent-types';
+import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
+import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
 import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import {
@@ -20,10 +21,21 @@ import {
   useUserContext,
 } from '../hooks/useUser';
 import api from '../services/api';
-import { Agent, AgentScope, useAgentStore } from '../stores/agentStore';
+import { AgentScope, useAgentStore } from '../stores/agentStore';
 import { MCPTool } from '../types/toolTypes';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
+
+// List of default agent IDs that cannot be edited or deleted
+const DEFAULT_AGENT_IDS = [
+  'agent-builder',
+  'web-development-agent-claude',
+  'web-development-agent-codex',
+  'browser-explorer',
+  'executive-assistant-default',
+  'hidden-browser-launcher',
+  'hidden-browser-launcher-visible',
+];
 
 export function AgentsPage() {
   const {
@@ -37,30 +49,71 @@ export function AgentsPage() {
     setAgentToolContext,
   } = useAgentStore();
 
+
   // User context for tier-based features
   const { subscription } = useUserContext();
 
   // Agent scope tab state
   const [activeAgentTab, setActiveAgentTab] = useState<AgentScopeTab>('local');
 
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
-  const setAgentSuccessCriteria = useAgentStore(state => state.setAgentSuccessCriteria);
-  const setAgentFailureCriteria = useAgentStore(state => state.setAgentFailureCriteria);
+  const setAgentPicture = useAgentStore(state => state.setAgentPicture);
+  const setAgentCategories = useAgentStore(state => state.setAgentCategories);
+  const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
 
-  // Define agent scope pills
+  // Count agents by scope
+  const agentCounts = useMemo(() => {
+    const counts = {
+      local: 0,
+      personal: 0,
+      team: 0,
+      organization: 0,
+    };
+
+    agents.forEach(agent => {
+      const scope = agent.scope || 'local';
+      counts[scope]++;
+    });
+
+    return counts;
+  }, [agents]);
+
+  // Define agent scope pills with counts
   const agentScopePills = [
-    { id: 'local', name: 'Local' },
-    { id: 'personal', name: 'Personal' },
-    { id: 'team', name: 'Team' },
-    { id: 'organization', name: 'Org' },
+    { id: 'local', name: 'Local', count: agentCounts.local },
+    { id: 'personal', name: 'Personal', count: agentCounts.personal },
+    { id: 'team', name: 'Team', count: agentCounts.team },
+    { id: 'organization', name: 'Org', count: agentCounts.organization },
   ];
 
-  // Filter agents based on active tab and user permissions
+  // Filter agents based on active tab, user permissions, and search query
   const filteredAgents = useMemo(() => {
     const scopeToFilter: AgentScope = activeAgentTab as AgentScope;
-    return agents.filter(agent => (agent.scope || 'local') === scopeToFilter);
-  }, [agents, activeAgentTab]);
+    let filtered = agents.filter(agent => (agent.scope || 'local') === scopeToFilter);
+
+    // Apply search filter
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase().trim();
+      filtered = filtered.filter(agent => {
+        // Search in name
+        if (agent.name.toLowerCase().includes(query)) return true;
+
+        // Search in description
+        if (agent.description?.toLowerCase().includes(query)) return true;
+
+        // Search in categories
+        if (agent.categories?.some(category => category.toLowerCase().includes(query))) return true;
+
+        return false;
+      });
+    }
+
+    return filtered;
+  }, [agents, activeAgentTab, searchQuery]);
 
   // Check if user has full access to current tab (not just promotional access)
   const hasFullTabAccess = useMemo(() => {
@@ -77,7 +130,7 @@ export function AgentsPage() {
   >({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'details' | 'tools' | 'versions' | 'metrics'>(
+  const [activeTab, setActiveTab] = useState<'details' | 'tools' | 'security' | 'versions' | 'evaluation'>(
     'details'
   );
   const { getUserTools } = useGetUserTools();
@@ -91,6 +144,14 @@ export function AgentsPage() {
     'idle' | 'configuring' | 'success' | 'error'
   >('idle');
 
+  // Enable Locally modal state
+  const [showEnableLocallyModal, setShowEnableLocallyModal] = useState(false);
+  const [enableLocallyActiveTab, setEnableLocallyActiveTab] = useState<'claude' | 'chatgpt'>('claude');
+  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
+    'idle' | 'configuring' | 'success' | 'error'
+  >('idle');
+  const [chatgptInstructions, setChatgptInstructions] = useState('');
+
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingName, setEditingName] = useState('');
@@ -99,9 +160,12 @@ export function AgentsPage() {
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState({
     description: '',
-    successCriteria: '',
-    failureCriteria: '',
+    picture: '',
+    categories: [] as string[],
   });
+
+  // Security tab state
+  const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const enableForClaude = async () => {
     if (!current) return;
@@ -124,6 +188,27 @@ export function AgentsPage() {
       console.error('Failed to configure Claude Desktop:', error);
       setClaudeConfigStatus('error');
       setTimeout(() => setClaudeConfigStatus('idle'), 5000);
+    }
+  };
+
+  const enableForChatGPT = async () => {
+    if (!current) return;
+    try {
+      setChatgptConfigStatus('configuring');
+      const result = await api.configureChatGPT(current.id, { type: 'instruction' });
+      if (result.success) {
+        setChatgptConfigStatus('success');
+        setChatgptInstructions(result.instructions || '');
+        setTimeout(() => setChatgptConfigStatus('idle'), 3000);
+      } else {
+        console.error('Configure ChatGPT failed:', result.error || 'Unknown error');
+        setChatgptConfigStatus('error');
+        setTimeout(() => setChatgptConfigStatus('idle'), 5000);
+      }
+    } catch (error) {
+      console.error('Failed to configure ChatGPT:', error);
+      setChatgptConfigStatus('error');
+      setTimeout(() => setChatgptConfigStatus('idle'), 5000);
     }
   };
 
@@ -179,8 +264,8 @@ export function AgentsPage() {
     // Set details form data
     setDetailsFormData({
       description: agentConfig.description || '',
-      successCriteria: agentConfig.successCriteria || '',
-      failureCriteria: agentConfig.failureCriteria || '',
+      picture: agentConfig.picture || '',
+      categories: agentConfig.categories || [],
     });
 
     // Update the agent in the store with the loaded data
@@ -266,8 +351,8 @@ export function AgentsPage() {
     try {
       // Save details to backend
       setAgentDescription(current.id, detailsFormData.description);
-      setAgentSuccessCriteria(current.id, detailsFormData.successCriteria);
-      setAgentFailureCriteria(current.id, detailsFormData.failureCriteria);
+      setAgentPicture(current.id, detailsFormData.picture);
+      setAgentCategories(current.id, detailsFormData.categories);
 
       setDetailsSaveStatus('saved');
       setTimeout(() => setDetailsSaveStatus('idle'), 1500);
@@ -281,10 +366,38 @@ export function AgentsPage() {
     if (!current || !agentConfig) return;
     setDetailsFormData({
       description: agentConfig.description || '',
-      successCriteria: agentConfig.successCriteria || '',
-      failureCriteria: agentConfig.failureCriteria || '',
+      picture: agentConfig.picture || '',
+      categories: agentConfig.categories || [],
     });
     setDetailsSaveStatus('idle');
+  };
+
+  const handleSecuritySave = async () => {
+    if (!current) return;
+    setSecuritySaveStatus('saving');
+
+    try {
+      // Save security configuration to backend
+      setAgentSecurityConfig(current.id, current.securityConfig || {});
+
+      setSecuritySaveStatus('saved');
+      setTimeout(() => setSecuritySaveStatus('idle'), 1500);
+    } catch (e) {
+      console.error('Failed to save security configuration:', e);
+      setSecuritySaveStatus('idle');
+    }
+  };
+
+  const handleSecurityRevert = () => {
+    if (!current || !agentConfig) return;
+    // Revert security config to original agent config
+    setAgentSecurityConfig(current.id, agentConfig.securityConfig || {});
+    setSecuritySaveStatus('idle');
+  };
+
+  const onSecurityConfigChange = (securityConfig: AgentSecurityConfig) => {
+    if (!current) return;
+    setAgentSecurityConfig(current.id, securityConfig);
   };
 
   const handleRenameAgent = async () => {
@@ -326,11 +439,25 @@ export function AgentsPage() {
       {/* Agents list */}
       <div
         className={
-          'w-72 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
+          'w-80 border-r border-white/15 dark:border-slate-800/60 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
+        {/* Search Bar */}
+        <div className="px-4 pt-8 pb-4">
+          <div className="relative">
+            <Search size={16} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
+            <input
+              type="text"
+              placeholder="Search agents..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+            />
+          </div>
+        </div>
+
         {/* Agent Scope Pills */}
-        <div className="px-4 pt-8 pb-6">
+        <div className="px-4 pb-6">
           <div className="overflow-x-auto">
             <div className="flex items-center gap-2 min-w-max">
               {agentScopePills.map(pill => {
@@ -346,15 +473,17 @@ export function AgentsPage() {
                     key={pill.id}
                     onClick={() => setActiveAgentTab(pill.id as AgentScopeTab)}
                     disabled={!canAccess}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
-                      isActive
-                        ? 'sidebar-selected text-white shadow-sm'
-                        : canAccess
-                          ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
-                          : 'bg-neutral-50 dark:bg-neutral-800 text-neutral-400 dark:text-neutral-500 cursor-not-allowed'
-                    }`}
+                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${isActive
+                      ? 'sidebar-selected text-white shadow-sm'
+                      : canAccess
+                        ? 'accent-scope-pill'
+                        : 'bg-neutral-100/80 dark:bg-neutral-800/80 text-neutral-400 dark:text-neutral-500 border border-neutral-200/50 dark:border-neutral-700/50 cursor-not-allowed'
+                      }`}
                   >
-                    {pill.name}
+                    <span>{pill.name}</span>
+                    <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">
+                      {pill.count}
+                    </span>
                   </button>
                 );
               })}
@@ -368,30 +497,69 @@ export function AgentsPage() {
             <>
               {/* Agents List */}
               <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4">
-                {filteredAgents.map(agent => (
-                  <div
-                    key={agent.id}
-                    className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${currentAgentId === agent.id ? 'sidebar-selected text-white shadow-lg' : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'}`}
-                  >
-                    <div className="cursor-pointer" onClick={() => setCurrentAgent(agent.id)}>
-                      <div className="flex items-center justify-between mb-1">
-                        <span
-                          className={`font-medium text-sm truncate ${currentAgentId === agent.id ? 'text-white' : ''}`}
-                          title={agent.name}
-                        >
-                          {agent.name}
-                        </span>
+                {filteredAgents.map(agent => {
+                  const isSelected = currentAgentId === agent.id;
+                  return (
+                    <div key={agent.id}>
+                      <div
+                        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${isSelected
+                          ? 'sidebar-selected text-white shadow-lg'
+                          : 'glass-light border border-white/25 dark:border-slate-800/70 hover:bg-sky-50/70 dark:hover:bg-slate-800/60 text-neutral-700 dark:text-neutral-300'
+                          }`}
+                        onClick={() => setCurrentAgent(agent.id)}
+                      >
+                        <div className="flex items-start gap-3">
+                          {/* Agent Avatar */}
+                          <div
+                            className={`p-2 rounded-lg ${isSelected
+                              ? 'bg-white/15 text-white'
+                              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                              }`}
+                          >
+                            {agent.picture ? (
+                              <img
+                                src={agent.picture}
+                                alt={agent.name}
+                                className="w-6 h-6 rounded object-cover"
+                              />
+                            ) : (
+                              <div className="w-6 h-6 flex items-center justify-center font-semibold text-xs">
+                                {agent.name.charAt(0).toUpperCase()}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Agent Content */}
+                          <div className="flex-1 min-w-0">
+                            <div
+                              className={`font-medium text-sm truncate ${isSelected ? 'text-white' : ''}`}
+                              title={agent.name}
+                            >
+                              {agent.name}
+                            </div>
+                            {agent.description && (
+                              <div
+                                className={`text-xs mt-0.5 line-clamp-2 ${isSelected ? 'text-white/70' : 'text-neutral-500 dark:text-neutral-400'
+                                  }`}
+                                title={agent.description}
+                              >
+                                {agent.description}
+                              </div>
+                            )}
+
+                            {/* Agent Categories at bottom of card */}
+                            {agent.categories && agent.categories.length > 0 && (
+                              <div className={`text-xs mt-2 truncate ${isSelected ? 'text-white/50' : 'text-neutral-400 dark:text-neutral-500'
+                                }`}>
+                                {agent.categories.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      {agent.description && (
-                        <p
-                          className={`text-xs leading-relaxed line-clamp-2 mb-2 ${currentAgentId === agent.id ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'}`}
-                        >
-                          {agent.description}
-                        </p>
-                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {filteredAgents.length === 0 && (
                   <div className="text-xs text-warm-600 px-4">No {activeAgentTab} agents yet</div>
                 )}
@@ -412,35 +580,57 @@ export function AgentsPage() {
         {current ? (
           <>
             {/* Agent Header */}
-            <div className="flex items-center justify-between px-4 pt-4 pb-2 bg-white dark:bg-dark-surface-100">
-              <div className="flex items-center gap-4 flex-1 min-w-0">
-                <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
-                  {current.name || 'Agent'}
-                </h1>
+            <div className="px-4 pt-4 pb-2 bg-white dark:bg-dark-surface-100">
+              {/* Title Row */}
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
+                    {current.name || 'Agent'}
+                  </h1>
+                  {!DEFAULT_AGENT_IDS.includes(current.id) && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => {
+                          setEditingName(current.name);
+                          setShowSettingsModal(true);
+                        }}
+                        className="p-1.5 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors"
+                        title="Edit agent"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        onClick={handleDeleteAgent}
+                        className="p-1.5 text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors"
+                        title="Delete agent"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <GradientButton
+                    onClick={() => setShowEnableLocallyModal(true)}
+                    variant="subtle"
+                    size="md"
+                    className=""
+                  >
+                    <HardDrive size={16} />
+                    Enable Locally
+                  </GradientButton>
+                  <GradientButton
+                    onClick={() => setShowPublishModal(true)}
+                    variant="light"
+                    size="md"
+                    className="shine-button"
+                  >
+                    <Upload size={18} />
+                    Enable Remotely
+                  </GradientButton>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <GradientButton
-                  onClick={() => setShowPublishModal(true)}
-                  variant="light"
-                  size="md"
-                  className="shine-button"
-                >
-                  <Upload size={18} />
-                  Enable
-                </GradientButton>
-                <button
-                  onClick={() => {
-                    setEditingName(current.name);
-                    setShowSettingsModal(true);
-                  }}
-                  className="flex items-center gap-2 px-3 py-2 bg-warm-100 dark:bg-dark-surface-200 hover:bg-warm-200 dark:hover:bg-dark-surface-300 text-warm-700 dark:text-dark-surface-700 rounded-lg transition-colors text-sm"
-                  title="Agent settings"
-                >
-                  <Settings size={16} />
-                  Settings
-                </button>
-              </div>
             </div>
 
             <AgentTabs
@@ -469,6 +659,10 @@ export function AgentsPage() {
               handleDetailsSave={handleDetailsSave}
               handleDetailsRevert={handleDetailsRevert}
               detailsSaveStatus={detailsSaveStatus}
+              onSecurityConfigChange={onSecurityConfigChange}
+              handleSecuritySave={handleSecuritySave}
+              handleSecurityRevert={handleSecurityRevert}
+              securitySaveStatus={securitySaveStatus}
               isDevMode={isDevMode}
             />
             {showPublishModal &&
@@ -484,7 +678,7 @@ export function AgentsPage() {
                     {/* Modal Header with X close */}
                     <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
                       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                        Enable
+                        Enable Remotely
                       </h2>
                       <button
                         onClick={() => setShowPublishModal(false)}
@@ -509,37 +703,19 @@ export function AgentsPage() {
                       </button>
                     </div>
 
-                    {/* Single tab selector with Claude icon */}
-                    <div className="px-6 pt-4 border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-                      <div className="flex items-center gap-4">
-                        <button className="inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium border-b-2 border-emerald-500 text-emerald-600 dark:text-emerald-400">
-                          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">
-                            C
-                          </span>
-                          Claude Desktop (Local)
-                        </button>
-                      </div>
-                    </div>
-
                     {/* Content */}
-                    <div className="p-6 space-y-4">
-                      <p className="text-xs text-neutral-700 dark:text-neutral-300">
-                        Enabling will restart Claude Desktop. After it restarts, manually enable
-                        this agent in Claude Desktop’s Tools section.
-                      </p>
-
-                      <GradientButton
-                        variant="light"
-                        className="w-full shine-button"
-                        size="md"
-                        onClick={enableForClaude}
-                        disabled={claudeConfigStatus === 'configuring'}
-                      >
-                        {claudeConfigStatus === 'configuring' && 'Publishing & Restarting...'}
-                        {claudeConfigStatus === 'success' && '✅ Published to Claude Desktop'}
-                        {claudeConfigStatus === 'error' && '❌ Enable Failed - Try Again'}
-                        {claudeConfigStatus === 'idle' && 'Enable for Claude Desktop'}
-                      </GradientButton>
+                    <div className="p-6 text-center">
+                      <div className="py-12">
+                        <div className="text-neutral-400 dark:text-neutral-500 mb-4">
+                          <Upload size={48} className="mx-auto" />
+                        </div>
+                        <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                          Remote Configuration
+                        </h3>
+                        <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                          Remote agent configuration is coming soon.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>,
@@ -594,7 +770,7 @@ export function AgentsPage() {
                           type="text"
                           value={editingName}
                           onChange={e => setEditingName(e.target.value)}
-                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                           placeholder="Enter agent name"
                         />
                       </div>
@@ -617,6 +793,152 @@ export function AgentsPage() {
                           Save
                         </GradientButton>
                       </div>
+                    </div>
+                  </div>
+                </div>,
+                document.body
+              )}
+
+            {showEnableLocallyModal &&
+              ReactDOM.createPortal(
+                <div
+                  className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+                  onClick={() => setShowEnableLocallyModal(false)}
+                >
+                  <div
+                    className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    {/* Modal Header */}
+                    <div className="relative pt-6 pl-6 pr-6 dark:border-neutral-700">
+                      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                        Enable Locally
+                      </h2>
+                      <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                        Enables this agent locally on your favorite LLM prvoiders. This enables testing for these agents locally. When you enable an agent, the other agents will be disabled to prevent confusion.</p>
+                      <button
+                        onClick={() => setShowEnableLocallyModal(false)}
+                        className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+                        aria-label="Close"
+                      >
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          <path
+                            d="M12 4L4 12M4 4l8 8"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+
+                    {/* Tab Navigation */}
+                    <FlexibleTabs
+                      tabs={[
+                        {
+                          id: 'claude',
+                          name: 'Claude',
+                          icon: (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">
+                              C
+                            </span>
+                          )
+                        },
+                        {
+                          id: 'chatgpt',
+                          name: 'ChatGPT',
+                          icon: (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-[10px] font-bold">
+                              G
+                            </span>
+                          )
+                        }
+                      ]}
+                      activeTab={enableLocallyActiveTab}
+                      onTabChange={(tabId) => setEnableLocallyActiveTab(tabId as 'claude' | 'chatgpt')}
+                      variant="pills"
+                    />
+
+                    {/* Content */}
+                    <div className="p-6">
+                      {/* Claude Section */}
+                      {enableLocallyActiveTab === 'claude' && (
+                        <div>
+                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                            Claude (MCP Server)
+                          </h3>
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                            Enabling will restart Claude Desktop. After it restarts, manually enable
+                            this agent in Claude Desktop's Tools section.
+                          </p>
+                          <GradientButton
+                            variant="light"
+                            className="w-full shine-button"
+                            size="md"
+                            onClick={enableForClaude}
+                            disabled={claudeConfigStatus === 'configuring'}
+                          >
+                            {claudeConfigStatus === 'configuring' && 'Publishing & Restarting...'}
+                            {claudeConfigStatus === 'success' && '✅ Published to Claude'}
+                            {claudeConfigStatus === 'error' && '❌ Enable Failed - Try Again'}
+                            {claudeConfigStatus === 'idle' && 'Enable for Claude'}
+                          </GradientButton>
+                        </div>
+                      )}
+
+                      {/* ChatGPT Section */}
+                      {enableLocallyActiveTab === 'chatgpt' && (
+                        <div>
+                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                            ChatGPT (Custom Instructions)
+                          </h3>
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                            Generate custom GPT instructions that you can copy and paste into ChatGPT to create a custom GPT with this agent's capabilities.
+                          </p>
+                          <GradientButton
+                            variant="light"
+                            className="w-full shine-button"
+                            size="md"
+                            onClick={enableForChatGPT}
+                            disabled={chatgptConfigStatus === 'configuring'}
+                          >
+                            {chatgptConfigStatus === 'configuring' && 'Generating Instructions...'}
+                            {chatgptConfigStatus === 'success' && '✅ Instructions Generated'}
+                            {chatgptConfigStatus === 'error' && '❌ Generation Failed - Try Again'}
+                            {chatgptConfigStatus === 'idle' && 'Generate ChatGPT Instructions'}
+                          </GradientButton>
+
+                          {/* Show instructions when generated */}
+                          {chatgptConfigStatus === 'success' && chatgptInstructions && (
+                            <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                              <div className="flex items-center justify-between mb-2">
+                                <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                                  Custom GPT Instructions
+                                </h4>
+                                <button
+                                  onClick={() => navigator.clipboard.writeText(chatgptInstructions)}
+                                  className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                                >
+                                  Copy
+                                </button>
+                              </div>
+                              <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                                {chatgptInstructions}
+                              </pre>
+                              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                                Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>,

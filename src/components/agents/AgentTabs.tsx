@@ -1,20 +1,21 @@
 import React from 'react';
 
-import { BarChart3, Clock, Save, Settings, Wrench } from 'lucide-react';
+import { BarChart3, Clock, Save, Settings, Shield, Wrench } from 'lucide-react';
 
 import { AgentToolContext } from '../../../shared/types/agent-types';
 import { Agent } from '../../stores/agentStore';
 import { MCPTool } from '../../types/toolTypes';
+import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
-import { TabNavigation } from '../universal/TabNavigation';
 import { AgentEvaluation } from './AgentEvaluation';
+import { AgentSecurity } from './AgentSecurity';
 import { AgentToolSelection } from './AgentToolSelection';
 import { AgentVersions } from './AgentVersions';
 
 interface AgentTabsProps {
   agent: Agent;
-  activeTab: 'details' | 'tools' | 'versions' | 'evaluation';
-  setActiveTab: (tab: 'details' | 'tools' | 'versions' | 'evaluation') => void;
+  activeTab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation';
+  setActiveTab: (tab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation') => void;
 
   // Tools tab props
   allTools: MCPTool[];
@@ -36,11 +37,19 @@ interface AgentTabsProps {
   onModelChange: (model: string) => void;
   detailsFormData: {
     description: string;
+    picture: string;
+    categories: string[];
   };
-  onDetailsFormChange: (field: string, value: string) => void;
+  onDetailsFormChange: (field: string, value: string | string[]) => void;
   handleDetailsSave: () => void;
   handleDetailsRevert: () => void;
   detailsSaveStatus: 'idle' | 'saving' | 'saved';
+
+  // Security tab props
+  onSecurityConfigChange: (securityConfig: any) => void;
+  handleSecuritySave: () => void;
+  handleSecurityRevert: () => void;
+  securitySaveStatus: 'idle' | 'saving' | 'saved';
 
   // Dev mode flag
   isDevMode: boolean;
@@ -68,11 +77,16 @@ export function AgentTabs({
   handleDetailsSave,
   handleDetailsRevert,
   detailsSaveStatus,
+  onSecurityConfigChange,
+  handleSecuritySave,
+  handleSecurityRevert,
+  securitySaveStatus,
   isDevMode,
 }: AgentTabsProps) {
   const tabs = [
     { id: 'details', name: 'Details', icon: <Settings size={14} /> },
     { id: 'tools', name: 'Tools', icon: <Wrench size={14} /> },
+    { id: 'security', name: 'Security', icon: <Shield size={14} /> },
     { id: 'versions', name: 'Versions', icon: <Clock size={14} /> },
     { id: 'evaluation', name: 'Evaluation', icon: <BarChart3 size={14} /> },
   ];
@@ -80,10 +94,11 @@ export function AgentTabs({
   return (
     <>
       {/* Tab Navigation */}
-      <TabNavigation
+      <FlexibleTabs
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={tabId => setActiveTab(tabId as any)}
+        variant="underline"
       />
 
       {/* Tab Content */}
@@ -100,10 +115,95 @@ export function AgentTabs({
                     Describe what this agent does and how it should behave
                   </p>
                   <textarea
-                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
                     value={detailsFormData.description}
                     onChange={e => onDetailsFormChange('description', e.target.value)}
                     placeholder="Describe what this agent does, its purpose, and how it should behave..."
+                  />
+                </div>
+
+                {/* Profile Picture */}
+                <div className="mb-6">
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                    Profile Picture
+                  </h3>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                    Upload a profile picture for this agent
+                  </p>
+                  <div className="flex items-center gap-4">
+                    {detailsFormData.picture && (
+                      <div className="w-16 h-16 rounded-full overflow-hidden bg-neutral-100 dark:bg-neutral-700">
+                        <img
+                          src={detailsFormData.picture}
+                          alt="Agent profile"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            // If image fails to load, show initials instead
+                            const target = e.target as HTMLImageElement;
+                            target.style.display = 'none';
+                          }}
+                        />
+                      </div>
+                    )}
+                    <div className="flex-1">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        id="agent-picture-upload"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            // Convert to base64 data URL for storage
+                            const reader = new FileReader();
+                            reader.onload = (event) => {
+                              const dataUrl = event.target?.result as string;
+                              onDetailsFormChange('picture', dataUrl);
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                      <label
+                        htmlFor="agent-picture-upload"
+                        className="inline-flex items-center px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-white dark:bg-neutral-800 hover:bg-sky-50/80 dark:hover:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 cursor-pointer transition-colors"
+                      >
+                        Choose Image
+                      </label>
+                      {detailsFormData.picture && (
+                        <button
+                          type="button"
+                          onClick={() => onDetailsFormChange('picture', '')}
+                          className="ml-2 text-xs text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Categories */}
+                <div className="mb-6">
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                    Categories
+                  </h3>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                    Enter comma-separated categories to help organize and find this agent
+                  </p>
+                  <input
+                    type="text"
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+                    value={detailsFormData.categories.join(', ')}
+                    onChange={(e) => {
+                      const categoriesString = e.target.value;
+                      const categories = categoriesString
+                        .split(',')
+                        .map(cat => cat.trim())
+                        .filter(cat => cat.length > 0);
+                      onDetailsFormChange('categories', categories);
+                    }}
+                    placeholder="e.g. productivity, automation, communication"
                   />
                 </div>
               </div>
@@ -114,7 +214,7 @@ export function AgentTabs({
                     Model <span className="text-xs text-neutral-500">(Developer)</span>
                   </label>
                   <select
-                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                     value={agent.model || 'qwen3:4b-instruct'}
                     onChange={e => onModelChange(e.target.value)}
                   >
@@ -128,7 +228,7 @@ export function AgentTabs({
               )}
             </div>
 
-            <div className="border-t border-neutral-200 dark:border-neutral-700 px-8 py-2">
+            <div className="panel-footer px-8 py-3">
               <div className="flex justify-between">
                 <button
                   onClick={handleDetailsRevert}
@@ -224,6 +324,16 @@ export function AgentTabs({
               </>
             )}
           </div>
+        )}
+
+        {activeTab === 'security' && (
+          <AgentSecurity
+            agent={agent}
+            onSecurityConfigChange={onSecurityConfigChange}
+            onSave={handleSecuritySave}
+            onRevert={handleSecurityRevert}
+            saveStatus={securitySaveStatus}
+          />
         )}
 
         {activeTab === 'versions' && <AgentVersions agent={agent} />}

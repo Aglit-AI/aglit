@@ -9,6 +9,7 @@ import { BrowserPage } from './pages/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TerminalPage } from './pages/TerminalPage';
 import { ToolsPage } from './pages/ToolsPage';
 import api from './services/api';
 import { View, useChatStateStore } from './stores/chatStateStore';
@@ -110,10 +111,10 @@ export default function App() {
 
       {/* Main Content Area with Arc-style card layout */}
       <main
-        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} p-4 pl-0 h-full transition-all duration-300`}
+        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-64'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
-        <div className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900 rounded-xl shadow-lg border border-primary-200/30 dark:border-primary-700/30 relative overflow-hidden">
+        <div className="h-full flex flex-col bg-neutral-50/95 dark:bg-[#101f38]/90 rounded-xl shadow-xl relative overflow-hidden backdrop-blur-lg">
           {/* macOS traffic light safe area with hover zone */}
           <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>
@@ -148,6 +149,11 @@ export default function App() {
             {currentView === 'browser' && (
               <div className="absolute inset-0 animate-page-transition">
                 <BrowserPage />
+              </div>
+            )}
+            {currentView === 'terminal' && (
+              <div className="absolute inset-0 animate-page-transition">
+                <TerminalPage />
               </div>
             )}
             {currentView === 'settings' && (

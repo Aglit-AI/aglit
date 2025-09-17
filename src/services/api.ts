@@ -269,6 +269,31 @@ class UnifiedAPIService {
     );
   }
 
+  async executeAgentTool(
+    agentId: string,
+    toolName: string,
+    args: any = {}
+  ): Promise<any> {
+    return this.callAPI<any>(
+      'executeAgentTool',
+      {
+        method: 'POST',
+        path: `/agents/${agentId}/tools/execute`,
+        body: {
+          params: {
+            name: toolName,
+            arguments: args
+          }
+        },
+      },
+      [agentId, toolName, args]
+    );
+  }
+
+  async closeAllBrowserSessions(): Promise<any> {
+    return this.executeAgentTool('browser-explorer', 'close_all_browser_sessions', {});
+  }
+
   async executeToolStreaming(
     toolName: string,
     args: any,
@@ -469,6 +494,182 @@ class UnifiedAPIService {
       [agentId, options]
     );
   }
+
+  // ChatGPT/OpenAI configuration method
+  async configureChatGPT(
+    agentId: string,
+    options: { type?: 'instruction' | 'action' } = {}
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    error?: string;
+    configuration?: any;
+    type?: string;
+    instructions?: string;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      message?: string;
+      error?: string;
+      configuration?: any;
+      type?: string;
+      instructions?: string;
+    }>(
+      'configureChatGPT',
+      {
+        method: 'POST',
+        path: `/agents/${agentId}/configure-chatgpt`,
+        body: { type: options.type || 'instruction' },
+      },
+      [agentId, options]
+    );
+  }
+
+  // Browser Profile API methods
+  async listBrowserProfiles(): Promise<any> {
+    return this.callAPI<any>(
+      'listBrowserProfiles',
+      {
+        method: 'GET',
+        path: '/browser-profiles',
+      }
+    );
+  }
+
+  async createBrowserProfile(profileData: {
+    name: string;
+    description?: string;
+    settings?: any;
+  }): Promise<any> {
+    return this.callAPI<any>(
+      'createBrowserProfile',
+      {
+        method: 'POST',
+        path: '/browser-profiles',
+        body: profileData,
+      },
+      [profileData]
+    );
+  }
+
+  async getBrowserProfile(profileId: string): Promise<any> {
+    return this.callAPI<any>(
+      'getBrowserProfile',
+      {
+        method: 'GET',
+        path: `/browser-profiles/${profileId}`,
+      },
+      [profileId]
+    );
+  }
+
+  async updateBrowserProfile(profileId: string, updateData: any): Promise<any> {
+    return this.callAPI<any>(
+      'updateBrowserProfile',
+      {
+        method: 'PUT',
+        path: `/browser-profiles/${profileId}`,
+        body: updateData,
+      },
+      [profileId, updateData]
+    );
+  }
+
+  async deleteBrowserProfile(profileId: string): Promise<any> {
+    return this.callAPI<any>(
+      'deleteBrowserProfile',
+      {
+        method: 'DELETE',
+        path: `/browser-profiles/${profileId}`,
+      },
+      [profileId]
+    );
+  }
+
+  // Terminal Profile API methods (using /terminals/profiles/<id> pattern)
+  async listTerminalProfiles(): Promise<any> {
+    return this.callAPI<any>(
+      'listTerminalProfiles',
+      {
+        method: 'GET',
+        path: '/terminals/profiles',
+      }
+    );
+  }
+
+  async createTerminalProfile(profileData: {
+    name: string;
+    description?: string;
+    defaultWorkingDirectory?: string;
+    settings?: any;
+  }): Promise<any> {
+    return this.callAPI<any>(
+      'createTerminalProfile',
+      {
+        method: 'POST',
+        path: '/terminals/profiles',
+        body: profileData,
+      },
+      [profileData]
+    );
+  }
+
+  async getTerminalProfile(profileId: string): Promise<any> {
+    return this.callAPI<any>(
+      'getTerminalProfile',
+      {
+        method: 'GET',
+        path: `/terminals/profiles/${profileId}`,
+      },
+      [profileId]
+    );
+  }
+
+  async updateTerminalProfile(profileId: string, updateData: any): Promise<any> {
+    return this.callAPI<any>(
+      'updateTerminalProfile',
+      {
+        method: 'PUT',
+        path: `/terminals/profiles/${profileId}`,
+        body: updateData,
+      },
+      [profileId, updateData]
+    );
+  }
+
+  async deleteTerminalProfile(profileId: string): Promise<any> {
+    return this.callAPI<any>(
+      'deleteTerminalProfile',
+      {
+        method: 'DELETE',
+        path: `/terminals/profiles/${profileId}`,
+      },
+      [profileId]
+    );
+  }
+
+  async launchTerminalSession(profileId: string, options?: any): Promise<any> {
+    return this.callAPI<any>(
+      'launchTerminalSession',
+      {
+        method: 'POST',
+        path: `/terminals/profiles/${profileId}/launch`,
+        body: options,
+      },
+      [profileId, options]
+    );
+  }
+
+  async closeAllTerminalSessions(): Promise<any> {
+    return this.callAPI<any>(
+      'closeAllTerminalSessions',
+      {
+        method: 'POST',
+        path: '/terminals/sessions/close-all',
+      }
+    );
+  }
+
 }
 
 // Export singleton instance

@@ -302,30 +302,6 @@ export class BrowserProfileService {
     console.log(`✅ [BrowserProfileService] Marked profile as used: ${profile.name} (${profileId})`);
   }
 
-  public async launchProfile(profileId: string): Promise<{ success: boolean; message: string }> {
-    const profile = this.profiles.get(profileId);
-    if (!profile) {
-      throw new Error(`Profile not found: ${profileId}`);
-    }
-
-    try {
-      // Mark profile as used
-      await this.markProfileAsUsed(profileId);
-
-      // TODO: Integrate with BrowserSessionManager to launch the browser
-      // For now, return success
-      return {
-        success: true,
-        message: `Profile "${profile.name}" launched successfully`
-      };
-    } catch (error) {
-      console.error(`Failed to launch profile ${profileId}:`, error);
-      return {
-        success: false,
-        message: `Failed to launch profile: ${error instanceof Error ? error.message : 'Unknown error'}`
-      };
-    }
-  }
 
   public getProfileDataDirectory(profileId: string): string {
     return this.getProfileDataPath(profileId);

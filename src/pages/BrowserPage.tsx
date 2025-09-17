@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import api from '../services/api';
 
 import {
   Calendar,
@@ -10,6 +11,7 @@ import {
   Settings,
   Shield,
   Trash2,
+  X,
 } from 'lucide-react';
 
 // Network access controls interface
@@ -58,7 +60,8 @@ const mockProfiles: BrowserProfile[] = [
 ];
 
 export function BrowserPage() {
-  const [profiles, setProfiles] = useState<BrowserProfile[]>(mockProfiles);
+  const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
+  const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
@@ -70,6 +73,25 @@ export function BrowserPage() {
     allowedURLPatterns: [],
     blockedURLPatterns: [],
   });
+  const [isClosingAll, setIsClosingAll] = useState(false);
+  const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
+
+  // Load profiles on component mount
+  useEffect(() => {
+    loadProfiles();
+  }, []);
+
+  const loadProfiles = async () => {
+    try {
+      setLoading(true);
+      const response = await api.listBrowserProfiles();
+      setProfiles(response.profiles || []);
+    } catch (error) {
+      console.error('Failed to load browser profiles:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const formatRelativeTime = (dateString: string) => {
     const date = new Date(dateString);
@@ -83,47 +105,113 @@ export function BrowserPage() {
     return date.toLocaleDateString();
   };
 
-  const handleCreateProfile = () => {
+  const handleCreateProfile = async () => {
     if (newProfileName.trim()) {
-      const newProfile: BrowserProfile = {
-        id: `profile-${Date.now()}`,
-        name: newProfileName.trim(),
-        description: newProfileDescription.trim(),
-        createdAt: new Date().toISOString(),
-        settings: {
-          networkAccessControls: showNetworkControls ? networkControls : undefined,
-        },
-      };
-      setProfiles([...profiles, newProfile]);
-      setNewProfileName('');
-      setNewProfileDescription('');
-      setShowNetworkControls(false);
-      setNetworkControls({
-        allowAllByDefault: true,
-        allowedDomains: [],
-        blockedDomains: [],
-        allowedURLPatterns: [],
-        blockedURLPatterns: [],
-      });
-      setShowCreateModal(false);
+      try {
+        const profileData = {
+          name: newProfileName.trim(),
+          description: newProfileDescription.trim(),
+          settings: {
+            networkAccessControls: showNetworkControls ? networkControls : undefined,
+          },
+        };
+
+        const response = await api.createBrowserProfile(profileData);
+
+        // Refresh the profile list
+        await loadProfiles();
+
+        // Reset form
+        setNewProfileName('');
+        setNewProfileDescription('');
+        setShowNetworkControls(false);
+        setNetworkControls({
+          allowAllByDefault: true,
+          allowedDomains: [],
+          blockedDomains: [],
+          allowedURLPatterns: [],
+          blockedURLPatterns: [],
+        });
+        setShowCreateModal(false);
+      } catch (error) {
+        console.error('Failed to create browser profile:', error);
+        // TODO: Show error toast
+      }
     }
   };
 
-  const handleLaunchProfile = (profileId: string) => {
-    // TODO: Implement profile launch via API
-    console.log('Launching profile:', profileId);
-    // Update last used time
-    setProfiles(
-      profiles.map(p =>
-        p.id === profileId
-          ? { ...p, lastUsed: new Date().toISOString(), isActive: true }
-          : { ...p, isActive: false }
-      )
-    );
+  const handleLaunchProfile = async (profileId: string) => {
+    try {
+      console.log('Launching profile via browser tool:', profileId);
+
+      // Set loading state for this profile
+      setLaunchingProfiles(prev => new Set(prev).add(profileId));
+
+      // Use the existing browse_website tool with the browserProfile parameter
+      const response = await api.executeAgentTool(
+        'browser-explorer', // Agent ID
+        'browse_website', // Tool name
+        {
+          url: 'about:blank', // Default starting page
+          browserProfile: profileId, // Use the browser profile
+          headless: false, // Visible browser
+          profileMode: 'isolated' // Use isolated profile for faster launch and true separation
+        }
+      );
+
+      if (!response.isError) {
+        console.log('✅ Profile launched successfully via browser tool');
+        // Refresh profiles to get updated lastUsed time (profile marked as used by session manager)
+        await loadProfiles();
+      } else {
+        console.error('❌ Failed to launch profile via browser tool:', response.content);
+        // TODO: Show error toast
+      }
+    } catch (error) {
+      console.error('Failed to launch browser profile via browser tool:', error);
+      // TODO: Show error toast
+    } finally {
+      // Remove loading state for this profile
+      setLaunchingProfiles(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(profileId);
+        return newSet;
+      });
+    }
   };
 
-  const handleDeleteProfile = (profileId: string) => {
-    setProfiles(profiles.filter(p => p.id !== profileId));
+  const handleDeleteProfile = async (profileId: string) => {
+    try {
+      await api.deleteBrowserProfile(profileId);
+      // Refresh the profile list
+      await loadProfiles();
+    } catch (error) {
+      console.error('Failed to delete browser profile:', error);
+      // TODO: Show error toast
+    }
+  };
+
+  const handleCloseAllBrowsers = async () => {
+    try {
+      setIsClosingAll(true);
+      console.log('Closing all browser sessions...');
+
+      const response = await api.closeAllBrowserSessions();
+
+      if (!response.isError) {
+        console.log('✅ All browser sessions closed successfully');
+        // Refresh profiles to update any state changes
+        await loadProfiles();
+      } else {
+        console.error('❌ Failed to close all browser sessions:', response.content);
+        // TODO: Show error toast
+      }
+    } catch (error) {
+      console.error('Failed to close all browser sessions:', error);
+      // TODO: Show error toast
+    } finally {
+      setIsClosingAll(false);
+    }
   };
 
   return (
@@ -136,22 +224,47 @@ export function BrowserPage() {
               Browser Profiles
             </h1>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-              Create and manage persistent browser profiles for automation
+              Create and manage persistent browser profiles for automation tasks
             </p>
           </div>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors"
-          >
-            <Plus size={16} />
-            New Profile
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleCloseAllBrowsers}
+              disabled={isClosingAll}
+              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white rounded-lg transition-colors"
+            >
+              {isClosingAll ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                  Closing...
+                </>
+              ) : (
+                <>
+                  <X size={16} />
+                  Close All Browsers
+                </>
+              )}
+            </button>
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors"
+            >
+              <Plus size={16} />
+              New Profile
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Content */}
       <div className="flex-1 p-6 overflow-auto">
-        {profiles.length === 0 ? (
+        {loading ? (
+          // Loading state
+          <div className="flex flex-col items-center justify-center h-full text-center">
+            <div className="w-8 h-8 border-2 border-primary-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+            <p className="text-neutral-600 dark:text-neutral-400">Loading browser profiles...</p>
+          </div>
+        ) : profiles.length === 0 ? (
           // Empty state
           <div className="flex flex-col items-center justify-center h-full text-center">
             <div className="w-16 h-16 bg-neutral-100 dark:bg-neutral-800 rounded-full flex items-center justify-center mb-4">
@@ -183,18 +296,16 @@ export function BrowserPage() {
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                        profile.isActive
+                      className={`w-10 h-10 rounded-full flex items-center justify-center ${profile.isActive
                           ? 'bg-green-100 dark:bg-green-900'
                           : 'bg-neutral-100 dark:bg-neutral-700'
-                      }`}
+                        }`}
                     >
                       <Chrome
-                        className={`w-5 h-5 ${
-                          profile.isActive
+                        className={`w-5 h-5 ${profile.isActive
                             ? 'text-green-600 dark:text-green-400'
                             : 'text-neutral-600 dark:text-neutral-400'
-                        }`}
+                          }`}
                       />
                     </div>
                     <div className="flex-1">
@@ -253,10 +364,20 @@ export function BrowserPage() {
 
                 <button
                   onClick={() => handleLaunchProfile(profile.id)}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors"
+                  disabled={launchingProfiles.has(profile.id)}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-400 text-white rounded-lg transition-colors"
                 >
-                  <ExternalLink size={16} />
-                  Launch Browser
+                  {launchingProfiles.has(profile.id) ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                      Launching...
+                    </>
+                  ) : (
+                    <>
+                      <ExternalLink size={16} />
+                      Launch Browser
+                    </>
+                  )}
                 </button>
               </div>
             ))}

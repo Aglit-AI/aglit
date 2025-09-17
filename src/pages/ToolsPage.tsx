@@ -338,7 +338,7 @@ export function ToolsPage() {
       {/* Tool Categories Sidebar */}
       <div
         className={
-          'w-72 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
+          'w-80 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
         <div className="px-4 pt-8 pb-4 border-b border-primary-200/30 dark:border-primary-700/20">

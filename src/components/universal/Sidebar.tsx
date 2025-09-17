@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Terminal,
   Trash2,
   User,
   Wrench,
@@ -168,7 +169,7 @@ export function Sidebar({
   return (
     <>
       <aside
-        className={`h-full ${collapsed ? 'w-14' : 'w-56'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 ${className}`}
+        className={`h-full ${collapsed ? 'w-14' : 'w-64'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 sidebar-surface ${className}`}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         {/* Collapse Toggle Button */}
@@ -215,10 +216,18 @@ export function Sidebar({
           <button
             onClick={() => onNavigate?.('browser')}
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('browser') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Browser' : undefined}
+            title={collapsed ? 'Browsers' : undefined}
           >
             <Chrome size={14} />
-            {!collapsed && 'Browser'}
+            {!collapsed && 'Browsers'}
+          </button>
+          <button
+            onClick={() => onNavigate?.('terminal')}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('terminal') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Terminals' : undefined}
+          >
+            <Terminal size={14} />
+            {!collapsed && 'Terminals'}
           </button>
         </nav>
 
