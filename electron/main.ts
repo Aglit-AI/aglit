@@ -40,6 +40,9 @@ import { createTerminalProfileRouter } from './routers/terminal-profile-router';
 import { createOAuthRouter } from './routers/oauth-router';
 import { createRemoteMCPRouter } from './routers/remote-mcp-router';
 import { createGeminiRouter } from './routers/gemini-router';
+import { createSecureExternalMCPRouter } from './routers/external-mcp-router';
+import { createOAuthServerRouter } from './routers/oauth-server-router';
+import { OAuthCredentialService } from './services/oauth-credential-service';
 import { ChatService } from './services/chat-service';
 import { ProxyService } from './services/proxy-service';
 import { StorageManager } from './services/storage-manager';
@@ -234,6 +237,10 @@ async function initializeServices() {
       container.registerInstance('BrowserProfileService', browserProfileService);
       container.registerInstance('TerminalProfileService', terminalProfileService);
 
+      // Register OAuth credential service
+      const oauthCredentialService = container.resolve(OAuthCredentialService);
+      container.registerInstance('OAuthCredentialService', oauthCredentialService);
+
       // Initialize ToolRegistry with dependencies (not injectable due to Object param)
       const toolRegistry = new ToolRegistry({ oauthManager, chatService });
       container.registerInstance('ToolRegistry', toolRegistry);
@@ -376,6 +383,18 @@ async function initializeServices() {
       console.log('🔧 Creating Gemini router...');
       const geminiRouter = createGeminiRouter();
       console.log('✅ Gemini router created');
+
+      console.log('🔧 Creating secure external MCP router...');
+      const externalMCPRouter = createSecureExternalMCPRouter({
+        allowedAgents: [], // Empty array = all agents allowed
+        corsOrigins: [
+          'https://claude.ai',
+          'https://api.anthropic.com',
+          'http://localhost:3000',
+          'http://localhost:5173'
+        ]
+      });
+      console.log('✅ Secure external MCP router created');
 
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
@@ -648,6 +667,7 @@ async function initializeServices() {
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
+      validateAndMountRouter('/external', externalMCPRouter, 'External MCP (Secure)');
 
       console.log('✅ All routers mounted successfully');
 
@@ -677,6 +697,7 @@ async function initializeServices() {
           console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
           console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
+          console.log(`🔐 External MCP (Secure): http://${host}:${port}/external/*`);
 
           // Create IPC handlers AFTER the server is listening
           console.log('🔧 IPC handlers now provided by BaseRouter system');

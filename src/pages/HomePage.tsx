@@ -172,9 +172,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </h1>
         </section>
 
-        <section className="flex-1 overflow-hidden pb-4">
+        <section className="flex-1 overflow-hidden pb-3">
           <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
-            <div className="flex gap-4 overflow-x-auto px-6 pb-4 sm:px-10 lg:px-16">
+            <div className="flex gap-3 overflow-x-auto px-6 pb-3 sm:px-10 lg:px-16">
               {featuredAgents.length === 0 ? (
                 <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-neutral-300 bg-white/70 p-6 text-center text-sm text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-300">
                   <div className="space-y-2 max-w-md">
@@ -211,7 +211,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   return (
                     <article
                       key={agent.id}
-                      className="group relative flex min-w-[360px] sm:min-w-[420px] max-w-[460px] flex-1 basis-[360px] snap-start overflow-hidden rounded-3xl p-[1px] transition duration-300 hover:-translate-y-1 hover:shadow-[0_35px_60px_-30px_rgba(15,23,42,0.45)]"
+                      className="group relative flex min-w-[300px] sm:min-w-[340px] max-w-[380px] flex-1 basis-[300px] snap-start overflow-hidden rounded-3xl p-[1px] transition duration-300 hover:-translate-y-1 hover:shadow-[0_35px_60px_-30px_rgba(15,23,42,0.45)]"
                     >
                       <span
                         className="absolute inset-0 rounded-3xl accent-card-gradient"
@@ -221,25 +221,25 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         className="pointer-events-none absolute -top-24 right-0 h-40 w-40 translate-x-1/3 rounded-full bg-white/60 opacity-0 blur-3xl transition duration-500 group-hover:opacity-70"
                         aria-hidden
                       />
-                      <div className="relative flex h-full w-full flex-col gap-5 rounded-[1.45rem] border border-white/40 bg-white/85 p-6 shadow-sm backdrop-blur dark:border-slate-800/70 dark:bg-[#0e1728]/80">
+                      <div className="relative flex h-full w-full flex-col gap-4 rounded-[1.45rem] border border-white/40 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-slate-800/70 dark:bg-[#0e1728]/80">
                         <div className="flex items-center gap-3">
                           {agent.picture ? (
                             <img
                               src={agent.picture}
                               alt={agent.name}
-                              className="h-12 w-12 flex-shrink-0 rounded-xl object-cover shadow-sm"
+                              className="h-10 w-10 flex-shrink-0 rounded-xl object-cover shadow-sm"
                             />
                           ) : (
-                            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sm font-semibold text-sky-600 dark:bg-sky-900/30 dark:text-sky-200">
+                            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-sky-100 text-xs font-semibold text-sky-600 dark:bg-sky-900/30 dark:text-sky-200">
                               {initials}
                             </div>
                           )}
                           <div className="flex flex-1 flex-col">
-                            <h3 className="text-lg font-semibold text-neutral-900 dark:text-white">
+                            <h3 className="text-base font-semibold text-neutral-900 dark:text-white">
                               {agent.name}
                             </h3>
                             {tags.length > 0 && (
-                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                              <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                 {tags.map(tag => (
                                   <span
                                     key={`${agent.id}-${tag}`}
@@ -257,17 +257,17 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                           {displayDescription}
                         </p>
 
-                        <div className="mt-auto flex items-center justify-between gap-3">
+                        <div className="mt-auto flex items-center justify-between gap-2.5">
                           <button
                             type="button"
                             onClick={() => handleAgentAction(agent.id, 'enableLocally')}
-                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-400 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-200 dark:hover:border-neutral-600"
+                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-400 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-200 dark:hover:border-neutral-600"
                           >
                             Enable locally
                           </button>
                           <GradientButton
                             variant="light"
-                            size="md"
+                            size="sm"
                             className="shine-button"
                             onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
                           >
