@@ -20,7 +20,7 @@
     "release:patch": "node scripts/release.js patch",
     "release:minor": "node scripts/release.js minor",
     "release:major": "node scripts/release.js major",
-    "release:push": "git push origin main && git push origin --tags",
+    "release:push": "git push origin master && git push origin --tags",
     "version": "node scripts/release.js current",
     "test:updates": "node scripts/test-updates.js",
     "start": "electron dist-electron/electron/main.js",
@@ -128,8 +128,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "anthropics",
-        "repo": "enterprise-desktop"
+        "owner": "Aglit-AI",
+        "repo": "monorepo"
       }
     ],
     "mac": {
