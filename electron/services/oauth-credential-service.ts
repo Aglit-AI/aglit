@@ -252,7 +252,8 @@ export class OAuthCredentialService {
    */
   private loadCredentials(): void {
     try {
-      const credentialsPath = this.storageManager.getPath('oauth-credentials.json');
+      const authDir = this.storageManager.getPath('auth');
+      const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
       const fs = require('fs');
 
       if (fs.existsSync(credentialsPath)) {
@@ -287,8 +288,14 @@ export class OAuthCredentialService {
    */
   private saveCredentials(): void {
     try {
-      const credentialsPath = this.storageManager.getPath('oauth-credentials.json');
+      const authDir = this.storageManager.getPath('auth');
+      const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
       const fs = require('fs');
+
+      // Ensure auth directory exists
+      if (!fs.existsSync(authDir)) {
+        fs.mkdirSync(authDir, { recursive: true });
+      }
 
       const data = Object.fromEntries(this.credentials.entries());
       fs.writeFileSync(credentialsPath, JSON.stringify(data, null, 2));

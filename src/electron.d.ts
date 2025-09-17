@@ -2,10 +2,10 @@
 import { Message } from '../shared/types/message-types';
 
 interface ElectronAPI {
-  chat: (args: { 
-    provider: 'openai' | 'anthropic' | 'ollama'; 
-    messages: { role: 'user' | 'assistant' | 'system'; content: string }[]; 
-    model?: string 
+  chat: (args: {
+    provider: 'openai' | 'anthropic' | 'ollama';
+    messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+    model?: string;
   }) => Promise<any>;
   sendChatMessage: (args: {
     modelRequest: {
@@ -24,7 +24,10 @@ interface ElectronAPI {
   removeChatStreamListener: () => void;
 
   browserAgent: {
-    execute: (args: { userRequest: string; conversationHistory?: Array<{ role: string; content: string }> }) => Promise<any>;
+    execute: (args: {
+      userRequest: string;
+      conversationHistory?: Array<{ role: string; content: string }>;
+    }) => Promise<any>;
     onStream: (callback: (data: any) => void) => void;
     removeStreamListener: () => void;
   };
@@ -34,29 +37,75 @@ interface ElectronAPI {
   downloadOllamaModels: (priorityModels: string[]) => Promise<any>;
   getOllamaStatus: () => Promise<any>;
   getBestOllamaModel: () => Promise<any>;
-  createBrowserView: (options: { url: string; bounds: { x: number; y: number; width: number; height: number }; userProfilePath?: string }) => Promise<any>;
+  createBrowserView: (options: {
+    url: string;
+    bounds: { x: number; y: number; width: number; height: number };
+    userProfilePath?: string;
+  }) => Promise<any>;
   destroyBrowserView: (viewId: string) => Promise<any>;
-  setBrowserViewBounds: (viewId: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<any>;
+  setBrowserViewBounds: (
+    viewId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ) => Promise<any>;
   loadURL: (viewId: string, url: string) => Promise<any>;
   destroyAllBrowserViews: () => Promise<any>;
   startTextSelection: (viewId: string) => Promise<any>;
   stopTextSelection: (viewId: string) => Promise<any>;
   onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
   removeTextSelectionListener: () => void;
-  
+
   // OAuth and external URL support
   openExternal: (url: string) => Promise<void>;
-  
+
   // Notification support
-  showNotification: (args: { title?: string, body?: string, silent?: boolean }) => Promise<{ success: boolean, message?: string, error?: string }>;
-  
+  showNotification: (args: {
+    title?: string;
+    body?: string;
+    silent?: boolean;
+  }) => Promise<{ success: boolean; message?: string; error?: string }>;
+
+  // Auto-updater API
+  updater: {
+    checkForUpdates: () => Promise<{ success: boolean; error?: string }>;
+    downloadUpdate: () => Promise<{ success: boolean; error?: string }>;
+    installUpdate: () => Promise<{ success: boolean; error?: string }>;
+    getStatus: () => Promise<{
+      success: boolean;
+      data?: { isChecking: boolean; updateDownloaded: boolean; version?: string };
+      error?: string;
+    }>;
+    onUpdateChecking: (callback: () => void) => void;
+    onUpdateAvailable: (
+      callback: (info: {
+        version: string;
+        releaseNotes?: string;
+        releaseName?: string;
+        releaseDate?: string;
+      }) => void
+    ) => void;
+    onUpdateNotAvailable: (callback: () => void) => void;
+    onUpdateDownloaded: (
+      callback: (info: { version: string; releaseNotes?: string }) => void
+    ) => void;
+    onDownloadProgress: (
+      callback: (progress: {
+        bytesPerSecond: number;
+        percent: number;
+        transferred: number;
+        total: number;
+      }) => void
+    ) => void;
+    onUpdateError: (callback: (error: { message: string }) => void) => void;
+    removeAllListeners: () => void;
+  };
+
   // Tools API
   getUserTools: (args?: any) => Promise<{ tools: any[] }>;
-  
+
   // Chat API
   getChats: (userId: string) => Promise<any>;
   getChat: (userId: string, chatId: string) => Promise<any>;
-  
+
   // General IPC send method for simple events
   send: (channel: string, ...args: any[]) => void;
 }

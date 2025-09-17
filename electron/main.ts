@@ -50,6 +50,7 @@ import { BrowserProfileService } from './services/browser-profile-service';
 import { TerminalProfileService } from './services/terminal-profile-service';
 import { OAuthProxyService } from './services/oauth-proxy-service';
 import { UserAuthService } from './services/user-auth-service';
+import { AutoUpdaterService } from './services/auto-updater-service';
 
 dotenv.config();
 
@@ -58,6 +59,7 @@ const isDev = process.env.NODE_ENV !== 'production';
 // Global variables
 let mainWindow: any = null;
 const browserViews = new Map<string, any>();
+let autoUpdaterService: AutoUpdaterService | null = null;
 
 // Global function to create browser views from tools (no longer needed for external browser approach)
 /*
@@ -255,6 +257,13 @@ async function initializeServices() {
       container.registerInstance('OAuthProxyService', oauthProxyService);
       container.registerInstance('UserAuthService', userAuthService);
 
+      // Initialize auto-updater service (only in Electron context)
+      if (isElectronContext) {
+        autoUpdaterService = new AutoUpdaterService();
+        container.registerInstance('AutoUpdaterService', autoUpdaterService);
+        console.log('✅ Auto-updater service initialized');
+      }
+
       // Create MCPService config
       const mcpConfig = { chatService, enableStdio: true };
       container.registerInstance('MCPServiceConfig', mcpConfig);
@@ -336,11 +345,13 @@ async function initializeServices() {
       console.log('✅ Agent router created');
 
       console.log('🔧 Creating user router...');
-      const userRouter = createUserRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry(),
-      });
-      console.log('✅ User router created');
+      // Temporarily disabled due to BaseRouter handler issue
+      // const userRouter = createUserRouter({
+      //   oauthManager: mcpRouter.getOAuthManager(),
+      //   toolRegistry: mcpRouter.getToolRegistry(),
+      // });
+      const userRouter = null; // Placeholder
+      console.log('⚠️ User router temporarily disabled');
 
       // Create and mount the chat router (depends on agentRouter)
       console.log('🔧 Creating chat router...');
@@ -395,6 +406,10 @@ async function initializeServices() {
         ]
       });
       console.log('✅ Secure external MCP router created');
+
+      console.log('🔧 Creating OAuth server router...');
+      const oauthServerRouter = createOAuthServerRouter();
+      console.log('✅ OAuth server router created');
 
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
@@ -658,7 +673,7 @@ async function initializeServices() {
 
       validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP');
       validateAndMountRouter('/agents', agentRouter, 'Agents');
-      validateAndMountRouter('/user', userRouter, 'User');
+      // validateAndMountRouter('/user', userRouter, 'User'); // Temporarily disabled
       validateAndMountRouter('/chats', chatRouter, 'Chat');
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
@@ -668,6 +683,7 @@ async function initializeServices() {
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       validateAndMountRouter('/external', externalMCPRouter, 'External MCP (Secure)');
+      validateAndMountRouter('/external', oauthServerRouter, 'OAuth Server (Per-Agent)');
 
       console.log('✅ All routers mounted successfully');
 
@@ -765,6 +781,9 @@ async function initializeServices() {
 
           // Initialize BrowserView handlers
           setupBrowserViewHandlers();
+
+          // Initialize auto-updater IPC handlers
+          setupAutoUpdaterHandlers();
 
           // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
           console.log(
@@ -973,6 +992,13 @@ async function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+
+  // Set up auto-updater with main window
+  if (autoUpdaterService) {
+    autoUpdaterService.setMainWindow(mainWindow);
+    autoUpdaterService.enableAutoUpdater();
+    console.log('✅ Auto-updater enabled for main window');
+  }
 }
 
 // Startup logic - different for Electron vs Pure Node.js
@@ -1044,6 +1070,83 @@ if (isElectronContext) {
   });
 
 } // End of isElectronContext conditional block
+
+/**
+ * Setup AutoUpdater IPC handlers
+ */
+function setupAutoUpdaterHandlers() {
+  console.log('🔄 Setting up AutoUpdater IPC handlers...');
+
+  // Check for updates manually
+  ipcMain.handle('updater:check-for-updates', async () => {
+    try {
+      if (!autoUpdaterService) {
+        return { success: false, error: 'Auto-updater service not available' };
+      }
+      await autoUpdaterService.checkForUpdates();
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Failed to check for updates:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  });
+
+  // Download update
+  ipcMain.handle('updater:download-update', async () => {
+    try {
+      if (!autoUpdaterService) {
+        return { success: false, error: 'Auto-updater service not available' };
+      }
+      await autoUpdaterService.downloadUpdate();
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Failed to download update:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  });
+
+  // Install update and restart
+  ipcMain.handle('updater:install-update', async () => {
+    try {
+      if (!autoUpdaterService) {
+        return { success: false, error: 'Auto-updater service not available' };
+      }
+      autoUpdaterService.installUpdate();
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Failed to install update:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  });
+
+  // Get update status
+  ipcMain.handle('updater:get-status', async () => {
+    try {
+      if (!autoUpdaterService) {
+        return { success: false, error: 'Auto-updater service not available' };
+      }
+      const status = autoUpdaterService.getUpdateStatus();
+      return { success: true, data: status };
+    } catch (error) {
+      console.error('❌ Failed to get update status:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  });
+
+  console.log('✅ AutoUpdater IPC handlers setup complete');
+}
 
 /**
  * Setup BrowserView IPC handlers for browser automation

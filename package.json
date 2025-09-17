@@ -14,6 +14,15 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:ui && npm run build:electron",
     "package": "npm run build && electron-builder",
+    "package:all": "npm run build && electron-builder --mac --win --linux",
+    "release": "npm run build && electron-builder --publish=always",
+    "release:draft": "npm run build && electron-builder --publish=never",
+    "release:patch": "node scripts/release.js patch",
+    "release:minor": "node scripts/release.js minor",
+    "release:major": "node scripts/release.js major",
+    "release:push": "git push origin main && git push origin --tags",
+    "version": "node scripts/release.js current",
+    "test:updates": "node scripts/test-updates.js",
     "start": "electron dist-electron/electron/main.js",
     "start:mcp": "node dist-electron/electron/mcp-server/standalone.js",
     "start:mcp:executive-assistant": "node dist-electron/electron/mcp-server/standalone.js --agent-id executive-assistant-default",
@@ -48,6 +57,7 @@
     "axios": "^1.11.0",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
+    "electron-updater": "^6.3.4",
     "express": "^5.1.0",
     "googleapis": "^159.0.0",
     "helmet": "^8.1.0",
@@ -110,18 +120,50 @@
   },
   "build": {
     "appId": "com.aglit.ai",
+    "productName": "Aglit AI",
     "files": [
       "dist/**",
       "dist-electron/**"
     ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "anthropics",
+        "repo": "enterprise-desktop"
+      }
+    ],
     "mac": {
-      "target": "dmg"
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "publisherName": "Aglit AI",
+      "verifyUpdateCodeSignature": false
     },
     "linux": {
-      "target": "AppImage"
+      "target": "AppImage",
+      "category": "Development"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "directories": {
+      "output": "release"
     }
   },
   "lint-staged": {
