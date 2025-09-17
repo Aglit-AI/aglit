@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { Save, Shield } from 'lucide-react';
+import { Globe, Save, Terminal } from 'lucide-react';
 
 import { AgentSecurityConfig } from '../../../shared/types/agent-types';
 import { TerminalProfile } from '../../../shared/types/terminal-types';
+import api from '../../services/api';
+import { Agent } from '../../stores/agentStore';
+import { GradientButton } from '../universal/GradientButton';
 
 // Note: BrowserProfile is defined in the backend service for now
 interface BrowserProfile {
@@ -15,9 +18,6 @@ interface BrowserProfile {
   isActive: boolean;
   settings?: any;
 }
-import { Agent } from '../../stores/agentStore';
-import api from '../../services/api';
-import { GradientButton } from '../universal/GradientButton';
 
 interface AgentSecurityProps {
   agent: Agent;
@@ -62,9 +62,14 @@ export function AgentSecurity({
       try {
         const terminalResponse = await api.listTerminalProfiles();
         setTerminalProfiles(terminalResponse.profiles || []);
-      } catch (terminalError) {
-        console.warn('Terminal profiles not available:', terminalError);
-        setTerminalProfiles([]);
+      } catch (terminalError: any) {
+        // Silently handle 404 - terminal profiles feature not implemented yet
+        if (terminalError?.message?.includes('404') || terminalError?.status === 404) {
+          setTerminalProfiles([]);
+        } else {
+          console.warn('Terminal profiles not available:', terminalError);
+          setTerminalProfiles([]);
+        }
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);
@@ -128,18 +133,11 @@ export function AgentSecurity({
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="flex-1 min-h-0 p-8 pb-0">
         <div className="max-w-4xl">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-6">
-            Security Configuration
-          </h2>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-8">
-            Configure which browser and terminal profiles this agent should use for enhanced security and isolation.
-          </p>
-
           <div className="space-y-6">
             {/* Browser Profile Section */}
             <div>
               <div className="flex items-center gap-2 mb-3">
-                <Shield className="w-4 h-4 text-blue-500" />
+                <Globe className="w-4 h-4 text-blue-500" />
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                   Browser Profile
                 </h3>
@@ -155,7 +153,7 @@ export function AgentSecurity({
                 <option value="">Default Browser Profile</option>
                 {browserProfiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name} {profile.description ? `- ${profile.description}` : ''}
+                    {profile.name}{profile.description ? ` • ${profile.description}` : ''}
                   </option>
                 ))}
               </select>
@@ -169,7 +167,7 @@ export function AgentSecurity({
             {/* Terminal Profile Section */}
             <div>
               <div className="flex items-center gap-2 mb-3">
-                <Shield className="w-4 h-4 text-green-500" />
+                <Terminal className="w-4 h-4 text-green-500" />
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                   Terminal Profile
                 </h3>
@@ -185,7 +183,7 @@ export function AgentSecurity({
                 <option value="">Default Terminal Profile</option>
                 {terminalProfiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name} {profile.description ? `- ${profile.description}` : ''}
+                    {profile.name}{profile.description ? ` • ${profile.description}` : ''}
                   </option>
                 ))}
               </select>

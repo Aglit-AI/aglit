@@ -3,7 +3,6 @@ import api from '../services/api';
 
 import {
   Calendar,
-  Chrome,
   ExternalLink,
   Globe,
   Monitor,
@@ -301,7 +300,7 @@ export function BrowserPage() {
                           : 'bg-neutral-100 dark:bg-neutral-700'
                         }`}
                     >
-                      <Chrome
+                      <Globe
                         className={`w-5 h-5 ${profile.isActive
                             ? 'text-green-600 dark:text-green-400'
                             : 'text-neutral-600 dark:text-neutral-400'

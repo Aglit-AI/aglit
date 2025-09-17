@@ -63,6 +63,9 @@ export class BrowserProfileService {
 
     // Load existing profiles
     this.loadProfiles();
+
+    // Create default profiles if none exist
+    this.createDefaultProfilesIfNeeded();
   }
 
   private ensureDirectories(): void {
@@ -384,5 +387,52 @@ export class BrowserProfileService {
   public getNetworkAccessControls(profileId: string): NetworkAccessControls | null {
     const profile = this.profiles.get(profileId);
     return profile?.settings.networkAccessControls || null;
+  }
+
+  private async createDefaultProfilesIfNeeded(): Promise<void> {
+    if (this.profiles.size > 0) {
+      return; // Profiles already exist
+    }
+
+    console.log('🔧 [BrowserProfileService] Creating default browser profiles...');
+
+    try {
+      // Create Local Browser Profile (localhost only)
+      await this.createProfile({
+        name: 'Local Browser Profile',
+        description: 'Restricted to localhost endpoints only',
+        settings: {
+          networkAccessControls: {
+            allowAllByDefault: false,
+            allowedDomains: ['localhost', '127.0.0.1', '*.local'],
+            blockedDomains: [],
+            allowedURLPatterns: ['http://localhost:*', 'http://127.0.0.1:*', 'https://localhost:*', 'https://127.0.0.1:*'],
+            blockExternalImages: false,
+            blockExternalScripts: false,
+            blockThirdPartyCookies: true
+          }
+        }
+      });
+
+      // Create Global Browser Profile (full internet access)
+      await this.createProfile({
+        name: 'Global Browser Profile',
+        description: 'Full internet access with basic security',
+        settings: {
+          networkAccessControls: {
+            allowAllByDefault: true,
+            blockedDomains: ['*.ads.com', '*.tracker.com', '*.malware.com', '*.phishing.com'],
+            allowedDomains: [],
+            blockExternalImages: false,
+            blockExternalScripts: false,
+            blockThirdPartyCookies: true
+          }
+        }
+      });
+
+      console.log('✅ [BrowserProfileService] Default browser profiles created successfully');
+    } catch (error) {
+      console.error('❌ [BrowserProfileService] Failed to create default profiles:', error);
+    }
   }
 }

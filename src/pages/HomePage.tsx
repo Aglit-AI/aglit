@@ -199,6 +199,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </div>
         </section>
 
+        <section className='p-6'>
+          <h1 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">
+            <span className="block accent-gradient-text">
+              Featured Agents
+            </span>
+          </h1>
+        </section>
+
         <section className="flex-1 overflow-auto pb-4">
           <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-min content-start">
             {quickLaunchCards.map(card => (

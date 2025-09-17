@@ -1,7 +1,5 @@
-import React from 'react';
 import ReactDOM from 'react-dom';
 
-import { HardDrive } from 'lucide-react';
 
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
@@ -83,15 +81,15 @@ export function EnableLocallyModal({
                 </span>
               )
             },
-            {
-              id: 'chatgpt',
-              name: 'ChatGPT',
-              icon: (
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-[10px] font-bold">
-                  G
-                </span>
-              )
-            }
+            // {
+            //   id: 'chatgpt',
+            //   name: 'ChatGPT',
+            //   icon: (
+            //     <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-[10px] font-bold">
+            //       G
+            //     </span>
+            //   )
+            // }
           ]}
           activeTab={activeTab}
           onTabChange={(tabId) => onTabChange(tabId as 'claude' | 'chatgpt')}
@@ -108,7 +106,7 @@ export function EnableLocallyModal({
               </h3>
               <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
                 Enabling will restart Claude Desktop. After it restarts, manually enable
-                this agent in Claude Desktop's Tools section.
+                this agent in Claude's Tool section.
               </p>
               <GradientButton
                 variant="light"
