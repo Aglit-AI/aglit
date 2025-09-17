@@ -1,6 +1,6 @@
+import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types';
-import { Tool, ToolProvider, ToolExecutionContext } from '../../../tool-registry';
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 
 /**
  * Abstract base class for Google tools providing common functionality
@@ -26,7 +26,7 @@ export abstract class GoogleToolBase implements ToolProvider {
       process.env.GOOGLE_CLIENT_SECRET,
       process.env.GOOGLE_REDIRECT_URI
     );
-    
+
     auth.setCredentials({
       access_token: userConnection.tokens.accessToken,
       refresh_token: userConnection.tokens.refreshToken,
@@ -40,11 +40,11 @@ export abstract class GoogleToolBase implements ToolProvider {
    */
   protected createSuccessResult(data: any): CallToolResult {
     // Return standard format - MCP server will handle Claude Desktop formatting
-    
+
     if (Array.isArray(data) && data.length > 0) {
       // For arrays, return formatted text
       const markdownText = `### Items (${data.length})\n\nFound ${data.length} items`;
-      
+
       return {
         content: [{
           type: 'text',
@@ -58,18 +58,18 @@ export abstract class GoogleToolBase implements ToolProvider {
         }
       };
     }
-    
+
     if (data && typeof data === 'object' && data.files) {
       // Handle {files: [...]} structure with markdown formatting
       let markdownText = `### Google Drive (${data.files.length} item${data.files.length === 1 ? '' : 's'})\n\n`;
-      
+
       // Add each file with markdown formatting
       data.files.slice(0, 10).forEach((file: any, index: number) => {
         const fileIcon = this.getFileIcon(file.mimeType);
         const fileSize = file.size ? Math.round(parseInt(file.size) / 1024) + ' KB' : 'Unknown size';
         const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString() : '';
         const owner = file.owners?.[0]?.displayName || 'Unknown';
-        
+
         markdownText += `${index + 1}. ${fileIcon} **${file.name || 'Unnamed file'}**\n`;
         markdownText += `   📊 Size: ${fileSize} | 📅 Modified: ${modified} | 👤 Owner: ${owner}\n`;
         if (file.driveUrl) {
@@ -88,7 +88,7 @@ export abstract class GoogleToolBase implements ToolProvider {
           text: markdownText
         }],
         is_error: false,
-        structuredContent: data.files, // Keep for web UI compatibility  
+        structuredContent: data.files, // Keep for web UI compatibility
         _meta: {
           toolResult: data,
           toolName: this.toolId,
@@ -100,14 +100,14 @@ export abstract class GoogleToolBase implements ToolProvider {
     if (data && typeof data === 'object' && data.messages) {
       // Handle {messages: [...]} structure with markdown formatting
       let markdownText = `### Gmail Messages (${data.messages.length} item${data.messages.length === 1 ? '' : 's'})\n\n`;
-      
+
       // Add each message with markdown formatting
       data.messages.slice(0, 10).forEach((msg: any, index: number) => {
         const subject = msg.subject || '(No Subject)';
         const from = msg.from || 'Unknown sender';
         const date = msg.date ? new Date(msg.date).toLocaleDateString() : '';
         const snippet = msg.snippet ? msg.snippet.substring(0, 150) : '';
-        
+
         markdownText += `${index + 1}. 📧 **${subject}**\n`;
         markdownText += `   👤 From: ${from} | 📅 Date: ${date}\n`;
         if (snippet) {
@@ -134,7 +134,7 @@ export abstract class GoogleToolBase implements ToolProvider {
         }
       };
     }
-    
+
     // Fallback for other data types
     return {
       content: [{
@@ -211,7 +211,7 @@ export abstract class GoogleToolBase implements ToolProvider {
     }
 
     if (error.code === 400) {
-      const isParamError = error.message?.includes('Invalid value') || 
+      const isParamError = error.message?.includes('Invalid value') ||
                           error.message?.includes('pageSize') ||
                           error.message?.includes('parameter');
 
@@ -263,7 +263,7 @@ export abstract class GoogleToolBase implements ToolProvider {
       if (!accessToken) {
         return `https://drive.google.com/file/d/${fileId}/preview`;
       }
-      
+
       // Use the same default port as the Express server (8081)
       const serverPort = process.env.SERVER_PORT || '8081';
       const serverHost = process.env.SERVER_HOST || 'localhost';

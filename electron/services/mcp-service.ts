@@ -3,42 +3,42 @@
  * Manages MCP server initialization and tool provider registration using dependency injection
  */
 
-import { injectable, inject, container } from 'tsyringe';
-import { Router } from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
+import { Server } from '@modelcontextprotocol/sdk/server';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types';
+} from '@modelcontextprotocol/sdk/types.js';
+import { Router } from 'express';
+import { container, inject, injectable } from 'tsyringe';
 
+import { ChatService } from './chat-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
-import { ToolRegistry } from '../tools/tool-registry';
-import { AgentManagementService } from './services/agent-management-service';
-import { ChatService } from '../services/chat-service';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
 import { googleDriveListTool } from '../tools/providers/google/google-drive-list';
 import { googleDriveReadTool } from '../tools/providers/google/google-drive-read';
 import { gmailListTool } from '../tools/providers/google/google-gmail-list';
 import { gmailSendTool } from '../tools/providers/google/google-gmail-send';
-import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
-import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
-import { UserToolsService } from './services/user-tools-service';
-import { BrowserProvider as BrowserProvider } from '../tools/providers/browser/browser-provider';
-import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
-import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
-import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { BackgroundMonitoringProvider } from '../tools/providers/system/background-monitoring-tools';
+import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
+import { ToolRegistry } from '../tools/tool-registry';
+import { AgentManagementService } from '../routers/services/agent-management-service';
+import { UserToolsService } from '../routers/services/user-tools-service';
 
-export interface MCPRouterServiceConfig {
+export interface MCPServiceConfig {
   chatService: ChatService;
   enableStdio?: boolean;
 }
 
 @injectable()
-export class MCPRouterService {
+export class MCPService {
   private mcpServer?: Server;
   private router: Router;
 
@@ -46,7 +46,7 @@ export class MCPRouterService {
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('ToolRegistry') private toolRegistry: ToolRegistry,
     @inject('AgentManagementService') private agentManagementService: AgentManagementService,
-    @inject('MCPRouterServiceConfig') private config: MCPRouterServiceConfig
+    @inject('MCPServiceConfig') private config: MCPServiceConfig
   ) {
     this.router = Router();
   }

@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import api from '../services/api';
 
 import {
   Calendar,
@@ -14,11 +13,12 @@ import {
 } from 'lucide-react';
 
 import {
+  TERMINAL_SECURITY_PRESETS,
   TerminalAccessControls,
   TerminalProfile,
-  TERMINAL_SECURITY_PRESETS,
-  TerminalSecurityPreset
+  TerminalSecurityPreset,
 } from '../../shared/types/terminal-types';
+import api from '../services/api';
 
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
@@ -38,6 +38,9 @@ export function TerminalPage() {
   });
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsProfileId, setSettingsProfileId] = useState<string>('');
+  const [editingProfile, setEditingProfile] = useState<TerminalProfile | null>(null);
 
   // Load profiles on component mount
   useEffect(() => {
@@ -187,6 +190,41 @@ export function TerminalPage() {
     }
   };
 
+  const handleOpenSettings = async (profileId: string) => {
+    try {
+      const response = await api.getTerminalProfile(profileId);
+      if (response && response.profile) {
+        setEditingProfile(response.profile);
+        setSettingsProfileId(profileId);
+        setShowSettingsModal(true);
+      }
+    } catch (error) {
+      console.error('Failed to load profile for editing:', error);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (!editingProfile) return;
+
+    try {
+      await api.updateTerminalProfile(editingProfile.id, {
+        name: editingProfile.name,
+        description: editingProfile.description,
+        settings: editingProfile.settings,
+      });
+
+      // Refresh profiles list
+      await loadProfiles();
+
+      // Close modal
+      setShowSettingsModal(false);
+      setEditingProfile(null);
+      setSettingsProfileId('');
+    } catch (error) {
+      console.error('Failed to update terminal profile:', error);
+    }
+  };
+
   return (
     <div className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900">
       {/* Header */}
@@ -199,6 +237,20 @@ export function TerminalPage() {
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
               Create and manage secure terminal sessions with access controls
             </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                Available presets:
+              </span>
+              {TERMINAL_SECURITY_PRESETS.map(preset => (
+                <span
+                  key={preset.name}
+                  className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 px-2 py-1 rounded-full"
+                  title={preset.description}
+                >
+                  {preset.name}
+                </span>
+              ))}
+            </div>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -269,16 +321,18 @@ export function TerminalPage() {
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center ${profile.isActive
+                      className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                        profile.isActive
                           ? 'bg-green-100 dark:bg-green-900'
                           : 'bg-neutral-100 dark:bg-neutral-700'
-                        }`}
+                      }`}
                     >
                       <Terminal
-                        className={`w-5 h-5 ${profile.isActive
+                        className={`w-5 h-5 ${
+                          profile.isActive
                             ? 'text-green-600 dark:text-green-400'
                             : 'text-neutral-600 dark:text-neutral-400'
-                          }`}
+                        }`}
                       />
                     </div>
                     <div className="flex-1">
@@ -302,9 +356,7 @@ export function TerminalPage() {
                   </div>
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => {
-                        /* TODO: Settings modal */
-                      }}
+                      onClick={() => handleOpenSettings(profile.id)}
                       className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"
                     >
                       <Settings size={14} />
@@ -407,7 +459,7 @@ export function TerminalPage() {
                   type="text"
                   value={newProfileWorkingDir}
                   onChange={e => setNewProfileWorkingDir(e.target.value)}
-                  placeholder="e.g., ~/Projects or /Users/username/workspace"
+                  placeholder="e.g., ~ (home) or ~/Projects or ~/Documents"
                   className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 />
               </div>
@@ -582,6 +634,209 @@ export function TerminalPage() {
                 className="flex-1 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-neutral-300 disabled:text-neutral-500 text-white rounded-lg transition-colors"
               >
                 Create Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings Modal */}
+      {showSettingsModal && editingProfile && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+              Edit Terminal Profile: {editingProfile.name}
+            </h2>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+                  Profile Name
+                </label>
+                <input
+                  type="text"
+                  value={editingProfile.name}
+                  onChange={e =>
+                    setEditingProfile(prev => (prev ? { ...prev, name: e.target.value } : null))
+                  }
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+                  Description
+                </label>
+                <textarea
+                  value={editingProfile.description}
+                  onChange={e =>
+                    setEditingProfile(prev =>
+                      prev ? { ...prev, description: e.target.value } : null
+                    )
+                  }
+                  rows={3}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+                  Default Working Directory
+                </label>
+                <input
+                  type="text"
+                  value={editingProfile.defaultWorkingDirectory || ''}
+                  onChange={e =>
+                    setEditingProfile(prev =>
+                      prev ? { ...prev, defaultWorkingDirectory: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-neutral-50 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                />
+              </div>
+
+              {/* Security Information Display */}
+              <div className="border-t border-neutral-200 dark:border-neutral-700 pt-4">
+                <div className="flex items-center gap-2 mb-4">
+                  <Shield size={16} className="text-blue-500" />
+                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Security Configuration
+                  </span>
+                </div>
+
+                {editingProfile.settings?.accessControls ? (
+                  <div className="bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg space-y-3">
+                    <div className="grid grid-cols-2 gap-4 text-xs">
+                      <div>
+                        <span className="font-medium text-neutral-600 dark:text-neutral-400">
+                          Shell:
+                        </span>
+                        <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                          {editingProfile.settings.accessControls.useRestrictedShell
+                            ? 'rbash (restricted)'
+                            : 'bash'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-neutral-600 dark:text-neutral-400">
+                          Root Access:
+                        </span>
+                        <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                          {editingProfile.settings.accessControls.restrictRootAccess
+                            ? 'Blocked'
+                            : 'Allowed'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-neutral-600 dark:text-neutral-400">
+                          Commands:
+                        </span>
+                        <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                          {editingProfile.settings.accessControls.allowAllCommands
+                            ? 'All allowed'
+                            : 'Restricted'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-neutral-600 dark:text-neutral-400">
+                          Timeout:
+                        </span>
+                        <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                          {editingProfile.settings.accessControls.maxExecutionTime
+                            ? `${editingProfile.settings.accessControls.maxExecutionTime / 1000}s`
+                            : 'No limit'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {editingProfile.settings.accessControls.allowedCommands &&
+                      editingProfile.settings.accessControls.allowedCommands.length > 0 && (
+                        <div>
+                          <span className="font-medium text-neutral-600 dark:text-neutral-400 text-xs">
+                            Allowed Commands:
+                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {editingProfile.settings.accessControls.allowedCommands.map(
+                              (cmd, index) => (
+                                <span
+                                  key={index}
+                                  className="text-xs bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200 px-2 py-1 rounded"
+                                >
+                                  {cmd}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                    {editingProfile.settings.accessControls.blockedCommands &&
+                      editingProfile.settings.accessControls.blockedCommands.length > 0 && (
+                        <div>
+                          <span className="font-medium text-neutral-600 dark:text-neutral-400 text-xs">
+                            Blocked Commands:
+                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {editingProfile.settings.accessControls.blockedCommands.map(
+                              (cmd, index) => (
+                                <span
+                                  key={index}
+                                  className="text-xs bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200 px-2 py-1 rounded"
+                                >
+                                  {cmd}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                    {editingProfile.settings.accessControls.allowedDirectories &&
+                      editingProfile.settings.accessControls.allowedDirectories.length > 0 && (
+                        <div>
+                          <span className="font-medium text-neutral-600 dark:text-neutral-400 text-xs">
+                            Allowed Directories:
+                          </span>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {editingProfile.settings.accessControls.allowedDirectories.map(
+                              (dir, index) => (
+                                <span
+                                  key={index}
+                                  className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 px-2 py-1 rounded"
+                                >
+                                  {dir}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                ) : (
+                  <div className="text-sm text-neutral-600 dark:text-neutral-400">
+                    No security restrictions configured. This profile allows all commands and
+                    directories.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex gap-3 mt-6">
+              <button
+                onClick={() => {
+                  setShowSettingsModal(false);
+                  setEditingProfile(null);
+                  setSettingsProfileId('');
+                }}
+                className="flex-1 px-4 py-2 border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveSettings}
+                className="flex-1 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors"
+              >
+                Save Changes
               </button>
             </div>
           </div>

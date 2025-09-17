@@ -1,6 +1,6 @@
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types';
-import { GoogleToolBase } from './shared/google-tool-base';
+import { GoogleToolBase } from './google-tool-base';
 
 
 /**
@@ -182,7 +182,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
 
     const supportedOfficeFormats = [
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
-      'application/msword', // .doc  
+      'application/msword', // .doc
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
       'application/vnd.ms-excel', // .xls
       'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx

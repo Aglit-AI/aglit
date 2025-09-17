@@ -507,6 +507,70 @@ class UnifiedAPIService {
     );
   }
 
+  // Disable Claude Desktop agent configuration
+  async disableClaudeDesktop(
+    agentId: string,
+    options: { autoRestart?: boolean } = {}
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    error?: string;
+    serverName?: string;
+    restartAttempted?: boolean;
+    restartSucceeded?: boolean;
+    restartMethod?: string;
+    restartError?: string;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      message?: string;
+      error?: string;
+      serverName?: string;
+      restartAttempted?: boolean;
+      restartSucceeded?: boolean;
+      restartMethod?: 'applescript' | 'process' | 'shell';
+      restartError?: string;
+    }>(
+      'disableClaudeDesktop',
+      {
+        method: 'DELETE',
+        path: `/agents/${agentId}/configure-claude`,
+        body: { autoRestart: options.autoRestart || false },
+      },
+      [agentId, options]
+    );
+  }
+
+  // Check Claude Desktop configuration status
+  async checkClaudeDesktopStatus(agentId: string): Promise<{
+    success: boolean;
+    configured: boolean;
+    available: boolean;
+    reason?: string;
+    serverName?: string;
+    totalServers?: number;
+    otherServers?: string[];
+    error?: string;
+  }> {
+    return this.callAPI<{
+      success: boolean;
+      configured: boolean;
+      available: boolean;
+      reason?: string;
+      serverName?: string;
+      totalServers?: number;
+      otherServers?: string[];
+      error?: string;
+    }>(
+      'checkClaudeDesktopStatus',
+      {
+        method: 'GET',
+        path: `/agents/${agentId}/claude-status`,
+      },
+      [agentId]
+    );
+  }
+
   // ChatGPT/OpenAI configuration method
   async configureChatGPT(
     agentId: string,

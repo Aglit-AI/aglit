@@ -26,7 +26,7 @@ import { OllamaInstaller } from './llm/ollama-installer';
 import { createAgentRouter } from './routers/agent-router';
 import { createChatRouter } from './routers/chat-router';
 import { createMCPRouter } from './routers/mcp-router';
-import { MCPRouterService } from './routers/mcp-router-service';
+import { MCPService } from './services/mcp-service';
 import { OAuthManager } from './tools/auth/oauth-manager';
 import { ToolRegistry } from './tools/tool-registry';
 import { AgentManagementService } from './routers/services/agent-management-service';
@@ -248,16 +248,16 @@ async function initializeServices() {
       container.registerInstance('OAuthProxyService', oauthProxyService);
       container.registerInstance('UserAuthService', userAuthService);
 
-      // Create MCPRouterService config
+      // Create MCPService config
       const mcpConfig = { chatService, enableStdio: true };
-      container.registerInstance('MCPRouterServiceConfig', mcpConfig);
+      container.registerInstance('MCPServiceConfig', mcpConfig);
 
-      // Create and initialize MCP router using DI service
-      const mcpRouterService = container.resolve(MCPRouterService);
-      const mcpResult = await mcpRouterService.initialize();
+      // Create and initialize MCP service using DI
+      const mcpService = container.resolve(MCPService);
+      const mcpResult = await mcpService.initialize();
 
       // Extract components from result and store service for later use
-      mcpRouter = mcpRouterService; // Store the service itself for getter methods
+      mcpRouter = mcpService; // Store the service itself for getter methods
       const { router: mcpRouterInstance } = mcpResult;
 
       // Debug: Verify the router instance

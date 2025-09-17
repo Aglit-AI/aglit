@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -20,6 +21,7 @@ import {
 
 import { useInputKeyboardShortcuts } from '../../hooks/useInputKeyboardShortcuts';
 import api from '../../services/api';
+import { RemoteSdkSnippets } from './RemoteSdkSnippets';
 
 interface SecureRemoteModalProps {
   isOpen: boolean;
@@ -733,6 +735,12 @@ export function SecureRemoteModal({ isOpen, onClose, agentId, agentName }: Secur
                   ))}
                 </div>
               )}
+
+              <RemoteSdkSnippets
+                agentId={agentId}
+                domain={domainInput.trim()}
+                subdomain={remoteConfig.subdomain}
+              />
             </div>
           )}
 

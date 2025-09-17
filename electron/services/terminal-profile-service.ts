@@ -15,6 +15,7 @@ export interface TerminalSecuritySettings {
   environmentVariables?: { [key: string]: string }; // Custom environment variables
   timeoutSeconds?: number; // Command timeout
   maxProcesses?: number; // Maximum concurrent processes
+  useRestrictedShell?: boolean; // Use restricted shell (rbash, etc.)
 }
 
 export interface TerminalProfile {

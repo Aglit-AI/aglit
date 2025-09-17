@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import api from '../services/api';
 
 import {
   Calendar,
@@ -13,17 +12,12 @@ import {
   X,
 } from 'lucide-react';
 
-// Network access controls interface
-interface NetworkAccessControls {
-  allowedDomains?: string[];
-  blockedDomains?: string[];
-  allowedURLPatterns?: string[];
-  blockedURLPatterns?: string[];
-  allowAllByDefault: boolean;
-  blockExternalImages?: boolean;
-  blockExternalScripts?: boolean;
-  blockThirdPartyCookies?: boolean;
-  customHeaders?: { [key: string]: string };
+import api from '../services/api';
+
+// Browser security settings interface
+interface BrowserSecuritySettings {
+  allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
+  blockedOrigins?: string[]; // e.g., ["https://*.ads.com", "https://malicious.com"] - checked first
 }
 
 // Browser Profile interface
@@ -35,7 +29,7 @@ interface BrowserProfile {
   lastUsed?: string;
   isActive?: boolean;
   settings?: {
-    networkAccessControls?: NetworkAccessControls;
+    securitySettings?: BrowserSecuritySettings;
     [key: string]: any;
   };
 }
@@ -64,16 +58,15 @@ export function BrowserPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
-  const [showNetworkControls, setShowNetworkControls] = useState(false);
-  const [networkControls, setNetworkControls] = useState<NetworkAccessControls>({
-    allowAllByDefault: true,
-    allowedDomains: [],
-    blockedDomains: [],
-    allowedURLPatterns: [],
-    blockedURLPatterns: [],
+  const [showSecuritySettings, setShowSecuritySettings] = useState(false);
+  const [securitySettings, setSecuritySettings] = useState<BrowserSecuritySettings>({
+    allowedOrigins: [],
+    blockedOrigins: [],
   });
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
 
   // Load profiles on component mount
   useEffect(() => {
@@ -111,7 +104,7 @@ export function BrowserPage() {
           name: newProfileName.trim(),
           description: newProfileDescription.trim(),
           settings: {
-            networkAccessControls: showNetworkControls ? networkControls : undefined,
+            securitySettings: showSecuritySettings ? securitySettings : undefined,
           },
         };
 
@@ -123,13 +116,10 @@ export function BrowserPage() {
         // Reset form
         setNewProfileName('');
         setNewProfileDescription('');
-        setShowNetworkControls(false);
-        setNetworkControls({
-          allowAllByDefault: true,
-          allowedDomains: [],
-          blockedDomains: [],
-          allowedURLPatterns: [],
-          blockedURLPatterns: [],
+        setShowSecuritySettings(false);
+        setSecuritySettings({
+          allowedOrigins: [],
+          blockedOrigins: [],
         });
         setShowCreateModal(false);
       } catch (error) {
@@ -154,7 +144,7 @@ export function BrowserPage() {
           url: 'about:blank', // Default starting page
           browserProfile: profileId, // Use the browser profile
           headless: false, // Visible browser
-          profileMode: 'isolated' // Use isolated profile for faster launch and true separation
+          profileMode: 'isolated', // Use isolated profile for faster launch and true separation
         }
       );
 
@@ -295,16 +285,18 @@ export function BrowserPage() {
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center ${profile.isActive
+                      className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                        profile.isActive
                           ? 'bg-green-100 dark:bg-green-900'
                           : 'bg-neutral-100 dark:bg-neutral-700'
-                        }`}
+                      }`}
                     >
                       <Globe
-                        className={`w-5 h-5 ${profile.isActive
+                        className={`w-5 h-5 ${
+                          profile.isActive
                             ? 'text-green-600 dark:text-green-400'
                             : 'text-neutral-600 dark:text-neutral-400'
-                          }`}
+                        }`}
                       />
                     </div>
                     <div className="flex-1">
@@ -312,10 +304,10 @@ export function BrowserPage() {
                         <h3 className="font-medium text-neutral-900 dark:text-neutral-100">
                           {profile.name}
                         </h3>
-                        {profile.settings?.networkAccessControls && (
+                        {profile.settings?.securitySettings && (
                           <Shield
                             className="w-4 h-4 text-blue-500"
-                            title="Network controls enabled"
+                            title="Security settings enabled"
                           />
                         )}
                       </div>
@@ -329,9 +321,11 @@ export function BrowserPage() {
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => {
-                        /* TODO: Settings modal */
+                        setEditingProfile(profile);
+                        setShowSettingsModal(true);
                       }}
                       className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"
+                      title="Profile Settings"
                     >
                       <Settings size={14} />
                     </button>
@@ -419,115 +413,67 @@ export function BrowserPage() {
                 />
               </div>
 
-              {/* Network Access Controls Toggle */}
+              {/* Security Settings Toggle */}
               <div className="border-t border-neutral-200 dark:border-neutral-700 pt-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Shield size={16} className="text-blue-500" />
                     <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                      Network Access Controls
+                      Security Settings
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowNetworkControls(!showNetworkControls)}
+                    onClick={() => setShowSecuritySettings(!showSecuritySettings)}
                     className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
                   >
-                    {showNetworkControls ? 'Hide' : 'Configure'}
+                    {showSecuritySettings ? 'Hide' : 'Configure'}
                   </button>
                 </div>
-                {showNetworkControls && (
+                {showSecuritySettings && (
                   <div className="mt-4 space-y-3 bg-neutral-50 dark:bg-neutral-700/50 p-3 rounded-lg">
-                    <div>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={networkControls.allowAllByDefault}
-                          onChange={e =>
-                            setNetworkControls(prev => ({
-                              ...prev,
-                              allowAllByDefault: e.target.checked,
-                            }))
-                          }
-                          className="rounded"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Allow all websites by default
-                        </span>
-                      </label>
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
+                      Leave empty to allow all origins. Blocked origins take precedence.
                     </div>
 
                     <div>
                       <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                        Blocked Domains (one per line)
+                        Blocked Origins (one per line)
                       </label>
                       <textarea
-                        value={networkControls.blockedDomains?.join('\n') || ''}
+                        value={securitySettings.blockedOrigins?.join('\n') || ''}
                         onChange={e =>
-                          setNetworkControls(prev => ({
+                          setSecuritySettings(prev => ({
                             ...prev,
-                            blockedDomains: e.target.value.split('\n').filter(d => d.trim()),
+                            blockedOrigins: e.target.value.split('\n').filter(d => d.trim()),
                           }))
                         }
-                        placeholder="*.ads.com&#10;malicious-site.com"
+                        placeholder="https://*.ads.com&#10;https://malicious-site.com"
                         rows={2}
                         className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                       />
                     </div>
 
-                    {!networkControls.allowAllByDefault && (
-                      <div>
-                        <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                          Allowed Domains (one per line)
-                        </label>
-                        <textarea
-                          value={networkControls.allowedDomains?.join('\n') || ''}
-                          onChange={e =>
-                            setNetworkControls(prev => ({
-                              ...prev,
-                              allowedDomains: e.target.value.split('\n').filter(d => d.trim()),
-                            }))
-                          }
-                          placeholder="*.company.com&#10;google.com"
-                          rows={2}
-                          className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                        />
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                        Allowed Origins (one per line) - Optional
+                      </label>
+                      <textarea
+                        value={securitySettings.allowedOrigins?.join('\n') || ''}
+                        onChange={e =>
+                          setSecuritySettings(prev => ({
+                            ...prev,
+                            allowedOrigins: e.target.value.split('\n').filter(d => d.trim()),
+                          }))
+                        }
+                        placeholder="https://*.company.com&#10;https://trusted-site.com"
+                        rows={2}
+                        className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                      />
+                      <div className="text-xs text-neutral-500 dark:text-neutral-500 mt-1">
+                        If specified, only these origins will be allowed (plus any not blocked
+                        above)
                       </div>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={networkControls.blockExternalImages || false}
-                          onChange={e =>
-                            setNetworkControls(prev => ({
-                              ...prev,
-                              blockExternalImages: e.target.checked,
-                            }))
-                          }
-                          className="rounded text-xs"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Block images
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={networkControls.blockThirdPartyCookies || false}
-                          onChange={e =>
-                            setNetworkControls(prev => ({
-                              ...prev,
-                              blockThirdPartyCookies: e.target.checked,
-                            }))
-                          }
-                          className="rounded text-xs"
-                        />
-                        <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Block cookies
-                        </span>
-                      </label>
                     </div>
                   </div>
                 )}
@@ -547,6 +493,175 @@ export function BrowserPage() {
                 className="flex-1 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-neutral-300 disabled:text-neutral-500 text-white rounded-lg transition-colors"
               >
                 Create Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Settings Modal */}
+      {showSettingsModal && editingProfile && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-full max-w-2xl mx-4 max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+                Settings - {editingProfile.name}
+              </h2>
+              <button
+                onClick={() => {
+                  setShowSettingsModal(false);
+                  setEditingProfile(null);
+                }}
+                className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-6">
+              {/* Basic Information */}
+              <div>
+                <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-3">
+                  Profile Information
+                </h3>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-sm text-neutral-600 dark:text-neutral-400 mb-1">
+                      Name
+                    </label>
+                    <div className="text-sm text-neutral-900 dark:text-neutral-100 bg-neutral-50 dark:bg-neutral-700 px-3 py-2 rounded border">
+                      {editingProfile.name}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-sm text-neutral-600 dark:text-neutral-400 mb-1">
+                      Description
+                    </label>
+                    <div className="text-sm text-neutral-900 dark:text-neutral-100 bg-neutral-50 dark:bg-neutral-700 px-3 py-2 rounded border">
+                      {editingProfile.description || 'No description'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Security Settings */}
+              <div>
+                <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-3">
+                  Security Settings
+                </h3>
+                <div className="bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg space-y-4">
+                  {editingProfile.settings?.securitySettings ? (
+                    <>
+                      {editingProfile.settings.securitySettings.blockedOrigins &&
+                        editingProfile.settings.securitySettings.blockedOrigins.length > 0 && (
+                          <div>
+                            <label className="block text-sm font-medium text-neutral-600 dark:text-neutral-400 mb-2">
+                              Blocked Origins
+                            </label>
+                            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded p-3">
+                              <div className="text-sm text-red-800 dark:text-red-300 space-y-1">
+                                {editingProfile.settings.securitySettings.blockedOrigins.map(
+                                  (origin, index) => (
+                                    <div key={index} className="font-mono text-xs">
+                                      🚫 {origin}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                      {editingProfile.settings.securitySettings.allowedOrigins &&
+                        editingProfile.settings.securitySettings.allowedOrigins.length > 0 && (
+                          <div>
+                            <label className="block text-sm font-medium text-neutral-600 dark:text-neutral-400 mb-2">
+                              Allowed Origins
+                            </label>
+                            <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded p-3">
+                              <div className="text-sm text-green-800 dark:text-green-300 space-y-1">
+                                {editingProfile.settings.securitySettings.allowedOrigins.map(
+                                  (origin, index) => (
+                                    <div key={index} className="font-mono text-xs">
+                                      ✅ {origin}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                      {(!editingProfile.settings.securitySettings.blockedOrigins ||
+                        editingProfile.settings.securitySettings.blockedOrigins.length === 0) &&
+                        (!editingProfile.settings.securitySettings.allowedOrigins ||
+                          editingProfile.settings.securitySettings.allowedOrigins.length === 0) && (
+                          <div className="text-center py-4 text-neutral-500 dark:text-neutral-400">
+                            <Shield className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                            <p className="text-sm">No security restrictions configured</p>
+                            <p className="text-xs">All origins are allowed</p>
+                          </div>
+                        )}
+                    </>
+                  ) : (
+                    <div className="text-center py-4 text-neutral-500 dark:text-neutral-400">
+                      <Globe className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                      <p className="text-sm">No security settings configured</p>
+                      <p className="text-xs">All origins are allowed</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Profile Statistics */}
+              <div>
+                <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-3">
+                  Profile Details
+                </h3>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="text-neutral-600 dark:text-neutral-400">Created:</span>
+                    <div className="text-neutral-900 dark:text-neutral-100">
+                      {formatRelativeTime(editingProfile.createdAt)}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-neutral-600 dark:text-neutral-400">Last Used:</span>
+                    <div className="text-neutral-900 dark:text-neutral-100">
+                      {editingProfile.lastUsed
+                        ? formatRelativeTime(editingProfile.lastUsed)
+                        : 'Never'}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-neutral-600 dark:text-neutral-400">Status:</span>
+                    <div className="text-neutral-900 dark:text-neutral-100">
+                      {editingProfile.isActive ? (
+                        <span className="text-green-600 dark:text-green-400">Active</span>
+                      ) : (
+                        <span className="text-neutral-500">Inactive</span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-neutral-600 dark:text-neutral-400">Profile ID:</span>
+                    <div className="text-neutral-900 dark:text-neutral-100 font-mono text-xs">
+                      {editingProfile.id}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-3 mt-6">
+              <button
+                onClick={() => {
+                  setShowSettingsModal(false);
+                  setEditingProfile(null);
+                }}
+                className="flex-1 px-4 py-2 border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
+              >
+                Close
               </button>
             </div>
           </div>
