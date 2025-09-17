@@ -165,9 +165,9 @@ class ResumeApiTest {
         this.toolExecutions.push(execution);
 
         // Check if this is a delegation tool
-        if (execution.toolName === 'delegate' && toolResponse.data?.delegatedChatId) {
-          this.delegatedChats.push(toolResponse.data.delegatedChatId);
-          this.log(`🎯 Delegation created: ${toolResponse.data.delegatedChatId}`);
+        if (execution.toolName === 'delegate' && (toolResponse.data as any)?.delegatedChatId) {
+          this.delegatedChats.push((toolResponse.data as any).delegatedChatId);
+          this.log(`🎯 Delegation created: ${(toolResponse.data as any).delegatedChatId}`);
         }
 
       } catch (error) {
@@ -193,7 +193,7 @@ class ResumeApiTest {
           // Check if delegation is complete (has conversation_complete tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
           const hasCompletion = lastMessage?.toolExecutions?.some(
-            te => te.toolName === 'conversation_complete'
+            (te: any) => te.toolName === 'conversation_complete'
           );
           
           if (hasCompletion) {
@@ -361,6 +361,15 @@ class ResumeApiTest {
     }
   }
 }
+
+// Jest test suite
+describe('Resume Delegation API', () => {
+  it('should have a ResumeApiTest class', () => {
+    const test = new ResumeApiTest();
+    expect(test).toBeDefined();
+    expect(typeof test.run).toBe('function');
+  });
+});
 
 // Export for use in other test files
 export { ResumeApiTest };

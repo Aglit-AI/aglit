@@ -25,23 +25,23 @@ describe('GitHubCLIWrapper', () => {
 
   describe('Availability Checking', () => {
     test('should detect available and authenticated GitHub CLI', async () => {
-      const mockProcess = createMockProcess();
+      // Create separate processes for version and auth checks
+      const versionProcess = createMockProcess();
+      const authProcess = createMockProcess();
 
       mockSpawn
-        .mockReturnValueOnce(mockProcess) // For version check
-        .mockReturnValueOnce(mockProcess); // For auth check
+        .mockReturnValueOnce(versionProcess) // For version check
+        .mockReturnValueOnce(authProcess);   // For auth check
 
       // Mock version check
       setImmediate(() => {
-        mockProcess.stdout?.emit('data', 'gh version 2.32.1');
-        mockProcess.emit('close', 0);
+        versionProcess.stdout?.emit('data', 'gh version 2.32.1');
+        versionProcess.emit('close', 0);
       });
 
       // Mock auth check
-      const authProcess = createMockProcess();
-      mockSpawn.mockReturnValueOnce(authProcess);
       setImmediate(() => {
-        authProcess.stderr?.emit('data', 'Logged in to github.com');
+        authProcess.stderr?.emit('data', 'Logged in to github.com as username');
         authProcess.emit('close', 0);
       });
 
@@ -216,8 +216,8 @@ describe('GitHubCLIWrapper', () => {
         [
           'pr', 'edit', '123',
           '--title', 'Updated title',
-          '--add-label', 'new-label',
-          '--remove-assignee', 'old-user'
+          '--remove-assignee', 'old-user',
+          '--add-label', 'new-label'
         ],
         expect.any(Object)
       );

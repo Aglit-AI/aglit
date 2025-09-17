@@ -10,13 +10,29 @@ import { CompressedMedia } from '../../../../electron/tools/providers/github/typ
 // Mock the GitHub CLI wrapper
 jest.mock('../../../../electron/tools/providers/github/utils/gh-cli-wrapper');
 
+const MockedGitHubCLIWrapper = GitHubCLIWrapper as jest.MockedClass<typeof GitHubCLIWrapper>;
+
 describe('GitHubAssetManager', () => {
   let assetManager: GitHubAssetManager;
   let mockGhCli: jest.Mocked<GitHubCLIWrapper>;
 
   beforeEach(() => {
+    // Clear all mocks
+    jest.clearAllMocks();
+
+    // Create mock instance
+    mockGhCli = {
+      checkAvailability: jest.fn(),
+      getRepoInfo: jest.fn(),
+      checkReleaseExists: jest.fn(),
+      createRelease: jest.fn(),
+      uploadReleaseAsset: jest.fn(),
+    } as any;
+
+    // Mock the constructor to return our mock instance
+    MockedGitHubCLIWrapper.mockImplementation(() => mockGhCli);
+
     assetManager = new GitHubAssetManager();
-    mockGhCli = (assetManager as any).ghCli as jest.Mocked<GitHubCLIWrapper>;
 
     // Setup default mocks
     mockGhCli.checkAvailability.mockResolvedValue({

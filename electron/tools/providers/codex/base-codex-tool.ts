@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { BaseTool, BaseToolImplementation } from '../../base-tool.interface.js';
-import { ToolExecutionContext } from '../../tool-registry.js';
+import { CallToolResult } from '../../../../shared/types/api';
+import { BaseTool, BaseToolImplementation } from '../../base-tool.interface';
+import { ToolExecutionContext } from '../../tool-registry';
 
 /**
  * Codex-specific security configuration

@@ -1,5 +1,5 @@
-import { CallToolResult, ExtendedJSONSchema } from '../../shared/types/api.js';
-import { ToolExecutionContext } from './tool-registry.js';
+import { CallToolResult, ExtendedJSONSchema } from '../../shared/types/api';
+import { ToolExecutionContext } from './tool-registry';
 
 /**
  * Unified base interface that all tools must implement

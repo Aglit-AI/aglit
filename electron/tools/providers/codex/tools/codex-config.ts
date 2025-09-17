@@ -1,7 +1,7 @@
-import { BaseCodexTool, CodexAgentConfig } from '../base-codex-tool.js';
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { SECURITY_PRESETS, SecurityPreset } from '../utils/security.js';
+import { BaseCodexTool, CodexAgentConfig } from '../base-codex-tool';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { SECURITY_PRESETS, SecurityPreset } from '../utils/security';
 
 export class CodexConfigTool extends BaseCodexTool {
   get id(): string {

@@ -3,11 +3,11 @@
  */
 
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
-import { CodexToolProvider } from '../../../electron/tools/providers/codex/codex-tool-provider.js';
-import { ToolRegistry } from '../../../electron/tools/tool-registry.js';
+import { CodexToolProvider } from '../../../electron/tools/providers/codex/codex-tool-provider';
+import { ToolRegistry } from '../../../electron/tools/tool-registry';
 
 // Mock dependencies
-jest.mock('../../../electron/tools/tool-registry.js');
+jest.mock('../../../electron/tools/tool-registry');
 
 describe('CodexToolProvider', () => {
   let codexProvider: CodexToolProvider;
@@ -52,8 +52,8 @@ describe('CodexToolProvider', () => {
 
       tools.forEach(tool => {
         expect(tool.inputSchema).toBeDefined();
-        expect(tool.inputSchema.type).toBe('object');
-        expect(tool.inputSchema.properties).toBeDefined();
+        expect(tool.inputSchema!.type).toBe('object');
+        expect(tool.inputSchema!.properties).toBeDefined();
       });
     });
   });
@@ -117,7 +117,8 @@ describe('CodexToolProvider', () => {
     it('should return tool by ID', () => {
       const tool = codexProvider.getTool('codex_execute');
       expect(tool).toBeDefined();
-      expect(tool?.id).toBe('codex_execute');
+      // Cast to any to access property for test purposes
+      expect((tool as any)?.id).toBe('codex_execute');
 
       const nonExistentTool = codexProvider.getTool('non_existent');
       expect(nonExistentTool).toBeUndefined();

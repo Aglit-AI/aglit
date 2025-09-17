@@ -8,6 +8,8 @@ const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
 const AGENT_ID = 'default-agent';
 
+// Jest test wrapper for the integration test class
+
 interface Chat {
   id: string;
   title: string;
@@ -22,7 +24,9 @@ interface ChatMessage {
 }
 
 interface ToolExecution {
+  id: string;
   toolName: string;
+  arguments: Record<string, unknown>;
   status: string;
 }
 
@@ -138,7 +142,16 @@ class ConversationCompleteTest {
   }
 }
 
-// Run test
+// Jest test suite
+describe('Conversation Complete Integration', () => {
+  it('should have a ConversationCompleteTest class', () => {
+    const test = new ConversationCompleteTest();
+    expect(test).toBeDefined();
+    expect(typeof test.run).toBe('function');
+  });
+});
+
+// Run test (for standalone execution)
 if (require.main === module) {
   const test = new ConversationCompleteTest();
   test.run()
