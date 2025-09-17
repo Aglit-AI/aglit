@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { ProxyService } from '../services/proxy-service.js';
+import { ProxyService } from '../services/proxy-service';
 
 export interface ProxyRouterDependencies {
   proxyService: ProxyService;

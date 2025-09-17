@@ -3,10 +3,10 @@
  * Provides core system functionality for agent operations
  */
 
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { AgentManagementService } from '../../../routers/services/agent-management-service.js';
-import { BrowserProvider } from '../browser/browser-provider.js';
+import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { AgentManagementService } from '../../../routers/services/agent-management-service';
+import { BrowserProvider } from '../browser/browser-provider';
 
 export class SystemToolsProvider3P implements ToolProvider {
   name = 'System';

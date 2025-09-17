@@ -8,8 +8,8 @@
  */
 
 import { EventEmitter } from 'events';
-import { BackgroundToolExecution, BackgroundToolOutput, ToolExecutionOptions } from '../../shared/types/tool-types.js';
-import { CallToolResult } from '../../shared/types/api.js';
+import { BackgroundToolExecution, BackgroundToolOutput, ToolExecutionOptions } from '../../shared/types/tool-types';
+import { CallToolResult } from '../../shared/types/api';
 
 export interface BackgroundExecutionConfig {
   defaultTimeout: number; // Default timeout in milliseconds

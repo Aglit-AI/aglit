@@ -1,5 +1,5 @@
-import { AuthProvider, AuthState, UserConnection, TokenData } from '../types/auth.js';
-import { StorageManager } from '../../services/storage-manager.js';
+import { AuthProvider, AuthState, UserConnection, TokenData } from '../types/auth';
+import { StorageManager } from '../../services/storage-manager';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';

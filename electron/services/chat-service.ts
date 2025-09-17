@@ -3,7 +3,7 @@ import * as path from 'path';
 import { injectable, inject } from 'tsyringe';
 
 import { Message, Chat } from '../../shared/types/message-types';
-import { StorageManager } from './storage-manager.js';
+import { StorageManager } from './storage-manager';
 
 @injectable()
 export class ChatService {

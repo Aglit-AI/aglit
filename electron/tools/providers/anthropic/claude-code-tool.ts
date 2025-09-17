@@ -4,10 +4,10 @@
  */
 
 import { injectable, inject } from 'tsyringe';
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup.js';
-import { AgentManagementService } from '../../../routers/services/agent-management-service.js';
+import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '../../types/setup';
+import { AgentManagementService } from '../../../routers/services/agent-management-service';
 
 @injectable()
 export class ClaudeCodeToolProvider implements ToolProvider {

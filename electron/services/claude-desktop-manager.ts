@@ -4,7 +4,7 @@ import { platform } from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as os from 'os';
-import { AgentManagementService } from '../routers/services/agent-management-service.js';
+import { AgentManagementService } from '../routers/services/agent-management-service';
 
 const execAsync = promisify(exec);
 

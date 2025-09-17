@@ -5,9 +5,9 @@
  * extending the existing Bash monitoring pattern (BashOutput, KillShell) to all tool types.
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
 
 export class BackgroundMonitoringProvider implements ToolProvider {
   name = 'background-monitoring';

@@ -4,13 +4,13 @@ import * as path from 'path';
 import * as os from 'os';
 import { container } from 'tsyringe';
 
-import { OAuthManager } from '../tools/auth/oauth-manager.js';
-import { ToolRegistry } from '../tools/tool-registry.js';
-import { AgentChatService } from './services/agent-chat-service.js';
-import { AgentManagementService } from './services/agent-management-service.js';
-import { ClaudeDesktopManager } from '../services/claude-desktop-manager.js';
-import { AgentToolContext, CompareVersionsResponse, ToolName } from '../../shared/types/agent-types.js';
-import { ChatService } from '../services/chat-service.js';
+import { OAuthManager } from '../tools/auth/oauth-manager';
+import { ToolRegistry } from '../tools/tool-registry';
+import { AgentChatService } from './services/agent-chat-service';
+import { AgentManagementService } from './services/agent-management-service';
+import { ClaudeDesktopManager } from '../services/claude-desktop-manager';
+import { AgentToolContext, CompareVersionsResponse, ToolName } from '../../shared/types/agent-types';
+import { ChatService } from '../services/chat-service';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
@@ -237,7 +237,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       if (autoRestart) {
         console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
         try {
-          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager.js');
+          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager');
           const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
           restartResult = await claudeDesktopManager.restartClaudeDesktop();
 

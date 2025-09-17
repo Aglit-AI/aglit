@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
  * Tool for listing all available tool names, optionally filtered by category

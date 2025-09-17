@@ -4,7 +4,7 @@
  * Provides utilities to add background execution options to tool input schemas
  */
 
-import { ExtendedJSONSchema } from '../../../shared/types/api.js';
+import { ExtendedJSONSchema } from '../../../shared/types/api';
 
 /**
  * Standard background execution options that can be added to any tool

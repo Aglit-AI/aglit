@@ -4,8 +4,8 @@ import * as path from 'path';
 import * as os from 'os';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types.js';
-import { BrowserProfileService, BrowserProfile } from '../../../services/browser-profile-service.js';
+import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types';
+import { BrowserProfileService, BrowserProfile } from '../../../services/browser-profile-service';
 
 const execAsync = promisify(exec);
 

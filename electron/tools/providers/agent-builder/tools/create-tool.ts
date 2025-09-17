@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { BaseAgentBuilderTool } from '../base-agent-builder-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
  * Tool for generating new MCP tools from scripts or web automation workflows
@@ -265,8 +265,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     const maxTimeout = script.maxTimeout || 30000; // Default to 30 seconds if not specified
 
     return `// Generated MCP Script Tool: ${name}
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
 import { VM } from 'vm2';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -373,8 +373,8 @@ ${script.code.split('\n').map((line: string) => `        ${line}`).join('\n')}
     const maxTimeout = webAutomation.maxTimeout || 60000; // Default to 60 seconds if not specified
 
     return `// Generated MCP Web Automation Tool: ${name}
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 
 interface WAPAction {

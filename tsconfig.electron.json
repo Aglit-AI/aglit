@@ -10,7 +10,15 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "useDefineForClassFields": false,
-    "types": ["node"]
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@electron/*": ["electron/*"],
+      "@electron/routers/*": ["electron/routers/*"],
+      "@electron/services/*": ["electron/services/*"],
+      "@electron/tools/*": ["electron/tools/*"],
+      "@shared/*": ["shared/*"]
+    }
   },
   "include": ["electron", "shared"],
   "exclude": [

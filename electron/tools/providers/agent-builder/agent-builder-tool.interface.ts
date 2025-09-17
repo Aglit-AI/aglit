@@ -1,6 +1,6 @@
-import { CallToolResult, ExtendedJSONSchema } from '../../../../shared/types/api.js';
-import { BaseTool } from '../../base-tool.interface.js';
-import { ToolExecutionContext } from '../../tool-registry.js';
+import { CallToolResult, ExtendedJSONSchema } from '../../../../shared/types/api';
+import { BaseTool } from '../../base-tool.interface';
+import { ToolExecutionContext } from '../../tool-registry';
 
 /**
  * Agent builder-specific tool interface that extends the unified BaseTool

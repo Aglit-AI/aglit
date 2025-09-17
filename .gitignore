@@ -9,7 +9,7 @@ out
 oauth-tokens.json
 
 # Local data directory (contains credentials.json with OAuth tokens)
-.enterprise-desktop/
+.aglit-ai/
 
 # Python
 __pycache__/

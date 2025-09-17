@@ -376,12 +376,7 @@ h6 {
 }
 
 .app-background.dark {
-  background: linear-gradient(
-    135deg,
-    var(--sidebar-gradient-start) 0%,
-    #0e1b33 55%,
-    #081223 100%
-  );
+  background: linear-gradient(135deg, var(--sidebar-gradient-start) 0%, #0e1b33 55%, #081223 100%);
 }
 
 /* Sidebar selected item - lighter gradient */
@@ -428,7 +423,9 @@ h6 {
 .tab-link {
   border-color: transparent;
   color: var(--tab-inactive-text);
-  transition: color 0.25s ease, border-color 0.25s ease;
+  transition:
+    color 0.25s ease,
+    border-color 0.25s ease;
 }
 
 .tab-link:hover {
@@ -453,7 +450,11 @@ h6 {
 }
 
 .accent-chip-strong {
-  background: linear-gradient(90deg, var(--accent-primary-soft-strong) 0%, rgba(15, 23, 42, 0.3) 100%);
+  background: linear-gradient(
+    90deg,
+    var(--accent-primary-soft-strong) 0%,
+    rgba(15, 23, 42, 0.3) 100%
+  );
 }
 
 .dark .accent-chip-strong {
@@ -472,7 +473,10 @@ h6 {
   background: linear-gradient(135deg, var(--accent-primary-strong) 0%, var(--accent-primary) 100%);
   color: #ffffff;
   border: none;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    filter 0.2s ease;
 }
 
 .accent-button:hover {
@@ -548,7 +552,10 @@ h6 {
 .input-surface {
   background: rgba(255, 255, 255, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.3);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease;
 }
 
 .input-surface:hover {
@@ -585,7 +592,11 @@ h6 {
   background: rgba(37, 99, 235, 0.08);
   color: var(--accent-primary-strong);
   border: 1px solid rgba(37, 99, 235, 0.12);
-  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
 }
 
 .accent-scope-pill:hover,
@@ -623,7 +634,10 @@ h6 {
   background: linear-gradient(90deg, rgba(37, 99, 235, 0.16), rgba(56, 189, 248, 0.18));
   border: 1px solid var(--accent-chip-border);
   color: var(--accent-primary-strong);
-  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .accent-pill:hover {
@@ -655,7 +669,10 @@ h6 {
   background: linear-gradient(135deg, var(--accent-primary-strong) 0%, var(--accent-primary) 100%);
   border: 1px solid rgba(37, 99, 235, 0.35);
   color: #ffffff;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    filter 0.2s ease;
 }
 
 .accent-send-button:hover {
@@ -721,6 +738,21 @@ h6 {
 
 .scrollbar-hide::-webkit-scrollbar {
   display: none; /* Safari and Chrome */
+}
+
+/* Ensure text selection works properly in input fields */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+}
+
+/* Enable standard keyboard shortcuts for all input fields */
+input:focus,
+textarea:focus {
+  outline: none; /* Remove default outline, we use custom focus styles */
 }
 
 /* macOS traffic light controls styling */

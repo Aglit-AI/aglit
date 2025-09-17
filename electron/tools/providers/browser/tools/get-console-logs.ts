@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { BrowserSession, ConsoleLogEntry } from '../types.js';
-import { BaseBrowserTool } from '../base-browser-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { BrowserSession, ConsoleLogEntry } from '../types';
+import { BaseBrowserTool } from '../base-browser-tool';
 
 export class GetConsoleLogsTool extends BaseBrowserTool {
   get id(): string {

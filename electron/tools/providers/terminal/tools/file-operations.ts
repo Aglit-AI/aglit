@@ -7,10 +7,10 @@ import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
 import * as path from 'path';
 import { exec } from 'child_process';
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { ToolExecutionContext } from '../../../tool-registry.js';
-import { TerminalSecurity } from '../utils/security.js';
-import { TerminalUtils } from '../utils/common.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { ToolExecutionContext } from '../../../tool-registry';
+import { TerminalSecurity } from '../utils/security';
+import { TerminalUtils } from '../utils/common';
 
 export class ReadFileTool {
   public getToolDefinition() {

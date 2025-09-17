@@ -1,7 +1,7 @@
-import { CallToolResult, ExtendedJSONSchema } from '../../../../shared/types/api.js';
-import { BaseToolImplementation } from '../../base-tool.interface.js';
-import { ToolExecutionContext, ToolRegistry } from '../../tool-registry.js';
-import { AgentBuilderTool } from './agent-builder-tool.interface.js';
+import { CallToolResult, ExtendedJSONSchema } from '../../../../shared/types/api';
+import { BaseToolImplementation } from '../../base-tool.interface';
+import { ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { AgentBuilderTool } from './agent-builder-tool.interface';
 
 /**
  * Base class that provides common functionality for agent builder tools

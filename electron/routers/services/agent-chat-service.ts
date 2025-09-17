@@ -1,12 +1,12 @@
 import { Request, Response } from 'express';
 import { injectable, inject } from 'tsyringe';
 
-import { AgentManagementService } from './agent-management-service.js';
-import { ModelManagementService } from './model-management-service.js';
-import { ToolRegistry } from '../../tools/tool-registry.js';
-import { ChatService } from '../../services/chat-service.js';
-import { Message, Chat } from '../../../shared/types/message-types.js';
-import { AgentConfig } from '../../../shared/types/agent-types.js';
+import { AgentManagementService } from './agent-management-service';
+import { ModelManagementService } from './model-management-service';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { ChatService } from '../../services/chat-service';
+import { Message, Chat } from '../../../shared/types/message-types';
+import { AgentConfig } from '../../../shared/types/agent-types';
 
 // Types for model request building
 interface OllamaMessage {

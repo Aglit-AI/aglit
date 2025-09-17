@@ -1,17 +1,18 @@
+import { useGetAgent } from '@/hooks/useAgents';
+import { useBackgroundToolMonitoring, useToolExecution } from '@/hooks/useToolExecution';
+import { useVariableSubstitution } from '@/hooks/useVariableSubstitution';
+import api from '@/services/api';
+import { AgentConfigHelpers, ToolName } from '@/shared/types/agent-types';
+import { ExtendedJSONSchema } from '@/shared/types/api';
+import { useChatStateStore } from '@/stores/chatStateStore';
+import { useMessageStore } from '@/stores/messageStore';
+import { getFriendlyName, getToolIcon } from '@/utils/toolsDisplay';
+
 import React, { useEffect, useState } from 'react';
 
 import jsonic from 'jsonic';
 import { AlertCircle, CheckCircle, Clock, Loader2, XCircle } from 'lucide-react';
 
-import { AgentConfigHelpers, ToolName } from '../../../shared/types/agent-types';
-import { ExtendedJSONSchema } from '../../../shared/types/api';
-import { useGetAgent } from '../../hooks/useAgents';
-import { useBackgroundToolMonitoring, useToolExecution } from '../../hooks/useToolExecution';
-import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
-import api from '../../services/api';
-import { useChatStateStore } from '../../stores/chatStateStore';
-import { useMessageStore } from '../../stores/messageStore';
-import { getFriendlyName, getToolIcon } from '../../utils/toolsDisplay';
 import BackgroundExecutionNotification from '../background/BackgroundExecutionNotification';
 import BackgroundTaskMonitor from '../background/BackgroundTaskMonitor';
 import { ToolCard } from '../tools/ui';

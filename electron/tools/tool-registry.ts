@@ -1,9 +1,9 @@
 import { injectable } from 'tsyringe';
-import { OAuthManager } from './auth/oauth-manager.js';
-import { ChatService } from '../services/chat-service.js';
-import { ExtendedJSONSchema } from '../../shared/types/api.js';
-import { AgentToolContext, ToolName } from '../../shared/types/agent-types.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext } from './types/setup.js';
+import { OAuthManager } from './auth/oauth-manager';
+import { ChatService } from '../services/chat-service';
+import { ExtendedJSONSchema } from '../../shared/types/api';
+import { AgentToolContext, ToolName } from '../../shared/types/agent-types';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext } from './types/setup';
 
 export interface Tool {
   id: string;
@@ -40,7 +40,7 @@ export interface ToolExecutionParams {
 }
 
 // Import CallToolResult from the shared API types (which re-exports from MCP SDK)
-import { CallToolResult } from '../../shared/types/api.js';
+import { CallToolResult } from '../../shared/types/api';
 
 export interface ToolProvider {
   name: string;

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -5,10 +6,12 @@ import { Edit2, HardDrive, Search, Trash2, Upload } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
+import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
 import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import { useGemini } from '../hooks/useGemini';
 import {
   canAccessOrgAgents,
   canAccessPersonalAgents,
@@ -22,6 +25,7 @@ import {
 } from '../hooks/useUser';
 import api from '../services/api';
 import { AgentScope, useAgentStore } from '../stores/agentStore';
+import { useAgentUiStore } from '../stores/agentUiStore';
 import { MCPTool } from '../types/toolTypes';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
@@ -49,6 +53,8 @@ export function AgentsPage() {
     setAgentToolContext,
   } = useAgentStore();
 
+  const pendingAction = useAgentUiStore(state => state.pendingAction);
+  const clearPendingAction = useAgentUiStore(state => state.clearPendingAction);
 
   // User context for tier-based features
   const { subscription } = useUserContext();
@@ -130,9 +136,9 @@ export function AgentsPage() {
   >({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
-  const [activeTab, setActiveTab] = useState<'details' | 'tools' | 'security' | 'versions' | 'evaluation'>(
-    'details'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'details' | 'tools' | 'security' | 'versions' | 'evaluation'
+  >('details');
   const { getUserTools } = useGetUserTools();
   const { executeAgentTool } = useExecuteAgentTool();
   const { updateAgentTools } = useUpdateAgentTools();
@@ -146,10 +152,48 @@ export function AgentsPage() {
 
   // Enable Locally modal state
   const [showEnableLocallyModal, setShowEnableLocallyModal] = useState(false);
-  const [enableLocallyActiveTab, setEnableLocallyActiveTab] = useState<'claude' | 'chatgpt'>('claude');
+  const [enableLocallyActiveTab, setEnableLocallyActiveTab] = useState<
+    'claude' | 'chatgpt' | 'gemini'
+  >('claude');
   const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
     'idle' | 'configuring' | 'success' | 'error'
   >('idle');
+
+  useEffect(() => {
+    if (!pendingAction) return;
+
+    const { agentId, action } = pendingAction;
+
+    if (agentId) {
+      if (currentAgentId !== agentId) {
+        setCurrentAgent(agentId);
+      }
+
+      if (action === 'enableLocally') {
+        setShowEnableLocallyModal(true);
+      }
+
+      if (action === 'enableRemotely') {
+        setShowPublishModal(true);
+      }
+    }
+
+    clearPendingAction();
+  }, [
+    pendingAction,
+    currentAgentId,
+    setCurrentAgent,
+    clearPendingAction,
+    setShowEnableLocallyModal,
+    setShowPublishModal,
+  ]);
+
+  // Use Gemini hook
+  const {
+    configStatus: geminiConfigStatus,
+    instructions: geminiInstructions,
+    startGeminiCLI,
+  } = useGemini();
 
   // Settings modal state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -208,6 +252,11 @@ export function AgentsPage() {
       setChatgptConfigStatus('error');
       setTimeout(() => setChatgptConfigStatus('idle'), 5000);
     }
+  };
+
+  const enableForGemini = async () => {
+    if (!current) return;
+    await startGeminiCLI(current.id);
   };
 
   // Get all available tools from the tools endpoint for tool selection
@@ -443,12 +492,15 @@ export function AgentsPage() {
         {/* Search Bar */}
         <div className="px-4 pt-8 pb-4">
           <div className="relative">
-            <Search size={16} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
+            <Search
+              size={16}
+              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
+            />
             <input
               type="text"
               placeholder="Search agents..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
             />
           </div>
@@ -471,12 +523,13 @@ export function AgentsPage() {
                     key={pill.id}
                     onClick={() => setActiveAgentTab(pill.id as AgentScopeTab)}
                     disabled={!canAccess}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${isActive
-                      ? 'sidebar-selected text-white shadow-sm'
-                      : canAccess
-                        ? 'accent-scope-pill'
-                        : 'bg-neutral-100/80 dark:bg-neutral-800/80 text-neutral-400 dark:text-neutral-500 border border-neutral-200/50 dark:border-neutral-700/50 cursor-not-allowed'
-                      }`}
+                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                      isActive
+                        ? 'sidebar-selected text-white shadow-sm'
+                        : canAccess
+                          ? 'accent-scope-pill'
+                          : 'bg-neutral-100/80 dark:bg-neutral-800/80 text-neutral-400 dark:text-neutral-500 border border-neutral-200/50 dark:border-neutral-700/50 cursor-not-allowed'
+                    }`}
                   >
                     <span>{pill.name}</span>
                     <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">
@@ -500,19 +553,21 @@ export function AgentsPage() {
                   return (
                     <div key={agent.id}>
                       <div
-                        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${isSelected
-                          ? 'sidebar-selected text-white shadow-lg'
-                          : 'glass-light border border-white/25 dark:border-slate-800/70 hover:bg-sky-50/70 dark:hover:bg-slate-800/60 text-neutral-700 dark:text-neutral-300'
-                          }`}
+                        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+                          isSelected
+                            ? 'sidebar-selected text-white shadow-lg'
+                            : 'glass-light border border-white/25 dark:border-slate-800/70 hover:bg-sky-50/70 dark:hover:bg-slate-800/60 text-neutral-700 dark:text-neutral-300'
+                        }`}
                         onClick={() => setCurrentAgent(agent.id)}
                       >
                         <div className="flex items-start gap-3">
                           {/* Agent Avatar */}
                           <div
-                            className={`p-2 rounded-lg ${isSelected
-                              ? 'bg-white/15 text-white'
-                              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-                              }`}
+                            className={`p-2 rounded-lg ${
+                              isSelected
+                                ? 'bg-white/15 text-white'
+                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                            }`}
                           >
                             {agent.picture ? (
                               <img
@@ -537,8 +592,11 @@ export function AgentsPage() {
                             </div>
                             {agent.description && (
                               <div
-                                className={`text-xs mt-0.5 line-clamp-2 ${isSelected ? 'text-white/70' : 'text-neutral-500 dark:text-neutral-400'
-                                  }`}
+                                className={`text-xs mt-0.5 line-clamp-2 ${
+                                  isSelected
+                                    ? 'text-white/70'
+                                    : 'text-neutral-500 dark:text-neutral-400'
+                                }`}
                                 title={agent.description}
                               >
                                 {agent.description}
@@ -547,8 +605,13 @@ export function AgentsPage() {
 
                             {/* Agent Categories at bottom of card */}
                             {agent.categories && agent.categories.length > 0 && (
-                              <div className={`text-xs mt-2 truncate ${isSelected ? 'text-white/50' : 'text-neutral-400 dark:text-neutral-500'
-                                }`}>
+                              <div
+                                className={`text-xs mt-2 truncate ${
+                                  isSelected
+                                    ? 'text-white/50'
+                                    : 'text-neutral-400 dark:text-neutral-500'
+                                }`}
+                              >
                                 {agent.categories.join(', ')}
                               </div>
                             )}
@@ -628,7 +691,6 @@ export function AgentsPage() {
                   </GradientButton>
                 </div>
               </div>
-
             </div>
 
             <AgentTabs
@@ -663,62 +725,12 @@ export function AgentsPage() {
               securitySaveStatus={securitySaveStatus}
               isDevMode={isDevMode}
             />
-            {showPublishModal &&
-              ReactDOM.createPortal(
-                <div
-                  className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-                  onClick={() => setShowPublishModal(false)}
-                >
-                  <div
-                    className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden"
-                    onClick={e => e.stopPropagation()}
-                  >
-                    {/* Modal Header with X close */}
-                    <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-                      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                        Enable Remotely
-                      </h2>
-                      <button
-                        onClick={() => setShowPublishModal(false)}
-                        className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-                        aria-label="Close"
-                      >
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path
-                            d="M12 4L4 12M4 4l8 8"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </button>
-                    </div>
-
-                    {/* Content */}
-                    <div className="p-6 text-center">
-                      <div className="py-12">
-                        <div className="text-neutral-400 dark:text-neutral-500 mb-4">
-                          <Upload size={48} className="mx-auto" />
-                        </div>
-                        <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-                          Remote Configuration
-                        </h3>
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                          Remote agent configuration is coming soon.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>,
-                document.body
-              )}
+            <SecureRemoteModal
+              isOpen={showPublishModal}
+              onClose={() => setShowPublishModal(false)}
+              agentId={currentAgentId || ''}
+              agentName={current?.name || 'Unknown Agent'}
+            />
 
             {showSettingsModal &&
               ReactDOM.createPortal(
@@ -813,7 +825,10 @@ export function AgentsPage() {
                         Enable Locally
                       </h2>
                       <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                        Enables this agent locally on your favorite LLM prvoiders. This enables testing for these agents locally. When you enable an agent, the other agents will be disabled to prevent confusion.</p>
+                        Enables this agent locally on your favorite LLM prvoiders. This enables
+                        testing for these agents locally. When you enable an agent, the other agents
+                        will be disabled to prevent confusion.
+                      </p>
                       <button
                         onClick={() => setShowEnableLocallyModal(false)}
                         className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
@@ -843,13 +858,7 @@ export function AgentsPage() {
                         {
                           id: 'claude',
                           name: 'Claude',
-                          icon: (
-                            <img
-                              src="/claude.png"
-                              alt="Claude"
-                              className="w-5 h-5 rounded"
-                            />
-                          )
+                          icon: <img src="/claude.png" alt="Claude" className="w-5 h-5 rounded" />,
                         },
                         // {
                         //   id: 'chatgpt',
@@ -861,10 +870,21 @@ export function AgentsPage() {
                         //       className="w-5 h-5 rounded"
                         //     />
                         //   )
-                        // }
+                        // },
+                        {
+                          id: 'gemini',
+                          name: 'Gemini',
+                          icon: (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 text-[10px] font-bold">
+                              G
+                            </span>
+                          ),
+                        },
                       ]}
                       activeTab={enableLocallyActiveTab}
-                      onTabChange={(tabId) => setEnableLocallyActiveTab(tabId as 'claude' | 'chatgpt')}
+                      onTabChange={tabId =>
+                        setEnableLocallyActiveTab(tabId as 'claude' | 'chatgpt' | 'gemini')
+                      }
                       variant="pills"
                     />
 
@@ -909,7 +929,8 @@ export function AgentsPage() {
                             ChatGPT (MCP Server)
                           </h3>
                           <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                            ChatGPT Desktop requires manual setup. Click below to prepare the MCP server, then manually add it in ChatGPT Settings &gt; Connectors.
+                            ChatGPT Desktop requires manual setup. Click below to prepare the MCP
+                            server, then manually add it in ChatGPT Settings &gt; Connectors.
                           </p>
                           <GradientButton
                             variant="light"
@@ -934,13 +955,73 @@ export function AgentsPage() {
                                 </h4>
                               </div>
                               <p className="text-xs text-green-700 dark:text-green-300 mb-2">
-                                ChatGPT Desktop has been configured to use this agent. Please restart ChatGPT Desktop to see the new MCP tools.
+                                ChatGPT Desktop has been configured to use this agent. Please
+                                restart ChatGPT Desktop to see the new MCP tools.
                               </p>
                               <div className="text-xs text-green-600 dark:text-green-400">
                                 <p>• Configuration written to ChatGPT Desktop</p>
                                 <p>• Agent tools available after restart</p>
                                 <p>• Requires ChatGPT Plus/Pro/Team/Enterprise</p>
                               </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Gemini Section */}
+                      {enableLocallyActiveTab === 'gemini' && (
+                        <div>
+                          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                            Gemini CLI (MCP Server)
+                          </h3>
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                            Launch Gemini CLI with your agent's MCP server in a new terminal window.
+                            This enables testing your agent locally with Google's Gemini models.
+                          </p>
+                          <GradientButton
+                            variant="light"
+                            className="w-full shine-button"
+                            size="md"
+                            onClick={enableForGemini}
+                            disabled={geminiConfigStatus === 'configuring'}
+                          >
+                            {geminiConfigStatus === 'configuring' && 'Launching Terminal...'}
+                            {geminiConfigStatus === 'success' && '✅ Terminal Launched'}
+                            {geminiConfigStatus === 'error' && '❌ Launch Failed - Try Again'}
+                            {geminiConfigStatus === 'idle' && 'Launch Gemini CLI'}
+                          </GradientButton>
+
+                          {/* Show instructions when available */}
+                          {geminiInstructions && (
+                            <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                              <div className="flex items-center justify-between mb-2">
+                                <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                                  {geminiConfigStatus === 'success'
+                                    ? 'Terminal Launched Successfully'
+                                    : 'Manual Setup Instructions'}
+                                </h4>
+                                <button
+                                  onClick={() => navigator.clipboard.writeText(geminiInstructions)}
+                                  className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                                >
+                                  Copy
+                                </button>
+                              </div>
+                              <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                                {geminiInstructions}
+                              </pre>
+                              {geminiConfigStatus === 'success' && (
+                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                                  Gemini CLI is now running in a new terminal window. Your agent's
+                                  tools are available for testing.
+                                </p>
+                              )}
+                              {geminiConfigStatus === 'error' && (
+                                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                                  Terminal launch failed. Please run the command above manually in
+                                  your terminal.
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>

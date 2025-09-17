@@ -1,6 +1,6 @@
 import { google } from 'googleapis';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { GoogleToolBase } from './shared/google-tool-base.js';
+import { CallToolResult } from '@modelcontextprotocol/sdk/types';
+import { GoogleToolBase } from './shared/google-tool-base';
 
 /**
  * Google Drive Search Tool - Search for files in Google Drive by name, content, or properties

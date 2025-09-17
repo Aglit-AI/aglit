@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { BrowserWindow } from 'electron';
 import { container } from 'tsyringe';
-import { BrowserProvider } from '../tools/providers/browser/browser-provider.js';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -85,6 +85,137 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       res.status(500).json({
         success: false,
         error: 'Failed to perform cleanup',
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Remote MCP Security Control Endpoints
+  // Note: These will be connected to main process functions via callbacks
+  let remoteMCPControlCallbacks: {
+    enable?: () => Promise<any>;
+    disable?: () => Promise<any>;
+    emergency?: () => Promise<any>;
+    status?: () => any;
+  } = {};
+
+  // Method to register control callbacks from main process
+  (router as any).setRemoteMCPCallbacks = (callbacks: typeof remoteMCPControlCallbacks) => {
+    remoteMCPControlCallbacks = callbacks;
+  };
+
+  // Enable remote MCP access (SECURITY SENSITIVE)
+  router.post('/enable-remote-mcp', async (req, res) => {
+    try {
+      console.log('🔐 [System] Remote MCP enable requested');
+
+      if (!remoteMCPControlCallbacks.enable) {
+        return res.status(503).json({
+          success: false,
+          error: 'Remote MCP control not available',
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const result = await remoteMCPControlCallbacks.enable();
+
+      console.log('🔐 [System] Remote MCP enable result:', result.success ? 'SUCCESS' : 'FAILED');
+
+      res.json({
+        ...result,
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Remote MCP enable failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to enable remote MCP',
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Disable remote MCP access (SECURITY CRITICAL)
+  router.post('/disable-remote-mcp', async (req, res) => {
+    try {
+      console.log('🛑 [System] Remote MCP disable requested');
+
+      if (!remoteMCPControlCallbacks.disable) {
+        return res.status(503).json({
+          success: false,
+          error: 'Remote MCP control not available',
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const result = await remoteMCPControlCallbacks.disable();
+
+      console.log('🛑 [System] Remote MCP disable result:', result.success ? 'SUCCESS' : 'FAILED');
+
+      res.json({
+        ...result,
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Remote MCP disable failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to disable remote MCP',
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Emergency kill remote MCP (NUCLEAR OPTION)
+  router.post('/emergency-kill-remote-mcp', async (req, res) => {
+    try {
+      console.log('🚨 [System] EMERGENCY: Remote MCP kill requested');
+
+      if (!remoteMCPControlCallbacks.emergency) {
+        return res.status(503).json({
+          success: false,
+          error: 'Remote MCP emergency control not available',
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const result = await remoteMCPControlCallbacks.emergency();
+
+      console.log('🚨 [System] EMERGENCY: Remote MCP kill result:', result.success ? 'SUCCESS' : 'FAILED');
+
+      res.json({
+        ...result,
+        emergency: true,
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Emergency remote MCP kill failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Emergency kill failed',
+        emergency: true,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Get remote MCP status
+  router.get('/remote-mcp-status', (req, res) => {
+    try {
+      const status = remoteMCPControlCallbacks.status ? remoteMCPControlCallbacks.status() : {
+        enabled: false,
+        available: false
+      };
+
+      res.json({
+        ...status,
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Remote MCP status check failed:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get remote MCP status',
         timestamp: new Date().toISOString()
       });
     }

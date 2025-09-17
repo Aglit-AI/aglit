@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
-import { TerminalProfileService } from '../services/terminal-profile-service.js';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { TerminalProfileService } from '../services/terminal-profile-service';
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;

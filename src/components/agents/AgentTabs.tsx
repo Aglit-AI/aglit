@@ -1,12 +1,13 @@
+import { FlexibleTabs } from '@/components/universal/FlexibleTabs';
+import { GradientButton } from '@/components/universal/GradientButton';
+import { AgentToolContext } from '@/shared/types/agent-types';
+import { Agent } from '@/stores/agentStore';
+import { MCPTool } from '@/types/toolTypes';
+
 import React from 'react';
 
 import { BarChart3, Clock, Save, Settings, Shield, Wrench } from 'lucide-react';
 
-import { AgentToolContext } from '../../../shared/types/agent-types';
-import { Agent } from '../../stores/agentStore';
-import { MCPTool } from '../../types/toolTypes';
-import { FlexibleTabs } from '../universal/FlexibleTabs';
-import { GradientButton } from '../universal/GradientButton';
 import { AgentEvaluation } from './AgentEvaluation';
 import { AgentSecurity } from './AgentSecurity';
 import { AgentToolSelection } from './AgentToolSelection';
@@ -137,7 +138,7 @@ export function AgentTabs({
                           src={detailsFormData.picture}
                           alt="Agent profile"
                           className="w-full h-full object-cover"
-                          onError={(e) => {
+                          onError={e => {
                             // If image fails to load, show initials instead
                             const target = e.target as HTMLImageElement;
                             target.style.display = 'none';
@@ -151,12 +152,12 @@ export function AgentTabs({
                         accept="image/*"
                         className="hidden"
                         id="agent-picture-upload"
-                        onChange={async (e) => {
+                        onChange={async e => {
                           const file = e.target.files?.[0];
                           if (file) {
                             // Convert to base64 data URL for storage
                             const reader = new FileReader();
-                            reader.onload = (event) => {
+                            reader.onload = event => {
                               const dataUrl = event.target?.result as string;
                               onDetailsFormChange('picture', dataUrl);
                             };
@@ -195,7 +196,7 @@ export function AgentTabs({
                     type="text"
                     className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
                     value={detailsFormData.categories.join(', ')}
-                    onChange={(e) => {
+                    onChange={e => {
                       const categoriesString = e.target.value;
                       const categories = categoriesString
                         .split(',')

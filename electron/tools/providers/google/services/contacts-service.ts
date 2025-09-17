@@ -1,6 +1,6 @@
 import { google } from 'googleapis';
 
-import { Contact, ContactSearchResult } from '../../../../../src/types/toolResult.js';
+import { Contact, ContactSearchResult } from '../../../../../src/types/toolResult';
 
 export class ContactsService {
   async findContact(auth: any, args: any): Promise<ContactSearchResult> {

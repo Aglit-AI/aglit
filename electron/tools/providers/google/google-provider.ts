@@ -4,14 +4,14 @@
  */
 
 import { injectable } from 'tsyringe';
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry.js';
-import { CallToolResult } from '../../../../shared/types/api.js';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, OAuthSetupConfig } from '../../types/setup.js';
-import { GoogleAuthProvider } from './google-auth.js';
-import { googleDriveListTool } from './google-drive-list.js';
-import { googleDriveReadTool } from './google-drive-read.js';
-import { gmailListTool } from './google-gmail-list.js';
-import { gmailSendTool } from './google-gmail-send.js';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
+import { CallToolResult } from '../../../../shared/types/api';
+import { SetupConfig, SetupStatus, SetupResult, SetupContext, OAuthSetupConfig } from '../../types/setup';
+import { GoogleAuthProvider } from './google-auth';
+import { googleDriveListTool } from './google-drive-list';
+import { googleDriveReadTool } from './google-drive-read';
+import { gmailListTool } from './google-gmail-list';
+import { gmailSendTool } from './google-gmail-send';
 
 @injectable()
 export class GoogleProvider implements ToolProvider {

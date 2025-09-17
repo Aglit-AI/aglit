@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 
 import { ExternalLink, Globe, Maximize2, Monitor, RefreshCw } from 'lucide-react';
 
-import { api } from '../../services/api';
+import api from '../../services/api';
 
 interface BrowserPreviewData {
   screenshot: string;

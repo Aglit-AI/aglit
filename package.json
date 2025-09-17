@@ -1,5 +1,5 @@
 {
-  "name": "nanoa",
+  "name": "aglit-ai",
   "version": "0.3.0",
   "private": true,
   "main": "dist-electron/electron/main.js",
@@ -43,6 +43,7 @@
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
     "@tanstack/react-query": "^5.85.6",
     "@tanstack/react-query-devtools": "^5.85.6",
+    "@types/localtunnel": "^2.0.4",
     "axios": "^1.11.0",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
@@ -50,6 +51,7 @@
     "googleapis": "^159.0.0",
     "helmet": "^8.1.0",
     "jsonic": "^2.16.0",
+    "localtunnel": "^2.0.2",
     "lucide-react": "^0.454.0",
     "node-fetch": "^2.7.0",
     "open": "^10.2.0",
@@ -105,7 +107,7 @@
     "wait-on": "^7.2.0"
   },
   "build": {
-    "appId": "com.example.nanoa",
+    "appId": "com.aglit.ai",
     "files": [
       "dist/**",
       "dist-electron/**"

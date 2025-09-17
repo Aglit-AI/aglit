@@ -1,6 +1,6 @@
-import { CallToolResult } from '../../../../../shared/types/api.js';
-import { BrowserSession } from '../types.js';
-import { BaseBrowserTool } from '../base-browser-tool.js';
+import { CallToolResult } from '../../../../../shared/types/api';
+import { BrowserSession } from '../types';
+import { BaseBrowserTool } from '../base-browser-tool';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
@@ -71,7 +71,7 @@ export class StartRecordTool extends BaseBrowserTool {
 
     try {
       // Create recordings directory if it doesn't exist
-      const recordingsDir = path.join(os.tmpdir(), 'enterprise-desktop-recordings');
+      const recordingsDir = path.join(os.tmpdir(), 'aglit-ai-recordings');
       if (!fs.existsSync(recordingsDir)) {
         fs.mkdirSync(recordingsDir, { recursive: true });
       }

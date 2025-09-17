@@ -4,7 +4,7 @@
  */
 import fetch from 'node-fetch';
 
-import { api } from '../../services/api';
+import api from '../../services/api';
 
 // Mock the API for testing
 jest.mock('../../services/api', () => ({

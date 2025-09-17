@@ -4,7 +4,7 @@
  */
 
 import { injectable, inject } from 'tsyringe';
-import { ToolRegistry } from '../tools/tool-registry.js';
+import { ToolRegistry } from '../tools/tool-registry';
 import {
   SetupConfig,
   SetupStatus,
@@ -15,7 +15,7 @@ import {
   CLISetupConfig,
   APIKeySetupConfig,
   ManualSetupConfig
-} from '../tools/types/setup.js';
+} from '../tools/types/setup';
 
 export interface ProviderSetupInfo {
   providerId: string;

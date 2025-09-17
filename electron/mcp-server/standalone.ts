@@ -8,14 +8,14 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/sdk/types';
 import * as http from 'http';
 import { URL } from 'url';
 
@@ -86,7 +86,7 @@ function makeHttpRequest(url: string, options: any = {}): Promise<any> {
 }
 
 // Get agent configuration for proper naming
-let agentName = 'Enterprise Desktop';
+let agentName = 'Aglit AI';
 let agentConfig: any = null;
 
 async function getAgentConfig() {
