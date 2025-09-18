@@ -99,11 +99,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   Aglit AI
                 </div>
                 <h1 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">
-                  <span className="block accent-gradient-text">Always on. Always for you.</span>
+                  <span className="block">Always on. Always for you.</span>
                 </h1>
                 <p className="text-sm text-neutral-600 sm:text-base">
                   Transform your computer into an agent that does whatever you want, whenever you
-                  want, and wherever you are. Requires a GPT or Claude subscription to use.
+                  want, and wherever you are. Requires a GPT, Claude, Gemini, or xAI subscription to use.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">

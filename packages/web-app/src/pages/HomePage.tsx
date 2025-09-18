@@ -1,4 +1,3 @@
-import React, { useCallback } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -11,6 +10,7 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { useCallback } from 'react';
 
 import { DownloadSection } from '../components/DownloadSection';
 
@@ -109,9 +109,17 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-gradient-to-br from-sky-50 via-white to-slate-100 text-neutral-900">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.16),_transparent_60%)]" aria-hidden />
-      <div className="absolute inset-y-0 right-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_center,_rgba(14,165,233,0.14),_transparent_60%)]" aria-hidden />
+    <div className="relative flex min-h-screen flex-col overflow-hidden text-neutral-900">
+      <div className="absolute inset-0 -z-10 bg-gradient-to-br from-sky-50 via-white to-slate-100" aria-hidden />
+      <div className="absolute inset-y-0 right-0 -z-10 w-2/3 bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.45),_transparent_55%)]" aria-hidden />
+      <div className="absolute inset-y-0 left-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_bottom,_rgba(37,99,235,0.35),_transparent_60%)]" aria-hidden />
+      <span className="pointer-events-none absolute top-6 left-[-60px] h-64 w-64 rounded-full bg-sky-200/50 blur-3xl sm:left-16" aria-hidden />
+      <span className="pointer-events-none absolute top-24 right-[-80px] h-72 w-72 rounded-full bg-indigo-200/40 blur-3xl sm:right-10" aria-hidden />
+      <span className="pointer-events-none absolute bottom-[-160px] left-1/3 h-80 w-80 rounded-full bg-sky-300/35 blur-[110px]" aria-hidden />
+      <span className="pointer-events-none absolute top-[28rem] left-[-120px] h-72 w-72 rounded-full bg-indigo-200/35 blur-3xl" aria-hidden />
+      <span className="pointer-events-none absolute top-[48rem] right-[-160px] h-80 w-80 rounded-full bg-sky-200/40 blur-[110px]" aria-hidden />
+      <span className="pointer-events-none absolute top-[68rem] left-1/4 h-72 w-72 rounded-full bg-indigo-300/35 blur-3xl" aria-hidden />
+      <span className="pointer-events-none absolute top-[88rem] right-1/3 h-80 w-80 rounded-full bg-sky-300/35 blur-[120px]" aria-hidden />
 
       <header className="sticky top-0 z-40 px-4 pt-4 sm:px-8 lg:px-12">
         <div className="mx-auto w-full max-w-6xl space-y-2">
@@ -119,8 +127,15 @@ export function HomePage() {
             <button
               type="button"
               onClick={() => handleAnchorClick('home')}
-              className="flex items-center text-left"
+              className="flex items-center gap-2 text-left"
             >
+              <div className="flex h-8 w-8 items-center justify-center">
+                <img
+                  src="/logo.png"
+                  alt="Aglit AI logo"
+                  className="h-6 w-6 object-contain"
+                />
+              </div>
               <span className="text-base font-semibold uppercase tracking-[0.3em] text-neutral-900">
                 Aglit AI
               </span>
@@ -138,24 +153,6 @@ export function HomePage() {
                 </button>
               ))}
             </nav>
-
-            <div className="hidden items-center gap-3 sm:flex">
-              <button
-                type="button"
-                onClick={handleLearnMore}
-                className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900"
-              >
-                Learn more
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAnchorClick('download')}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-lg transition hover:from-sky-600 hover:to-indigo-600"
-              >
-                Get the desktop app
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
           </div>
 
           <div className="block rounded-2xl border border-white/70 bg-white/80 px-3 py-2 shadow-[0_18px_40px_-22px_rgba(15,23,42,0.45)] backdrop-blur md:hidden">
@@ -182,27 +179,23 @@ export function HomePage() {
         </div>
       </header>
 
-      <main id="home" className="flex-1">
+      <main id="home" className="flex-1 pb-24">
         <section className="relative overflow-hidden pb-20 pt-16 sm:pt-24">
-          <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top_right,_rgba(99,102,241,0.12),_transparent_60%)]" aria-hidden />
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 sm:px-10 lg:px-16">
             <div className="max-w-3xl space-y-6">
               <h1 className="text-3xl font-semibold leading-tight text-neutral-900 sm:text-4xl lg:text-5xl">
                 <span className="block accent-gradient-text">Always on. Always for you.</span>
-                <span className="mt-2 block text-neutral-900/90">
-                  Build, deploy, and govern AI agents your teams actually trust.
-                </span>
               </h1>
               <p className="text-base text-neutral-600 sm:text-lg">
-                Aglit AI turns process documentation into adaptive agent playbooks. Launch agents across your org with shared tooling, enterprise guardrails, and real-time observability.
-              </p>
+              Transform your computer into an agent that does whatever you want, whenever you
+              want, and wherever you are. Requires a GPT, Claude, Gemini, or xAI subscription to use.              </p>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <button
+              <button
                   type="button"
                   onClick={() => handleAnchorClick('download')}
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:from-sky-600 hover:to-indigo-600"
                 >
-                  Start your workspace
+                  Download Now
                   <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
@@ -211,7 +204,7 @@ export function HomePage() {
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-5 py-3 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900"
                 >
                   <Play className="h-4 w-4" />
-                  Watch the product tour
+                  Watch a Tutorial
                 </button>
               </div>
             </div>
@@ -231,6 +224,8 @@ export function HomePage() {
         </section>
 
         <section id="product" className="relative py-16 sm:py-20">
+          <span className="pointer-events-none absolute -top-20 left-[-120px] h-72 w-72 rounded-full bg-indigo-200/35 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-180px] right-[-160px] h-80 w-80 rounded-full bg-sky-200/35 blur-[110px]" aria-hidden />
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 sm:px-10 lg:px-16">
             <div className="max-w-2xl space-y-3">
               <h2 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">
@@ -268,6 +263,8 @@ export function HomePage() {
         </section>
 
         <section id="solutions" className="relative py-16 sm:py-20">
+          <span className="pointer-events-none absolute -top-24 right-[-140px] h-72 w-72 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-160px] left-[-120px] h-80 w-80 rounded-full bg-indigo-200/35 blur-[110px]" aria-hidden />
           <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16">
             <div className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
               <div className="space-y-6">
@@ -341,6 +338,8 @@ export function HomePage() {
         </section>
 
         <section className="relative py-16 sm:py-20">
+          <span className="pointer-events-none absolute top-[-60px] left-1/4 h-72 w-72 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-180px] right-[-160px] h-80 w-80 rounded-full bg-indigo-200/40 blur-[120px]" aria-hidden />
           <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16">
             <div className="rounded-3xl border border-white/60 bg-white/85 p-10 shadow-sm backdrop-blur">
               <div className="grid gap-8 md:grid-cols-2">
@@ -361,12 +360,16 @@ export function HomePage() {
         </section>
 
         <section id="download" className="relative py-16 sm:py-20">
+          <span className="pointer-events-none absolute -top-24 right-[-140px] h-72 w-72 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-180px] left-[-120px] h-80 w-80 rounded-full bg-indigo-200/35 blur-[110px]" aria-hidden />
           <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16">
             <DownloadSection />
           </div>
         </section>
 
         <section id="blog" className="relative py-16 sm:py-20">
+          <span className="pointer-events-none absolute -top-24 left-[-140px] h-72 w-72 rounded-full bg-indigo-200/40 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-180px] right-[-160px] h-80 w-80 rounded-full bg-sky-200/35 blur-[110px]" aria-hidden />
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 sm:px-10 lg:px-16">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
@@ -408,7 +411,9 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="about" className="relative pb-24 pt-16">
+        <section id="about" className="relative pb-32 pt-16">
+          <span className="pointer-events-none absolute -top-24 right-[-140px] h-72 w-72 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
+          <span className="pointer-events-none absolute bottom-[-180px] left-[-120px] h-80 w-80 rounded-full bg-indigo-200/35 blur-[110px]" aria-hidden />
           <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 sm:px-10 lg:grid-cols-[1.1fr_0.9fr] lg:px-16">
             <div className="space-y-6">
               <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-indigo-600">
@@ -476,7 +481,7 @@ export function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-white/10 bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 text-neutral-300 shadow-[0_-20px_45px_-25px_rgba(15,23,42,0.65)]">
+      <footer className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 text-neutral-300 shadow-[0_-20px_45px_-25px_rgba(15,23,42,0.65)]">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-10 lg:px-16">
           <p className="text-neutral-300">© {new Date().getFullYear()} Aglit AI. All rights reserved.</p>
           <div className="flex flex-wrap items-center gap-4 text-neutral-400">
