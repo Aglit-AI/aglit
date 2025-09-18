@@ -122,6 +122,7 @@
   "build": {
     "appId": "com.aglit.ai",
     "productName": "Aglit AI",
+    "electronVersion": "30.0.9",
     "files": [
       "dist/**",
       "dist-electron/**"
@@ -129,7 +130,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "aglit-ai",
+        "owner": "Aglit-AI",
         "repo": "desktop-app-release"
       }
     ],
