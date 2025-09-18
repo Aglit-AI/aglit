@@ -71,66 +71,86 @@ interface AgentState {
   getOrganizationAgents: () => Agent[];
 }
 
-// Default agent configuration for browser/fallback mode
-const getDefaultAgentConfig = (): Agent => ({
-  id: 'executive-assistant-default',
-  name: 'Executive Assistant (Google)',
-  description:
-    'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
-  toolIds: [
-    'google_calendar_list',
-    'google_drive_list',
-    'google_drive_read_file',
-    'google_drive_write_file',
-    'google_gmail_list',
-    'google_gmail_send',
-    'google_find_contact',
-    'cite_document',
-    'delegate',
-  ],
-  systemPrompt:
-    'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
-  model: 'qwen3:4b-instruct',
-  agentSpecificToolContext: {
-    google_calendar_list: {
-      autoExecute: true,
-      customDescription: 'Schedule meetings and manage calendar events',
-    },
-    google_drive_list: {
-      autoExecute: true,
-      customDescription: 'Organize and locate important documents',
-    },
-    google_drive_read_file: {
-      autoExecute: true,
-      customDescription: 'Read and analyze important documents',
-    },
-    google_drive_write_file: {
-      autoExecute: false,
-      customDescription: 'Create and edit documents in Google Drive',
-    },
-    google_gmail_list: {
-      autoExecute: true,
-      customDescription: 'Help with professional email management and reading',
-    },
-    google_find_contact: {
-      autoExecute: true,
-      customDescription: 'Find and manage contacts in Google Workspace',
-    },
-    google_gmail_send: {
-      autoExecute: false,
-      customDescription: 'Send professional emails and manage communication',
-    },
-    cite_document: {
-      autoExecute: true,
-      customDescription: 'Reference and cite documents in responses',
-    },
-    delegate: {
-      autoExecute: true,
-      customDescription: 'Delegate tasks to specialized agents',
-    },
-  },
-  scope: 'local',
-});
+// Get default agent configuration by ID - fallback for offline mode
+const getDefaultAgentById = async (agentId: string = 'executive-assistant-default'): Promise<Agent | null> => {
+  try {
+    // Try to get from backend first
+    const response = await fetch(getApiUrl(`/agents/${agentId}`));
+    if (response.ok) {
+      const data = await response.json();
+      return data.agent;
+    }
+  } catch (error) {
+    console.warn('Backend not available, falling back to hardcoded default agent');
+  }
+
+  // Hardcoded fallback for offline mode - Executive Assistant only
+  if (agentId === 'executive-assistant-default') {
+    return {
+      id: 'executive-assistant-default',
+      name: 'Executive Assistant (Google)',
+      description:
+        'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
+      toolIds: [
+        'google_calendar_list',
+        'google_drive_list',
+        'google_drive_read_file',
+        'google_drive_write_file',
+        'google_gmail_list',
+        'google_gmail_send',
+        'google_find_contact',
+        'cite_document',
+        'delegate',
+      ],
+      systemPrompt:
+        'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails.',
+      model: 'qwen3:4b-instruct',
+      isDefault: true,
+      tags: ['default'],
+      agentSpecificToolContext: {
+        google_calendar_list: {
+          autoExecute: true,
+          customDescription: 'Schedule meetings and manage calendar events',
+        },
+        google_drive_list: {
+          autoExecute: true,
+          customDescription: 'Organize and locate important documents',
+        },
+        google_drive_read_file: {
+          autoExecute: true,
+          customDescription: 'Read and analyze important documents',
+        },
+        google_drive_write_file: {
+          autoExecute: false,
+          customDescription: 'Create and edit documents in Google Drive',
+        },
+        google_gmail_list: {
+          autoExecute: true,
+          customDescription: 'Help with professional email management and reading',
+        },
+        google_find_contact: {
+          autoExecute: true,
+          customDescription: 'Find and manage contacts in Google Workspace',
+        },
+        google_gmail_send: {
+          autoExecute: false,
+          customDescription: 'Send professional emails and manage communication',
+        },
+        cite_document: {
+          autoExecute: true,
+          customDescription: 'Reference and cite documents in responses',
+        },
+        delegate: {
+          autoExecute: true,
+          customDescription: 'Delegate tasks to specialized agents',
+        },
+      },
+      scope: 'local',
+    };
+  }
+
+  return null;
+};
 
 // Load agents from backend REST API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
@@ -147,7 +167,8 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     return unique;
   } catch (error) {
     console.warn('Backend not available, using default agent configuration:', error.message);
-    return [getDefaultAgentConfig()];
+    const defaultAgent = await getDefaultAgentById('executive-assistant-default');
+    return defaultAgent ? [defaultAgent] : [];
   }
 };
 
