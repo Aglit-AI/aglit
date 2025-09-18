@@ -1,35 +1,27 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
-  roots: ['<rootDir>/src', '<rootDir>/tests', '<rootDir>/electron', '<rootDir>/shared'],
+  roots: ['<rootDir>/src', '<rootDir>/electron'],
   testMatch: [
-    // Unit tests (mocked dependencies)
-    '<rootDir>/tests/unit/**/*.+(ts|tsx|js)',
-    // Integration tests (real API calls) - exclude from default npm test
-    // '<rootDir>/tests/integration/**/*.+(ts|tsx|js)',
-    // E2E tests run separately with Playwright
-    // '<rootDir>/tests/e2e/**/*.spec.+(ts|tsx|js)',
+    // Unit tests (mocked dependencies) - currently none, but ready for future tests
+    '<rootDir>/src/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/electron/**/*.test.+(ts|tsx|js)',
   ],
-  // Exclude integration and e2e from default test run
+  // Exclude from test runs
   testPathIgnorePatterns: [
     '/node_modules/',
-    '<rootDir>/tests/integration/',
-    '<rootDir>/tests/e2e/',
     '<rootDir>/dist-electron/',
-    '<rootDir>/dist-test/'
+    '<rootDir>/dist/',
   ],
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', {
-      tsconfig: 'tsconfig.test.json',
+      tsconfig: 'tsconfig.json',
     }],
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
     '^electron/(.*)$': '<rootDir>/electron/$1',
-    '^shared/(.*)$': '<rootDir>/shared/$1',
-    '^tests/(.*)$': '<rootDir>/tests/$1',
   },
-  setupFilesAfterEnv: ['<rootDir>/tests/setup.ts'],
   collectCoverageFrom: [
     'src/**/*.{ts,tsx}',
     '!src/**/*.d.ts',
