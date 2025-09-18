@@ -40,27 +40,73 @@ export class PathManager {
 
   /**
    * Get the full path to the MCP standalone server
+   * Handles multiple deployment scenarios:
+   * 1. Development from monorepo root: /path/to/enterprise-desktop
+   * 2. Development from package dir: /path/to/enterprise-desktop/packages/desktop-app
+   * 3. Bundled Electron app: /Applications/AGLIT AI.app/Contents/Resources/app.asar.unpacked
+   * 4. Custom installation: Via AGLIT_AI_PATH environment variable
    */
   static getMCPStandalonePath(): string {
     const appPath = this.getAppInstallationPath();
 
-    // Check if we're in a development workspace environment
-    const workspacePath = path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js");
-    const bundledPath = path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js");
+    // Scenario detection
+    const isElectronBundle = appPath.includes('.app/Contents/Resources');
+    const isInPackageDir = appPath.includes('/packages/') && !isElectronBundle;
+    const isMonorepoRoot = appPath.includes('enterprise-desktop') && !isInPackageDir && !isElectronBundle;
 
-    // Try workspace path first (development), then bundled path (production)
-    try {
-      const fs = require('fs');
-      if (fs.existsSync(workspacePath)) {
-        console.log('🔍 [Path Detection] Using workspace MCP path:', workspacePath);
-        return workspacePath;
-      }
-    } catch (error) {
-      // Fall through to bundled path
+    console.log('🔍 [Path Detection] Scenario analysis:', {
+      appPath,
+      isElectronBundle,
+      isInPackageDir,
+      isMonorepoRoot
+    });
+
+    // Define path candidates based on scenario
+    let candidatePaths: string[] = [];
+
+    if (isElectronBundle) {
+      // Bundled Electron app - standalone.js is in the asar.unpacked structure
+      candidatePaths = [
+        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
+        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
+      ];
+    } else if (isInPackageDir) {
+      // Development from packages/desktop-app directory
+      candidatePaths = [
+        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js")
+      ];
+    } else if (isMonorepoRoot) {
+      // Development from monorepo root
+      candidatePaths = [
+        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
+      ];
+    } else {
+      // Custom installation or fallback - try both patterns
+      candidatePaths = [
+        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
+        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
+      ];
     }
 
-    console.log('🔍 [Path Detection] Using bundled MCP path:', bundledPath);
-    return bundledPath;
+    // Try each candidate path and return the first one that exists
+    try {
+      const fs = require('fs');
+      for (const candidatePath of candidatePaths) {
+        if (fs.existsSync(candidatePath)) {
+          console.log('🔍 [Path Detection] Found MCP standalone at:', candidatePath);
+          return candidatePath;
+        } else {
+          console.log('🔍 [Path Detection] Candidate not found:', candidatePath);
+        }
+      }
+    } catch (error) {
+      console.error('🔍 [Path Detection] Error checking file existence:', error);
+    }
+
+    // Fallback - return the most likely path based on scenario
+    const fallbackPath = candidatePaths[0];
+    console.log('🔍 [Path Detection] No candidates found, using fallback:', fallbackPath);
+    return fallbackPath;
   }
 
   /**
@@ -73,6 +119,45 @@ export class PathManager {
     const relativePath = "dist-electron/desktop-app/electron/mcp-server/standalone.js";
     console.log('🔍 [Path Detection] Using relative MCP path for Claude Desktop:', relativePath);
     return relativePath;
+  }
+
+  /**
+   * Get the path to the bundled Node.js executable
+   * Returns the bundled Node.js path if available, otherwise falls back to system node
+   */
+  static getNodeExecutablePath(): string {
+    const appPath = this.getAppInstallationPath();
+
+    // Determine expected Node.js executable name based on platform
+    const isWindows = process.platform === 'win32';
+    const nodeExecutable = isWindows ? 'node.exe' : 'node';
+
+    // Check for bundled Node.js in runtime directory
+    const bundledNodePath = path.join(appPath, 'dist-electron/runtime', nodeExecutable);
+
+    try {
+      const fs = require('fs');
+      if (fs.existsSync(bundledNodePath)) {
+        // Verify it's executable (on Unix-like systems)
+        try {
+          if (!isWindows) {
+            fs.accessSync(bundledNodePath, fs.constants.X_OK);
+          }
+          console.log('🔍 [Path Detection] Using bundled Node.js:', bundledNodePath);
+          return bundledNodePath;
+        } catch (accessError: any) {
+          console.warn('🔍 [Path Detection] Bundled Node.js not executable:', accessError.message);
+        }
+      } else {
+        console.log('🔍 [Path Detection] Bundled Node.js not found at:', bundledNodePath);
+      }
+    } catch (error: any) {
+      console.warn('🔍 [Path Detection] Error checking bundled Node.js:', error.message);
+    }
+
+    // Fallback to current Node.js executable (absolute path)
+    console.log('🔍 [Path Detection] Using system Node.js:', process.execPath);
+    return process.execPath;
   }
 
   /**
