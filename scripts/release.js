@@ -9,7 +9,12 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
-const packagePath = path.join(__dirname, '..', 'package.json');
+// Support both root and workspace contexts
+const isWorkspaceContext = process.cwd().includes('/packages/');
+const packagePath = isWorkspaceContext
+  ? path.join(__dirname, '..', 'packages', 'desktop-app', 'package.json')
+  : path.join(__dirname, '..', 'packages', 'desktop-app', 'package.json');
+
 const package = require(packagePath);
 
 function getCurrentVersion() {
@@ -19,14 +24,24 @@ function getCurrentVersion() {
 function updateVersion(newVersion) {
   package.version = newVersion;
   fs.writeFileSync(packagePath, JSON.stringify(package, null, 2) + '\n');
-  console.log(`✅ Updated package.json version to ${newVersion}`);
+  console.log(`✅ Updated desktop app package.json version to ${newVersion}`);
 }
 
 function createGitTag(version) {
   try {
-    execSync(`git add package.json`, { stdio: 'inherit' });
-    execSync(`git commit -m "chore: bump version to ${version}"`, { stdio: 'inherit' });
+    // Change to root directory for git operations
+    const rootDir = path.join(__dirname, '..');
+    const originalCwd = process.cwd();
+
+    process.chdir(rootDir);
+
+    execSync(`git add packages/desktop-app/package.json`, { stdio: 'inherit' });
+    execSync(`git commit -m "chore: bump desktop app version to ${version}"`, { stdio: 'inherit' });
     execSync(`git tag -a v${version} -m "Release v${version}"`, { stdio: 'inherit' });
+
+    // Restore original working directory
+    process.chdir(originalCwd);
+
     console.log(`✅ Created git tag v${version}`);
   } catch (error) {
     console.error('❌ Failed to create git tag:', error.message);
@@ -120,9 +135,9 @@ Examples:
    git push origin --tags
 
 3. GitHub Actions will automatically:
-   - Build for all platforms
+   - Build desktop app for all platforms
    - Create signed releases
-   - Publish to GitHub Releases
+   - Publish to aglit-ai/desktop-app-release repository
    - Update electron-updater feeds
 `);
       break;

@@ -11,8 +11,8 @@ const path = require('path');
 console.log('🧪 Testing Auto-Updater Configuration\n');
 
 // Test 1: Check package.json configuration
-console.log('1️⃣ Checking package.json configuration...');
-const packagePath = path.join(__dirname, '..', 'package.json');
+console.log('1️⃣ Checking desktop app package.json configuration...');
+const packagePath = path.join(__dirname, '..', 'packages', 'desktop-app', 'package.json');
 const package = require(packagePath);
 
 const requiredFields = {
@@ -62,10 +62,10 @@ console.log(`  📊 Build files: ${buildFilesFound}/${buildFiles.length} found\n
 // Test 3: Check source files
 console.log('3️⃣ Checking auto-updater source files...');
 const sourceFiles = [
-  'electron/services/auto-updater-service.ts',
-  'src/hooks/useAutoUpdater.ts',
-  'src/components/ui/UpdateNotification.tsx',
-  'electron/preload.ts' // Should contain updater API
+  'packages/desktop-app/electron/services/auto-updater-service.ts',
+  'packages/desktop-app/src/hooks/useAutoUpdater.ts',
+  'packages/desktop-app/src/components/ui/UpdateNotification.tsx',
+  'packages/desktop-app/electron/preload.ts' // Should contain updater API
 ];
 
 let sourceFilesFound = 0;
@@ -83,7 +83,7 @@ console.log(`  📊 Source files: ${sourceFilesFound}/${sourceFiles.length} foun
 
 // Test 4: Check TypeScript types
 console.log('4️⃣ Checking TypeScript definitions...');
-const electronDtsPath = path.join(__dirname, '..', 'src', 'electron.d.ts');
+const electronDtsPath = path.join(__dirname, '..', 'packages', 'desktop-app', 'src', 'electron.d.ts');
 if (fs.existsSync(electronDtsPath)) {
   const electronDts = fs.readFileSync(electronDtsPath, 'utf8');
   const hasUpdaterTypes = electronDts.includes('updater:');
@@ -99,7 +99,7 @@ if (fs.existsSync(electronDtsPath)) {
 
 // Test 5: Check main.ts integration
 console.log('\n5️⃣ Checking main process integration...');
-const mainTsPath = path.join(__dirname, '..', 'electron', 'main.ts');
+const mainTsPath = path.join(__dirname, '..', 'packages', 'desktop-app', 'electron', 'main.ts');
 if (fs.existsSync(mainTsPath)) {
   const mainTs = fs.readFileSync(mainTsPath, 'utf8');
   const checks = {
