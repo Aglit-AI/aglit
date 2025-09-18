@@ -122,7 +122,7 @@ User's Local Computer                 aglit.ai Cloud Service              AI Pla
 │  └─────────────────┘ │              │  │ - Agent routing     │ │         │ ChatGPT      │
 │  ┌─────────────────┐ │              │  └─────────────────────┘ │         │ (OpenAI)     │
 │  │ Tunnel Service  │ │              │                         │         │              │
-│  │ - localtunnel   │ │              │  Routes by agent_id:    │         │ - Custom     │
+│  │ - Cloudflare    │ │              │  Routes by agent_id:    │         │ - Custom     │
 │  │ - OAuth client  │ │              │  /agent-456 → tunnel_1  │         │   Actions    │
 │  └─────────────────┘ │              │  /agent-789 → tunnel_1  │         │ - OAuth flow │
 └─────────────────────┘              │  /other-user → tunnel_2 │         │ - API calls  │

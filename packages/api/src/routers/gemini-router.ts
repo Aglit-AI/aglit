@@ -27,7 +27,7 @@ export function createGeminiRouter(): Router {
 
       // Path to the MCP standalone server
       const projectRoot = process.cwd();
-      const mcpServerPath = path.join(projectRoot, 'dist-electron/electron/mcp-server/standalone.js');
+      const mcpServerPath = path.join(projectRoot, 'dist-electron/desktop-app/electron/mcp-server/standalone.js');
 
       // Check if Gemini CLI is available, and generate installation commands if not
       let setupRequired = false;
@@ -119,7 +119,7 @@ export function createGeminiRouter(): Router {
       const geminiCommand = `"${geminiPath}" --allowed-mcp-server-names ${mcpServerName}`;
 
       // Different terminal commands based on platform
-      let terminalCommand: string = '';
+      let terminalCommand: string | null = null;
 
       if (process.platform === 'darwin') {
         // macOS: Use Terminal.app
@@ -177,7 +177,15 @@ export function createGeminiRouter(): Router {
         }
       }
 
-      // Execute the terminal command
+      // Execute the terminal command only if we have one
+      if (!terminalCommand) {
+        return res.json({
+          success: false,
+          error: 'No terminal command could be generated for this platform',
+          agentId
+        });
+      }
+
       console.log(`🖥️ [Gemini Router] Executing terminal command: ${terminalCommand}`);
 
       try {
@@ -251,7 +259,7 @@ export function createGeminiRouter(): Router {
     }
 
     const projectRoot = process.cwd();
-    const mcpServerPath = path.join(projectRoot, 'dist-electron/electron/mcp-server/standalone.js');
+    const mcpServerPath = path.join(projectRoot, 'dist-electron/desktop-app/electron/mcp-server/standalone.js');
     const mcpServerName = `agent-${agentId}`;
     const addServerCommand = `gemini mcp add ${mcpServerName} "node ${mcpServerPath} --agent-id ${agentId}"`;
     const command = `${addServerCommand} && gemini`;

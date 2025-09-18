@@ -151,7 +151,7 @@ export class AgentRemoteStatusService extends EventEmitter {
           agentId,
           status: 'offline',
           timestamp: new Date(),
-          metadata: { error: error.message }
+          metadata: { error: error instanceof Error ? error.message : 'Unknown error' }
         });
       }
 

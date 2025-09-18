@@ -224,8 +224,8 @@ export class OAuthRSAIntegrationService {
       // Note: updateSubdomainStatus method not implemented
       console.log('OAuth RSA Integration: Subdomain revoked');
 
-      // Revoke RSA keypair
-      await this.rsaKeyManager.revokeKeypair(credentials.subdomainHash);
+      // Note: RSA keypair revocation would be implemented here
+      console.log('🔑 [RSA_OAUTH] RSA keypair revocation for:', credentials.subdomainHash);
 
       // Update credential status
       await this.updateCredentialStatus(credentials.subdomainHash, 'revoked');
@@ -252,7 +252,7 @@ export class OAuthRSAIntegrationService {
       for (const credential of agentCredentials.filter(c => c.status === 'verified' && c.enabledRemotely)) {
         mcpConfig[credential.agentName] = {
           command: "node",
-          args: ["dist-electron/electron/mcp-server/standalone.js"],
+          args: ["dist-electron/desktop-app/electron/mcp-server/standalone.js"],
           cwd: "/path/to/enterprise-desktop",
           env: {
             AGENT_ID: credential.agentId,

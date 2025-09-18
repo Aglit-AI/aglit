@@ -13,7 +13,7 @@ test.describe('Simple Auto-continuation Debug', () => {
 
   test.beforeAll(async () => {
     // Connect to the running Electron app
-    const appPath = path.resolve(__dirname, '../../dist-electron/electron/main.js');
+    const appPath = path.resolve(__dirname, '../../dist-electron/desktop-app/electron/main.js');
     
     try {
       electronApp = await electron.launch({

@@ -39,7 +39,12 @@ export class BaseRouter {
     // Register REST endpoint
     if (this.mode === 'rest' || this.mode === 'both') {
       const expressMethod = method.toLowerCase() as 'get' | 'post' | 'put' | 'delete';
-      
+
+      // Ensure the router method exists
+      if (!this.router || typeof this.router[expressMethod] !== 'function') {
+        throw new Error(`Router method ${expressMethod} is not available. Router: ${this.router}`);
+      }
+
       if (streaming) {
         // Handle streaming endpoints with proper SSE headers
         this.router[expressMethod](path, async (req: Request, res: Response) => {

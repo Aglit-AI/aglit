@@ -69,8 +69,8 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
         return this.createErrorResult('toolNames must be an array');
       }
 
-      const toolDetails = [];
-      const notFound = [];
+      const toolDetails: any[] = [];
+      const notFound: string[] = [];
 
       for (const toolName of toolNames) {
         const tool = this.toolRegistry!.getTool(toolName);

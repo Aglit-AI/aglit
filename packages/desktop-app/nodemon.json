@@ -17,7 +17,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/electron/main.js",
+  "exec": "tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to changes'"
   }

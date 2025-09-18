@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-remote-mcp-e2e.sh
-# End-to-End test script for Remote MCP with LocalTunnelService
+# End-to-End test script for Remote MCP with Cloudflare tunnels
 
 set -e  # Exit on any error
 
@@ -97,7 +97,7 @@ cleanup() {
     fi
 
     # Kill any test tunnel processes
-    pkill -f "localtunnel.*$TEST_SUBDOMAIN" 2>/dev/null || true
+    pkill -f "cloudflared.*$TEST_SUBDOMAIN" 2>/dev/null || true
 
     log_success "Cleanup completed"
 }

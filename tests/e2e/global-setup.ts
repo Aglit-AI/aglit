@@ -26,7 +26,7 @@ async function globalSetup(config: FullConfig) {
 
   // Start the Electron app
   return new Promise<void>((resolve, reject) => {
-    const appPath = path.resolve(__dirname, '../../dist-electron/electron/main.js');
+    const appPath = path.resolve(__dirname, '../../dist-electron/desktop-app/electron/main.js');
     
     electronProcess = spawn('electron', [appPath], {
       stdio: 'pipe', // Capture output for debugging
