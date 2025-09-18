@@ -71,11 +71,18 @@ venv.bak/
 test-artifacts/
 test-results/
 playwright-report/
-*.png
-*.jpg
-*.jpeg
-*.webm
-*.gif
-
-# Exception: Include logo files needed for web app
-!packages/web-app/public/logo.png
+test-artifacts/**/*.png
+test-artifacts/**/*.jpg
+test-artifacts/**/*.jpeg
+test-artifacts/**/*.webm
+test-artifacts/**/*.gif
+test-results/**/*.png
+test-results/**/*.jpg
+test-results/**/*.jpeg
+test-results/**/*.webm
+test-results/**/*.gif
+playwright-report/**/*.png
+playwright-report/**/*.jpg
+playwright-report/**/*.jpeg
+playwright-report/**/*.webm
+playwright-report/**/*.gif
