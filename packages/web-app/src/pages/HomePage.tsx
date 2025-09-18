@@ -126,7 +126,7 @@ export function HomePage() {
             >
               <div className="flex h-8 w-8 items-center justify-center">
                 <img
-                  src="/logo.png"
+                  src="./logo.png"
                   alt="Aglit AI logo"
                   className="h-6 w-6 object-contain"
                 />
