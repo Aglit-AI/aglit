@@ -17,6 +17,7 @@ import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import { ToolRegistry } from '../tools/tool-registry';
 import { BackgroundExecutionManager } from './background-execution-manager';
 import { StorageManager } from './storage-manager';
+import { PathManager } from '@aglit-ai/types';
 
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
@@ -81,7 +82,7 @@ const AGENT_BUILDER: AgentConfig = {
 const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
 {
   id: 'web-development-agent-claude',
-  name: 'Web Dev (Claude)',
+  name: 'Web Dev (Claude)', // Updated name
   description:
     'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
@@ -130,8 +131,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
           '--mcp-config', JSON.stringify({
             "browser-tools": {
               "command": "node",
-              "args": [process.cwd() + "/dist-electron/desktop-app/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
-              "env": {}
+              "args": [PathManager.getMCPStandalonePath(), "--agent-id", "browser-explorer"],
+              "env": PathManager.createEnvironmentWithPath()
             }
           })
         ],

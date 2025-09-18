@@ -1,0 +1,54 @@
+name = "subdomain-verifier"
+main = "src/index.ts"
+compatibility_date = "2023-12-01"
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+[env.production]
+name = "subdomain-verifier"
+routes = [
+  { pattern = "subdomain-verifier.aglit.ai/*", zone_name = "aglit.ai" }
+]
+
+[env.staging]
+name = "subdomain-verifier-staging"
+routes = [
+  { pattern = "subdomain-verifier-staging.aglit.ai/*", zone_name = "aglit.ai" }
+]
+
+# Environment variables for production
+[env.production.vars]
+ENVIRONMENT = "production"
+TUNNEL_NAME = "subdomain-verifier"
+ALLOWED_DOMAIN = "aglit.ai"
+CLOUDFLARE_ZONE_ID = "0d1ce5c68fda9e17f96156139169d973"
+CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
+
+# KV storage for production
+[[env.production.kv_namespaces]]
+binding = "SUBDOMAIN_REGISTRY"
+id = "d84ff2a0263e46e598e5fc6112984ea1"
+
+# Analytics disabled for initial deployment (requires enabling in dashboard)
+# [[env.production.analytics_engine_datasets]]
+# binding = "TUNNEL_ANALYTICS"
+
+# Environment variables for staging
+[env.staging.vars]
+ENVIRONMENT = "staging"
+TUNNEL_NAME = "subdomain-verifier"
+ALLOWED_DOMAIN = "aglit.ai"
+
+# KV storage for subdomain registrations
+[[kv_namespaces]]
+binding = "SUBDOMAIN_REGISTRY"
+id = "d84ff2a0263e46e598e5fc6112984ea1"
+preview_id = "0de586f764fe4f3eb414a5f0d782f803"
+
+# Note: Durable Objects disabled for initial deployment
+# Can be enabled later if needed for stateful tunnel management
+
+# Analytics disabled for initial deployment
+# [[analytics_engine_datasets]]
+# binding = "TUNNEL_ANALYTICS"
+
+# Note: Custom domains will be configured after initial deployment

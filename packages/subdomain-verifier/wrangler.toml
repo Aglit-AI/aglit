@@ -1,0 +1,40 @@
+# Wrangler configuration for Subdomain Verifier Service
+
+name = "subdomain-verifier"
+main = "dist/platforms/cloudflare-worker/index.js"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# Custom domain configuration
+routes = [
+  { pattern = "subdomain-verifier.aglit.ai", zone_name = "aglit.ai" }
+]
+
+# KV namespace binding for persistent storage
+[[kv_namespaces]]
+binding = "SUBDOMAIN_VERIFIER_KV"
+id = "4124fec10b344c7faf0a7c7236bd7d17"
+
+# Environment variables
+[vars]
+DEBUG = "false"
+CHALLENGE_EXPIRY_MINUTES = "5"
+RATE_LIMIT_WINDOW_MINUTES = "15"
+MAX_REQUESTS_PER_WINDOW = "100"
+
+# Production environment overrides
+[env.production]
+name = "subdomain-verifier"
+[env.production.vars]
+DEBUG = "false"
+
+# Development environment
+[env.development]
+name = "subdomain-verifier-dev"
+[env.development.vars]
+DEBUG = "true"
+CHALLENGE_EXPIRY_MINUTES = "10"
+
+# Build configuration
+[build]
+command = "npm run build"

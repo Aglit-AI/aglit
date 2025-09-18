@@ -80,105 +80,31 @@ export function useDomainSetup(agentId?: string) {
     try {
       setState(prev => ({
         ...prev,
-        progress: 20,
-        statusMessage: 'Generating RSA-4096 keypair...',
+        progress: 25,
+        statusMessage: 'Configuring agent for remote access...',
       }));
 
-      const keypairResponse = await fetch(getApiUrl('/api/rsa/generate-keypair'), {
+      // Use the modern unified API endpoint
+      const response = await fetch(getApiUrl('/system/configure-agent-remote'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agentId }),
       });
-      const keypairData = await readJsonSafe(keypairResponse);
-      if (!keypairResponse.ok || !keypairData) {
-        throw new Error(parseErrorMessage(keypairData, 'Failed to generate RSA keypair'));
+
+      const data = await readJsonSafe(response);
+      if (!response.ok || !data) {
+        throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
       }
 
-      const { success: keypairSuccess, publicKey, subdomain } = keypairData as {
+      const { success, publicKey, subdomain, tunnel } = data as {
         success?: boolean;
         publicKey?: string;
         subdomain?: string;
-      };
-
-      if (!keypairSuccess || !publicKey || !subdomain) {
-        throw new Error(parseErrorMessage(keypairData, 'Failed to generate RSA keypair'));
-      }
-
-      setState(prev => ({
-        ...prev,
-        progress: 40,
-        statusMessage: 'Setting up secure tunnel...',
-      }));
-
-      const tunnelResponse = await fetch(getApiUrl('/api/tunnel/setup'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId, subdomain }),
-      });
-      const tunnelData = await readJsonSafe(tunnelResponse);
-      if (!tunnelResponse.ok || !tunnelData) {
-        throw new Error(parseErrorMessage(tunnelData, 'Failed to setup tunnel'));
-      }
-
-      const { success: tunnelSuccess, tunnel } = tunnelData as {
-        success?: boolean;
         tunnel?: RemoteAccessResult['tunnel'];
       };
 
-      if (!tunnelSuccess || !tunnel) {
-        throw new Error(parseErrorMessage(tunnelData, 'Failed to setup tunnel'));
-      }
-
-      setState(prev => ({
-        ...prev,
-        statusMessage: `Provisioning Cloudflare tunnel at ${tunnel.url}...`,
-      }));
-
-      setState(prev => ({
-        ...prev,
-        progress: 60,
-        statusMessage: 'Verifying domain ownership...',
-      }));
-
-      const verifyResponse = await fetch(getApiUrl('/api/domain/verify'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId, publicKey }),
-      });
-      const verifyData = await readJsonSafe(verifyResponse);
-      if (!verifyResponse.ok || !verifyData) {
-        throw new Error(parseErrorMessage(verifyData, 'Domain verification failed'));
-      }
-
-      const { success: verificationSuccess } = verifyData as { success?: boolean };
-      if (!verificationSuccess) {
-        throw new Error(parseErrorMessage(verifyData, 'Domain verification failed'));
-      }
-
-      setState(prev => ({
-        ...prev,
-        statusMessage: 'Domain verified. Finalizing remote access...',
-      }));
-
-      setState(prev => ({
-        ...prev,
-        progress: 80,
-        statusMessage: 'Enabling remote access...',
-      }));
-
-      const enableResponse = await fetch(getApiUrl('/api/agents/remote/enable'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId }),
-      });
-      const enableData = await readJsonSafe(enableResponse);
-      if (!enableResponse.ok || !enableData) {
-        throw new Error(parseErrorMessage(enableData, 'Failed to enable remote access'));
-      }
-
-      const { success: enableSuccess } = enableData as { success?: boolean };
-      if (!enableSuccess) {
-        throw new Error(parseErrorMessage(enableData, 'Failed to enable remote access'));
+      if (!success || !publicKey || !subdomain) {
+        throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
       }
 
       setState({

@@ -2,8 +2,12 @@ import { Router } from 'express';
 import { BrowserWindow } from 'electron';
 import { container } from 'tsyringe';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { PathManager } from '@aglit-ai/types';
+import { DomainVerificationService } from '../services/domain-verification-service';
+import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
 
 export interface SystemRouterDependencies {
+  cloudflareService?: CloudflareTunnelService;
   // Future system dependencies can be added here
 }
 
@@ -216,6 +220,164 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       res.status(500).json({
         success: false,
         error: 'Failed to get remote MCP status',
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Configure agent for remote access (unified endpoint)
+  router.post('/configure-agent-remote', async (req, res) => {
+    try {
+      const { agentId, userId = 'default-user' } = req.body as {
+        agentId: string;
+        userId?: string;
+      };
+
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required'
+        });
+      }
+
+      console.log(`🔐 [System] Configure agent remote access requested for: ${agentId}`);
+
+      // First enable Remote MCP if not already enabled
+      if (!remoteMCPControlCallbacks.enable) {
+        return res.status(500).json({
+          success: false,
+          error: 'Remote MCP control not available'
+        });
+      }
+
+      // Enable Remote MCP Router if not already enabled
+      await remoteMCPControlCallbacks.enable();
+
+      // Initialize domain verification service
+      const domainVerificationService = new DomainVerificationService({
+        debugMode: process.env.NODE_ENV === 'development',
+        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit.ai'
+      });
+
+      // Step 1: Generate RSA keypair for cryptographic verification
+      const rsaKeypair = await domainVerificationService.generateSecureRSAKeypair();
+
+      // Step 2: Register cryptographic subdomain
+      const cryptographicSubdomain = {
+        subdomain: rsaKeypair.subdomainHash,
+        subdomainHash: rsaKeypair.subdomainHash,
+        publicKey: rsaKeypair.publicKey,
+        publicKeyFingerprint: rsaKeypair.fingerprint,
+        userId,
+        registeredAt: new Date().toISOString(),
+        allowedAgents: [agentId],
+        verificationService: 'cloudflare_workers' as const,
+        status: 'pending' as const
+      };
+
+      const registrationResult = await domainVerificationService.registerCryptographicSubdomain(
+        cryptographicSubdomain,
+        userId
+      );
+
+      if (!registrationResult.success) {
+        return res.status(400).json({
+          success: false,
+          error: registrationResult.error || 'Failed to register cryptographic subdomain'
+        });
+      }
+
+      // Step 3: Create verification challenge
+      const challenge = await domainVerificationService.createVerificationChallenge(rsaKeypair.subdomainHash);
+
+      // Step 4: Sign challenge with private key
+      const crypto = require('crypto');
+      const signature = crypto.sign(
+        'RSA-SHA256',
+        Buffer.from(challenge.challengeData, 'utf8'),
+        {
+          key: rsaKeypair.privateKey,
+          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+        }
+      ).toString('hex');
+
+      // Step 5: Verify signature (this should succeed)
+      const verificationResult = await domainVerificationService.verifyCryptographicSignature(
+        challenge.nonce,
+        signature,
+        userId
+      );
+
+      if (!verificationResult.verified) {
+        return res.status(400).json({
+          success: false,
+          error: verificationResult.error || 'Cryptographic verification failed'
+        });
+      }
+
+      // Step 6: Create tunnel via CloudflareService if available
+      let tunnel = null;
+      if (deps?.cloudflareService) {
+        tunnel = await deps.cloudflareService.createUserTunnel(
+          rsaKeypair.subdomainHash,
+          agentId,
+          {
+            publicKey: rsaKeypair.publicKey,
+            signature,
+            nonce: challenge.nonce
+          },
+          8081 // Default backend port
+        );
+      }
+
+      console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
+
+      res.json({
+        success: true,
+        subdomain: rsaKeypair.subdomainHash,
+        publicKey: rsaKeypair.publicKey,
+        tunnel: tunnel ? {
+          id: tunnel.id,
+          url: tunnel.fullDomain,
+          status: tunnel.status
+        } : null
+      });
+
+    } catch (error) {
+      console.error('❌ [System] Configure agent remote failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to configure remote access'
+      });
+    }
+  });
+
+  // Get installation information for CLI configuration
+  router.get('/installation-info', (req, res) => {
+    try {
+      const installationInfo = {
+        appInstallationPath: PathManager.getAppInstallationPath(),
+        mcpStandalonePath: PathManager.getMCPStandalonePath(),
+        mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+        environment: {
+          AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
+          NODE_ENV: process.env.NODE_ENV || 'production'
+        }
+      };
+
+      console.log('📍 [System] Installation info requested:', installationInfo);
+
+      res.json({
+        success: true,
+        installation: installationInfo,
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to get installation info:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get installation info',
         timestamp: new Date().toISOString()
       });
     }

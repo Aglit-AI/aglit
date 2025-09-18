@@ -61,10 +61,43 @@ import {
   OAuthManager,
   ToolRegistry,
   // LLM
-  OllamaInstaller
+  OllamaInstaller,
+  // Utils
+  PathManager
 } from '@aglit-ai/api';
 
-dotenv.config();
+// Load environment variables from project root
+// Find project root by looking for package.json
+let currentDir = __dirname;
+let projectRoot = '';
+while (currentDir !== path.dirname(currentDir)) {
+  if (require('fs').existsSync(path.join(currentDir, 'package.json'))) {
+    const packageJson = require(path.join(currentDir, 'package.json'));
+    if (packageJson.name === 'aglit-ai-monorepo') {
+      projectRoot = currentDir;
+      break;
+    }
+  }
+  currentDir = path.dirname(currentDir);
+}
+
+if (projectRoot) {
+  dotenv.config({ path: path.join(projectRoot, '.env') });
+} else {
+  // Fallback to looking for .env in common locations
+  const possiblePaths = [
+    path.join(__dirname, '../../../../.env'),
+    path.join(__dirname, '../../../.env'),
+    path.join(process.cwd(), '.env')
+  ];
+
+  for (const envPath of possiblePaths) {
+    if (require('fs').existsSync(envPath)) {
+      dotenv.config({ path: envPath });
+      break;
+    }
+  }
+}
 
 const isDev = process.env.NODE_ENV !== 'production';
 
@@ -299,6 +332,7 @@ async function initializeServices() {
         subdomain: string;
         subdomainHash: string;
         publicKey: string;
+        privateKey: string; // Added for RSA signature generation
         fingerprint: string;
         tunnelId?: string;
         tunnelUrl?: string;
@@ -416,7 +450,9 @@ async function initializeServices() {
       });
 
       // Create and mount the system router
-      const systemRouter = createSystemRouter();
+      const systemRouter = createSystemRouter({
+        cloudflareService: cloudflareTunnelService
+      });
 
 
       // Create and mount the setup router
@@ -482,7 +518,7 @@ async function initializeServices() {
       // Lazy-initialize RemoteMCPService only when needed
       const getRemoteMCPService = () => {
         if (!remoteMCPService) {
-          const { RemoteMCPService } = require('./services/remote-mcp-service.js');
+          const { RemoteMCPService } = require('@aglit-ai/api');
           remoteMCPService = new RemoteMCPService(agentManagementService, cloudflareTunnelService);
         }
         return remoteMCPService;
@@ -626,190 +662,6 @@ async function initializeServices() {
         });
       });
 
-      // Legacy remote access compatibility endpoints for the renderer UI
-      expressApp.post('/api/rsa/generate-keypair', async (req: any, res: any) => {
-        try {
-          const { agentId, userId = 'default-user', allowedAgents } = req.body || {};
-
-          if (!agentId || typeof agentId !== 'string') {
-            res.status(400).json({ success: false, error: 'agentId is required' });
-            return;
-          }
-
-          const keypair = await rsaKeyManager.generateKeypair();
-          await rsaKeyManager.secureStorePrivateKey(keypair);
-
-          const fullSubdomain = `${keypair.subdomainHash}.aglit.ai`;
-
-          const registrationPayload = {
-            subdomain: keypair.subdomainHash,
-            subdomainHash: keypair.subdomainHash,
-            publicKey: keypair.publicKey,
-            publicKeyFingerprint: keypair.fingerprint,
-            userId,
-            registeredAt: new Date().toISOString(),
-            allowedAgents: Array.isArray(allowedAgents) && allowedAgents.length > 0 ? allowedAgents : [agentId],
-            verificationService: 'cloudflare_workers' as const,
-            status: 'pending' as const,
-          };
-
-          await domainVerificationService.registerCryptographicSubdomain(registrationPayload, userId);
-
-          remoteAccessState.set(agentId, {
-            subdomain: fullSubdomain,
-            subdomainHash: keypair.subdomainHash,
-            publicKey: keypair.publicKey,
-            fingerprint: keypair.fingerprint,
-            status: 'generated',
-          });
-
-          res.json({
-            success: true,
-            publicKey: keypair.publicKey,
-            subdomain: fullSubdomain,
-            subdomainHash: keypair.subdomainHash,
-            fingerprint: keypair.fingerprint,
-          });
-        } catch (error) {
-          console.error('❌ [REMOTE_ACCESS] Failed to generate RSA keypair:', error);
-          res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error generating keypair',
-          });
-        }
-      });
-
-      expressApp.post('/api/domain/verify', async (req: any, res: any) => {
-        try {
-          const { agentId, userId = 'default-user' } = req.body || {};
-
-          if (!agentId || typeof agentId !== 'string') {
-            res.status(400).json({ success: false, error: 'agentId is required' });
-            return;
-          }
-
-          const state = remoteAccessState.get(agentId);
-          if (!state) {
-            res.status(404).json({ success: false, error: 'No keypair generated for agent' });
-            return;
-          }
-
-          const verification = await domainVerificationService.verifyDomainOwnership(state.subdomain, userId);
-
-          if (!verification.isVerified) {
-            res.status(400).json({
-              success: false,
-              error: 'Domain ownership verification failed',
-              verification,
-            });
-            return;
-          }
-
-          remoteAccessState.set(agentId, { ...state, status: 'verified' });
-
-          res.json({
-            success: true,
-            verification,
-          });
-        } catch (error) {
-          console.error('❌ [REMOTE_ACCESS] Domain verification failed:', error);
-          res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error verifying domain',
-          });
-        }
-      });
-
-      expressApp.post('/api/tunnel/setup', async (req: any, res: any) => {
-        try {
-          const { agentId, subdomain, port = 8081 } = req.body || {};
-
-          if (!agentId || typeof agentId !== 'string') {
-            res.status(400).json({ success: false, error: 'agentId is required' });
-            return;
-          }
-
-          if (!subdomain || typeof subdomain !== 'string') {
-            res.status(400).json({ success: false, error: 'subdomain is required' });
-            return;
-          }
-
-          const state = remoteAccessState.get(agentId);
-          const parsedSubdomain = subdomain.replace(/(^https?:\/\/)/i, '');
-          const subdomainHash = parsedSubdomain.split('.')[0];
-
-          if (!state) {
-            res.status(404).json({ success: false, error: 'No keypair generated for agent' });
-            return;
-          }
-
-          const tunnelInfo = await cloudflareTunnelService.createUserTunnel(subdomainHash, agentId, Number(port) || 8081);
-
-          const tunnelResult = {
-            id: tunnelInfo.id,
-            url: `https://${tunnelInfo.fullDomain}`,
-            status: tunnelInfo.status,
-          };
-
-          remoteAccessState.set(agentId, {
-            ...state,
-            subdomainHash,
-            tunnelId: tunnelResult.id,
-            tunnelUrl: tunnelResult.url,
-            status: 'tunnel-created',
-          });
-
-          res.json({ success: true, tunnel: tunnelResult });
-        } catch (error) {
-          console.error('❌ [REMOTE_ACCESS] Tunnel setup failed:', error);
-          res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error creating tunnel',
-          });
-        }
-      });
-
-      expressApp.post('/api/agents/remote/enable', (req: any, res: any) => {
-        try {
-          const { agentId } = req.body || {};
-
-          if (!agentId || typeof agentId !== 'string') {
-            res.status(400).json({ success: false, error: 'agentId is required' });
-            return;
-          }
-
-          const state = remoteAccessState.get(agentId);
-          if (!state) {
-            res.status(404).json({ success: false, error: 'Remote configuration not found for agent' });
-            return;
-          }
-
-          if (agentRemoteStatusService.getAgentStatus(agentId)) {
-            agentRemoteStatusService.unregisterAgent(agentId);
-          }
-
-          agentRemoteStatusService.registerAgent(agentId, {
-            subdomainHash: state.subdomainHash,
-            allowedPlatforms: ['claude-desktop', 'openai-custom-actions'],
-          });
-
-          remoteAccessState.set(agentId, { ...state, status: 'enabled' });
-
-          res.json({
-            success: true,
-            agentId,
-            subdomain: state.subdomain,
-            tunnelId: state.tunnelId,
-            tunnelUrl: state.tunnelUrl,
-          });
-        } catch (error) {
-          console.error('❌ [REMOTE_ACCESS] Failed to enable remote access:', error);
-          res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error enabling remote access',
-          });
-        }
-      });
 
       // Add agent status endpoint for OnlineStatusIndicator
       expressApp.get('/api/agent-status/:agentId', (req: any, res: any) => {
@@ -861,7 +713,7 @@ async function initializeServices() {
             success: true,
             configPath,
             message: 'Claude Desktop configuration updated successfully',
-            mcpServers: claudeDesktopManager.getMCPServerStatus()
+            mcpServers: await claudeDesktopManager.getMCPServerStatus()
           });
         } catch (error: any) {
           console.error('Failed to configure Claude Desktop:', error);
@@ -970,6 +822,36 @@ async function initializeServices() {
       // validateAndMountRouter('/external', oauthServerRouter, 'OAuth Server (Per-Agent)'); // Temporarily disabled
 
       console.log('✅ All routers mounted successfully');
+
+      // Add installation info endpoint directly
+      expressApp.get('/installation-info', (req: any, res: any) => {
+        try {
+          const installationInfo = {
+            appInstallationPath: PathManager.getAppInstallationPath(),
+            mcpStandalonePath: PathManager.getMCPStandalonePath(),
+            mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+            environment: {
+              AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
+              NODE_ENV: process.env.NODE_ENV || 'production'
+            }
+          };
+
+          console.log('📍 [Main] Installation info requested:', installationInfo);
+
+          res.json({
+            success: true,
+            installation: installationInfo,
+            timestamp: new Date().toISOString()
+          });
+        } catch (error) {
+          console.error('❌ [Main] Failed to get installation info:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to get installation info',
+            timestamp: new Date().toISOString()
+          });
+        }
+      });
 
       // Serve screenshots statically
       const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');

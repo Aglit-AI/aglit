@@ -2,7 +2,11 @@ import { Router } from 'express';
 import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
 import { DomainVerificationService } from '../services/domain-verification-service';
 
-const domainVerificationService = new DomainVerificationService();
+// Initialize domain verification service
+const domainVerificationService = new DomainVerificationService({
+  debugMode: process.env.NODE_ENV === 'development',
+  verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit.ai'
+});
 
 /**
  * Remote MCP Router
@@ -63,16 +67,16 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
    */
   router.post('/system/configure-agent-remote', async (req, res) => {
     try {
-      const { agentId, domain, config } = req.body as {
+      const { agentId, domain, userId = 'default-user' } = req.body as {
         agentId: string;
         domain: string;
-        config: RemoteConfig;
+        userId?: string;
       };
 
-      if (!agentId || !domain || !config) {
+      if (!agentId || !domain) {
         return res.status(400).json({
           error: 'Invalid Request',
-          message: 'agentId, domain, and config are required'
+          message: 'agentId and domain are required'
         });
       }
 
@@ -85,21 +89,72 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
         });
       }
 
-      // Configure Cloudflare tunnel service with domain
-      await cloudflareService.setDomainConfiguration(domain);
+      // Step 1: Generate RSA keypair for cryptographic verification
+      const rsaKeypair = await domainVerificationService.generateSecureRSAKeypair();
 
-      // Validate subdomain
-      if (!config.subdomain || !/^[a-z0-9-]+$/.test(config.subdomain)) {
+      // Step 2: Register cryptographic subdomain
+      const cryptographicSubdomain = {
+        subdomain: rsaKeypair.subdomainHash,
+        subdomainHash: rsaKeypair.subdomainHash,
+        publicKey: rsaKeypair.publicKey,
+        publicKeyFingerprint: rsaKeypair.fingerprint,
+        userId,
+        registeredAt: new Date().toISOString(),
+        allowedAgents: [agentId],
+        verificationService: 'cloudflare_workers' as const,
+        status: 'pending' as const
+      };
+
+      const registrationResult = await domainVerificationService.registerCryptographicSubdomain(
+        cryptographicSubdomain,
+        userId
+      );
+
+      if (!registrationResult.success) {
         return res.status(400).json({
-          error: 'Invalid Subdomain',
-          message: 'Subdomain must contain only lowercase letters, numbers, and hyphens'
+          error: 'Registration Failed',
+          message: registrationResult.error || 'Failed to register cryptographic subdomain'
         });
       }
 
-      // Create tunnel configuration
+      // Step 3: Create verification challenge
+      const challenge = await domainVerificationService.createVerificationChallenge(rsaKeypair.subdomainHash);
+
+      // Step 4: Sign challenge with private key
+      const crypto = require('crypto');
+      const signature = crypto.sign(
+        'RSA-SHA256',
+        Buffer.from(challenge.challengeData, 'utf8'),
+        {
+          key: rsaKeypair.privateKey,
+          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+        }
+      ).toString('hex');
+
+      // Step 5: Verify signature (this should succeed)
+      const verificationResult = await domainVerificationService.verifyCryptographicSignature(
+        challenge.nonce,
+        signature,
+        userId
+      );
+
+      if (!verificationResult.verified) {
+        return res.status(400).json({
+          error: 'Verification Failed',
+          message: verificationResult.error || 'Cryptographic verification failed'
+        });
+      }
+
+      // Step 6: Create tunnel via verification service
       const tunnelInfo = await cloudflareService.createUserTunnel(
-        config.subdomain,
+        rsaKeypair.subdomainHash,
         agentId,
+        {
+          publicKey: rsaKeypair.publicKey,
+          signature,
+          nonce: challenge.nonce
+        },
         8081 // Default backend port
       );
 
@@ -107,7 +162,10 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
       activeTunnels.set(agentId, {
         agentId,
         tunnelInfo,
-        config,
+        config: {
+          subdomain: rsaKeypair.subdomainHash,
+          allowedPlatforms: ['claude-desktop', 'openai-custom-actions']
+        },
         domain,
         createdAt: new Date().toISOString()
       });
@@ -115,9 +173,11 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
       res.json({
         success: true,
         tunnelId: tunnelInfo.id,
-        subdomain: config.subdomain,
+        subdomain: rsaKeypair.subdomainHash,
         fullDomain: tunnelInfo.fullDomain,
-        status: tunnelInfo.status
+        status: tunnelInfo.status,
+        rsaFingerprint: rsaKeypair.fingerprint,
+        verificationMethod: 'rsa_cryptographic'
       });
 
     } catch (error) {
@@ -148,7 +208,8 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
 
       const { subdomain } = tunnelConfig.config;
       const { domain } = tunnelConfig;
-      const tunnelId = cloudflareService.getDomainConfiguration().tunnelId;
+      // Use tunnel info from the stored configuration
+      const tunnelId = tunnelConfig.tunnelInfo?.tunnelId || 'unknown';
 
       const instructions = generateDNSInstructions(subdomain, domain, tunnelId, provider as string);
 
@@ -230,12 +291,50 @@ export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService
   });
 
   /**
-   * POST /system/emergency-kill-remote-mcp
+   * POST /kill/:agentId
+   * Kill remote access for a specific agent
+   */
+  router.post('/kill/:agentId', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+
+      const tunnelConfig = activeTunnels.get(agentId);
+      if (!tunnelConfig) {
+        return res.status(404).json({
+          error: 'Agent Not Found',
+          message: `No remote configuration found for agent ${agentId}`
+        });
+      }
+
+      // Close the tunnel
+      await cloudflareService.closeTunnel(tunnelConfig.tunnelInfo.id);
+
+      // Remove from active tunnels
+      activeTunnels.delete(agentId);
+
+      res.json({
+        success: true,
+        agentId,
+        message: 'Remote access killed successfully',
+        timestamp: new Date().toISOString()
+      });
+
+    } catch (error) {
+      console.error('Kill agent error:', error);
+      res.status(500).json({
+        error: 'Kill Failed',
+        message: error instanceof Error ? error.message : 'Unknown error occurred'
+      });
+    }
+  });
+
+  /**
+   * POST /kill
    * Emergency shutdown of all remote access
    */
-  router.post('/system/emergency-kill-remote-mcp', async (req, res) => {
+  router.post('/kill', async (req, res) => {
     try {
-      await cloudflareService.emergencyKillAll();
+      await cloudflareService.closeAllTunnels();
 
       // Clear all active tunnels
       activeTunnels.clear();
