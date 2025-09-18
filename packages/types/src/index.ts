@@ -1,0 +1,72 @@
+/**
+ * @aglit-ai/types
+ * Shared TypeScript types for Aglit AI
+ */
+
+// API types (core only, avoiding conflicts)
+export {
+  CallToolResult,
+  CallToolResultChunk,
+  ApiResponse,
+  UpdatedChatContext,
+  MCPAudienceMetadata,
+  AudienceTextContent,
+  ExtendedJSONSchema,
+  ExtendedJSONSchemaProperty
+} from './api';
+
+// Re-export MCP types
+export type {
+  CallToolRequest,
+  Tool as MCPTool,
+  TextContent,
+  JSONRPCError
+} from '@modelcontextprotocol/sdk/types.js';
+
+// Agent types
+export * from './agent-types';
+
+// Drive types
+export * from './drive-types';
+
+// Terminal types
+export * from './terminal-types';
+
+// Message types (primary for ChatMessage)
+export * from './message-types';
+
+// Additional chat types (non-conflicting)
+export {
+  StreamData
+} from './chat-types';
+
+// Tool types from tools.ts (primary for Tool interface)
+export {
+  Tool,
+  ToolParameter,
+  ToolResult,
+  ToolCategory,
+  ToolService
+} from './tools';
+
+// Network types (only non-conflicting ones)
+export {
+  RequestOptions
+} from './network-types';
+
+// Tool execution types from tool-types.ts
+export {
+  ToolCall,
+  BackgroundToolExecution,
+  BackgroundToolOutput,
+  ToolExecutionOptions,
+  SystemTool,
+  SYSTEM_TOOLS,
+  GoogleContact,
+  ContactSearchResult
+} from './tool-types';
+
+// Tool-specific types
+export * from './tools/auth';
+export * from './tools/setup';
+export * from './tools/tools';

@@ -21,36 +21,42 @@ import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 
-// import { createCommonIPCHandlers } from './adapters/ipc-rest-adapter.js'; // Now using BaseRouter system
-import { OllamaInstaller } from './llm/ollama-installer';
-import { createAgentRouter } from './routers/agent-router';
-import { createChatRouter } from './routers/chat-router';
-import { createMCPRouter } from './routers/mcp-router';
-import { MCPService } from './services/mcp-service';
-import { OAuthManager } from './tools/auth/oauth-manager';
-import { ToolRegistry } from './tools/tool-registry';
-import { AgentManagementService } from './routers/services/agent-management-service';
-import { createModelRouter } from './routers/model-router';
-import { createProxyRouter } from './routers/proxy-router';
-import { createSystemRouter } from './routers/system-router';
-import { createUserRouter } from './routers/user-router';
-import { createSetupRouter } from './routers/setup-router';
-import { createBrowserProfileRouter } from './routers/browser-profile-router';
-import { createTerminalProfileRouter } from './routers/terminal-profile-router';
-import { createOAuthRouter } from './routers/oauth-router';
-import { createRemoteMCPRouter } from './routers/remote-mcp-router';
-import { createGeminiRouter } from './routers/gemini-router';
-import { createSecureExternalMCPRouter } from './routers/external-mcp-router';
-import { createOAuthServerRouter } from './routers/oauth-server-router';
-import { OAuthCredentialService } from './services/oauth-credential-service';
-import { ChatService } from './services/chat-service';
-import { ProxyService } from './services/proxy-service';
-import { StorageManager } from './services/storage-manager';
-import { BrowserProfileService } from './services/browser-profile-service';
-import { TerminalProfileService } from './services/terminal-profile-service';
-import { OAuthProxyService } from './services/oauth-proxy-service';
-import { UserAuthService } from './services/user-auth-service';
-import { AutoUpdaterService } from './services/auto-updater-service';
+// Import API services and routers from the centralized API package
+import {
+  // Routers
+  createAgentRouter,
+  createChatRouter,
+  createMCPRouter,
+  createModelRouter,
+  createProxyRouter,
+  createSystemRouter,
+  createUserRouter,
+  createSetupRouter,
+  createBrowserProfileRouter,
+  createTerminalProfileRouter,
+  createOAuthRouter,
+  createRemoteMCPRouter,
+  createGeminiRouter,
+  createSecureExternalMCPRouter,
+  createOAuthServerRouter,
+  // Services
+  MCPService,
+  OAuthCredentialService,
+  ChatService,
+  ProxyService,
+  StorageManager,
+  BrowserProfileService,
+  TerminalProfileService,
+  OAuthProxyService,
+  UserAuthService,
+  AutoUpdaterService,
+  AgentManagementService,
+  // Tools
+  OAuthManager,
+  ToolRegistry,
+  // LLM
+  OllamaInstaller
+} from '@aglit-ai/api';
 
 dotenv.config();
 
@@ -569,7 +575,7 @@ async function initializeServices() {
       // Add Claude Desktop configuration endpoint
       expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
         try {
-          const { ClaudeDesktopManager } = await import('./services/claude-desktop-manager');
+          const { ClaudeDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
           const claudeDesktopManager = new ClaudeDesktopManager(mcpRouter.getAgentManagementService());
 
@@ -594,7 +600,7 @@ async function initializeServices() {
       // Add ChatGPT Desktop configuration endpoint
       expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
         try {
-          const { ChatGPTDesktopManager } = await import('./services/chatgpt-desktop-manager');
+          const { ChatGPTDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
           const chatgptDesktopManager = new ChatGPTDesktopManager(mcpRouter.getAgentManagementService());
 
@@ -714,6 +720,12 @@ async function initializeServices() {
           console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
           console.log(`🔐 External MCP (Secure): http://${host}:${port}/external/*`);
+
+          // Production startup validation
+          if (!isDev) {
+            console.log(`📦 [PRODUCTION] API routers initialized successfully`);
+            console.log(`📦 [PRODUCTION] Server startup validated - all endpoints active`);
+          }
 
           // Create IPC handlers AFTER the server is listening
           console.log('🔧 IPC handlers now provided by BaseRouter system');

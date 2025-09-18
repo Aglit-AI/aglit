@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { Message } from '../shared/types/message-types'
+// Using shared types from desktop app for now
+interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: Date;
+  agentId?: string;
+}
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {

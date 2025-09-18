@@ -1,0 +1,32 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "skipLibCheck": true,
+    "target": "ES2020",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "paths": {
+      "@aglit-ai/shared-ui": ["../shared-ui/src"],
+      "@aglit-ai/types": ["../types/src"],
+      "@/*": ["./src/*"],
+      "@modelcontextprotocol/sdk/server": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
+      ],
+      "@modelcontextprotocol/sdk/server/stdio": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/stdio"
+      ],
+      "@modelcontextprotocol/sdk/types": [
+        "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/types"
+      ]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["dist", "node_modules", "**/*.test.ts", "**/*.spec.ts"]
+}
