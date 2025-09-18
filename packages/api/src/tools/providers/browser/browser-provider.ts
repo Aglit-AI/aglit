@@ -8,7 +8,7 @@ import { BrowserTool } from './base-browser-tool';
 import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
 import { BrowserProfileService } from '../../../services/browser-profile-service';
 import { ToolExecutionOptions } from '@aglit-ai/types';
-import { NavigateTool } from './tools/navigate';
+import { NavigateTool } from './tools/browse-website';
 import { SearchNetworkLogsTool } from './tools/search-network-logs';
 import { GetPageElementsTool } from './tools/get-page-elements';
 import { ClickElementTool } from './tools/click-element';
@@ -31,7 +31,7 @@ export class BrowserProvider implements ToolProvider {
   constructor(@inject('BrowserProfileService') private browserProfileService: BrowserProfileService) {
     this.sessionManager = new BrowserSessionManager(this.browserProfileService);
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 60000, // 60 seconds default for browser operations
+      defaultTimeout: 5000, // 5 seconds default for browser operations
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
       cleanupInterval: 300000 // 5 minutes cleanup interval
     });
@@ -112,7 +112,7 @@ export class BrowserProvider implements ToolProvider {
           const executeFunction = async () => {
             const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
             const profileMode = toolArgs.profileMode || 'existing';
-            const headless = toolArgs.headless || false;
+            const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
             const browserProfile = toolArgs.browserProfile;
             const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
             return await tool.execute(session, toolArgs);
@@ -127,7 +127,7 @@ export class BrowserProvider implements ToolProvider {
               userId: context.userId,
               chatId: context.chatId,
               agentId: context.agentId,
-              timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 60000
+              timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 5000
             }
           );
 
@@ -147,7 +147,7 @@ export class BrowserProvider implements ToolProvider {
         // Handle session creation for browse_website (synchronous execution)
         const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
         const profileMode = toolArgs.profileMode || 'existing';
-        const headless = toolArgs.headless || false;
+        const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
         const browserProfile = toolArgs.browserProfile;
         const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
 
@@ -217,7 +217,7 @@ export class BrowserProvider implements ToolProvider {
             userId: context.userId,
             chatId: context.chatId,
             agentId: context.agentId,
-            timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 30000
+            timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 5000
           }
         );
 

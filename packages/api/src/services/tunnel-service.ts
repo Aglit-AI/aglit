@@ -81,6 +81,20 @@ export class TunnelService extends EventEmitter {
     return this.tunnels.get(tunnelId)?.info;
   }
 
+  getAllTunnels(): TunnelInfo[] {
+    return this.listTunnels();
+  }
+
+  async destroyTunnel(tunnelId: string): Promise<boolean> {
+    try {
+      await this.closeTunnel(tunnelId);
+      return true;
+    } catch (error) {
+      console.error(`Failed to destroy tunnel ${tunnelId}:`, error);
+      return false;
+    }
+  }
+
   private updateTunnelStatus(tunnelId: string, status: TunnelInfo['status'], error?: string) {
     const tunnelData = this.tunnels.get(tunnelId);
     if (tunnelData) {

@@ -19,6 +19,8 @@ export { createRemoteMCPRouter } from './routers/remote-mcp-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createSecureExternalMCPRouter } from './routers/external-mcp-router';
 export { createOAuthServerRouter } from './routers/oauth-server-router';
+export { createDomainRouter } from './routers/domain-router';
+export { createTunnelRouter } from './routers/tunnel-router';
 
 // Export core services
 export { ChatService } from './services/chat-service';
@@ -37,6 +39,10 @@ export { ChatGPTDesktopManager } from './services/chatgpt-desktop-manager';
 export { AgentChatService } from './services/agent-chat-service';
 export { ModelManagementService } from './services/model-management-service';
 export { UserToolsService } from './services/user-tools-service';
+export { DomainVerificationService } from './services/domain-verification-service';
+export { TunnelService } from './services/tunnel-service';
+export { RSAKeyManager } from './services/rsa-key-manager-service';
+export { AgentRemoteStatusService } from './services/agent-remote-status-service';
 
 // Export tools and utilities
 export { OAuthManager } from './tools/auth/oauth-manager';

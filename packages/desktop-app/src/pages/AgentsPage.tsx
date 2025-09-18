@@ -10,6 +10,7 @@ import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
+import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
 import { API_CONFIG } from '../config/api';
 import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
@@ -761,7 +762,12 @@ claude mcp add aglit-${defaultServerName} \\
                         }`}
                         onClick={() => setCurrentAgent(agent.id)}
                       >
-                        <div className="flex items-start gap-3">
+                        <div className="flex items-start gap-3 relative">
+                          {/* Online Status Indicator - Fixed top-right */}
+                          <div className="absolute top-0 right-0">
+                            <AgentStatusIndicator agentId={agent.id} size="sm" />
+                          </div>
+
                           {/* Agent Avatar */}
                           <div
                             className={`p-2 rounded-lg ${
@@ -784,7 +790,7 @@ claude mcp add aglit-${defaultServerName} \\
                           </div>
 
                           {/* Agent Content */}
-                          <div className="flex-1 min-w-0">
+                          <div className="flex-1 min-w-0 pr-6">
                             <div
                               className={`font-medium text-sm truncate ${isSelected ? 'text-white' : ''}`}
                               title={agent.name}
