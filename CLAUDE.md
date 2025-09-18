@@ -902,6 +902,139 @@ wait
 
 This comprehensive testing ensures the chat import system works reliably across all integration points.
 
+## Dynamic Path Management System (AGLIT_AI_PATH)
+
+### Overview
+The application implements a comprehensive path management system that enables dynamic app location detection across development, bundled app, and custom installation scenarios. This ensures the app works correctly regardless of where it's installed on macOS.
+
+### Key Components
+
+#### 1. PathManager Utility
+- **Location**: `/packages/api/src/utils/path-manager.ts`
+- **Purpose**: Centralized path detection and environment variable management
+- **Features**: Auto-detection, environment variable support, cross-scenario compatibility
+
+#### 2. Path Detection Logic
+```typescript
+export class PathManager {
+  static getAppInstallationPath(): string {
+    // 1. Environment variable (highest priority)
+    if (process.env.AGLIT_AI_PATH) {
+      return process.env.AGLIT_AI_PATH;
+    }
+
+    // 2. App bundle detection for macOS
+    if (execPath.includes('.app/Contents/')) {
+      const appBundlePath = execPath.split('.app/Contents/')[0] + '.app';
+      return path.join(appBundlePath, 'Contents/Resources/app.asar.unpacked');
+    }
+
+    // 3. Development fallback
+    return process.cwd();
+  }
+}
+```
+
+#### 3. Installation Scenarios Supported
+
+**Development Environment**:
+```bash
+/Users/developer/Projects/enterprise-desktop
+```
+
+**macOS App Bundle**:
+```bash
+/Applications/AGLIT AI.app/Contents/Resources/app.asar.unpacked
+```
+
+**Custom Installation** (via AGLIT_AI_PATH):
+```bash
+export AGLIT_AI_PATH="/opt/aglit-ai"
+# App will use this path regardless of actual location
+```
+
+#### 4. Integration Points
+
+**MCP Configuration Generation**:
+- Claude Desktop Manager uses `PathManager.getMCPStandalonePath()`
+- ChatGPT Desktop Manager uses `PathManager.createEnvironmentWithPath()`
+- Agent Management Service uses dynamic paths for browser tools
+
+**Auto-Configuration**:
+```json
+{
+  "mcpServers": {
+    "Executive Assistant": {
+      "command": "node",
+      "args": [
+        "/dynamic/path/dist-electron/desktop-app/electron/mcp-server/standalone.js",
+        "--agent-id",
+        "executive-assistant-default"
+      ],
+      "env": {
+        "AGLIT_AI_PATH": "/dynamic/path"
+      }
+    }
+  }
+}
+```
+
+### Benefits
+
+1. **Installation Flexibility**: Works in `/Applications`, custom directories, or development
+2. **Zero Configuration**: Auto-detects installation location without user input
+3. **Environment Override**: `AGLIT_AI_PATH` allows manual path specification
+4. **Bundled App Support**: Correctly handles `.app/Contents/Resources/app.asar.unpacked` structure
+5. **Development Friendly**: Seamlessly works in dev environment with `process.cwd()`
+
+### Usage Examples
+
+**Setting Custom Installation Path**:
+```bash
+# For custom installation locations
+export AGLIT_AI_PATH="/opt/aglit-ai"
+
+# App will use this path for all MCP server configurations
+```
+
+**Testing Path Detection**:
+```bash
+# Test auto-configuration
+curl -X POST http://localhost:8081/configure-claude-desktop
+
+# Verify generated paths
+cat ~/Library/Application\ Support/Claude/claude_desktop_config.json
+```
+
+**Development vs Production**:
+```typescript
+// Development
+PathManager.getAppInstallationPath()
+// Returns: /Users/dev/Projects/enterprise-desktop
+
+// Production Bundle
+PathManager.getAppInstallationPath()
+// Returns: /Applications/AGLIT AI.app/Contents/Resources/app.asar.unpacked
+
+// Custom Installation
+PathManager.getAppInstallationPath()
+// Returns: $AGLIT_AI_PATH value
+```
+
+### Migration from Hardcoded Paths
+
+**Before** (Hardcoded):
+```typescript
+const mcpPath = process.cwd() + "/dist-electron/desktop-app/electron/mcp-server/standalone.js";
+```
+
+**After** (Dynamic):
+```typescript
+const mcpPath = PathManager.getMCPStandalonePath();
+```
+
+This system ensures the entire app ecosystem respects installation location and works correctly in all deployment scenarios.
+
 ## Testing Convention
 
 ### Framework Stack
@@ -1055,3 +1188,31 @@ npm run test:integration   # API tests
 npm run test:e2e          # Browser tests
 npm run test:all          # All tests
 ```
+
+## Claude CLI MCP Integration Troubleshooting
+
+### Enable Locally Path Issues
+
+**Problem**: The "Enable Locally" section in the Agents page shows incorrect absolute paths for Claude CLI commands, causing ENOENT errors when users copy and paste the commands.
+
+**Root Cause**:
+- The AgentsPage.tsx hardcoded absolute paths in the CLI snippet generation
+- Claude CLI runs commands from the current project directory, not from the absolute path location
+- Absolute paths fail because Claude CLI uses a different working directory
+
+**Solution**:
+- Fixed in `src/pages/AgentsPage.tsx` line 392 to use relative paths
+- Changed from: `"node /Users/.../dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id ${current.id}"`
+- Changed to: `"node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id ${current.id}"`
+
+**Files Affected**:
+- `src/pages/AgentsPage.tsx` - Enable Locally CLI snippet generation
+- `packages/types/src/path-utils.ts` - PathManager with relative path methods
+- `packages/api/src/services/claude-desktop-manager.ts` - Uses PathManager for config generation
+
+**Production Compatibility**: The relative path structure works in both development and production Electron builds since electron-builder includes `"dist-electron/**"` in the packaged files.
+
+**Testing**:
+- Verify "Enable Locally" shows relative paths in the UI
+- Test that copied commands work when run from the project directory
+- Confirm MCP servers connect successfully in Claude CLI without ENOENT errors

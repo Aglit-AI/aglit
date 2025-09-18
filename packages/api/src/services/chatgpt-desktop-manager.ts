@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import { AgentManagementService } from './agent-management-service';
+import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -310,21 +311,31 @@ export class ChatGPTDesktopManager {
       mcpServers: {} as any
     };
 
+    console.log('🔧 [ChatGPT Manager] Generating config:', {
+      mcpServersCount: this.mcpServers.size,
+      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({ id, name: info.name }))
+    });
+
     for (const [agentId, serverInfo] of this.mcpServers) {
       // Use a clean server name for ChatGPT (replace spaces and special chars)
       const cleanName = serverInfo.name.replace(/[^a-zA-Z0-9-_]/g, '-').toLowerCase();
 
-      config.mcpServers[cleanName] = {
+      const serverConfig = {
         command: "node",
         args: [
-          path.join(this.projectRoot, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
+          PathManager.getMCPStandalonePath(),
           "--agent-id",
           agentId
         ],
-        env: {}
+        env: PathManager.createEnvironmentWithPath()
       };
+
+      config.mcpServers[cleanName] = serverConfig;
+
+      console.log(`🔧 [ChatGPT Manager] Added server: ${cleanName} -> ${agentId}`);
     }
 
+    console.log('🔧 [ChatGPT Manager] Final config:', JSON.stringify(config, null, 2));
     return config;
   }
 

@@ -13,6 +13,26 @@ export default [
         sourceType: 'module',
         project: './tsconfig.json',
       },
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        Buffer: 'readonly',
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        global: 'readonly',
+        module: 'readonly',
+        require: 'readonly',
+        exports: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        fetch: 'readonly',
+        AbortController: 'readonly',
+        FormData: 'readonly',
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+      },
     },
     plugins: {
       '@typescript-eslint': tseslint,
@@ -21,8 +41,24 @@ export default [
       ...tseslint.configs.recommended.rules,
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/prefer-const': 'error',
+      'prefer-const': 'error',
       'no-console': 'off', // Allow console for server logging
+      // Custom rules for AGLIT AI path management
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
+          message: 'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility'
+        },
+        {
+          selector: "Literal[value*='dist-electron'][value*='standalone.js']",
+          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded paths to standalone.js for Electron compatibility'
+        },
+        {
+          selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",
+          message: 'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility'
+        }
+      ]
     },
   },
   {

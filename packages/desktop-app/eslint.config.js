@@ -89,6 +89,23 @@ module.exports = [
           skipComments: true,
         },
       ],
+
+      // Custom rules for AGLIT AI path management
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
+          message: 'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility'
+        },
+        {
+          selector: "Literal[value*='dist-electron'][value*='standalone.js']",
+          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded paths to standalone.js for Electron compatibility'
+        },
+        {
+          selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",
+          message: 'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility'
+        }
+      ]
     },
     settings: {
       react: {

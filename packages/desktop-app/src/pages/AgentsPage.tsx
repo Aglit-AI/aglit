@@ -33,6 +33,10 @@ import { MCPTool } from '../types/toolTypes';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
+// For the frontend, we'll use a different approach - let the shell handle path expansion
+// The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
+// and the shell will expand it when the user runs the command
+
 // Note: Default agents are now identified by the isDefault property and cannot be edited or deleted
 
 // Company configuration for Enable Locally modal
@@ -120,6 +124,13 @@ export function AgentsPage() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Installation info state for CLI commands
+  const [installationInfo, setInstallationInfo] = useState<{
+    mcpStandalonePath?: string;
+    loading: boolean;
+    error?: string;
+  }>({ loading: true });
 
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
@@ -378,13 +389,18 @@ export function AgentsPage() {
       'claude-cli': {
         description:
           'Replace any existing aglit registrations, then add this agent under a consistent name.',
-        command: `claude mcp list | awk 'NR>1 {print $1}' | grep '^aglit-' | while read -r existing; do
-  claude mcp remove "$existing"
+        command: `# Remove all existing MCP servers (more robust than just aglit- prefixed)
+claude mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
+  claude mcp remove "$server"
 done
+
+# Add this agent with absolute path (works from any directory)
 claude mcp add aglit-${defaultServerName} \\
-  "node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id ${current.id}"`,
+  "node ${installationInfo.mcpStandalonePath || 'dist-electron/desktop-app/electron/mcp-server/standalone.js'} --agent-id ${current.id}"`,
         notes: [
-          'Run from the project root so the standalone MCP server path resolves correctly.',
+          installationInfo.loading ? 'Loading installation path...' :
+          installationInfo.error ? `Error: ${installationInfo.error}` :
+          'Uses absolute path to work from any directory.',
           'Requires Claude CLI 0.3.0+ with the MCP beta turned on in Anthropic settings.',
           `Manual fallback: POST JSON-RPC payloads to ${executeEndpoint}.`,
         ],
@@ -413,7 +429,7 @@ claude mcp add aglit-${defaultServerName} \\
       string,
       { description: string; command?: string; notes?: string[]; disabled?: boolean }
     >;
-  }, [baseApiUrl, current, mcpStatus?.serverName]);
+  }, [baseApiUrl, current, mcpStatus?.serverName, installationInfo]);
 
   const renderCliSnippet = (productId: string) => {
     const snippet = cliSnippets[productId];
@@ -468,6 +484,36 @@ claude mcp add aglit-${defaultServerName} \\
   useEffect(() => {
     getAllTools();
   }, [getAllTools, currentAgentId]);
+
+  // Fetch installation info for CLI commands
+  useEffect(() => {
+    const fetchInstallationInfo = async () => {
+      try {
+        setInstallationInfo({ loading: true });
+        const response = await api.get('/installation-info');
+
+        if (response.success && response.installation) {
+          setInstallationInfo({
+            mcpStandalonePath: response.installation.mcpStandalonePath,
+            loading: false
+          });
+        } else {
+          setInstallationInfo({
+            loading: false,
+            error: 'Failed to fetch installation info'
+          });
+        }
+      } catch (error) {
+        console.error('Failed to fetch installation info:', error);
+        setInstallationInfo({
+          loading: false,
+          error: error instanceof Error ? error.message : 'Unknown error'
+        });
+      }
+    };
+
+    fetchInstallationInfo();
+  }, []);
 
   // Filter out system tools from the agents page - they shouldn't be configurable per agent
   const allTools = allToolsRaw.filter(tool => tool.providerId !== 'system');

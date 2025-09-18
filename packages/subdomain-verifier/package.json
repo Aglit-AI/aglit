@@ -1,0 +1,56 @@
+{
+  "name": "@aglit-ai/subdomain-verifier",
+  "version": "1.0.0",
+  "description": "Cryptographic subdomain verification service for enterprise MCP remote access",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "jest",
+    "lint": "eslint src/**/*.ts",
+    "deploy:cloudflare": "wrangler deploy",
+    "dev:cloudflare": "wrangler dev"
+  },
+  "keywords": [
+    "subdomain",
+    "verification",
+    "cryptography",
+    "rsa",
+    "cloudflare",
+    "enterprise"
+  ],
+  "author": "Aglit AI",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "crypto": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250918.0",
+    "@types/jest": "^29.0.0",
+    "@types/node": "^20.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "jest": "^29.0.0",
+    "typescript": "^5.0.0",
+    "wrangler": "^3.0.0"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./storage/*": {
+      "import": "./dist/storage/*.js",
+      "require": "./dist/storage/*.js",
+      "types": "./dist/storage/*.d.ts"
+    },
+    "./platforms/*": {
+      "import": "./dist/platforms/*.js",
+      "require": "./dist/platforms/*.js",
+      "types": "./dist/platforms/*.d.ts"
+    }
+  }
+}

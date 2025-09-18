@@ -3,6 +3,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
 import * as os from 'os';
+import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -26,8 +27,7 @@ export function createGeminiRouter(): Router {
       console.log(`🚀 [Gemini Router] Starting Gemini CLI with MCP server for agent: ${agentId}`);
 
       // Path to the MCP standalone server
-      const projectRoot = process.cwd();
-      const mcpServerPath = path.join(projectRoot, 'dist-electron/desktop-app/electron/mcp-server/standalone.js');
+      const mcpServerPath = PathManager.getMCPStandalonePath();
 
       // Check if Gemini CLI is available, and generate installation commands if not
       let setupRequired = false;
@@ -258,8 +258,7 @@ export function createGeminiRouter(): Router {
       });
     }
 
-    const projectRoot = process.cwd();
-    const mcpServerPath = path.join(projectRoot, 'dist-electron/desktop-app/electron/mcp-server/standalone.js');
+    const mcpServerPath = PathManager.getMCPStandalonePath();
     const mcpServerName = `agent-${agentId}`;
     const addServerCommand = `gemini mcp add ${mcpServerName} "node ${mcpServerPath} --agent-id ${agentId}"`;
     const command = `${addServerCommand} && gemini`;

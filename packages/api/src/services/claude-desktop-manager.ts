@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import { AgentManagementService } from './agent-management-service';
+import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -31,12 +32,15 @@ export class ClaudeDesktopManager {
 
   constructor(private agentService: AgentManagementService) {
     this.projectRoot = process.cwd();
-    this.initializeMCPServers();
+    // Note: initializeMCPServers is async and called on-demand in other methods
   }
 
   private async initializeMCPServers() {
+    console.log('🔧 [Claude Manager] Initializing MCP servers...');
     const agents = await this.agentService.getAllAgents();
-    
+
+    console.log('🔧 [Claude Manager] Found agents:', agents.map(a => ({ id: a.id, name: a.name })));
+
     agents.forEach((agent, index) => {
       const serverInfo: MCPServerProcess = {
         agentId: agent.id,
@@ -44,9 +48,12 @@ export class ClaudeDesktopManager {
         process: null,
         name: agent.name || agent.id
       };
-      
+
       this.mcpServers.set(agent.id, serverInfo);
+      console.log(`🔧 [Claude Manager] Registered server: ${agent.id} -> ${agent.name}`);
     });
+
+    console.log('🔧 [Claude Manager] Total servers registered:', this.mcpServers.size);
   }
   
   /**
@@ -245,24 +252,40 @@ export class ClaudeDesktopManager {
   }
 
   async generateClaudeDesktopConfig(): Promise<any> {
+    // Ensure MCP servers are initialized
+    if (this.mcpServers.size === 0) {
+      await this.initializeMCPServers();
+    }
+
     const config = {
       mcpServers: {} as any
     };
 
+    console.log('🔧 [Claude Manager] Generating config:', {
+      mcpServersCount: this.mcpServers.size,
+      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({ id, name: info.name }))
+    });
+
     for (const [agentId, serverInfo] of this.mcpServers) {
-      config.mcpServers[serverInfo.name] = {
+      const serverConfig = {
         command: "node",
         args: [
-          path.join(this.projectRoot, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
+          PathManager.getMCPStandalonePath(), // Use absolute path instead of relative
           "--agent-id",
           agentId
         ],
-        env: {}
+        env: PathManager.createEnvironmentWithPath()
       };
+
+      config.mcpServers[serverInfo.name] = serverConfig;
+
+      console.log(`🔧 [Claude Manager] Added server: ${serverInfo.name} -> ${agentId}`);
     }
 
+    console.log('🔧 [Claude Manager] Final config:', JSON.stringify(config, null, 2));
     return config;
   }
+
 
   async writeClaudeDesktopConfig(): Promise<string> {
     const config = await this.generateClaudeDesktopConfig();
@@ -284,7 +307,12 @@ export class ClaudeDesktopManager {
     }
   }
 
-  getMCPServerStatus(): Array<{agentId: string, name: string, port: number, running: boolean}> {
+  async getMCPServerStatus(): Promise<Array<{agentId: string, name: string, port: number, running: boolean}>> {
+    // Ensure MCP servers are initialized
+    if (this.mcpServers.size === 0) {
+      await this.initializeMCPServers();
+    }
+
     return Array.from(this.mcpServers.entries()).map(([agentId, info]) => ({
       agentId,
       name: info.name,

@@ -100,7 +100,7 @@ export class DomainVerificationService extends EventEmitter {
     this.debugMode = options?.debugMode || process.env.NODE_ENV === 'development';
     this.verificationServiceUrl = options?.verificationServiceUrl ||
       process.env.SUBDOMAIN_VERIFICATION_URL ||
-      'https://verify.aglit.ai';
+      'https://subdomain-verifier.aglit.ai';
 
     // Security: Clear verification cache periodically for fresh checks
     setInterval(() => this.clearVerificationCache(), 30 * 60 * 1000); // 30 minutes
@@ -786,28 +786,54 @@ Do NOT proceed unless you understand the security implications.
     action: 'register' | 'verify' | 'revoke' | 'status',
     data: any
   ): Promise<any> {
-    try {
-      // Dynamic import for node-fetch
-      const fetch = (await import('node-fetch')).default;
+    return new Promise((resolve, reject) => {
+      const https = require('https');
+      const url = require('url');
 
-      const response = await fetch(`${this.verificationServiceUrl}/api/v1/subdomain/${action}`, {
+      const requestData = JSON.stringify(data);
+      const parsedUrl = url.parse(`${this.verificationServiceUrl}/api/v1/subdomain/${action}`);
+
+      const options = {
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port || 443,
+        path: parsedUrl.path,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(requestData),
           'User-Agent': 'Enterprise-Desktop-App/1.0'
-        },
-        body: JSON.stringify(data)
+        }
+      };
+
+      const req = https.request(options, (res: any) => {
+        let responseData = '';
+
+        res.on('data', (chunk: any) => {
+          responseData += chunk;
+        });
+
+        res.on('end', () => {
+          try {
+            if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+              const result = JSON.parse(responseData);
+              resolve(result);
+            } else {
+              reject(new Error(`Verification service error: ${res.statusCode} ${res.statusMessage}`));
+            }
+          } catch (parseError) {
+            reject(new Error(`Failed to parse response: ${parseError instanceof Error ? parseError.message : 'Unknown error'}`));
+          }
+        });
       });
 
-      if (!response.ok) {
-        throw new Error(`Verification service error: ${response.status} ${response.statusText}`);
-      }
+      req.on('error', (error: any) => {
+        this.log(`❌ [RSA] Verification service call failed: ${error.message}`);
+        reject(error);
+      });
 
-      return await response.json();
-    } catch (error) {
-      this.log(`❌ [RSA] Verification service call failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-      throw error;
-    }
+      req.write(requestData);
+      req.end();
+    });
   }
 
   /**

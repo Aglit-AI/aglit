@@ -45,10 +45,20 @@ export class RemoteMCPService extends EventEmitter {
 
   async createRemoteAccess(config: RemoteMCPConfig): Promise<RemoteMCPInfo> {
     try {
-      // Create Cloudflare tunnel for the agent
+      // WARNING: This service is deprecated in favor of the remote-mcp-router.ts flow
+      // The proper RSA verification flow should use the remote-mcp-router endpoints
+      console.warn('⚠️ RemoteMCPService is deprecated. Use remote-mcp-router endpoints instead.');
+
+      // Generate minimal RSA proof for compatibility (this won't actually work with production service)
+      const mockRsaProof = {
+        publicKey: '',
+        signature: '',
+        nonce: Date.now().toString()
+      };
       const tunnelInfo = await this.cloudflareService.createUserTunnel(
         config.subdomain,
         config.agentId,
+        mockRsaProof,
         8081 // Default backend port
       );
 
@@ -103,7 +113,7 @@ export class RemoteMCPService extends EventEmitter {
 
   async emergencyShutdown(): Promise<void> {
     console.log('🚨 Emergency shutdown of all remote MCP access');
-    await this.cloudflareService.emergencyKillAll();
+    await this.cloudflareService.closeAllTunnels();
     this.remoteMCPServers.clear();
     this.emit('emergency-shutdown');
   }

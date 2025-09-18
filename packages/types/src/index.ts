@@ -70,3 +70,6 @@ export {
 export * from './tools/auth';
 export * from './tools/setup';
 export * from './tools/tools';
+
+// Path utilities
+export { PathManager } from './path-utils';

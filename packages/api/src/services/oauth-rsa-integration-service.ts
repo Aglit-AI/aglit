@@ -2,6 +2,7 @@ import { injectable, inject } from 'tsyringe';
 import { DomainVerificationService } from './domain-verification-service';
 import { RSAKeyManager } from './rsa-key-manager-service';
 import { OAuthCredentialService } from './oauth-credential-service';
+import { PathManager } from '@aglit-ai/types';
 
 export interface RSAOAuthCredential {
   subdomainHash: string;
@@ -252,8 +253,8 @@ export class OAuthRSAIntegrationService {
       for (const credential of agentCredentials.filter(c => c.status === 'verified' && c.enabledRemotely)) {
         mcpConfig[credential.agentName] = {
           command: "node",
-          args: ["dist-electron/desktop-app/electron/mcp-server/standalone.js"],
-          cwd: "/path/to/enterprise-desktop",
+          args: [PathManager.getMCPStandalonePath()],
+          cwd: PathManager.getAppInstallationPath(),
           env: {
             AGENT_ID: credential.agentId,
             SERVER_HOST: "127.0.0.1",

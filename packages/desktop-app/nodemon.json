@@ -1,5 +1,5 @@
 {
-  "watch": ["electron/**/*", "shared/**/*"],
+  "watch": ["electron/**/*", "shared/**/*", "../api/src/**/*"],
   "ext": "ts",
   "ignore": [
     "node_modules/**/*",
@@ -17,7 +17,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "npm run build --workspace=@aglit-ai/api --if-present && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to changes'"
   }
