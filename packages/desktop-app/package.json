@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "private": true,
   "main": "dist-electron/electron/main.js",
   "type": "commonjs",
