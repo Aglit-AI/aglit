@@ -935,6 +935,11 @@ export class AgentManagementService {
       throw new Error(`Agent not found: ${agentId}`);
     }
 
+    // Prevent editing of default agents
+    if (existingAgent.isDefault) {
+      throw new Error(`Cannot update default agent: ${agentId}. Default agents are read-only.`);
+    }
+
     const previousVersion = existingAgent.version;
     const newVersion = this.generateVersion(agentId);
     const now = new Date().toISOString();

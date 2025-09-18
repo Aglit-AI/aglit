@@ -33,16 +33,7 @@ import { MCPTool } from '../types/toolTypes';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
-// List of default agent IDs that cannot be edited or deleted
-const DEFAULT_AGENT_IDS = [
-  'agent-builder',
-  'web-development-agent-claude',
-  'web-development-agent-codex',
-  'browser-explorer',
-  'executive-assistant-default',
-  'hidden-browser-launcher',
-  'hidden-browser-launcher-visible',
-];
+// Note: Default agents are now identified by the isDefault property and cannot be edited or deleted
 
 // Company configuration for Enable Locally modal
 const COMPANY_CONFIGS = {
@@ -814,6 +805,21 @@ claude mcp add aglit-${defaultServerName} \\
                               </div>
                             )}
 
+                            {/* Default agent badge */}
+                            {agent.isDefault && (
+                              <div className="flex items-center gap-1 mt-1">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wider ${
+                                    isSelected
+                                      ? 'bg-white/15 text-white/90'
+                                      : 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200'
+                                  }`}
+                                >
+                                  Default
+                                </span>
+                              </div>
+                            )}
+
                             {/* Agent Categories at bottom of card */}
                             {agent.categories && agent.categories.length > 0 && (
                               <div
@@ -859,7 +865,7 @@ claude mcp add aglit-${defaultServerName} \\
                   <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
                     {current.name || 'Agent'}
                   </h1>
-                  {!DEFAULT_AGENT_IDS.includes(current.id) && (
+                  {!current.isDefault && (
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => {
