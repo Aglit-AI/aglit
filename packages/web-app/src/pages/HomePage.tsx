@@ -125,6 +125,7 @@ export function HomePage() {
               className="flex items-center gap-2 text-left"
             >
               <div className="flex h-8 w-8 items-center justify-center">
+                {/* Logo with corrected file permissions */}
                 <img
                   src="./logo.png"
                   alt="Aglit AI logo"
