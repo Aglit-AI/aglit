@@ -52,7 +52,7 @@ export function DownloadSection() {
       </h2>
 
       <div className="grid gap-6 md:grid-cols-2 max-w-4xl">
-        {platforms.map((platform, index) => {
+        {platforms.map((platform) => {
           const isRecommended =
             (currentPlatform === 'mac' && platform.name === 'macOS') ||
             (currentPlatform === 'windows' && platform.name === 'Windows');
