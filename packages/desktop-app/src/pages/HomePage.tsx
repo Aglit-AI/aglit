@@ -212,7 +212,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   return (
                     <article
                       key={agent.id}
-                      className="group relative flex min-w-[300px] sm:min-w-[340px] max-w-[380px] flex-1 basis-[300px] snap-start overflow-hidden rounded-3xl p-[1px] transition duration-300 hover:-translate-y-1 hover:shadow-[0_35px_60px_-30px_rgba(15,23,42,0.45)]"
+                      className="group relative flex min-w-[360px] sm:min-w-[400px] max-w-[450px] flex-1 basis-[360px] snap-start overflow-hidden rounded-3xl p-[1px] transition duration-300 hover:-translate-y-1 hover:shadow-[0_35px_60px_-30px_rgba(15,23,42,0.45)]"
                     >
                       <span
                         className="absolute inset-0 rounded-3xl accent-card-gradient"
@@ -265,7 +265,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                             className="shine-button"
                             onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
                           >
-                            <Upload size={16} />
+                            <Upload size={18} />
                             Enable remotely
                           </GradientButton>
                           <GradientButton

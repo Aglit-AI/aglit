@@ -112,8 +112,25 @@ export function AgentToolSelection({
     // Create category groups
     const allCategories = new Set(toolCategories);
 
-    // Filter out hidden categories
+    // Filter out hidden categories and system tools for counting
+    const visibleTools = tools.filter(tool =>
+      !HIDDEN_TOOLS.includes(tool.name) &&
+      !HIDDEN_TOOLS.includes(tool.id)
+    );
+
     const visibleCategories = Array.from(allCategories).filter(cat => !HIDDEN_CATEGORIES.has(cat));
+
+    // Calculate counts for each category
+    const categoryCounts: Record<string, number> = {};
+
+    // Count tools for each category
+    visibleCategories.forEach(category => {
+      categoryCounts[category] = visibleTools.filter(tool => tool.category === category).length;
+    });
+
+    // Special counts
+    categoryCounts['all'] = visibleTools.length;
+    categoryCounts['selected'] = Object.values(selectedTools).filter(Boolean).length;
 
     // Separate priority and remaining categories
     const priorityCategories = PRIORITY_CATEGORIES.filter(
@@ -125,20 +142,22 @@ export function AgentToolSelection({
 
     const sortedCategories = ['all', ...visibleCategories.sort()];
 
-    // Generate badges with priority order
+    // Generate badges with priority order and counts
     const badges = [
       ...priorityCategories.map(cat => ({
         id: cat,
         name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
+        count: categoryCounts[cat] || 0,
       })),
       ...remainingCategories.map(cat => ({
         id: cat,
         name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
+        count: categoryCounts[cat] || 0,
       })),
     ];
 
     return { categories: sortedCategories, categoryBadges: badges };
-  }, [tools]);
+  }, [tools, selectedTools]);
 
   // Filter tools based on search and filters
   const filteredTools = useMemo(() => {
