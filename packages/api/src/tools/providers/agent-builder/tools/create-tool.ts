@@ -169,7 +169,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       // Generate TypeScript code for MCP tool based on type
       let toolCode = '';
       let integrationInstructions = '';
-      let testCases = [];
+      let testCases: any[] = [];
 
       switch (type) {
         case 'script':

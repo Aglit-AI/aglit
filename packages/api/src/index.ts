@@ -40,7 +40,7 @@ export { AgentChatService } from './services/agent-chat-service';
 export { ModelManagementService } from './services/model-management-service';
 export { UserToolsService } from './services/user-tools-service';
 export { DomainVerificationService } from './services/domain-verification-service';
-export { TunnelService } from './services/tunnel-service';
+export { CloudflareTunnelService } from './services/cloudflare-tunnel-service';
 export { RSAKeyManager } from './services/rsa-key-manager-service';
 export { AgentRemoteStatusService } from './services/agent-remote-status-service';
 

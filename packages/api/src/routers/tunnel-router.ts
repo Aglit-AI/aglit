@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { TunnelService, TunnelConfig } from '../services/tunnel-service';
+import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
 import { DomainVerificationService } from '../services/domain-verification-service';
 
 export interface TunnelRouterDependencies {
-  tunnelService: TunnelService;
+  cloudflareService: CloudflareTunnelService;
   domainVerificationService: DomainVerificationService;
 }
 
@@ -25,31 +25,23 @@ export function createTunnelRouter(deps: TunnelRouterDependencies, config?: Base
       // Note: This check would use the domain verification service
       // For now, we'll proceed assuming verification is handled elsewhere
 
-      const tunnelConfig: TunnelConfig = {
-        subdomain: subdomainHash,
-        port: port,
-        host: 'localhost',
-        local_https: false,
-        allow_invalid_cert: false
-      };
-
-      const tunnelInfo = await deps.tunnelService.createTunnel(tunnelConfig);
+      const tunnelInfo = await deps.cloudflareService.createUserTunnel(subdomainHash, agentId, port);
 
       console.log('✅ [TUNNEL_API] Tunnel created successfully:', {
         id: tunnelInfo.id,
-        url: tunnelInfo.url,
-        subdomain: `${subdomainHash}.aglit.ai`
+        fullDomain: tunnelInfo.fullDomain,
+        status: tunnelInfo.status
       });
 
       const result = {
         success: true,
         tunnel: {
           id: tunnelInfo.id,
-          url: tunnelInfo.url,
-          subdomainUrl: `https://${subdomainHash}.aglit.ai`,
+          url: `https://${tunnelInfo.fullDomain}`,
+          subdomainUrl: `https://${tunnelInfo.fullDomain}`,
           status: tunnelInfo.status,
           agentId: agentId,
-          port: tunnelInfo.port,
+          port: port,
           createdAt: tunnelInfo.createdAt,
           config: {
             subdomainHash,
@@ -77,7 +69,7 @@ export function createTunnelRouter(deps: TunnelRouterDependencies, config?: Base
 
       console.log('📊 [TUNNEL_API] Getting tunnel status:', tunnelId);
 
-      const tunnelInfo = deps.tunnelService.getTunnel(tunnelId);
+      const tunnelInfo = deps.cloudflareService.getTunnel(tunnelId);
 
       if (!tunnelInfo) {
         res.status(404).json({
@@ -90,7 +82,7 @@ export function createTunnelRouter(deps: TunnelRouterDependencies, config?: Base
       console.log('✅ [TUNNEL_API] Tunnel status retrieved:', {
         id: tunnelInfo.id,
         status: tunnelInfo.status,
-        url: tunnelInfo.url
+        url: `https://${tunnelInfo.fullDomain}`
       });
 
       res.json({
@@ -112,7 +104,7 @@ export function createTunnelRouter(deps: TunnelRouterDependencies, config?: Base
     try {
       console.log('📋 [TUNNEL_API] Listing all active tunnels');
 
-      const tunnels = deps.tunnelService.getAllTunnels();
+      const tunnels = deps.cloudflareService.listTunnels();
 
       console.log('✅ [TUNNEL_API] Found', tunnels.length, 'active tunnels');
 
@@ -138,15 +130,7 @@ export function createTunnelRouter(deps: TunnelRouterDependencies, config?: Base
 
       console.log('🗑️ [TUNNEL_API] Stopping tunnel:', tunnelId);
 
-      const success = await deps.tunnelService.destroyTunnel(tunnelId);
-
-      if (!success) {
-        res.status(404).json({
-          success: false,
-          error: 'Tunnel not found or already stopped'
-        });
-        return;
-      }
+      await deps.cloudflareService.closeTunnel(tunnelId);
 
       console.log('✅ [TUNNEL_API] Tunnel stopped successfully:', tunnelId);
 

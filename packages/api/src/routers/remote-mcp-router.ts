@@ -26,22 +26,8 @@ const activeTunnels = new Map<string, {
   createdAt: string;
 }>();
 
-// Initialize Cloudflare service
-const cloudflareService = new CloudflareTunnelService({
-  debugMode: process.env.NODE_ENV === 'development'
-});
-
-export function createRemoteMCPRouter(): Router {
+export function createRemoteMCPRouter(cloudflareService: CloudflareTunnelService): Router {
   const router = Router();
-
-  // Initialize Cloudflare service on first use
-  let serviceInitialized = false;
-  const ensureServiceInitialized = async () => {
-    if (!serviceInitialized) {
-      await cloudflareService.initialize();
-      serviceInitialized = true;
-    }
-  };
 
   /**
    * POST /system/verify-domain
@@ -77,8 +63,6 @@ export function createRemoteMCPRouter(): Router {
    */
   router.post('/system/configure-agent-remote', async (req, res) => {
     try {
-      await ensureServiceInitialized();
-
       const { agentId, domain, config } = req.body as {
         agentId: string;
         domain: string;

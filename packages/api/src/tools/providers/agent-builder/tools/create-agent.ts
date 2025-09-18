@@ -97,8 +97,8 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       }
 
       // Validate tool IDs exist in registry
-      const invalidTools = [];
-      const validTools = [];
+      const invalidTools: string[] = [];
+      const validTools: string[] = [];
 
       for (const toolId of toolIds) {
         const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools

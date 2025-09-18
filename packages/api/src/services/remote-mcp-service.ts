@@ -31,13 +31,11 @@ export class RemoteMCPService extends EventEmitter {
 
   constructor(
     agentManagementService: AgentManagementService,
-    cloudflareService?: CloudflareTunnelService
+    cloudflareService: CloudflareTunnelService
   ) {
     super();
     this.agentManagementService = agentManagementService;
-    this.cloudflareService = cloudflareService || new CloudflareTunnelService({
-      debugMode: process.env.NODE_ENV === 'development'
-    });
+    this.cloudflareService = cloudflareService;
   }
 
   async initialize(): Promise<void> {

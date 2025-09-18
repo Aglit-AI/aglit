@@ -317,7 +317,7 @@ export class ChatGPTDesktopManager {
       config.mcpServers[cleanName] = {
         command: "node",
         args: [
-          path.join(this.projectRoot, "dist-electron/electron/mcp-server/standalone.js"),
+          path.join(this.projectRoot, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
           "--agent-id",
           agentId
         ],

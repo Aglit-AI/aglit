@@ -81,7 +81,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
 
       // Validate tool IDs if provided
       if (updates.toolIds && Array.isArray(updates.toolIds)) {
-        const invalidTools = [];
+        const invalidTools: string[] = [];
         for (const toolId of updates.toolIds) {
           const tool = this.toolRegistry?.getTool(toolId as any); // Cast to bypass type check for dynamic tools
           if (!tool) {
@@ -102,7 +102,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       };
 
       // Track changes
-      const changes = [];
+      const changes: any[] = [];
       for (const [key, newValue] of Object.entries(updates)) {
         const oldValue = existingAgent[key];
         if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {

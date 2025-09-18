@@ -16,7 +16,7 @@ let electronApp: ElectronApplication;
 
 test.beforeAll(async () => {
   // Launch Electron app
-  const appPath = path.resolve(__dirname, '../../dist-electron/electron/main.js');
+  const appPath = path.resolve(__dirname, '../../dist-electron/desktop-app/electron/main.js');
   
   electronApp = await electron.launch({
     args: [appPath],

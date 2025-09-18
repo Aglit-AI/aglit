@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
 import {
-  Calendar,
-  ExternalLink,
   Monitor,
   Plus,
   Settings,
@@ -12,13 +10,20 @@ import {
   X,
 } from 'lucide-react';
 
+import { ProfileCard, ProfileTag } from '../components/common/ProfileCard';
+import { ProfileFilter } from '../components/common/ProfileFilter';
 import {
   TERMINAL_SECURITY_PRESETS,
   TerminalAccessControls,
-  TerminalProfile,
+  TerminalProfile as BaseTerminalProfile,
   TerminalSecurityPreset,
 } from '../../shared/types/terminal-types';
 import api from '../services/api';
+
+// Extended TerminalProfile interface with tags
+interface TerminalProfile extends BaseTerminalProfile {
+  tags?: ProfileTag[];
+}
 
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
@@ -42,6 +47,10 @@ export function TerminalPage() {
   const [settingsProfileId, setSettingsProfileId] = useState<string>('');
   const [editingProfile, setEditingProfile] = useState<TerminalProfile | null>(null);
 
+  // Filtering state
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedStatus, setSelectedStatus] = useState('all');
+
   // Load profiles on component mount
   useEffect(() => {
     loadProfiles();
@@ -59,17 +68,6 @@ export function TerminalPage() {
     }
   };
 
-  const formatRelativeTime = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-
-    if (days === 0) return 'Today';
-    if (days === 1) return 'Yesterday';
-    if (days < 7) return `${days} days ago`;
-    return date.toLocaleDateString();
-  };
 
   const handlePresetSelection = (presetName: string) => {
     setSelectedPreset(presetName);
@@ -225,6 +223,67 @@ export function TerminalPage() {
     }
   };
 
+  // Filtering logic
+  const getAllTags = () => {
+    const tagMap = new Map<string, ProfileTag>();
+    profiles.forEach(profile => {
+      profile.tags?.forEach(tag => {
+        tagMap.set(tag.id, tag);
+      });
+    });
+    return Array.from(tagMap.values());
+  };
+
+  const getFilteredProfiles = () => {
+    return profiles.filter(profile => {
+      // Status filter
+      if (selectedStatus === 'active' && !profile.isActive) return false;
+      if (selectedStatus === 'inactive' && profile.isActive) return false;
+
+      // Tag filter
+      if (selectedTags.length > 0) {
+        const profileTagIds = profile.tags?.map(tag => tag.id) || [];
+        const hasSelectedTag = selectedTags.some(tagId => profileTagIds.includes(tagId));
+        if (!hasSelectedTag) return false;
+      }
+
+      return true;
+    });
+  };
+
+  const handleTagClick = (tag: ProfileTag) => {
+    setSelectedTags(prev =>
+      prev.includes(tag.id)
+        ? prev.filter(id => id !== tag.id)
+        : [...prev, tag.id]
+    );
+  };
+
+  const handleTagToggle = (tagId: string) => {
+    setSelectedTags(prev =>
+      prev.includes(tagId)
+        ? prev.filter(id => id !== tagId)
+        : [...prev, tagId]
+    );
+  };
+
+  const handleStatusChange = (statusId: string) => {
+    setSelectedStatus(statusId);
+  };
+
+  const handleClearFilters = () => {
+    setSelectedTags([]);
+    setSelectedStatus('all');
+  };
+
+  const filteredProfiles = getFilteredProfiles();
+  const availableTags = getAllTags();
+  const statusFilters = [
+    { id: 'all', name: 'All', count: profiles.length },
+    { id: 'active', name: 'Active', count: profiles.filter(p => p.isActive).length },
+    { id: 'inactive', name: 'Inactive', count: profiles.filter(p => !p.isActive).length },
+  ];
+
   return (
     <div className="h-full flex flex-col bg-neutral-50 dark:bg-neutral-900">
       {/* Header */}
@@ -311,108 +370,80 @@ export function TerminalPage() {
             </button>
           </div>
         ) : (
-          // Profile grid
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {profiles.map(profile => (
-              <div
-                key={profile.id}
-                className="bg-white dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 p-6 hover:shadow-lg transition-shadow"
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                        profile.isActive
-                          ? 'bg-green-100 dark:bg-green-900'
-                          : 'bg-neutral-100 dark:bg-neutral-700'
-                      }`}
-                    >
-                      <Terminal
-                        className={`w-5 h-5 ${
-                          profile.isActive
-                            ? 'text-green-600 dark:text-green-400'
-                            : 'text-neutral-600 dark:text-neutral-400'
-                        }`}
-                      />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-medium text-neutral-900 dark:text-neutral-100">
-                          {profile.name}
-                        </h3>
-                        {profile.settings?.accessControls && (
-                          <Shield
-                            className="w-4 h-4 text-blue-500"
-                            title="Access controls enabled"
-                          />
-                        )}
-                      </div>
-                      {profile.isActive && (
-                        <span className="text-xs text-green-600 dark:text-green-400 font-medium">
-                          Active
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => handleOpenSettings(profile.id)}
-                      className="p-1 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"
-                    >
-                      <Settings size={14} />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteProfile(profile.id)}
-                      className="p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded text-neutral-400 hover:text-red-600 dark:hover:text-red-400"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
+          <>
+            {/* Filter Section */}
+            {(availableTags.length > 0 || profiles.length > 1) && (
+              <ProfileFilter
+                availableTags={availableTags}
+                selectedTags={selectedTags}
+                statusFilters={statusFilters}
+                selectedStatus={selectedStatus}
+                onTagToggle={handleTagToggle}
+                onStatusChange={handleStatusChange}
+                onClearFilters={handleClearFilters}
+              />
+            )}
 
-                <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-                  {profile.description || 'No description'}
+            {/* Profile Grid */}
+            {filteredProfiles.length === 0 ? (
+              <div className="text-center py-12">
+                <p className="text-neutral-600 dark:text-neutral-400">
+                  No profiles match the current filters.
                 </p>
-
-                <div className="space-y-2 mb-4 text-xs text-neutral-500 dark:text-neutral-500">
-                  <div className="flex items-center gap-2">
-                    <Calendar size={12} />
-                    Created {formatRelativeTime(profile.createdAt)}
-                  </div>
-                  {profile.lastUsed && (
-                    <div className="flex items-center gap-2">
-                      <Terminal size={12} />
-                      Last used {formatRelativeTime(profile.lastUsed)}
-                    </div>
-                  )}
-                  {profile.defaultWorkingDirectory && (
-                    <div className="flex items-center gap-2">
-                      <Monitor size={12} />
-                      <span className="truncate">{profile.defaultWorkingDirectory}</span>
-                    </div>
-                  )}
-                </div>
-
                 <button
-                  onClick={() => handleLaunchProfile(profile.id)}
-                  disabled={launchingProfiles.has(profile.id)}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-400 text-white rounded-lg transition-colors"
+                  onClick={handleClearFilters}
+                  className="mt-2 text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
                 >
-                  {launchingProfiles.has(profile.id) ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      Launching...
-                    </>
-                  ) : (
-                    <>
-                      <Terminal size={16} />
-                      Launch Terminal
-                    </>
-                  )}
+                  Clear filters
                 </button>
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {filteredProfiles.map(profile => (
+                  <ProfileCard
+                    key={profile.id}
+                    id={profile.id}
+                    name={profile.name}
+                    description={profile.description}
+                    icon={<Terminal size={20} />}
+                    isActive={profile.isActive}
+                    tags={profile.tags}
+                    onTagClick={handleTagClick}
+                    metadata={{
+                      createdAt: profile.createdAt,
+                      lastUsed: profile.lastUsed,
+                      additionalInfo: profile.defaultWorkingDirectory
+                        ? {
+                            icon: <Monitor size={12} />,
+                            text: profile.defaultWorkingDirectory,
+                          }
+                        : undefined,
+                    }}
+                    actions={{
+                      launch: {
+                        label: 'Launch',
+                        icon: <Terminal size={16} />,
+                        onClick: () => handleLaunchProfile(profile.id),
+                        isLoading: launchingProfiles.has(profile.id),
+                        loadingText: 'Launching...',
+                      },
+                      settings: {
+                        onClick: () => handleOpenSettings(profile.id),
+                      },
+                      delete: {
+                        onClick: () => handleDeleteProfile(profile.id),
+                      },
+                    }}
+                    securityIndicator={{
+                      show: !!profile.settings?.accessControls,
+                      icon: <Shield size={16} />,
+                      title: 'Access controls enabled',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 

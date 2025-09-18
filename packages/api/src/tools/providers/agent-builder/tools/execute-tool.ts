@@ -78,7 +78,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
       const startTime = Date.now();
       let executionResult;
       let success = false;
-      let errors = [];
+      let errors: string[] = [];
 
       try {
         // Execute the tool with provided parameters

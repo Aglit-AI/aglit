@@ -207,7 +207,11 @@ export function AgentsPage() {
   const { getUserTools } = useGetUserTools();
   const { executeAgentTool } = useExecuteAgentTool();
   const { updateAgentTools } = useUpdateAgentTools();
-  const { data: agentConfig, isLoading: agentLoading } = useGetAgent(currentAgentId || '');
+  const {
+    data: agentConfig,
+    isLoading: agentLoading,
+    refetch: refetchAgentConfig,
+  } = useGetAgent(currentAgentId || '');
 
   // Publish modal state
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -387,7 +391,7 @@ export function AgentsPage() {
   claude mcp remove "$existing"
 done
 claude mcp add aglit-${defaultServerName} \\
-  "node dist-electron/electron/mcp-server/standalone.js --agent-id ${current.id}"`,
+  "node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id ${current.id}"`,
         notes: [
           'Run from the project root so the standalone MCP server path resolves correctly.',
           'Requires Claude CLI 0.3.0+ with the MCP beta turned on in Anthropic settings.',
@@ -932,12 +936,17 @@ claude mcp add aglit-${defaultServerName} \\
               securitySaveStatus={securitySaveStatus}
               isDevMode={isDevMode}
             />
-            <SecureRemoteModal
-              isOpen={showPublishModal}
-              onClose={() => setShowPublishModal(false)}
-              agentId={currentAgentId || ''}
-              agentName={current?.name || 'Unknown Agent'}
-            />
+            {current && (
+              <SecureRemoteModal
+                agent={current}
+                isOpen={showPublishModal}
+                onClose={() => setShowPublishModal(false)}
+                onSuccess={() => {
+                  // Refresh agent data after remote enable succeeds
+                  void refetchAgentConfig();
+                }}
+              />
+            )}
 
             {showSettingsModal &&
               ReactDOM.createPortal(

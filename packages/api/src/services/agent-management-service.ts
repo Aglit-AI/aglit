@@ -134,7 +134,7 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
           '--mcp-config', JSON.stringify({
             "browser-tools": {
               "command": "node",
-              "args": [process.cwd() + "/dist-electron/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
+              "args": [process.cwd() + "/dist-electron/desktop-app/electron/mcp-server/standalone.js", "--agent-id", "browser-explorer"],
               "env": {}
             }
           })

@@ -392,7 +392,7 @@ tail -50 ~/Library/Logs/Claude/mcp-server-Executive\ Assistant.log
 
 # Test MCP servers directly
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | \
-  node dist-electron/electron/mcp-server/standalone.js --agent-id browser-explorer
+  node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id browser-explorer
 ```
 
 **IPv6/IPv4 Connection Issues**
@@ -426,7 +426,7 @@ curl http://localhost:8081/executive-assistant-default/mcp/tools
 
 # Test MCP servers individually
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | \
-  node dist-electron/electron/mcp-server/standalone.js --agent-id executive-assistant-default
+  node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id executive-assistant-default
 ```
 
 #### Debug Information

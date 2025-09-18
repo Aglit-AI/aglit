@@ -54,7 +54,7 @@ import {
   AutoUpdaterService,
   AgentManagementService,
   DomainVerificationService,
-  TunnelService,
+  CloudflareTunnelService,
   RSAKeyManager,
   AgentRemoteStatusService,
   // Tools
@@ -277,17 +277,35 @@ async function initializeServices() {
       }
 
       // Initialize RSA and Domain services for secure remote access
-      const rsaKeyManager = new RSAKeyManager();
+      const rsaKeyManager = new RSAKeyManager(storageManager);
       const domainVerificationService = new DomainVerificationService();
-      const tunnelService = new TunnelService();
+      const cloudflareTunnelService = new CloudflareTunnelService({
+        debugMode: process.env.NODE_ENV === 'development',
+        domain: process.env.CLOUDFLARE_DOMAIN,
+        tunnelName: process.env.CLOUDFLARE_TUNNEL_NAME,
+      });
+
+      await cloudflareTunnelService.initialize();
 
       container.registerInstance('RSAKeyManager', rsaKeyManager);
       container.registerInstance('DomainVerificationService', domainVerificationService);
-      container.registerInstance('TunnelService', tunnelService);
+      container.registerInstance('CloudflareTunnelService', cloudflareTunnelService);
 
       // Initialize Agent Remote Status Service
       const agentRemoteStatusService = new AgentRemoteStatusService();
       container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
+
+      type RemoteAccessState = {
+        subdomain: string;
+        subdomainHash: string;
+        publicKey: string;
+        fingerprint: string;
+        tunnelId?: string;
+        tunnelUrl?: string;
+        status: 'generated' | 'verified' | 'tunnel-created' | 'enabled';
+      };
+
+      const remoteAccessState = new Map<string, RemoteAccessState>();
 
       console.log('✅ RSA, domain and agent status services initialized');
 
@@ -427,7 +445,7 @@ async function initializeServices() {
       // Create and mount the tunnel router for secure tunneling
       console.log('🔧 Creating tunnel router...');
       const tunnelRouter = createTunnelRouter({
-        tunnelService,
+        cloudflareService: cloudflareTunnelService,
         domainVerificationService
       });
       console.log('✅ Tunnel router created');
@@ -465,8 +483,7 @@ async function initializeServices() {
       const getRemoteMCPService = () => {
         if (!remoteMCPService) {
           const { RemoteMCPService } = require('./services/remote-mcp-service.js');
-          const domain = process.env.CLOUDFLARE_DOMAIN || '';
-          remoteMCPService = new RemoteMCPService(agentManagementService, domain);
+          remoteMCPService = new RemoteMCPService(agentManagementService, cloudflareTunnelService);
         }
         return remoteMCPService;
       };
@@ -486,7 +503,7 @@ async function initializeServices() {
 
           // Create routers
           oauthRouter = createOAuthRouter(oauthProxyService);
-          remoteMCPRouter = createRemoteMCPRouter();
+          remoteMCPRouter = createRemoteMCPRouter(cloudflareTunnelService);
 
           // Mount routers
           validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
@@ -571,9 +588,9 @@ async function initializeServices() {
 
         // Additional emergency measures
         try {
-          // Kill any localtunnel processes
+          // Kill any lingering cloudflared processes
           const { execSync } = require('child_process');
-          execSync('pkill -f "localtunnel"', { stdio: 'ignore' });
+          execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
         } catch (killError) {
           // Ignore errors - process might not exist
         }
@@ -607,6 +624,191 @@ async function initializeServices() {
           mcpServer: 'running',
           services: ['mcp', 'agents', 'models', 'chat'],
         });
+      });
+
+      // Legacy remote access compatibility endpoints for the renderer UI
+      expressApp.post('/api/rsa/generate-keypair', async (req: any, res: any) => {
+        try {
+          const { agentId, userId = 'default-user', allowedAgents } = req.body || {};
+
+          if (!agentId || typeof agentId !== 'string') {
+            res.status(400).json({ success: false, error: 'agentId is required' });
+            return;
+          }
+
+          const keypair = await rsaKeyManager.generateKeypair();
+          await rsaKeyManager.secureStorePrivateKey(keypair);
+
+          const fullSubdomain = `${keypair.subdomainHash}.aglit.ai`;
+
+          const registrationPayload = {
+            subdomain: keypair.subdomainHash,
+            subdomainHash: keypair.subdomainHash,
+            publicKey: keypair.publicKey,
+            publicKeyFingerprint: keypair.fingerprint,
+            userId,
+            registeredAt: new Date().toISOString(),
+            allowedAgents: Array.isArray(allowedAgents) && allowedAgents.length > 0 ? allowedAgents : [agentId],
+            verificationService: 'cloudflare_workers' as const,
+            status: 'pending' as const,
+          };
+
+          await domainVerificationService.registerCryptographicSubdomain(registrationPayload, userId);
+
+          remoteAccessState.set(agentId, {
+            subdomain: fullSubdomain,
+            subdomainHash: keypair.subdomainHash,
+            publicKey: keypair.publicKey,
+            fingerprint: keypair.fingerprint,
+            status: 'generated',
+          });
+
+          res.json({
+            success: true,
+            publicKey: keypair.publicKey,
+            subdomain: fullSubdomain,
+            subdomainHash: keypair.subdomainHash,
+            fingerprint: keypair.fingerprint,
+          });
+        } catch (error) {
+          console.error('❌ [REMOTE_ACCESS] Failed to generate RSA keypair:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error generating keypair',
+          });
+        }
+      });
+
+      expressApp.post('/api/domain/verify', async (req: any, res: any) => {
+        try {
+          const { agentId, userId = 'default-user' } = req.body || {};
+
+          if (!agentId || typeof agentId !== 'string') {
+            res.status(400).json({ success: false, error: 'agentId is required' });
+            return;
+          }
+
+          const state = remoteAccessState.get(agentId);
+          if (!state) {
+            res.status(404).json({ success: false, error: 'No keypair generated for agent' });
+            return;
+          }
+
+          const verification = await domainVerificationService.verifyDomainOwnership(state.subdomain, userId);
+
+          if (!verification.isVerified) {
+            res.status(400).json({
+              success: false,
+              error: 'Domain ownership verification failed',
+              verification,
+            });
+            return;
+          }
+
+          remoteAccessState.set(agentId, { ...state, status: 'verified' });
+
+          res.json({
+            success: true,
+            verification,
+          });
+        } catch (error) {
+          console.error('❌ [REMOTE_ACCESS] Domain verification failed:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error verifying domain',
+          });
+        }
+      });
+
+      expressApp.post('/api/tunnel/setup', async (req: any, res: any) => {
+        try {
+          const { agentId, subdomain, port = 8081 } = req.body || {};
+
+          if (!agentId || typeof agentId !== 'string') {
+            res.status(400).json({ success: false, error: 'agentId is required' });
+            return;
+          }
+
+          if (!subdomain || typeof subdomain !== 'string') {
+            res.status(400).json({ success: false, error: 'subdomain is required' });
+            return;
+          }
+
+          const state = remoteAccessState.get(agentId);
+          const parsedSubdomain = subdomain.replace(/(^https?:\/\/)/i, '');
+          const subdomainHash = parsedSubdomain.split('.')[0];
+
+          if (!state) {
+            res.status(404).json({ success: false, error: 'No keypair generated for agent' });
+            return;
+          }
+
+          const tunnelInfo = await cloudflareTunnelService.createUserTunnel(subdomainHash, agentId, Number(port) || 8081);
+
+          const tunnelResult = {
+            id: tunnelInfo.id,
+            url: `https://${tunnelInfo.fullDomain}`,
+            status: tunnelInfo.status,
+          };
+
+          remoteAccessState.set(agentId, {
+            ...state,
+            subdomainHash,
+            tunnelId: tunnelResult.id,
+            tunnelUrl: tunnelResult.url,
+            status: 'tunnel-created',
+          });
+
+          res.json({ success: true, tunnel: tunnelResult });
+        } catch (error) {
+          console.error('❌ [REMOTE_ACCESS] Tunnel setup failed:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error creating tunnel',
+          });
+        }
+      });
+
+      expressApp.post('/api/agents/remote/enable', (req: any, res: any) => {
+        try {
+          const { agentId } = req.body || {};
+
+          if (!agentId || typeof agentId !== 'string') {
+            res.status(400).json({ success: false, error: 'agentId is required' });
+            return;
+          }
+
+          const state = remoteAccessState.get(agentId);
+          if (!state) {
+            res.status(404).json({ success: false, error: 'Remote configuration not found for agent' });
+            return;
+          }
+
+          if (agentRemoteStatusService.getAgentStatus(agentId)) {
+            agentRemoteStatusService.unregisterAgent(agentId);
+          }
+
+          agentRemoteStatusService.registerAgent(agentId, {
+            subdomainHash: state.subdomainHash,
+            allowedPlatforms: ['claude-desktop', 'openai-custom-actions'],
+          });
+
+          remoteAccessState.set(agentId, { ...state, status: 'enabled' });
+
+          res.json({
+            success: true,
+            agentId,
+            subdomain: state.subdomain,
+            tunnelId: state.tunnelId,
+            tunnelUrl: state.tunnelUrl,
+          });
+        } catch (error) {
+          console.error('❌ [REMOTE_ACCESS] Failed to enable remote access:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error enabling remote access',
+          });
+        }
       });
 
       // Add agent status endpoint for OnlineStatusIndicator

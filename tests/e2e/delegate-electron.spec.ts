@@ -12,7 +12,7 @@ test.describe('Delegate Flow Electron Test', () => {
 
   test.beforeAll(async () => {
     // Launch the Electron app
-    const appPath = path.resolve(__dirname, '../../dist-electron/electron/main.js');
+    const appPath = path.resolve(__dirname, '../../dist-electron/desktop-app/electron/main.js');
     
     try {
       electronApp = await electron.launch({

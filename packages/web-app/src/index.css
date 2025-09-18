@@ -1,12 +1,12 @@
 /* Align typography with desktop app */
 @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Sora:wght@400;500;600;700&display=swap');
 
+/* Import shared styles */
+@import '@aglit-ai/shared-ui/styles/colors.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-/* Import shared styles */
-@import '@aglit-ai/shared-ui/src/styles/colors.css';
 
 /* App-specific global styles */
 body {
