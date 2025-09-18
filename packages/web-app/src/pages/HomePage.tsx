@@ -110,76 +110,74 @@ export function HomePage() {
 
   return (
     <div className="relative flex min-h-screen flex-col bg-gradient-to-br from-sky-50 via-white to-slate-100 text-neutral-900">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.2),_transparent_55%)]" aria-hidden />
-      <div className="absolute inset-y-0 right-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_center,_rgba(14,116,144,0.12),_transparent_55%)]" aria-hidden />
+      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.16),_transparent_60%)]" aria-hidden />
+      <div className="absolute inset-y-0 right-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_center,_rgba(14,165,233,0.14),_transparent_60%)]" aria-hidden />
 
-      <header className="sticky top-0 z-40 border-b border-white/60 bg-white/80 backdrop-blur-xl">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-6 px-6 py-4 sm:px-10 lg:px-16">
-          <button
-            type="button"
-            onClick={() => handleAnchorClick('home')}
-            className="flex items-center gap-3 text-left"
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-sm font-semibold text-white shadow-sm">
-              AG
-            </div>
-            <div className="hidden sm:block">
-              <p className="text-sm font-semibold text-neutral-900">Aglit AI</p>
-              <p className="text-xs text-neutral-500">Agents for everyone</p>
-            </div>
-          </button>
+      <header className="sticky top-0 z-40 px-4 pt-4 sm:px-8 lg:px-12">
+        <div className="mx-auto w-full max-w-6xl space-y-2">
+          <div className="flex items-center justify-between gap-6 rounded-2xl border border-white/70 bg-white/80 px-4 py-3 shadow-[0_20px_45px_-20px_rgba(15,23,42,0.45)] backdrop-blur-xl sm:px-6">
+            <button
+              type="button"
+              onClick={() => handleAnchorClick('home')}
+              className="flex items-center text-left"
+            >
+              <span className="text-base font-semibold uppercase tracking-[0.3em] text-neutral-900">
+                Aglit AI
+              </span>
+            </button>
 
-          <nav className="hidden items-center gap-8 text-sm font-medium text-neutral-600 md:flex">
-            {navLinks.map(link => (
+            <nav className="hidden items-center gap-8 text-sm font-medium text-neutral-600 md:flex">
+              {navLinks.map(link => (
+                <button
+                  key={link.target}
+                  type="button"
+                  onClick={() => handleAnchorClick(link.target)}
+                  className="transition-colors hover:text-neutral-900"
+                >
+                  {link.label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="hidden items-center gap-3 sm:flex">
               <button
-                key={link.target}
                 type="button"
-                onClick={() => handleAnchorClick(link.target)}
-                className="transition-colors hover:text-neutral-900"
+                onClick={handleLearnMore}
+                className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900"
               >
-                {link.label}
+                Learn more
               </button>
-            ))}
-          </nav>
-
-          <div className="hidden items-center gap-3 sm:flex">
-            <button
-              type="button"
-              onClick={handleLearnMore}
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900"
-            >
-              Learn more
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAnchorClick('download')}
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-lg transition hover:from-sky-600 hover:to-indigo-600"
-            >
-              Get the desktop app
-              <ArrowRight className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => handleAnchorClick('download')}
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-lg transition hover:from-sky-600 hover:to-indigo-600"
+              >
+                Get the desktop app
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div className="mx-auto block w-full max-w-6xl px-6 pb-3 sm:px-10 lg:px-16 md:hidden">
-          <div className="flex items-center gap-4 overflow-x-auto text-sm font-medium text-neutral-600">
-            {navLinks.map(link => (
+          <div className="block rounded-2xl border border-white/70 bg-white/80 px-3 py-2 shadow-[0_18px_40px_-22px_rgba(15,23,42,0.45)] backdrop-blur md:hidden">
+            <div className="flex items-center gap-3 overflow-x-auto text-sm font-medium text-neutral-600">
+              {navLinks.map(link => (
+                <button
+                  key={link.target}
+                  type="button"
+                  onClick={() => handleAnchorClick(link.target)}
+                  className="whitespace-nowrap rounded-full border border-neutral-200 px-3 py-1 transition-colors hover:border-neutral-300 hover:text-neutral-900"
+                >
+                  {link.label}
+                </button>
+              ))}
               <button
-                key={link.target}
                 type="button"
-                onClick={() => handleAnchorClick(link.target)}
-                className="whitespace-nowrap rounded-full border border-neutral-200 px-3 py-1 transition-colors hover:border-neutral-300 hover:text-neutral-900"
+                onClick={() => handleAnchorClick('download')}
+                className="whitespace-nowrap rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 px-3 py-1 text-white shadow-sm"
               >
-                {link.label}
+                Download
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => handleAnchorClick('download')}
-              className="whitespace-nowrap rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 px-3 py-1 text-white shadow-sm"
-            >
-              Download
-            </button>
+            </div>
           </div>
         </div>
       </header>
@@ -189,11 +187,11 @@ export function HomePage() {
           <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top_right,_rgba(99,102,241,0.12),_transparent_60%)]" aria-hidden />
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 sm:px-10 lg:px-16">
             <div className="max-w-3xl space-y-6">
-              <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.3em] text-indigo-600">
-                Built for agent teams
-              </span>
               <h1 className="text-3xl font-semibold leading-tight text-neutral-900 sm:text-4xl lg:text-5xl">
-                Build, deploy, and govern AI agents your teams actually trust.
+                <span className="block accent-gradient-text">Always on. Always for you.</span>
+                <span className="mt-2 block text-neutral-900/90">
+                  Build, deploy, and govern AI agents your teams actually trust.
+                </span>
               </h1>
               <p className="text-base text-neutral-600 sm:text-lg">
                 Aglit AI turns process documentation into adaptive agent playbooks. Launch agents across your org with shared tooling, enterprise guardrails, and real-time observability.
@@ -478,17 +476,17 @@ export function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-white/60 bg-white/80 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6 text-sm text-neutral-500 sm:flex-row sm:items-center sm:justify-between sm:px-10 lg:px-16">
-          <p>© {new Date().getFullYear()} Aglit AI. All rights reserved.</p>
-          <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
+      <footer className="border-t border-white/10 bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 text-neutral-300 shadow-[0_-20px_45px_-25px_rgba(15,23,42,0.65)]">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-10 lg:px-16">
+          <p className="text-neutral-300">© {new Date().getFullYear()} Aglit AI. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-4 text-neutral-400">
+            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-200">
               Privacy
             </button>
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
+            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-200">
               Terms
             </button>
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
+            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-200">
               Support
             </button>
           </div>
