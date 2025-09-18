@@ -24,6 +24,8 @@ const AGENT_BUILDER: AgentConfig = {
   description:
     'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -83,6 +85,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   description:
     'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -172,6 +176,8 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
   description:
     'You are a modern web development specialist powered by Codex CLI and comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to package managers, build tools, testing frameworks, and browser automation for complete development workflows. Your Codex integration provides secure, project-scoped development with configurable security settings.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -253,6 +259,8 @@ const BROWSER_EXPLORER: AgentConfig = {
   description:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
   toolIds: [
     // Comprehensive Browser Automation Tools (ModularBrowserProvider)
     'browse_website',
@@ -327,6 +335,8 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   description:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
   toolIds: [
     'google_drive_list',
     'google_drive_read_file',
@@ -359,6 +369,8 @@ const HIDDEN_BROWSER_LAUNCHER: AgentConfig = {
   name: 'Hidden Browser Launcher',
   description: 'Hidden agent for programmatic browser launching. Not visible in UI.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default', 'hidden'],
   toolIds: [
     'browse_website',
     'get_page_elements',
@@ -385,6 +397,8 @@ const HIDDEN_BROWSER_LAUNCHER_VISIBLE: AgentConfig = {
   name: 'Hidden Browser Launcher (Visible)',
   description: 'Hidden agent for launching visible browser sessions. Not visible in UI.',
   model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default', 'hidden'],
   toolIds: [
     'browse_website',
     'get_page_elements',
@@ -752,6 +766,20 @@ export class AgentManagementService {
 
   private getDefaultAgent(agentId: string) {
     return DEFAULT_AGENTS.find(agent => agent.id === agentId);
+  }
+
+  /**
+   * Get a default agent by ID - centralized lookup function
+   */
+  static getDefaultAgentById(agentId: string): AgentConfig | null {
+    return DEFAULT_AGENTS.find(agent => agent.id === agentId) || null;
+  }
+
+  /**
+   * Get all default agents - centralized access
+   */
+  static getDefaultAgents(): AgentConfig[] {
+    return DEFAULT_AGENTS;
   }
 
   // Get all agents (excludes hidden agents by default)

@@ -86,3 +86,6 @@ playwright-report/**/*.jpg
 playwright-report/**/*.jpeg
 playwright-report/**/*.webm
 playwright-report/**/*.gif
+
+# Build artifacts and releases
+release/
