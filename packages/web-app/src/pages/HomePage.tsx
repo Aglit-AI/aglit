@@ -57,11 +57,6 @@ const workflowSteps = [
   },
 ];
 
-const stats = [
-  { label: 'Teams automated', value: '340+' },
-  { label: 'Avg. cycle time saved', value: '62%' },
-  { label: 'Integrations available', value: '120+' },
-];
 
 const blogPosts = [
   {
