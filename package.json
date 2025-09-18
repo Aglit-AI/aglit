@@ -51,7 +51,7 @@
     "test:e2e:resume-analysis": "npm run test:e2e:resume-analysis --workspace=@aglit-ai/desktop-app",
     "test:e2e:debug": "npm run test:e2e:debug --workspace=@aglit-ai/desktop-app",
     "test:all": "npm run test:all --workspace=@aglit-ai/desktop-app",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",
