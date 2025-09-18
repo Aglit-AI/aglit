@@ -123,7 +123,7 @@
   "build": {
     "appId": "com.aglit.ai",
     "productName": "Aglit AI",
-    "icon": "public/logo.png",
+    "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
     "files": [
       "dist/**",
@@ -137,7 +137,7 @@
       }
     ],
     "mac": {
-      "icon": "public/logo.png",
+      "icon": "../../assets/icons/icon.icns",
       "target": "dmg",
       "category": "public.app-category.productivity",
       "hardenedRuntime": true,
@@ -146,7 +146,7 @@
       "entitlementsInherit": "../../build/entitlements.mac.plist"
     },
     "win": {
-      "icon": "public/logo.png",
+      "icon": "../../assets/icons/icon.png",
       "target": [
         {
           "target": "nsis",
@@ -159,7 +159,7 @@
       "verifyUpdateCodeSignature": false
     },
     "linux": {
-      "icon": "public/logo.png",
+      "icon": "../../assets/icons/linux-icon.png",
       "target": "AppImage",
       "category": "Development"
     },
