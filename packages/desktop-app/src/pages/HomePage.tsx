@@ -2,6 +2,7 @@ import { GradientButton } from '@/components/universal/GradientButton';
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
+import { HardDrive, Upload } from 'lucide-react';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -258,20 +259,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         </p>
 
                         <div className="mt-auto flex items-center justify-between gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => handleAgentAction(agent.id, 'enableLocally')}
-                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-400 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-200 dark:hover:border-neutral-600"
-                          >
-                            Enable locally
-                          </button>
                           <GradientButton
                             variant="light"
                             size="md"
                             className="shine-button"
                             onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
                           >
+                            <Upload size={16} />
                             Enable remotely
+                          </GradientButton>
+                          <GradientButton
+                            variant="subtle"
+                            size="md"
+                            onClick={() => handleAgentAction(agent.id, 'enableLocally')}
+                          >
+                            <HardDrive size={16} />
+                            Enable locally
                           </GradientButton>
                         </div>
                       </div>
