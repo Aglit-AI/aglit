@@ -65,6 +65,7 @@ interface AgentState {
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
+  refreshAgents: () => Promise<void>;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
   getLocalAgents: () => Agent[];
@@ -279,6 +280,17 @@ export const useAgentStore = create<AgentState>()(
       },
       getOrganizationAgents: () => {
         return get().agents.filter(agent => agent.scope === 'organization');
+      },
+      refreshAgents: async () => {
+        const backendAgents = await loadAgentsFromBackend();
+        if (backendAgents.length > 0) {
+          // Replace with backend list and ensure uniqueness by id
+          const seen = new Set<string>();
+          const uniqueAgents = backendAgents.filter(a =>
+            seen.has(a.id) ? false : (seen.add(a.id), true)
+          );
+          set({ agents: uniqueAgents });
+        }
       },
     }),
     {
