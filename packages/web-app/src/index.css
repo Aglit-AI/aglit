@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Import shared styles */
+@import '@aglit-ai/shared-ui/src/styles/colors.css';
+
+/* App-specific global styles */
+body {
+  margin: 0;
+  font-family: 'Manrope', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.app-background {
+  background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+}
