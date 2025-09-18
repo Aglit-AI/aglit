@@ -4,6 +4,10 @@
   "private": true,
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=22.18.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:8081 && npm run dev:web\"",
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --watch dist-electron --exec electron dist-electron/desktop-app/electron/main.js\"",
@@ -12,7 +16,9 @@
     "dev:electron": "nodemon",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
-    "build": "npm run build:ui && npm run build:electron",
+    "build:cli": "npm run build --workspace=@aglit-ai/cli",
+    "bundle:node": "node scripts/bundle-node.js",
+    "build": "npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node",
     "package": "npm run build && electron-builder",
     "package:all": "npm run build && electron-builder --mac --win --linux",
     "release": "npm run build && electron-builder --publish=always",
@@ -26,6 +32,8 @@
     "start": "electron dist-electron/desktop-app/electron/main.js",
     "start:mcp": "node dist-electron/desktop-app/electron/mcp-server/standalone.js",
     "start:mcp:executive-assistant": "node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id executive-assistant-default",
+    "install-cli": "node scripts/install-cli.js",
+    "uninstall-cli": "node scripts/install-cli.js uninstall",
     "lint": "eslint src --ext .ts,.tsx,.js,.jsx --quiet",
     "lint:fix": "eslint src --ext .ts,.tsx,.js,.jsx --fix --quiet",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
@@ -125,7 +133,10 @@
     "electronVersion": "30.0.9",
     "files": [
       "dist/**",
-      "dist-electron/**"
+      "dist-electron/**",
+      "../cli/dist/**",
+      "../cli/bin/**",
+      "../cli/package.json"
     ],
     "publish": [
       {
@@ -134,6 +145,7 @@
         "repo": "desktop-app-release"
       }
     ],
+    "afterPack": "scripts/install-cli.js",
     "mac": {
       "icon": "../../assets/icons/icon.icns",
       "target": "dmg",

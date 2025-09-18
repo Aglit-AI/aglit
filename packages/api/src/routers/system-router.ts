@@ -4,10 +4,7 @@ import { container } from 'tsyringe';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { PathManager } from '@aglit-ai/types';
 import { DomainVerificationService } from '../services/domain-verification-service';
-import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
-
 export interface SystemRouterDependencies {
-  cloudflareService?: CloudflareTunnelService;
   // Future system dependencies can be added here
 }
 
@@ -256,7 +253,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       // Initialize domain verification service
       const domainVerificationService = new DomainVerificationService({
         debugMode: process.env.NODE_ENV === 'development',
-        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit.ai'
+        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev'
       });
 
       // Step 1: Generate RSA keypair for cryptographic verification
@@ -316,32 +313,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
         });
       }
 
-      // Step 6: Create tunnel via CloudflareService if available
-      let tunnel = null;
-      if (deps?.cloudflareService) {
-        tunnel = await deps.cloudflareService.createUserTunnel(
-          rsaKeypair.subdomainHash,
-          agentId,
-          {
-            publicKey: rsaKeypair.publicKey,
-            signature,
-            nonce: challenge.nonce
-          },
-          8081 // Default backend port
-        );
-      }
-
       console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
+      console.log(`🔗 [System] Subdomain verified: ${rsaKeypair.subdomainHash}.mcp.aglit.ai`);
+      console.log(`⚠️  [System] Note: Tunnel setup requires manual Cloudflare configuration`);
 
       res.json({
         success: true,
         subdomain: rsaKeypair.subdomainHash,
         publicKey: rsaKeypair.publicKey,
-        tunnel: tunnel ? {
-          id: tunnel.id,
-          url: tunnel.fullDomain,
-          status: tunnel.status
-        } : null
+        domain: `${rsaKeypair.subdomainHash}.mcp.aglit.ai`,
+        message: 'Subdomain verification completed. Manual tunnel setup required.'
       });
 
     } catch (error) {

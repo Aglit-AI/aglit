@@ -100,7 +100,7 @@ export class DomainVerificationService extends EventEmitter {
     this.debugMode = options?.debugMode || process.env.NODE_ENV === 'development';
     this.verificationServiceUrl = options?.verificationServiceUrl ||
       process.env.SUBDOMAIN_VERIFICATION_URL ||
-      'https://subdomain-verifier.aglit.ai';
+      'https://subdomain-verifier.aglit-ai.workers.dev';
 
     // Security: Clear verification cache periodically for fresh checks
     setInterval(() => this.clearVerificationCache(), 30 * 60 * 1000); // 30 minutes
@@ -504,7 +504,7 @@ Do NOT proceed unless you understand the security implications.
       .update(keyData, 'utf8')
       .digest('hex');
 
-    return hash.substring(0, 16); // 64-bit collision resistance
+    return hash.substring(0, 40); // 160-bit collision resistance
   }
 
   /**
@@ -540,7 +540,7 @@ Do NOT proceed unless you understand the security implications.
     };
 
     try {
-      this.log(`🔐 [RSA] Registering subdomain: ${subdomain.subdomain}.aglit.ai`);
+      this.log(`🔐 [RSA] Registering subdomain: ${subdomain.subdomain}.mcp.aglit.ai`);
 
       // Validate subdomain hash matches public key
       const expectedHash = this.generateSubdomainHash(subdomain.publicKey);
@@ -572,7 +572,7 @@ Do NOT proceed unless you understand the security implications.
           verificationService: subdomain.verificationService
         };
 
-        this.log(`✅ [RSA] Subdomain registered: ${subdomain.subdomain}.aglit.ai`);
+        this.log(`✅ [RSA] Subdomain registered: ${subdomain.subdomain}.mcp.aglit.ai`);
         this.emit('subdomain-registered', subdomain);
 
         return {
@@ -682,14 +682,14 @@ Do NOT proceed unless you understand the security implications.
         this.verificationChallenges.delete(nonce);
 
         auditEvent.success = true;
-        auditEvent.domain = `${challenge.subdomain}.aglit.ai`;
+        auditEvent.domain = `${challenge.subdomain}.mcp.aglit.ai`;
         auditEvent.details = {
           step: 'signature_verified',
           subdomain: challenge.subdomain,
           verificationMethod: 'rsa_cryptographic'
         };
 
-        this.log(`✅ [RSA] Signature verified for subdomain: ${challenge.subdomain}.aglit.ai`);
+        this.log(`✅ [RSA] Signature verified for subdomain: ${challenge.subdomain}.mcp.aglit.ai`);
         this.emit('subdomain-verified', subdomain);
 
         return {
@@ -739,7 +739,7 @@ Do NOT proceed unless you understand the security implications.
     const auditEvent: SecurityAuditEvent = {
       timestamp: new Date().toISOString(),
       eventType: 'emergency_action',
-      domain: `${subdomainHash}.aglit.ai`,
+      domain: `${subdomainHash}.mcp.aglit.ai`,
       userId,
       success: false,
       details: { action: 'subdomain_revocation', reason, subdomainHash },
@@ -766,7 +766,7 @@ Do NOT proceed unless you understand the security implications.
       this.addAuditEvent(auditEvent);
       this.emit('subdomain-revoked', { subdomainHash, reason, revokedAt: new Date().toISOString() });
 
-      this.log(`🚨 [RSA] Revoked subdomain: ${subdomainHash}.aglit.ai`);
+      this.log(`🚨 [RSA] Revoked subdomain: ${subdomainHash}.mcp.aglit.ai`);
       return { success: true };
 
     } catch (error) {

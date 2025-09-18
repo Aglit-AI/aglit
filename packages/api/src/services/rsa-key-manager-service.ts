@@ -108,7 +108,7 @@ export class RSAKeyManager {
       // Store current keypair in memory
       this.currentKeypair = keypair;
 
-      console.log(`✅ [RSA-KEY-MANAGER] Generated keypair with subdomain: ${subdomainHash}.aglit.ai`);
+      console.log(`✅ [RSA-KEY-MANAGER] Generated keypair with subdomain: ${subdomainHash}.mcp.aglit.ai`);
       console.log(`🔑 [RSA-KEY-MANAGER] Key fingerprint: ${fingerprint}`);
 
       return keypair;
@@ -403,7 +403,7 @@ export class RSAKeyManager {
       .update(keyData, 'utf8')
       .digest('hex');
 
-    return hash.substring(0, 16); // 64-bit collision resistance
+    return hash.substring(0, 40); // 160-bit collision resistance
   }
 
   /**

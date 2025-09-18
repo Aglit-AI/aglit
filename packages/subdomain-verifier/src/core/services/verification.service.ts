@@ -12,16 +12,10 @@ import {
   SubdomainStatus
 } from '../models/subdomain.model';
 import {
-  VerificationChallenge,
-  ChallengeRequest,
-  ChallengeResponse,
-  SignatureVerificationRequest,
   SignatureVerificationResponse
 } from '../models/challenge.model';
 
 export interface VerificationServiceConfig {
-  /** Challenge expiry time in minutes */
-  challengeExpiryMinutes?: number;
   /** Rate limit window in minutes */
   rateLimitWindowMinutes?: number;
   /** Max requests per rate limit window */
@@ -45,7 +39,6 @@ export class VerificationService {
   constructor(storage: StorageInterface, config: VerificationServiceConfig = {}) {
     this.storage = storage;
     this.config = {
-      challengeExpiryMinutes: config.challengeExpiryMinutes ?? 5,
       rateLimitWindowMinutes: config.rateLimitWindowMinutes ?? 15,
       maxRequestsPerWindow: config.maxRequestsPerWindow ?? 100,
       debug: config.debug ?? false
@@ -64,8 +57,8 @@ export class VerificationService {
         return this.createErrorResponse('Missing required fields', 400);
       }
 
-      // Validate subdomain format (16 hex characters)
-      if (!/^[a-f0-9]{16}$/.test(request.subdomain)) {
+      // Validate subdomain format (40 hex characters)
+      if (!/^[a-f0-9]{40}$/.test(request.subdomain)) {
         return this.createErrorResponse('Invalid subdomain format', 400);
       }
 
@@ -102,11 +95,11 @@ export class VerificationService {
       // Store registration
       await this.storage.put(`subdomain:${request.subdomain}`, registration);
 
-      this.log(`✅ Registered: ${request.subdomain}.aglit.ai`);
+      this.log(`✅ Registered: ${request.subdomain}.mcp.aglit.ai`);
 
       return this.createSuccessResponse({
         registrationId: request.subdomain,
-        subdomain: `${request.subdomain}.aglit.ai`,
+        subdomain: `${request.subdomain}.mcp.aglit.ai`,
         status: 'registered',
         method: 'rsa-sha256'
       });
@@ -117,92 +110,16 @@ export class VerificationService {
     }
   }
 
-  /**
-   * Create a verification challenge
-   */
-  async createChallenge(request: ChallengeRequest): Promise<ChallengeResponse> {
-    try {
-      this.log(`Creating challenge for: ${request.subdomainHash}`);
-
-      // Check if subdomain exists
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${request.subdomainHash}`);
-      if (!registration) {
-        return {
-          success: false,
-          error: `Subdomain not found: ${request.subdomainHash}`
-        };
-      }
-
-      if (registration.status !== 'active') {
-        return {
-          success: false,
-          error: 'Subdomain is not active'
-        };
-      }
-
-      // Generate challenge
-      const nonce = this.generateNonce();
-      const challengeData = this.generateChallengeData(registration.subdomainHash, nonce);
-      const expiresAt = new Date(Date.now() + this.config.challengeExpiryMinutes * 60 * 1000).toISOString();
-
-      const challenge: VerificationChallenge = {
-        nonce,
-        subdomainHash: request.subdomainHash,
-        challengeData,
-        expiresAt,
-        algorithm: 'RSA-SHA256',
-        createdAt: new Date().toISOString()
-      };
-
-      // Store challenge with TTL
-      const ttlSeconds = this.config.challengeExpiryMinutes * 60;
-      await this.storage.put(`challenge:${nonce}`, challenge, ttlSeconds);
-
-      this.log(`✅ Challenge created: ${nonce}`);
-
-      return {
-        success: true,
-        nonce,
-        challengeData,
-        expiresAt
-      };
-
-    } catch (error) {
-      this.log(`❌ Challenge creation error: ${error}`);
-      return {
-        success: false,
-        error: 'Failed to create challenge'
-      };
-    }
-  }
 
   /**
-   * Verify a cryptographic signature
+   * Verify ownership via direct RSA signature verification
    */
-  async verifySignature(request: SignatureVerificationRequest): Promise<SignatureVerificationResponse> {
+  async verifyOwnership(request: { subdomainHash: string; signature: string; userId: string; timestamp: number }): Promise<SignatureVerificationResponse> {
     try {
-      this.log(`Verifying signature for nonce: ${request.nonce}`);
-
-      // Get challenge
-      const challenge = await this.storage.get<VerificationChallenge>(`challenge:${request.nonce}`);
-      if (!challenge) {
-        return {
-          verified: false,
-          error: 'Challenge not found or expired'
-        };
-      }
-
-      // Check if challenge is expired
-      if (new Date() > new Date(challenge.expiresAt)) {
-        await this.storage.delete(`challenge:${request.nonce}`);
-        return {
-          verified: false,
-          error: 'Challenge expired'
-        };
-      }
+      this.log(`Verifying ownership for subdomain: ${request.subdomainHash}`);
 
       // Get subdomain registration
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${challenge.subdomainHash}`);
+      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${request.subdomainHash}`);
       if (!registration) {
         return {
           verified: false,
@@ -218,9 +135,22 @@ export class VerificationService {
         };
       }
 
+      // Check timestamp to prevent replay attacks (5 minute window)
+      const now = Date.now();
+      const timestampAge = now - request.timestamp;
+      if (timestampAge > 5 * 60 * 1000 || timestampAge < 0) {
+        return {
+          verified: false,
+          error: 'Request timestamp is invalid or too old'
+        };
+      }
+
+      // Create challenge data from subdomain and timestamp
+      const challengeData = `${request.subdomainHash}:${request.timestamp}`;
+
       // Verify signature
       const isValid = await this.verifyRSASignature(
-        challenge.challengeData,
+        challengeData,
         request.signature,
         registration.publicKey
       );
@@ -237,19 +167,16 @@ export class VerificationService {
       registration.accessCount++;
       await this.storage.put(`subdomain:${registration.subdomainHash}`, registration);
 
-      // Clean up challenge
-      await this.storage.delete(`challenge:${request.nonce}`);
-
-      this.log(`✅ Signature verified for: ${challenge.subdomainHash}`);
+      this.log(`✅ Ownership verified for: ${request.subdomainHash}`);
 
       return {
         verified: true,
-        subdomainHash: challenge.subdomainHash,
+        subdomainHash: request.subdomainHash,
         verifiedAt: new Date().toISOString()
       };
 
     } catch (error) {
-      this.log(`❌ Signature verification error: ${error}`);
+      this.log(`❌ Ownership verification error: ${error}`);
       return {
         verified: false,
         error: 'Verification failed'
@@ -319,25 +246,18 @@ export class VerificationService {
    */
   private async generateSubdomainHash(publicKey: string): Promise<string> {
     const crypto = await import('node:crypto');
+
+    // Remove PEM headers and whitespace for consistent hashing (matches client implementation)
+    const keyData = publicKey
+      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+      .replace(/-----END PUBLIC KEY-----/g, '')
+      .replace(/\s+/g, '');
+
     const hash = crypto.createHash('sha256');
-    hash.update(publicKey);
-    return hash.digest('hex').substring(0, 16);
+    hash.update(keyData, 'utf8');
+    return hash.digest('hex').substring(0, 40);
   }
 
-  /**
-   * Generate random nonce
-   */
-  private generateNonce(): string {
-    const crypto = require('node:crypto');
-    return crypto.randomBytes(32).toString('hex');
-  }
-
-  /**
-   * Generate challenge data
-   */
-  private generateChallengeData(subdomainHash: string, nonce: string): string {
-    return `${subdomainHash}:${nonce}:${Date.now()}`;
-  }
 
   /**
    * Verify RSA signature

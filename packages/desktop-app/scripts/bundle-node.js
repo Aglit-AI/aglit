@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+
+/**
+ * Bundle Node.js Runtime Script
+ * Downloads and bundles Node.js v22.18.0 for self-contained MCP server execution
+ */
+
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const { execSync } = require('child_process');
+
+const NODE_VERSION = 'v22.18.0';
+
+// Find the desktop-app package directory regardless of where script is run from
+function findDesktopAppDir() {
+  let currentDir = __dirname;
+  while (currentDir !== path.dirname(currentDir)) {
+    const packageJsonPath = path.join(currentDir, 'package.json');
+    if (fs.existsSync(packageJsonPath)) {
+      const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+      if (packageJson.name === '@aglit-ai/desktop-app') {
+        return currentDir;
+      }
+    }
+    currentDir = path.dirname(currentDir);
+  }
+  throw new Error('Could not find @aglit-ai/desktop-app package directory');
+}
+
+const DESKTOP_APP_DIR = findDesktopAppDir();
+const RUNTIME_DIR = path.join(DESKTOP_APP_DIR, 'dist-electron/runtime');
+
+// Platform-specific Node.js download URLs
+const PLATFORM_CONFIGS = {
+  darwin: {
+    arch: 'x64',
+    filename: `node-${NODE_VERSION}-darwin-x64.tar.gz`,
+    executable: 'node',
+    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-x64.tar.gz`
+  },
+  win32: {
+    arch: 'x64',
+    filename: `node-${NODE_VERSION}-win-x64.zip`,
+    executable: 'node.exe',
+    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-win-x64.zip`
+  },
+  linux: {
+    arch: 'x64',
+    filename: `node-${NODE_VERSION}-linux-x64.tar.xz`,
+    executable: 'node',
+    url: `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz`
+  }
+};
+
+function getCurrentPlatform() {
+  const platform = process.platform;
+  if (!PLATFORM_CONFIGS[platform]) {
+    throw new Error(`Unsupported platform: ${platform}`);
+  }
+  return PLATFORM_CONFIGS[platform];
+}
+
+function ensureDirectoryExists(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+    console.log(`📁 Created directory: ${dirPath}`);
+  }
+}
+
+function downloadFile(url, outputPath) {
+  return new Promise((resolve, reject) => {
+    console.log(`⬇️  Downloading: ${url}`);
+
+    const file = fs.createWriteStream(outputPath);
+
+    https.get(url, (response) => {
+      if (response.statusCode === 302 || response.statusCode === 301) {
+        // Handle redirects
+        return downloadFile(response.headers.location, outputPath).then(resolve).catch(reject);
+      }
+
+      if (response.statusCode !== 200) {
+        reject(new Error(`Download failed with status: ${response.statusCode}`));
+        return;
+      }
+
+      const totalSize = parseInt(response.headers['content-length'], 10);
+      let downloadedSize = 0;
+
+      response.on('data', (chunk) => {
+        downloadedSize += chunk.length;
+        if (totalSize) {
+          const percent = ((downloadedSize / totalSize) * 100).toFixed(1);
+          process.stdout.write(`\r⬇️  Downloaded: ${percent}% (${(downloadedSize / 1024 / 1024).toFixed(1)} MB)`);
+        }
+      });
+
+      response.pipe(file);
+
+      file.on('finish', () => {
+        file.close();
+        console.log('\n✅ Download completed');
+        resolve();
+      });
+
+      file.on('error', (err) => {
+        fs.unlink(outputPath, () => {}); // Clean up failed download
+        reject(err);
+      });
+    }).on('error', reject);
+  });
+}
+
+function extractAndInstall(archivePath, platformConfig) {
+  const extractDir = path.join(RUNTIME_DIR, 'temp');
+  ensureDirectoryExists(extractDir);
+
+  console.log(`📦 Extracting: ${archivePath}`);
+
+  try {
+    if (platformConfig.filename.endsWith('.tar.gz')) {
+      execSync(`tar -xzf "${archivePath}" -C "${extractDir}"`, { stdio: 'inherit' });
+    } else if (platformConfig.filename.endsWith('.tar.xz')) {
+      execSync(`tar -xf "${archivePath}" -C "${extractDir}"`, { stdio: 'inherit' });
+    } else if (platformConfig.filename.endsWith('.zip')) {
+      execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
+    }
+
+    // Find the extracted node binary
+    const extractedDir = path.join(extractDir, `node-${NODE_VERSION}-${process.platform}-x64`);
+    const sourceBinary = path.join(extractedDir, 'bin', platformConfig.executable);
+    const targetBinary = path.join(RUNTIME_DIR, platformConfig.executable);
+
+    // Copy the node binary to runtime directory
+    if (fs.existsSync(sourceBinary)) {
+      fs.copyFileSync(sourceBinary, targetBinary);
+
+      // Set executable permissions on Unix-like systems
+      if (process.platform !== 'win32') {
+        fs.chmodSync(targetBinary, 0o755);
+      }
+
+      console.log(`✅ Installed Node.js binary: ${targetBinary}`);
+    } else {
+      throw new Error(`Node.js binary not found at: ${sourceBinary}`);
+    }
+
+    // Clean up
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.unlinkSync(archivePath);
+
+  } catch (error) {
+    console.error(`❌ Extraction failed: ${error.message}`);
+    throw error;
+  }
+}
+
+async function bundleNodejs() {
+  console.log('🚀 Bundling Node.js Runtime for MCP Servers');
+  console.log(`📋 Target Version: ${NODE_VERSION}`);
+  console.log(`💻 Platform: ${process.platform}-${process.arch}`);
+
+  const platformConfig = getCurrentPlatform();
+  const targetBinary = path.join(RUNTIME_DIR, platformConfig.executable);
+
+  // Check if already installed
+  if (fs.existsSync(targetBinary)) {
+    try {
+      const version = execSync(`"${targetBinary}" --version`, { encoding: 'utf8' }).trim();
+      if (version === NODE_VERSION) {
+        console.log(`✅ Node.js ${NODE_VERSION} already bundled at: ${targetBinary}`);
+        return;
+      } else {
+        console.log(`🔄 Found different version (${version}), updating to ${NODE_VERSION}`);
+      }
+    } catch (error) {
+      console.log(`🔄 Existing binary invalid, re-downloading`);
+    }
+  }
+
+  // Ensure runtime directory exists
+  ensureDirectoryExists(RUNTIME_DIR);
+
+  // Download Node.js archive
+  const archivePath = path.join(RUNTIME_DIR, platformConfig.filename);
+  await downloadFile(platformConfig.url, archivePath);
+
+  // Extract and install
+  extractAndInstall(archivePath, platformConfig);
+
+  // Verify installation
+  try {
+    const version = execSync(`"${targetBinary}" --version`, { encoding: 'utf8' }).trim();
+    console.log(`✅ Successfully bundled Node.js ${version} at: ${targetBinary}`);
+  } catch (error) {
+    throw new Error(`Failed to verify bundled Node.js: ${error.message}`);
+  }
+}
+
+// Run the bundling process
+if (require.main === module) {
+  bundleNodejs().catch((error) => {
+    console.error(`❌ Node.js bundling failed: ${error.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { bundleNodejs };

@@ -4,6 +4,10 @@
   "description": "Core API services and routers for Aglit AI",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "engines": {
+    "node": ">=22.18.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "build": "tsc",
     "build:watch": "tsc --watch",

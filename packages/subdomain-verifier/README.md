@@ -35,13 +35,13 @@ npm run dev
 
 3. **Create KV namespace**:
    ```bash
-   wrangler kv:namespace create "SUBDOMAIN_VERIFIER_KV"
+   wrangler kv:namespace create "SUBDOMAIN_REGISTRY"
    ```
 
 4. **Update wrangler.toml** with the KV namespace ID:
    ```toml
    [[kv_namespaces]]
-   binding = "SUBDOMAIN_VERIFIER_KV"
+   binding = "SUBDOMAIN_REGISTRY"
    id = "your-kv-namespace-id"  # Replace with actual ID
    ```
 
@@ -77,7 +77,7 @@ Register a new cryptographic subdomain.
 **Request:**
 ```json
 {
-  "subdomain": "a1b2c3d4e5f6789a",
+  "subdomain": "a1b2c3d4e5f67890123456789abcdef01234567",
   "publicKey": "-----BEGIN PUBLIC KEY-----...",
   "fingerprint": "sha256:abc123...",
   "userId": "user-123",
@@ -90,8 +90,8 @@ Register a new cryptographic subdomain.
 {
   "success": true,
   "data": {
-    "registrationId": "a1b2c3d4e5f6789a",
-    "subdomain": "a1b2c3d4e5f6789a.aglit.ai",
+    "registrationId": "a1b2c3d4e5f67890123456789abcdef01234567",
+    "subdomain": "a1b2c3d4e5f67890123456789abcdef01234567.aglit.ai",
     "status": "registered"
   }
 }
@@ -103,7 +103,7 @@ Create a verification challenge.
 **Request:**
 ```json
 {
-  "subdomainHash": "a1b2c3d4e5f6789a"
+  "subdomainHash": "a1b2c3d4e5f67890123456789abcdef01234567"
 }
 ```
 
@@ -133,7 +133,7 @@ Verify a cryptographic signature.
 ```json
 {
   "verified": true,
-  "subdomainHash": "a1b2c3d4e5f6789a",
+  "subdomainHash": "a1b2c3d4e5f67890123456789abcdef01234567",
   "verifiedAt": "2024-09-18T17:30:00Z"
 }
 ```
@@ -158,7 +158,7 @@ Revoke a subdomain.
 **Request:**
 ```json
 {
-  "subdomainHash": "a1b2c3d4e5f6789a",
+  "subdomainHash": "a1b2c3d4e5f67890123456789abcdef01234567",
   "userId": "user-123"
 }
 ```
@@ -174,7 +174,7 @@ const storage = new MemoryStorage();
 ### Cloudflare KV (Production)
 ```typescript
 import { createCloudflareKVStorage } from '@aglit-ai/subdomain-verifier';
-const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_VERIFIER_KV');
+const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_REGISTRY');
 ```
 
 ### Custom Storage

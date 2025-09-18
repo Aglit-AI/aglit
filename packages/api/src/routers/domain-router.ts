@@ -43,11 +43,11 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
         registeredAt: new Date().toISOString()
       });
 
-      console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.aglit.ai`);
+      console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.mcp.aglit.ai`);
 
       const result = {
         success: true,
-        subdomain: `${keypair.subdomainHash}.aglit.ai`,
+        subdomain: `${keypair.subdomainHash}.mcp.aglit.ai`,
         subdomainHash: keypair.subdomainHash,
         publicKeyFingerprint: keypair.fingerprint,
         keySize: 4096,
@@ -56,9 +56,9 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
         verificationService,
         status: 'pending',
         oauthUrls: {
-          authorizationUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/authorize`,
-          tokenUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/token`,
-          discoveryUrl: `https://${keypair.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
+          authorizationUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/oauth/authorize`,
+          tokenUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/oauth/token`,
+          discoveryUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
         }
       };
 
@@ -166,14 +166,14 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
       };
 
       console.log('✅ [DOMAIN_API] Subdomain status retrieved:', {
-        subdomain: `${subdomainHash}.aglit.ai`,
+        subdomain: `${subdomainHash}.mcp.aglit.ai`,
         status: registration.status
       });
 
       res.json({
         success: true,
         registration: {
-          subdomain: `${subdomainHash}.aglit.ai`,
+          subdomain: `${subdomainHash}.mcp.aglit.ai`,
           subdomainHash: registration.subdomainHash,
           status: registration.status,
           userId: registration.userId,
@@ -181,9 +181,9 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
           verificationService: registration.verificationService,
           registeredAt: registration.registeredAt,
           oauthUrls: {
-            authorizationUrl: `https://${subdomainHash}.aglit.ai/oauth/authorize`,
-            tokenUrl: `https://${subdomainHash}.aglit.ai/oauth/token`,
-            discoveryUrl: `https://${subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
+            authorizationUrl: `https://${subdomainHash}.mcp.aglit.ai/oauth/authorize`,
+            tokenUrl: `https://${subdomainHash}.mcp.aglit.ai/oauth/token`,
+            discoveryUrl: `https://${subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
           }
         }
       });
@@ -213,15 +213,15 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
         success: true,
         count: registrations.length,
         subdomains: registrations.map(reg => ({
-          subdomain: `${reg.subdomainHash}.aglit.ai`,
+          subdomain: `${reg.subdomainHash}.mcp.aglit.ai`,
           subdomainHash: reg.subdomainHash,
           status: reg.status,
           allowedAgents: reg.allowedAgents,
           registeredAt: reg.registeredAt,
           oauthUrls: {
-            authorizationUrl: `https://${reg.subdomainHash}.aglit.ai/oauth/authorize`,
-            tokenUrl: `https://${reg.subdomainHash}.aglit.ai/oauth/token`,
-            discoveryUrl: `https://${reg.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
+            authorizationUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/oauth/authorize`,
+            tokenUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/oauth/token`,
+            discoveryUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
           }
         }))
       });

@@ -27,7 +27,6 @@ import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { ConfirmDialog } from './Dialog';
-import { OnlineStatusIndicator } from '../agents/OnlineStatusIndicator';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -203,13 +202,7 @@ export function Sidebar({
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Agents' : undefined}
           >
-            <div className="relative">
-              <Bot size={14} />
-              {/* TODO: Add logic to show online status when any agent is online */}
-              <div className="absolute -top-1 -right-1">
-                <OnlineStatusIndicator isOnline={false} size="sm" />
-              </div>
-            </div>
+            <Bot size={14} />
             {!collapsed && 'Agents'}
           </button>
           <button

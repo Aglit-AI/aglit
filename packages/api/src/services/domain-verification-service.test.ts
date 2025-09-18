@@ -764,7 +764,7 @@ describe('Domain Verification Service Security Tests', () => {
 
       // Simulate emergency revocation
       await domainService.emergencyRevokeDomain(
-        `${keypair.subdomainHash}.aglit.ai`,
+        `${keypair.subdomainHash}.mcp.aglit.ai`,
         'Security breach detected',
         'admin-user'
       );

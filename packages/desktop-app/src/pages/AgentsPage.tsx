@@ -137,6 +137,7 @@ export function AgentsPage() {
   const setAgentPicture = useAgentStore(state => state.setAgentPicture);
   const setAgentCategories = useAgentStore(state => state.setAgentCategories);
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
+  const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
 
   // Count agents by scope
   const agentCounts = useMemo(() => {
@@ -385,44 +386,65 @@ export function AgentsPage() {
     const executeEndpoint = `${baseApiUrl}/agents/${current.id}/tools/execute`;
     const defaultServerName = current.id.replace(/[^a-zA-Z0-9_-]/g, '-');
 
+    // Check environment once for all commands
+    const isDevelopment = process.env.NODE_ENV === 'development' ||
+                         window.location.hostname === 'localhost' ||
+                         window.location.hostname === '127.0.0.1';
+
+    // Generate aglit command based on environment
+    const getAglitCommand = (app: string) => {
+      if (isDevelopment) {
+        // For development, use full path relative to project root
+        return `node packages/cli/bin/aglit.js -a ${current.id} -app ${app}`;
+      } else {
+        // For production, use the bundled CLI with the bundled Node.js
+        const nodeExecutable = installationInfo.nodeExecutablePath || 'node';
+        return `"${nodeExecutable}" cli/bin/aglit.js -a ${current.id} -app ${app}`;
+      }
+    };
+
     return {
       'claude-cli': {
         description:
-          'Replace any existing aglit registrations, then add this agent under a consistent name.',
-        command: `# Remove all existing MCP servers (more robust than just aglit- prefixed)
-claude mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
-  claude mcp remove "$server"
-done
-
-# Add this agent with absolute path (works from any directory)
-claude mcp add aglit-${defaultServerName} \\
-  "node ${installationInfo.mcpStandalonePath || 'dist-electron/desktop-app/electron/mcp-server/standalone.js'} --agent-id ${current.id}"`,
+          'Configure Claude CLI to use this agent with automatic server setup.',
+        command: getAglitCommand('claude-cli'),
         notes: [
-          installationInfo.loading ? 'Loading installation path...' :
-          installationInfo.error ? `Error: ${installationInfo.error}` :
-          'Uses absolute path to work from any directory.',
-          'Requires Claude CLI 0.3.0+ with the MCP beta turned on in Anthropic settings.',
+          'Requires Claude CLI 0.3.0+ with MCP beta enabled in Anthropic settings.',
+          'Uses bundled Node.js for consistent version compatibility.',
+          'Automatically removes existing servers and adds this agent.',
+          isDevelopment ?
+            'Run from project root directory for development.' :
+            'If "aglit" command not found, run "npm run install-cli" from app directory.',
           `Manual fallback: POST JSON-RPC payloads to ${executeEndpoint}.`,
         ],
       },
       'gemini-cli': {
-        description: "Start Gemini CLI restricted to this agent's MCP server.",
-        command: `gemini --allowed-mcp-server-names ${mcpStatus?.serverName || defaultServerName}`,
+        description: "Configure Gemini CLI to use this agent's MCP server.",
+        command: getAglitCommand('gemini-cli'),
         notes: [
-          'The server name comes from `gemini mcp list`. Use the command above after configuring MCP for this agent.',
+          'Requires Gemini CLI: npm install -g @google-ai/generative-ai-cli',
+          'Will check for existing MCP server configuration.',
+          'Starts Gemini CLI with restricted server access for this agent.',
         ],
       },
       'codex-cli': {
-        description: "Invoke OpenAI's CLI with a direct MCP tool call to this agent.",
-        command: `openai responses create \\
-  --model gpt-4.1-mini \\
-  --input "List the tools you can call." \\
-  --tools '[{"type":"mcp","name":"${defaultServerName}","server":{"url":"${localMcpUrl}","transport":"http"}}]'`,
-        notes: ['Set OPENAI_API_KEY in your environment before running this command.'],
+        description: "Configure OpenAI CLI to use this agent's tools via MCP.",
+        command: getAglitCommand('codex-cli'),
+        notes: [
+          'Requires OpenAI CLI and OPENAI_API_KEY environment variable.',
+          'Demonstrates MCP tool integration with OpenAI models.',
+          'Uses gpt-4o-mini model for tool demonstration.',
+        ],
       },
       'grok-cli': {
         description:
-          'Grok CLI integration is coming soon. Use the SDK snippet once xAI releases MCP tooling.',
+          'Grok CLI integration is coming soon. Use the aglit CLI once xAI releases tooling.',
+        command: getAglitCommand('grok-cli'),
+        notes: [
+          'Grok CLI integration is not yet available.',
+          'xAI has not released official MCP or CLI tools.',
+          'This command will show placeholder information until tooling is available.',
+        ],
         disabled: true,
       },
     } satisfies Record<
@@ -944,13 +966,23 @@ claude mcp add aglit-${defaultServerName} \\
                     Enable Locally
                   </GradientButton>
                   <GradientButton
-                    onClick={() => setShowPublishModal(true)}
-                    variant="light"
+                    onClick={() => {
+                      if (current?.remoteAccessEnabled) {
+                        // Disable remote access
+                        if (current) {
+                          setAgentRemoteAccess(current.id, false);
+                        }
+                      } else {
+                        // Enable remote access
+                        setShowPublishModal(true);
+                      }
+                    }}
+                    variant={current?.remoteAccessEnabled ? "destructive" : "light"}
                     size="md"
-                    className="shine-button"
+                    className={current?.remoteAccessEnabled ? "" : "shine-button"}
                   >
                     <Upload size={18} />
-                    Enable Remotely
+                    {current?.remoteAccessEnabled ? "Disable Remotely" : "Enable Remotely"}
                   </GradientButton>
                 </div>
               </div>

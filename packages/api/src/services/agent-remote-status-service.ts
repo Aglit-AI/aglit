@@ -31,7 +31,7 @@ export class AgentRemoteStatusService extends EventEmitter {
   private heartbeatIntervalMs: number = 30000; // 30 seconds
   private offlineTimeoutMs: number = 90000; // 90 seconds
 
-  constructor(verificationServiceUrl: string = 'https://verify.aglit.ai') {
+  constructor(verificationServiceUrl: string = 'https://subdomain-verifier.aglit-ai.workers.dev') {
     super();
     this.verificationServiceUrl = verificationServiceUrl;
     this.startHeartbeatMonitor();
@@ -49,7 +49,7 @@ export class AgentRemoteStatusService extends EventEmitter {
       isOnline: false,
       subdomainHash: config.subdomainHash,
       lastHeartbeat: new Date(),
-      verificationUrl: `https://${config.subdomainHash}.aglit.ai`,
+      verificationUrl: `https://${config.subdomainHash}.mcp.aglit.ai`,
       allowedPlatforms: config.allowedPlatforms,
       connectionCount: 0
     };
