@@ -1,4 +1,3 @@
-import React from 'react';
 import { HeroBanner } from '@aglit-ai/shared-ui';
 import { DownloadSection } from '../components/DownloadSection';
 
