@@ -5,11 +5,13 @@
     "outDir": "dist-electron",
     "moduleResolution": "Node",
     "useDefineForClassFields": false,
+    "baseUrl": ".",
     "paths": {
+      "@aglit-ai/api": ["../api/src"],
+      "@aglit-ai/api/*": ["../api/src/*"],
+      "@aglit-ai/types": ["../types/src"],
+      "@aglit-ai/types/*": ["../types/src/*"],
       "@electron/*": ["electron/*"],
-      "@electron/routers/*": ["electron/routers/*"],
-      "@electron/services/*": ["electron/services/*"],
-      "@electron/tools/*": ["electron/tools/*"],
       "@shared/*": ["shared/*"],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"

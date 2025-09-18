@@ -1,0 +1,26 @@
+{
+  "name": "@aglit-ai/types",
+  "version": "0.1.0",
+  "description": "Shared TypeScript types for Aglit AI",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "typescript",
+    "types",
+    "aglit-ai"
+  ],
+  "author": "Aglit AI",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  },
+  "files": [
+    "dist",
+    "src"
+  ]
+}

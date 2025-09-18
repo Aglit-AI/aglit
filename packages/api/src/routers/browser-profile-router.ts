@@ -1,0 +1,188 @@
+import { Request, Response } from 'express';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { BrowserProfileService } from '../services/browser-profile-service';
+
+export interface BrowserProfileRouterDependencies {
+  browserProfileService: BrowserProfileService;
+}
+
+export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencies, config?: BaseRouterConfig) {
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'browser-profiles'
+  });
+
+  // List all browser profiles
+  const listProfilesHandler = async (req: Request, res: Response) => {
+    try {
+      const profiles = await deps.browserProfileService.listProfiles();
+      res.json({ profiles });
+    } catch (error) {
+      console.error('List profiles error:', error);
+      res.status(500).json({ error: 'Failed to list browser profiles' });
+    }
+  };
+
+  // Get a specific browser profile
+  const getProfileHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const profile = await deps.browserProfileService.getProfile(profileId);
+
+      if (!profile) {
+        return res.status(404).json({ error: 'Profile not found' });
+      }
+
+      res.json({ profile });
+    } catch (error) {
+      console.error('Get profile error:', error);
+      res.status(500).json({ error: 'Failed to get browser profile' });
+    }
+  };
+
+  // Create a new browser profile
+  const createProfileHandler = async (req: Request, res: Response) => {
+    try {
+      const { name, description, settings } = req.body;
+
+      if (!name || typeof name !== 'string' || name.trim() === '') {
+        return res.status(400).json({ error: 'Profile name is required' });
+      }
+
+      const profile = await deps.browserProfileService.createProfile({
+        name: name.trim(),
+        description: description || '',
+        settings: settings || {}
+      });
+
+      res.status(201).json({ profile });
+    } catch (error) {
+      console.error('Create profile error:', error);
+      res.status(500).json({ error: 'Failed to create browser profile' });
+    }
+  };
+
+  // Update an existing browser profile
+  const updateProfileHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const { name, description, settings } = req.body;
+
+      const updateData: any = {};
+      if (name !== undefined) updateData.name = name;
+      if (description !== undefined) updateData.description = description;
+      if (settings !== undefined) updateData.settings = settings;
+
+      const profile = await deps.browserProfileService.updateProfile(profileId, updateData);
+      res.json({ profile });
+    } catch (error) {
+      console.error('Update profile error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      if (errorMessage.includes('not found')) {
+        res.status(404).json({ error: 'Profile not found' });
+      } else {
+        res.status(500).json({ error: 'Failed to update browser profile' });
+      }
+    }
+  };
+
+  // Delete a browser profile
+  const deleteProfileHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      await deps.browserProfileService.deleteProfile(profileId);
+      res.json({ success: true, message: 'Profile deleted successfully' });
+    } catch (error) {
+      console.error('Delete profile error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      if (errorMessage.includes('not found')) {
+        res.status(404).json({ error: 'Profile not found' });
+      } else {
+        res.status(500).json({ error: 'Failed to delete browser profile' });
+      }
+    }
+  };
+
+
+  // Stream browser profile updates (similar to chat updates)
+  const streamProfilesHandler = async (req: Request, res: Response) => {
+    try {
+      // Set up SSE headers
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Cache-Control'
+      });
+
+      // Send initial profile list
+      const profiles = await deps.browserProfileService.listProfiles();
+      res.write(`data: ${JSON.stringify({ type: 'profiles', profiles })}\n\n`);
+
+      // Set up listener for profile updates
+      const listener = (eventData: any) => {
+        res.write(`data: ${JSON.stringify(eventData)}\n\n`);
+      };
+
+      deps.browserProfileService.onProfileUpdate(listener);
+
+      // Clean up on connection close
+      req.on('close', () => {
+        deps.browserProfileService.removeProfileUpdateListener(listener);
+      });
+
+      // Keep connection open (don't call res.end())
+    } catch (error) {
+      console.error('Stream profiles error:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to stream profiles' });
+      } else {
+        res.end();
+      }
+    }
+  };
+
+  // Register routes
+  baseRouter.registerRoutes([
+    {
+      path: '/',
+      method: 'GET',
+      handler: listProfilesHandler,
+      ipcChannel: 'listBrowserProfiles'
+    },
+    {
+      path: '/stream',
+      method: 'GET',
+      handler: streamProfilesHandler,
+      streaming: true,
+      ipcChannel: 'streamBrowserProfiles'
+    },
+    {
+      path: '/',
+      method: 'POST',
+      handler: createProfileHandler,
+      ipcChannel: 'createBrowserProfile'
+    },
+    {
+      path: '/:profileId',
+      method: 'GET',
+      handler: getProfileHandler,
+      ipcChannel: 'getBrowserProfile'
+    },
+    {
+      path: '/:profileId',
+      method: 'PUT',
+      handler: updateProfileHandler,
+      ipcChannel: 'updateBrowserProfile'
+    },
+    {
+      path: '/:profileId',
+      method: 'DELETE',
+      handler: deleteProfileHandler,
+      ipcChannel: 'deleteBrowserProfile'
+    },
+  ]);
+
+  return baseRouter.getRouter();
+}
