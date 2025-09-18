@@ -3,6 +3,7 @@ import React from 'react';
 interface CategoryBadge {
   id: string;
   name: string;
+  count?: number;
 }
 
 interface CategoryFilterProps {
@@ -36,7 +37,12 @@ export function CategoryFilter({
                   : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
               }`}
             >
-              {badge.name}
+              <span>{badge.name}</span>
+              {badge.count !== undefined && (
+                <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">
+                  {badge.count}
+                </span>
+              )}
             </button>
           );
         })}
