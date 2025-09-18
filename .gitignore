@@ -76,3 +76,6 @@ playwright-report/
 *.jpeg
 *.webm
 *.gif
+
+# Exception: Include logo files needed for web app
+!packages/web-app/public/logo.png
