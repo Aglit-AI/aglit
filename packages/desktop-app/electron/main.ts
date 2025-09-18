@@ -39,6 +39,8 @@ import {
   createGeminiRouter,
   createSecureExternalMCPRouter,
   createOAuthServerRouter,
+  createDomainRouter,
+  createTunnelRouter,
   // Services
   MCPService,
   OAuthCredentialService,
@@ -51,6 +53,10 @@ import {
   UserAuthService,
   AutoUpdaterService,
   AgentManagementService,
+  DomainVerificationService,
+  TunnelService,
+  RSAKeyManager,
+  AgentRemoteStatusService,
   // Tools
   OAuthManager,
   ToolRegistry,
@@ -270,6 +276,21 @@ async function initializeServices() {
         console.log('✅ Auto-updater service initialized');
       }
 
+      // Initialize RSA and Domain services for secure remote access
+      const rsaKeyManager = new RSAKeyManager();
+      const domainVerificationService = new DomainVerificationService();
+      const tunnelService = new TunnelService();
+
+      container.registerInstance('RSAKeyManager', rsaKeyManager);
+      container.registerInstance('DomainVerificationService', domainVerificationService);
+      container.registerInstance('TunnelService', tunnelService);
+
+      // Initialize Agent Remote Status Service
+      const agentRemoteStatusService = new AgentRemoteStatusService();
+      container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
+
+      console.log('✅ RSA, domain and agent status services initialized');
+
       // Create MCPService config
       const mcpConfig = { chatService, enableStdio: true };
       container.registerInstance('MCPServiceConfig', mcpConfig);
@@ -394,6 +415,22 @@ async function initializeServices() {
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService
       });
+
+      // Create and mount the domain router for RSA subdomain verification
+      console.log('🔧 Creating domain router...');
+      const domainRouter = createDomainRouter({
+        domainVerificationService,
+        rsaKeyManager
+      });
+      console.log('✅ Domain router created');
+
+      // Create and mount the tunnel router for secure tunneling
+      console.log('🔧 Creating tunnel router...');
+      const tunnelRouter = createTunnelRouter({
+        tunnelService,
+        domainVerificationService
+      });
+      console.log('✅ Tunnel router created');
 
       console.log('🔧 Creating Gemini router...');
       const geminiRouter = createGeminiRouter();
@@ -572,6 +609,43 @@ async function initializeServices() {
         });
       });
 
+      // Add agent status endpoint for OnlineStatusIndicator
+      expressApp.get('/api/agent-status/:agentId', (req: any, res: any) => {
+        try {
+          const { agentId } = req.params;
+          console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
+
+          const status = agentRemoteStatusService.getAgentStatus(agentId);
+
+          if (!status) {
+            // Return offline status for agents that aren't registered for remote access
+            console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
+            res.json({
+              isOnline: false,
+              lastHeartbeat: null
+            });
+            return;
+          }
+
+          console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {
+            isOnline: status.isOnline,
+            lastHeartbeat: status.lastHeartbeat.toISOString()
+          });
+
+          res.json({
+            isOnline: status.isOnline,
+            lastHeartbeat: status.lastHeartbeat.toISOString()
+          });
+        } catch (error) {
+          console.error(`❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`, error);
+          res.status(500).json({
+            error: 'Failed to get agent status',
+            isOnline: false,
+            lastHeartbeat: null
+          });
+        }
+      });
+
       // Add Claude Desktop configuration endpoint
       expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
         try {
@@ -687,6 +761,8 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/domains', domainRouter, 'Domain Verification');
+      validateAndMountRouter('/tunnels', tunnelRouter, 'Tunnel Management');
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       validateAndMountRouter('/external', externalMCPRouter, 'External MCP (Secure)');
       // validateAndMountRouter('/external', oauthServerRouter, 'OAuth Server (Per-Agent)'); // Temporarily disabled
@@ -719,6 +795,9 @@ async function initializeServices() {
           console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
           console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
+          console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
+          console.log(`🌐 Tunnel management: http://${host}:${port}/tunnels/*`);
+          console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
           console.log(`🔐 External MCP (Secure): http://${host}:${port}/external/*`);
 
           // Production startup validation

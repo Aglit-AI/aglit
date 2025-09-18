@@ -32,9 +32,9 @@ export class NavigateTool extends BaseBrowserTool {
     return 'Navigate to a website and capture a screenshot. Entry point that creates a browser session and returns session ID for use with other browser tools. HINT: For persistent login sessions, configure a browser profile in the Browser tab of the application first, then use the browserProfile parameter.';
   }
 
-  // Navigation can take longer, especially for slow sites
+  // Fast navigation timeout
   get suggestedTimeout(): number {
-    return 60000; // 60 seconds for navigation
+    return 5000; // 5 seconds for navigation
   }
 
   get inputSchema() {
@@ -70,7 +70,7 @@ export class NavigateTool extends BaseBrowserTool {
         headless: {
           type: 'boolean',
           description: 'Run browser in headless mode (recommended for most tasks unless debugging). Headless mode is faster and more resource efficient.',
-          default: false
+          default: true
         },
         browserProfile: {
           type: 'string',
@@ -117,107 +117,23 @@ export class NavigateTool extends BaseBrowserTool {
     try {
       console.log(`🌐 [Navigate] Navigating to: ${args.url}`);
 
-      // Use environment-aware timeout for this URL
-      const environmentTimeout = this.getEnvironmentAwareTimeout(args.url, 'navigate');
-      console.log(`⏰ [Navigate] Using environment-aware timeout: ${environmentTimeout}ms`);
+      // Simple, fast navigation with 5-second timeout
+      console.log(`⏰ [Navigate] Using fast navigation with 5-second timeout`);
 
-    // Smart wait strategy based on URL type
-    const url = new URL(args.url);
-    const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-    const isDevelopmentServer = isLocalhost && (url.port === '5173' || url.port === '3000' || url.port === '8080' || url.port === '4173');
-
-    let strategies: Array<{strategy: 'load' | 'domcontentloaded' | 'networkidle', timeout: number}> = [];
-
-    if (isDevelopmentServer) {
-      // Development servers: Use progressive fallback strategies with environment-aware timeouts
-      const baseTimeout = Math.min(environmentTimeout, 30000); // Cap individual strategy timeouts
-      strategies = [
-        { strategy: 'domcontentloaded', timeout: Math.max(baseTimeout * 0.3, 8000) },   // Quick first attempt
-        { strategy: 'load', timeout: Math.max(baseTimeout * 0.6, 15000) },              // Medium fallback
-        { strategy: 'networkidle', timeout: environmentTimeout }                        // Full timeout as last resort
-      ];
-      console.log(`🚀 [Navigate] Using progressive strategy for development server: ${args.url}`);
-    } else if (isLocalhost) {
-      // Other localhost URLs - more conservative but still fast
-      const baseTimeout = Math.min(environmentTimeout, 25000);
-      strategies = [
-        { strategy: 'load', timeout: Math.max(baseTimeout * 0.6, 12000) },
-        { strategy: 'networkidle', timeout: environmentTimeout }
-      ];
-      console.log(`🏠 [Navigate] Using localhost strategy: ${args.url}`);
-    } else {
-      // External URLs - use standard approach with environment timeout
-      strategies = [
-        { strategy: 'networkidle', timeout: environmentTimeout }
-      ];
-      console.log(`🌍 [Navigate] Using standard strategy for external URL: ${args.url}`);
-    }
-
-    let lastError: Error | null = null;
-
-    // Try each strategy until one succeeds
-    for (let i = 0; i < strategies.length; i++) {
-      const {strategy, timeout} = strategies[i];
       try {
-        console.log(`⏰ [Navigate] Attempting ${strategy} strategy with ${timeout}ms timeout (${i + 1}/${strategies.length})`);
         await session.page.goto(args.url, {
-          waitUntil: strategy,
-          timeout: timeout
+          waitUntil: 'domcontentloaded', // Fast and reliable strategy
+          timeout: 5000
         });
-        console.log(`✅ [Navigate] Successfully navigated using ${strategy} strategy`);
-        break; // Success, exit the loop
+        console.log(`✅ [Navigate] Successfully navigated to ${args.url}`);
       } catch (error) {
-        lastError = error as Error;
-        console.warn(`⚠️ [Navigate] ${strategy} strategy failed: ${lastError.message}`);
-
-        // If this isn't the last strategy, continue to next one
-        if (i < strategies.length - 1) {
-          console.log(`🔄 [Navigate] Trying next strategy...`);
-          continue;
-        }
-
-        // If all strategies failed, use enhanced error handling
-        console.error(`❌ [Navigate] All navigation strategies failed for: ${args.url}`);
-        return this.handleExecutionError(lastError || new Error('All navigation strategies failed'), {
+        console.error(`❌ [Navigate] Navigation failed for: ${args.url}`);
+        return this.handleExecutionError(error, {
           url: args.url,
           operation: 'navigate',
           sessionId: session.sessionId
         });
       }
-    }
-
-    // Adaptive wait for JavaScript execution and dynamic content
-    console.log(`🔄 [Navigate] Waiting for page to stabilize...`);
-    try {
-      if (isDevelopmentServer) {
-        // For dev servers, use a shorter networkidle timeout since they're fast
-        await withTimeout(
-          session.page.waitForLoadState('networkidle', { timeout: 3000 }),
-          3000,
-          'Network idle wait (dev server)'
-        );
-      } else {
-        // For external sites, try networkidle first, fallback to fixed timeout
-        try {
-          await withTimeout(
-            session.page.waitForLoadState('networkidle', { timeout: 2000 }),
-            2000,
-            'Network idle wait'
-          );
-        } catch {
-          // Fallback to domcontentloaded if networkidle times out
-          await withTimeout(
-            session.page.waitForLoadState('domcontentloaded', { timeout: 1000 }),
-            1000,
-            'DOM content loaded wait'
-          );
-        }
-      }
-      console.log(`✅ [Navigate] Page stabilized`);
-    } catch (error) {
-      console.warn(`⚠️ [Navigate] Page stabilization timeout, continuing: ${error}`);
-      // Continue anyway - page might still be functional
-    }
 
     // Get page information with timeout protection
     let title = 'Unknown Title';

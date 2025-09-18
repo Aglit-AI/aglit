@@ -55,7 +55,7 @@ export abstract class BaseBrowserTool extends BaseToolImplementation implements 
 
   // Default suggested timeout for browser operations (can be overridden)
   get suggestedTimeout(): number {
-    return 30000; // 30 seconds default for browser operations
+    return 5000; // 5 seconds default for browser operations
   }
 
   /**

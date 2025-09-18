@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BrowserSession } from '../types';
 import { BaseBrowserTool } from '../base-browser-tool';
+import * as minimatch from 'minimatch';
 
 export class SearchNetworkLogsTool extends BaseBrowserTool {
   get id(): string {
@@ -60,13 +61,12 @@ export class SearchNetworkLogsTool extends BaseBrowserTool {
         context: string;
         matchText: string;
       }>;
-      score: number;
     }> = [];
 
     if (filter) {
-      // Generate search patterns with regex support
-      const patterns = this.generateSearchPatterns(filter);
-      console.log(`🔍 [SearchNetworkLogs] Generated ${patterns.length} search patterns for: "${filter}"`);
+      // Generate search pattern with glob support
+      const pattern = this.generateSearchPattern(filter);
+      console.log(`🔍 [SearchNetworkLogs] Generated search pattern for: "${filter}"`);
 
       searchResults = logs.map(log => {
         const matches: Array<{
@@ -74,56 +74,78 @@ export class SearchNetworkLogsTool extends BaseBrowserTool {
           context: string;
           matchText: string;
         }> = [];
-        let score = 0;
 
-        for (const pattern of patterns) {
-          // Search URL
-          const urlMatches = this.findMatchesWithContext(log.url, pattern, 'url');
-          matches.push(...urlMatches);
-          score += urlMatches.length * (pattern.weight || 1);
+        // Search URL
+        const urlMatches = this.findMatchesWithContext(log.url, { regex: pattern }, 'url');
+        matches.push(...urlMatches);
 
-          // Search request body
-          if (log.requestBody) {
-            const reqMatches = this.findMatchesWithContext(log.requestBody, pattern, 'requestBody');
-            matches.push(...reqMatches);
-            score += reqMatches.length * (pattern.weight || 1);
-          }
+        // Search request body
+        if (log.requestBody) {
+          const reqMatches = this.findMatchesWithContext(log.requestBody, { regex: pattern }, 'requestBody');
+          matches.push(...reqMatches);
+        }
 
-          // Search response body
-          if (log.responseBody) {
-            const respMatches = this.findMatchesWithContext(log.responseBody, pattern, 'responseBody');
-            matches.push(...respMatches);
-            score += respMatches.length * (pattern.weight || 1);
-          }
+        // Search response body
+        if (log.responseBody) {
+          const respMatches = this.findMatchesWithContext(log.responseBody, { regex: pattern }, 'responseBody');
+          matches.push(...respMatches);
+        }
 
-          // Search request headers
-          if (log.requestHeaders) {
-            const headersString = JSON.stringify(log.requestHeaders, null, 2);
-            const headerMatches = this.findMatchesWithContext(headersString, pattern, 'requestHeaders');
-            matches.push(...headerMatches);
-            score += headerMatches.length * (pattern.weight || 1) * 0.5; // Headers are less important
-          }
+        // Search request headers
+        if (log.requestHeaders) {
+          const headersString = JSON.stringify(log.requestHeaders, null, 2);
+          const headerMatches = this.findMatchesWithContext(headersString, { regex: pattern }, 'requestHeaders');
+          matches.push(...headerMatches);
+        }
 
-          // Search response headers
-          if (log.responseHeaders) {
-            const headersString = JSON.stringify(log.responseHeaders, null, 2);
-            const headerMatches = this.findMatchesWithContext(headersString, pattern, 'responseHeaders');
-            matches.push(...headerMatches);
-            score += headerMatches.length * (pattern.weight || 1) * 0.5;
-          }
+        // Search response headers
+        if (log.responseHeaders) {
+          const headersString = JSON.stringify(log.responseHeaders, null, 2);
+          const headerMatches = this.findMatchesWithContext(headersString, { regex: pattern }, 'responseHeaders');
+          matches.push(...headerMatches);
         }
 
         return {
           log,
-          matches,
-          score
+          matches
         };
       })
         .filter(result => result.matches.length > 0)
-        .sort((a, b) => b.score - a.score); // Sort by relevance score
+        .sort((a, b) => {
+          // Prioritize JSON/API responses over static assets
+          const getTypePriority = (log: any) => {
+            const resourceType = log.resourceType?.toLowerCase() || '';
+            const url = log.url?.toLowerCase() || '';
+            const contentType = log.responseHeaders?.['content-type']?.toLowerCase() || '';
+
+            // Highest priority: JSON/API responses
+            if (contentType.includes('json') || url.includes('api/') || url.includes('/api')) return 1;
+
+            // Medium priority: HTML, documents
+            if (resourceType === 'document' || contentType.includes('html')) return 2;
+
+            // Lower priority: scripts, stylesheets
+            if (resourceType === 'script' || resourceType === 'stylesheet') return 3;
+
+            // Lowest priority: images, fonts, media
+            if (resourceType === 'image' || resourceType === 'font' || resourceType === 'media') return 4;
+
+            return 3; // Default
+          };
+
+          const priorityA = getTypePriority(a.log);
+          const priorityB = getTypePriority(b.log);
+
+          if (priorityA !== priorityB) {
+            return priorityA - priorityB; // Lower number = higher priority
+          }
+
+          // If same priority, sort by number of matches (more matches first)
+          return b.matches.length - a.matches.length;
+        });
     } else {
       // No filter - return all logs as simple results
-      searchResults = logs.map(log => ({ log, matches: [], score: 0 }));
+      searchResults = logs.map(log => ({ log, matches: [] }));
     }
 
     // Apply limit
@@ -186,58 +208,21 @@ export class SearchNetworkLogsTool extends BaseBrowserTool {
   }
 
   /**
-   * Generate search patterns with regex support
+   * Generate search pattern using minimatch for glob support
    */
-  private generateSearchPatterns(query: string): Array<{ regex: RegExp; weight: number; description: string }> {
-    const patterns: Array<{ regex: RegExp; weight: number; description: string }> = [];
-
-    // Check if query looks like a regex pattern
-    const isRegexPattern = query.includes('*') || query.includes('|') || query.includes('[') || query.includes('^') || query.includes('$');
-
-    if (isRegexPattern) {
-      // User provided a regex-like pattern
-      try {
-        const regexQuery = query
-          .replace(/\*/g, '.*')  // Convert * to .*
-          .replace(/\?/g, '.');   // Convert ? to .
-
-        patterns.push({
-          regex: new RegExp(regexQuery, 'gi'),
-          weight: 2,
-          description: 'Regex pattern'
-        });
-      } catch (error) {
-        console.warn(`Invalid regex pattern: ${query}, falling back to literal search`);
-        patterns.push({
-          regex: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
-          weight: 1,
-          description: 'Escaped literal'
-        });
+  private generateSearchPattern(query: string): RegExp {
+    try {
+      // Use minimatch to convert glob pattern to regex
+      const globRegex = minimatch.makeRe(query, { nocase: true });
+      if (globRegex) {
+        return globRegex;
       }
-    } else {
-      // Add exact phrase search (highest priority for literal matches)
-      patterns.push({
-        regex: new RegExp(`\\b${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
-        weight: 3, // Higher weight than synonyms
-        description: 'Exact word match'
-      });
-
-      // Also add simple literal search without word boundaries (critical for underscored terms)
-      patterns.push({
-        regex: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
-        weight: 4, // Higher weight - simple literal matching
-        description: 'Literal match'
-      });
-
-      // Also add case-sensitive exact phrase search for even higher precision
-      patterns.push({
-        regex: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'),
-        weight: 5,
-        description: 'Exact case match'
-      });
+    } catch (error) {
+      console.warn(`Invalid glob pattern: ${query}, falling back to literal search`);
     }
 
-    return patterns;
+    // Fallback to literal search
+    return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
   }
 
 

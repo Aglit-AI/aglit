@@ -181,348 +181,18 @@ export class BrowserSessionManager {
   private async prepareSessionProfile(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated'): Promise<string> {
     const sessionProfilePath = this.getSessionProfilePath(sessionId, profileMode);
 
-    // Ensure session profile directory exists
+    // Ensure session profile directory exists - Playwright will manage all profile data internally
     await fs.promises.mkdir(sessionProfilePath, { recursive: true });
-
-    if (profileMode === 'existing') {
-      // Copy complete user Chrome profile for full functionality
-      await this.copyFullProfileFiles(sessionId, sessionProfilePath);
-    }
 
     return sessionProfilePath;
   }
 
-  private async copyEssentialProfileFiles(sessionId: string, sessionProfilePath: string): Promise<void> {
-    const userProfilePath = this.getChromeProfilePath();
-    if (fs.existsSync(userProfilePath)) {
-      console.log(`📂 [BrowserSessionManager] Copying essential Chrome profile files for session: ${sessionId}`);
-      try {
-        // Copy essential profile files for basic login/cookie functionality
-        const essentialFiles = ['Cookies', 'Local State', 'Preferences', 'Login Data'];
-        for (const file of essentialFiles) {
-          const srcPath = path.join(userProfilePath, file);
-          const destPath = path.join(sessionProfilePath, file);
-          if (fs.existsSync(srcPath)) {
-            await fs.promises.copyFile(srcPath, destPath);
-          }
-        }
-        console.log(`✅ [BrowserSessionManager] Essential profile files copied successfully`);
-      } catch (error) {
-        console.warn(`⚠️ [BrowserSessionManager] Failed to copy essential profile files, using empty profile: ${error}`);
-      }
-    } else {
-      console.warn(`⚠️ [BrowserSessionManager] User Chrome profile not found, using empty profile`);
-    }
-  }
 
-  private async copyFullProfileFiles(sessionId: string, sessionProfilePath: string): Promise<void> {
-    const userProfilePath = this.getChromeProfilePath();
-    if (!fs.existsSync(userProfilePath)) {
-      console.warn(`⚠️ [BrowserSessionManager] User Chrome profile not found, using empty profile`);
-      return;
-    }
 
-    console.log(`🤖 [BrowserSessionManager] Creating automation-compatible profile for session: ${sessionId}`);
 
-    try {
-      // Create automation profile structure compatible with Playwright expectations
-      // Create Default subdirectory that Playwright often expects
-      const defaultSubDir = path.join(sessionProfilePath, 'Default');
-      await fs.promises.mkdir(defaultSubDir, { recursive: true });
 
-      // Essential authentication and session files for Google Auth and general browsing
-      const profileItems = [
-        // Critical Authentication & Session Data
-        'Cookies', 'Login Data', 'Web Data', 'Login Data For Account',
 
-        // Chrome Sync & Account Data (crucial for login persistence)
-        'Sync Data', 'Sync Extension Settings', 'Sync File System',
-        'Local State', 'Secure Preferences', 'Preferences',
 
-        // Session & State Management
-        'Current Session', 'Current Tabs', 'Last Session', 'Sessions',
-        'Session Storage', 'Local Storage', 'IndexedDB',
-
-        // Network & Security (essential for login sessions)
-        'TransportSecurity', 'Certificate Revocation Lists',
-        'Network Action Predictor', 'Network Persistent State',
-        'Origin Bound Certs', 'Certificate Transparency',
-
-        // History & Navigation State
-        'History', 'History Provider Cache', 'History-journal',
-        'Top Sites', 'Shortcuts', 'Visited Links', 'Favicons', 'Thumbnails',
-
-        // Extensions & Plugin Data
-        'Extensions', 'Extension Cookies', 'Extension State', 'Extension Rules',
-        'Pepper Data', 'Plugin Data',
-
-        // Bookmarks & UI State
-        'Bookmarks', 'BookmarkEventTrace',
-
-        // Additional Security & Session Data
-        'Safe Browsing Cookies', 'Trust Tokens', 'Reporting and NEL',
-        'shared_proto_db', 'optimization_guide_model_and_features_store',
-
-        // Platform-specific session data
-        'Platform Notifications', 'BudgetDatabase', 'Feature Engagement Tracker',
-        'Media Cache'
-      ];
-
-      let copiedFiles = 0;
-      let skippedFiles = 0;
-
-      for (const item of profileItems) {
-        const srcPath = path.join(userProfilePath, item);
-        const destPath = path.join(sessionProfilePath, item);
-        const defaultDestPath = path.join(defaultSubDir, item); // Also copy to Default subdirectory
-
-        try {
-          if (fs.existsSync(srcPath)) {
-            // Check if Chrome has file locks on this item
-            const isFileLocked = await this.isFileLocked(srcPath);
-            if (isFileLocked) {
-              console.log(`🔒 [BrowserSessionManager] File ${item} is locked by Chrome, waiting...`);
-              // Wait a bit and retry
-              await new Promise(resolve => setTimeout(resolve, 500));
-            }
-
-            const stat = await fs.promises.stat(srcPath);
-
-            if (stat.isDirectory()) {
-              // Copy directory to both locations for Playwright compatibility
-              await this.copyDirectoryRecursively(srcPath, destPath);
-              await this.copyDirectoryRecursively(srcPath, defaultDestPath);
-
-              const verified = await this.verifyDirectoryCopy(srcPath, destPath);
-              if (verified) {
-                copiedFiles++;
-                console.log(`✅ [BrowserSessionManager] Copied authentication directory: ${item}`);
-              } else {
-                console.warn(`⚠️ [BrowserSessionManager] Directory copy verification failed: ${item}`);
-                skippedFiles++;
-              }
-            } else if (stat.isFile()) {
-              // Copy file to both locations for Playwright compatibility
-              await fs.promises.copyFile(srcPath, destPath);
-              await fs.promises.copyFile(srcPath, defaultDestPath);
-
-              const verified = await this.verifyFileCopy(srcPath, destPath);
-              if (verified) {
-                copiedFiles++;
-                console.log(`✅ [BrowserSessionManager] Copied authentication file: ${item} (${(stat.size / 1024).toFixed(1)}KB)`);
-              } else {
-                console.warn(`⚠️ [BrowserSessionManager] File copy verification failed: ${item}`);
-                // Retry once to both locations
-                await fs.promises.copyFile(srcPath, destPath);
-                await fs.promises.copyFile(srcPath, defaultDestPath);
-                const retryVerified = await this.verifyFileCopy(srcPath, destPath);
-                if (retryVerified) {
-                  copiedFiles++;
-                } else {
-                  skippedFiles++;
-                }
-              }
-            }
-          } else {
-            skippedFiles++;
-          }
-        } catch (error) {
-          console.warn(`⚠️ [BrowserSessionManager] Failed to copy ${item}: ${error}`);
-          skippedFiles++;
-        }
-      }
-
-      console.log(`🤖 [BrowserSessionManager] Automation profile created: ${copiedFiles} authentication items copied, ${skippedFiles} items skipped`);
-      console.log(`📍 [BrowserSessionManager] Profile locations:`);
-      console.log(`   Main: ${sessionProfilePath}`);
-      console.log(`   Default: ${defaultSubDir}`);
-    } catch (error) {
-      console.error(`❌ [BrowserSessionManager] Failed to copy full profile, falling back to essential files: ${error}`);
-      // Fallback to essential files if full copy fails
-      await this.copyEssentialProfileFiles(sessionId, sessionProfilePath);
-    }
-  }
-
-  private async copyDirectoryRecursively(src: string, dest: string): Promise<void> {
-    await fs.promises.mkdir(dest, { recursive: true });
-
-    const entries = await fs.promises.readdir(src, { withFileTypes: true });
-
-    for (const entry of entries) {
-      const srcPath = path.join(src, entry.name);
-      const destPath = path.join(dest, entry.name);
-
-      if (entry.isDirectory()) {
-        await this.copyDirectoryRecursively(srcPath, destPath);
-      } else if (entry.isFile()) {
-        await fs.promises.copyFile(srcPath, destPath);
-      }
-    }
-  }
-
-  private async isFileLocked(filePath: string): Promise<boolean> {
-    try {
-      // Try to open the file for writing to check if it's locked
-      const fileHandle = await fs.promises.open(filePath, 'r+');
-      await fileHandle.close();
-      return false;
-    } catch (error: any) {
-      // If we get EBUSY, EACCES, or EPERM, the file is likely locked
-      if (error.code === 'EBUSY' || error.code === 'EACCES' || error.code === 'EPERM') {
-        return true;
-      }
-      return false;
-    }
-  }
-
-  private async verifyFileCopy(srcPath: string, destPath: string): Promise<boolean> {
-    try {
-      const srcStats = await fs.promises.stat(srcPath);
-      const destStats = await fs.promises.stat(destPath);
-
-      // Verify file sizes match
-      if (srcStats.size !== destStats.size) {
-        return false;
-      }
-
-      // For small files, verify content matches
-      if (srcStats.size < 10 * 1024 * 1024) { // 10MB threshold
-        const srcContent = await fs.promises.readFile(srcPath);
-        const destContent = await fs.promises.readFile(destPath);
-        return srcContent.equals(destContent);
-      }
-
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  private async verifyDirectoryCopy(srcPath: string, destPath: string): Promise<boolean> {
-    try {
-      const srcEntries = await fs.promises.readdir(srcPath);
-      const destEntries = await fs.promises.readdir(destPath);
-
-      // Basic verification - check if major files exist
-      const criticalFiles = srcEntries.filter(entry =>
-        !entry.startsWith('.') &&
-        (entry.endsWith('.db') || entry.endsWith('.json') || entry.endsWith('.log'))
-      );
-
-      for (const file of criticalFiles) {
-        if (!destEntries.includes(file)) {
-          return false;
-        }
-      }
-
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  private async validateProfileSession(session: BrowserSession, sessionProfilePath: string): Promise<void> {
-    console.log(`🔍 [BrowserSessionManager] Validating profile session for: ${session.sessionId}`);
-
-    // Get the source profile path to compare what we copied from
-    const sourceProfilePath = this.getChromeProfilePath();
-    const sourceProfileName = path.basename(sourceProfilePath);
-    console.log(`📂 [BrowserSessionManager] Source profile: ${sourceProfileName} (${sourceProfilePath})`);
-
-    // Check critical profile files exist and have content
-    const criticalFiles = ['Cookies', 'Login Data', 'Local State', 'Preferences'];
-    const profileDiagnostics = {
-      criticalFiles: 0,
-      totalFiles: 0,
-      sessionData: false,
-      cookieData: false,
-      sourceProfile: sourceProfileName,
-      loginSessions: 0
-    };
-
-    for (const file of criticalFiles) {
-      const filePath = path.join(sessionProfilePath, file);
-      const sourceFilePath = path.join(sourceProfilePath, file);
-
-      try {
-        if (fs.existsSync(filePath)) {
-          const stats = await fs.promises.stat(filePath);
-          if (stats.size > 0) {
-            profileDiagnostics.criticalFiles++;
-
-            // For Login Data, check if it has substantial size (indicates saved logins)
-            if (file === 'Login Data' && stats.size > 10000) {
-              profileDiagnostics.loginSessions++;
-              console.log(`🔐 [BrowserSessionManager] Login Data with saved sessions: ${file} (${Math.round(stats.size/1024)}KB)`);
-            } else {
-              console.log(`✅ [BrowserSessionManager] Critical file present: ${file} (${Math.round(stats.size/1024)}KB)`);
-            }
-
-            // Compare source vs copied file sizes to verify copy integrity
-            if (fs.existsSync(sourceFilePath)) {
-              const sourceStats = await fs.promises.stat(sourceFilePath);
-              const sizeRatio = stats.size / sourceStats.size;
-              if (sizeRatio < 0.9 || sizeRatio > 1.1) {
-                console.warn(`⚠️ [BrowserSessionManager] Size mismatch for ${file}: source ${sourceStats.size} vs copied ${stats.size}`);
-              } else {
-                console.log(`✅ [BrowserSessionManager] Verified copy integrity: ${file} (${Math.round(sizeRatio*100)}% match)`);
-              }
-            }
-          } else {
-            console.warn(`⚠️ [BrowserSessionManager] Critical file is empty: ${file}`);
-          }
-        } else {
-          console.warn(`⚠️ [BrowserSessionManager] Critical file missing: ${file}`);
-        }
-        profileDiagnostics.totalFiles++;
-      } catch (error) {
-        console.warn(`⚠️ [BrowserSessionManager] Error checking ${file}: ${error}`);
-      }
-    }
-
-    // Check for session-specific data
-    const sessionFiles = ['Current Session', 'Current Tabs', 'Sessions'];
-    for (const file of sessionFiles) {
-      const filePath = path.join(sessionProfilePath, file);
-      if (fs.existsSync(filePath)) {
-        const stats = await fs.promises.stat(filePath);
-        if (stats.size > 0) {
-          profileDiagnostics.sessionData = true;
-          console.log(`✅ [BrowserSessionManager] Session data found: ${file} (${Math.round(stats.size/1024)}KB)`);
-          break;
-        }
-      }
-    }
-
-    // Enhanced cookie data validation
-    const cookiesPath = path.join(sessionProfilePath, 'Cookies');
-    if (fs.existsSync(cookiesPath)) {
-      const stats = await fs.promises.stat(cookiesPath);
-      if (stats.size > 4096) { // More than just empty DB structure
-        profileDiagnostics.cookieData = true;
-        console.log(`✅ [BrowserSessionManager] Cookie data found: ${stats.size} bytes`);
-      }
-    }
-
-    // Log comprehensive validation results
-    console.log(`📊 [BrowserSessionManager] Profile validation results:`, {
-      sessionId: session.sessionId,
-      sourceProfile: profileDiagnostics.sourceProfile,
-      criticalFiles: `${profileDiagnostics.criticalFiles}/${profileDiagnostics.totalFiles}`,
-      hasSessionData: profileDiagnostics.sessionData,
-      hasCookieData: profileDiagnostics.cookieData,
-      hasLoginSessions: profileDiagnostics.loginSessions > 0,
-      profilePath: sessionProfilePath
-    });
-
-    if (profileDiagnostics.criticalFiles < 2) {
-      console.warn(`⚠️ [BrowserSessionManager] Profile validation warning: Only ${profileDiagnostics.criticalFiles} critical files found`);
-    } else if (profileDiagnostics.cookieData && profileDiagnostics.loginSessions > 0) {
-      console.log(`🎉 [BrowserSessionManager] Successfully validated profile with login sessions from ${profileDiagnostics.sourceProfile}`);
-    } else {
-      console.warn(`⚠️ [BrowserSessionManager] Profile has basic data but may lack login sessions`);
-    }
-  }
 
   async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false, browserProfileId?: string): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
@@ -530,7 +200,7 @@ export class BrowserSessionManager {
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''}`);
+    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headless: ${headless})`);
 
     // Always create a new independent browser instance for this session
     return await this.createConcurrentBrowserSession(sessionId, profileMode, headless, browserProfileId);
@@ -620,6 +290,7 @@ export class BrowserSessionManager {
           args: commonArgs,
           viewport: { width: 1280, height: 720 }
         });
+        console.log(`🌐 [BrowserSessionManager] Launched persistent context in ${headless ? 'headless' : 'headed'} mode`);
         page = context.pages()[0] || await context.newPage();
       } else {
         // Isolated mode - regular browser launch with temporary context
@@ -629,6 +300,7 @@ export class BrowserSessionManager {
           headless: headless,
           args: commonArgs
         });
+        console.log(`🌐 [BrowserSessionManager] Launched isolated browser in ${headless ? 'headless' : 'headed'} mode`);
         context = await browser.newContext({
           viewport: { width: 1280, height: 720 }
         });
@@ -658,10 +330,7 @@ export class BrowserSessionManager {
       await this.setupNetworkLogging(session);
       await this.setupConsoleLogging(session);
 
-      // Validate session and profile data
-      if (profileMode === 'existing') {
-        await this.validateProfileSession(session, sessionProfilePath);
-      }
+      // Profile validation not needed - Playwright manages all profile data internally
 
       console.log(`✅ [BrowserSessionManager] Concurrent browser session ready: ${sessionId} (mode: ${profileMode}, port: ${debuggingPort})`);
       return session;

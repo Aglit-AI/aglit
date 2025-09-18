@@ -30,37 +30,46 @@ interface SecureRemoteModalProps {
   agentName: string;
 }
 
-interface DomainVerificationResult {
+interface RSAVerificationResult {
   isVerified: boolean;
-  domain: string;
-  verificationMethod: 'cloudflare_cert' | 'tunnel_credentials' | 'none';
-  securityLevel: 'high' | 'medium' | 'low' | 'none';
+  subdomainHash: string;
+  verificationMethod: 'rsa_cryptographic';
+  securityLevel: 'high';
   warnings: string[];
   errors: string[];
   verifiedAt?: string;
+  publicKey?: string;
+  fingerprint?: string;
 }
 
 interface RemoteConfig {
-  subdomain: string;
+  subdomainHash: string;
+  publicKey: string;
+  privateKey: string;
+  fingerprint: string;
+  allowedAgents: string[];
   allowedPlatforms: ('claude-desktop' | 'openai-custom-actions')[];
 }
 
 type WizardStep =
   | 'security-warning'
-  | 'domain-verification'
+  | 'keypair-generation'
+  | 'cloudflare-registration'
   | 'agent-config'
-  | 'dns-setup'
   | 'platform-config'
   | 'final-review';
 
 export function SecureRemoteModal({ isOpen, onClose, agentId, agentName }: SecureRemoteModalProps) {
   const [currentStep, setCurrentStep] = useState<WizardStep>('security-warning');
-  const [domainVerification, setDomainVerification] = useState<DomainVerificationResult | null>(
+  const [rsaVerification, setRsaVerification] = useState<RSAVerificationResult | null>(
     null
   );
-  const [domainInput, setDomainInput] = useState('');
   const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>({
-    subdomain: '',
+    subdomainHash: '',
+    publicKey: '',
+    privateKey: '',
+    fingerprint: '',
+    allowedAgents: [agentId],
     allowedPlatforms: ['claude-desktop'],
   });
   const [loading, setLoading] = useState(false);
@@ -69,6 +78,8 @@ export function SecureRemoteModal({ isOpen, onClose, agentId, agentName }: Secur
   const [platformConfigs, setPlatformConfigs] = useState<Record<string, any>>({});
   const [dnsInstructions, setDnsInstructions] = useState<string>('');
   const [acknowledgedSecurity, setAcknowledgedSecurity] = useState(false);
+  const [tunnelInfo, setTunnelInfo] = useState<any>(null);
+  const [verificationChallenge, setVerificationChallenge] = useState<any>(null);
 
   // Hook for consistent keyboard shortcuts across input fields
   const { handleKeyDown } = useInputKeyboardShortcuts();
@@ -94,31 +105,122 @@ export function SecureRemoteModal({ isOpen, onClose, agentId, agentName }: Secur
     }
   }, [isOpen]);
 
-  // Auto-generate subdomain based on agent name
-  useEffect(() => {
-    if (agentId && !remoteConfig.subdomain) {
-      const cleanSubdomain = agentId
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, '-')
-        .substring(0, 20);
-      setRemoteConfig(prev => ({ ...prev, subdomain: cleanSubdomain }));
+  // Complete RSA workflow - from keypair generation to tunnel creation
+  const handleEnableRemotely = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      console.log('🚀 Starting RSA remote access setup for agent:', agentName);
+
+      // Step 1: Generate RSA keypair and register subdomain
+      console.log('🔑 Step 1: Generating RSA-4096 keypair...');
+      const registerResponse = await api.post('/domains/register', {
+        userId: 'default-user',
+        allowedAgents: [agentId]
+      });
+
+      if (!registerResponse.success) {
+        throw new Error(registerResponse.error || 'Failed to register subdomain');
+      }
+
+      const registration = registerResponse;
+      setRemoteConfig(prev => ({
+        ...prev,
+        subdomainHash: registration.subdomainHash,
+        publicKey: '', // Not returned for security
+        privateKey: '', // Not returned for security
+        fingerprint: registration.publicKeyFingerprint
+      }));
+
+      console.log(`✅ Step 1 Complete: Subdomain registered - ${registration.subdomain}`);
+      setCurrentStep('cloudflare-registration');
+
+      // Step 2: Generate verification challenge
+      console.log('🎯 Step 2: Generating verification challenge...');
+      const challengeResponse = await api.post('/domains/challenge', {
+        subdomainHash: registration.subdomainHash
+      });
+
+      if (!challengeResponse.success) {
+        throw new Error(challengeResponse.error || 'Failed to generate challenge');
+      }
+
+      setVerificationChallenge(challengeResponse.challenge);
+      console.log(`✅ Step 2 Complete: Challenge generated`);
+      setCurrentStep('agent-config');
+
+      // Step 3: Auto-verify challenge (RSA signature handled by backend)
+      console.log('✔️ Step 3: Verifying RSA signature...');
+      const verifyResponse = await api.post('/domains/verify', {
+        subdomainHash: registration.subdomainHash,
+        nonce: challengeResponse.challenge.nonce,
+        signature: 'auto-signed' // Backend handles RSA signing
+      });
+
+      if (!verifyResponse.success || !verifyResponse.verified) {
+        throw new Error(verifyResponse.error || 'RSA verification failed');
+      }
+
+      console.log(`✅ Step 3 Complete: RSA signature verified`);
+      setCurrentStep('platform-config');
+
+      // Step 4: Create secure tunnel
+      console.log('🌐 Step 4: Creating secure tunnel...');
+      const tunnelResponse = await api.post('/tunnels/create', {
+        subdomainHash: registration.subdomainHash,
+        agentId: agentId,
+        port: 8081,
+        allowedAgents: [agentId]
+      });
+
+      if (!tunnelResponse.success) {
+        throw new Error(tunnelResponse.error || 'Failed to create tunnel');
+      }
+
+      setTunnelInfo(tunnelResponse.tunnel);
+      console.log(`✅ Step 4 Complete: Tunnel created - ${tunnelResponse.tunnel.url}`);
+
+      // Step 5: Register with AgentRemoteStatusService
+      console.log('📡 Step 5: Starting status monitoring...');
+      // This will be handled automatically by the AgentRemoteStatusService
+
+      setCurrentStep('final-review');
+      console.log('🎉 RSA remote access setup completed successfully!');
+
+    } catch (error) {
+      console.error('❌ RSA remote access setup failed:', error);
+      setError(`Setup failed: ${error.message}`);
+    } finally {
+      setLoading(false);
     }
-  }, [agentId]);
+  };
 
   const securitySteps = [
     { id: 'security-warning', title: 'Security Warning', icon: ShieldAlert },
-    { id: 'domain-verification', title: 'Domain Verification', icon: Shield },
+    { id: 'keypair-generation', title: 'RSA Keypair Generation', icon: Lock },
+    { id: 'cloudflare-registration', title: 'Cloudflare Registration', icon: Cloud },
     { id: 'agent-config', title: 'Agent Configuration', icon: Settings },
-    { id: 'dns-setup', title: 'DNS Setup', icon: Globe },
     { id: 'platform-config', title: 'Platform Configuration', icon: Download },
     { id: 'final-review', title: 'Final Review', icon: Check },
   ];
 
   const getCurrentStepIndex = () => securitySteps.findIndex(step => step.id === currentStep);
 
-  const handleDomainVerification = async () => {
-    if (!domainInput.trim()) {
-      setError('Please enter a domain name');
+  // Check if remote access is already enabled
+  const isRemoteEnabled = remoteConfig.subdomainHash && tunnelInfo;
+
+  // Get remote access URL
+  const getRemoteUrl = () => {
+    if (remoteConfig.subdomainHash) {
+      return `https://${remoteConfig.subdomainHash}.aglit.ai`;
+    }
+    return null;
+  };
+
+  // Disable remote access and cleanup
+  const handleDisableRemotely = async () => {
+    if (!remoteConfig.subdomainHash) {
+      setError('No active remote configuration found');
       return;
     }
 
@@ -126,40 +228,37 @@ export function SecureRemoteModal({ isOpen, onClose, agentId, agentName }: Secur
     setError(null);
 
     try {
-      const response = await api.post('/system/verify-domain', { domain: domainInput.trim() });
-      setDomainVerification(response.verification);
+      console.log('🗑️ Disabling remote access for subdomain:', remoteConfig.subdomainHash);
 
-      if (response.verification.isVerified) {
-        setCurrentStep('agent-config');
-      } else {
-        setError('Domain verification failed. Please follow the authentication instructions.');
+      // Stop tunnel if active
+      if (tunnelInfo) {
+        await api.delete(`/tunnels/${tunnelInfo.id}`);
+        console.log('✅ Tunnel stopped');
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Domain verification failed');
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const handleAgentConfiguration = async () => {
-    setLoading(true);
-    setError(null);
+      // Revoke subdomain registration
+      await api.delete(`/domains/${remoteConfig.subdomainHash}`);
+      console.log('✅ Subdomain registration revoked');
 
-    try {
-      const response = await api.post('/system/configure-agent-remote', {
-        agentId,
-        domain: domainInput,
-        config: remoteConfig,
+      // Reset state
+      setRemoteConfig({
+        subdomainHash: '',
+        publicKey: '',
+        privateKey: '',
+        fingerprint: '',
+        allowedAgents: [agentId],
+        allowedPlatforms: ['claude-desktop']
       });
+      setTunnelInfo(null);
+      setVerificationChallenge(null);
+      setCurrentStep('security-warning');
 
-      if (response.success) {
-        setCurrentStep('dns-setup');
-        // Load DNS instructions
-        const dnsResponse = await api.get(`/system/dns-instructions/${agentId}?provider=generic`);
-        setDnsInstructions(dnsResponse.instructions);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Agent configuration failed');
+      console.log('🔒 Remote access disabled successfully');
+      onClose();
+
+    } catch (error) {
+      console.error('❌ Failed to disable remote access:', error);
+      setError(`Failed to disable: ${error.message}`);
     } finally {
       setLoading(false);
     }
