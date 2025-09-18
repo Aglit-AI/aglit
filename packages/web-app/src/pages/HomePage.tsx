@@ -109,7 +109,7 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="relative flex min-h-screen flex-col overflow-hidden text-neutral-900">
+    <div className="relative flex min-h-screen flex-col text-neutral-900">
       <div className="absolute inset-0 -z-10 bg-gradient-to-br from-sky-50 via-white to-slate-100" aria-hidden />
       <div className="absolute inset-y-0 right-0 -z-10 w-2/3 bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.45),_transparent_55%)]" aria-hidden />
       <div className="absolute inset-y-0 left-0 -z-10 w-1/2 bg-[radial-gradient(circle_at_bottom,_rgba(37,99,235,0.35),_transparent_60%)]" aria-hidden />
@@ -209,17 +209,6 @@ export function HomePage() {
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
-              {stats.map(stat => (
-                <div
-                  key={stat.label}
-                  className="rounded-2xl border border-white/70 bg-white/80 p-5 text-center shadow-sm backdrop-blur"
-                >
-                  <p className="text-2xl font-semibold text-neutral-900 sm:text-3xl">{stat.value}</p>
-                  <p className="text-sm text-neutral-500">{stat.label}</p>
-                </div>
-              ))}
-            </div>
           </div>
         </section>
 
