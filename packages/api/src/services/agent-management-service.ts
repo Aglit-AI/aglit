@@ -1,30 +1,22 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
-import { injectable, inject } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 
 import {
-  UpdatedChatContext,
-  CallToolRequest,
-  CallToolResult,
-  CallToolResultChunk,
-  TextContent,
   AgentConfig,
   AgentToolContext,
-  AgentConfigHelpers,
-  ToolName,
   AgentVersion,
-  AgentVersionHistory,
   AgentVersionDelta,
-  VersionChange,
-  CompareVersionsRequest,
-  CompareVersionsResponse
+  AgentVersionHistory,
+  CallToolResult,
+  ToolName,
+  VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import { ToolRegistry } from '../tools/tool-registry';
-import { StorageManager } from './storage-manager';
 import { BackgroundExecutionManager } from './background-execution-manager';
+import { StorageManager } from './storage-manager';
 
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
@@ -87,7 +79,7 @@ const AGENT_BUILDER: AgentConfig = {
 const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
 {
   id: 'web-development-agent-claude',
-  name: 'Web Development Agent (Claude)',
+  name: 'Web Dev (Claude)',
   description:
     'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
@@ -176,7 +168,7 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
 
 const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
   id: 'web-development-agent-codex',
-  name: 'Web Development Agent (Codex)',
+  name: 'Web Dev (Codex)',
   description:
     'You are a modern web development specialist powered by Codex CLI and comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to package managers, build tools, testing frameworks, and browser automation for complete development workflows. Your Codex integration provides secure, project-scoped development with configurable security settings.',
   model: 'qwen3:4b-instruct',
@@ -1204,7 +1196,7 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
 
-      // Parse MCP-compliant request body 
+      // Parse MCP-compliant request body
       const { params } = req.body as any; // CallToolRequest has params structure
       const { name: toolName, arguments: args = {} } = params;
       const { _meta = {} } = req.body as any;
