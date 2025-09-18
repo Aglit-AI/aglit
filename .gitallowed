@@ -1,0 +1,5 @@
+# Allowed patterns for git-secrets
+# These are safe patterns that should not trigger alerts
+
+# Documentation examples with placeholder credentials
+GOCSPX-your-client-secret
