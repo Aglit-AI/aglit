@@ -3,15 +3,18 @@ import { defineConfig } from 'vite';
 import eslint from 'vite-plugin-eslint';
 import path from 'path';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
-    eslint({
-      include: ['src/**/*.ts', 'src/**/*.tsx'],
-      exclude: ['node_modules/**', 'dist/**', 'dist-electron/**'],
-      failOnError: false,
-      failOnWarning: false,
-    }),
+    // Only include ESLint during development, not during production builds
+    ...(mode === 'development' ? [
+      eslint({
+        include: ['src/**/*.ts', 'src/**/*.tsx'],
+        exclude: ['node_modules/**', 'dist/**', 'dist-electron/**'],
+        failOnError: false,
+        failOnWarning: false,
+      })
+    ] : []),
   ],
   server: {
     port: 5173,
@@ -45,4 +48,4 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ['electron'],
   },
-});
+}));
