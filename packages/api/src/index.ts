@@ -15,12 +15,10 @@ export { createSetupRouter } from './routers/setup-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createOAuthRouter } from './routers/oauth-router';
-export { createRemoteMCPRouter } from './routers/remote-mcp-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createSecureExternalMCPRouter } from './routers/external-mcp-router';
 export { createOAuthServerRouter } from './routers/oauth-server-router';
 export { createDomainRouter } from './routers/domain-router';
-export { createTunnelRouter } from './routers/tunnel-router';
 
 // Export core services
 export { ChatService } from './services/chat-service';
@@ -43,6 +41,7 @@ export { DomainVerificationService } from './services/domain-verification-servic
 export { CloudflareTunnelService } from './services/cloudflare-tunnel-service';
 export { RSAKeyManager } from './services/rsa-key-manager-service';
 export { AgentRemoteStatusService } from './services/agent-remote-status-service';
+export { RemoteMCPService } from './services/remote-mcp-service';
 
 // Export tools and utilities
 export { OAuthManager } from './tools/auth/oauth-manager';

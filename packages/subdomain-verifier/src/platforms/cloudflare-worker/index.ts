@@ -8,9 +8,7 @@
 import { VerificationService } from '../../core/services/verification.service';
 import { createCloudflareKVStorage } from '../../storage/cloudflare-kv.storage';
 import {
-  SubdomainRegistrationRequest,
-  ChallengeRequest,
-  SignatureVerificationRequest
+  SubdomainRegistrationRequest
 } from '../../core/models';
 
 // Cloudflare Workers types
@@ -30,11 +28,10 @@ declare global {
 
 export interface Env {
   // KV namespace binding (configured in wrangler.toml)
-  SUBDOMAIN_VERIFIER_KV: KVNamespace;
+  SUBDOMAIN_REGISTRY: KVNamespace;
 
   // Optional environment variables
   DEBUG?: string;
-  CHALLENGE_EXPIRY_MINUTES?: string;
   RATE_LIMIT_WINDOW_MINUTES?: string;
   MAX_REQUESTS_PER_WINDOW?: string;
 }
@@ -99,9 +96,8 @@ export default {
       }
 
       // Initialize storage and service
-      const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_VERIFIER_KV');
+      const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_REGISTRY');
       const verificationService = new VerificationService(storage, {
-        challengeExpiryMinutes: env.CHALLENGE_EXPIRY_MINUTES ? parseInt(env.CHALLENGE_EXPIRY_MINUTES) : 5,
         rateLimitWindowMinutes: env.RATE_LIMIT_WINDOW_MINUTES ? parseInt(env.RATE_LIMIT_WINDOW_MINUTES) : 15,
         maxRequestsPerWindow: env.MAX_REQUESTS_PER_WINDOW ? parseInt(env.MAX_REQUESTS_PER_WINDOW) : 100,
         debug: env.DEBUG === 'true'
@@ -137,17 +133,9 @@ export default {
 
           case '/verify':
             if (method === 'POST') {
-              const request_data = await parseJSON(request) as SignatureVerificationRequest;
-              const result = await verificationService.verifySignature(request_data);
+              const request_data = await parseJSON(request);
+              const result = await verificationService.verifyOwnership(request_data);
               return jsonResponse(result, result.verified ? 200 : 400);
-            }
-            break;
-
-          case '/challenge':
-            if (method === 'POST') {
-              const request_data = await parseJSON(request) as ChallengeRequest;
-              const result = await verificationService.createChallenge(request_data);
-              return jsonResponse(result, result.success ? 200 : 400);
             }
             break;
 
@@ -183,8 +171,7 @@ export default {
           description: 'Cryptographic subdomain verification service',
           endpoints: {
             'POST /api/v1/subdomain/register': 'Register a new subdomain',
-            'POST /api/v1/subdomain/challenge': 'Create verification challenge',
-            'POST /api/v1/subdomain/verify': 'Verify cryptographic signature',
+            'POST /api/v1/subdomain/verify': 'Verify ownership via RSA signature',
             'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
             'GET /api/v1/subdomain/status/:hash': 'Get subdomain status',
             'GET /health': 'Service health check'

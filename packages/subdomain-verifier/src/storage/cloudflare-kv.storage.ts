@@ -144,7 +144,7 @@ export class CloudflareKVStorage implements StorageInterface {
 /**
  * Factory function for creating CloudflareKV storage in Workers
  */
-export function createCloudflareKVStorage(env: any, namespaceName: string = 'SUBDOMAIN_VERIFIER_KV'): CloudflareKVStorage {
+export function createCloudflareKVStorage(env: any, namespaceName: string = 'SUBDOMAIN_REGISTRY'): CloudflareKVStorage {
   return new CloudflareKVStorage({
     namespace: namespaceName,
     env

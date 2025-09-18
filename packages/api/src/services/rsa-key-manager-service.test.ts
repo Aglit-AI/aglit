@@ -51,7 +51,7 @@ class CryptoTestUtils {
     return crypto.createHash(HASH_ALGORITHM)
       .update(keyData, 'utf8')
       .digest('hex')
-      .substring(0, 16);
+      .substring(0, 40);
   }
 
   static generateKeyFingerprint(publicKey: string): string {
@@ -150,7 +150,7 @@ describe('RSAKeyManager Security Tests', () => {
       expect(keypair.keySize).toBe(RSA_KEY_SIZE);
       expect(keypair.publicKey).toContain('-----BEGIN PUBLIC KEY-----');
       expect(keypair.privateKey).toContain('-----BEGIN PRIVATE KEY-----');
-      expect(keypair.subdomainHash).toMatch(/^[a-f0-9]{16}$/);
+      expect(keypair.subdomainHash).toMatch(/^[a-f0-9]{40}$/);
       expect(keypair.fingerprint).toMatch(/^[a-f0-9]{32}$/);
       expect(new Date(keypair.createdAt)).toBeInstanceOf(Date);
     });
@@ -407,9 +407,9 @@ describe('RSAKeyManager Security Tests', () => {
 
     it('should validate subdomain hash format strictly', async () => {
       const validHashes = [
-        'a1b2c3d4e5f67890',
-        '0123456789abcdef',
-        'ffffffffffffffff'
+        'a1b2c3d4e5f67890123456789abcdef01234567',
+        '0123456789abcdef0123456789abcdef01234567',
+        'ffffffffffffffffffffffffffffffffffffffff'
       ];
 
       const invalidHashes = [
@@ -423,11 +423,11 @@ describe('RSAKeyManager Security Tests', () => {
       ];
 
       for (const hash of validHashes) {
-        expect(hash).toMatch(/^[a-f0-9]{16}$/);
+        expect(hash).toMatch(/^[a-f0-9]{40}$/);
       }
 
       for (const hash of invalidHashes) {
-        expect(hash).not.toMatch(/^[a-f0-9]{16}$/);
+        expect(hash).not.toMatch(/^[a-f0-9]{40}$/);
       }
     });
 

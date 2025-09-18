@@ -1,7 +1,7 @@
 import EventEmitter from 'events';
 
 export interface CloudflareTunnelConfig {
-  domain: string; // e.g., "aglit.ai"
+  domain: string; // e.g., "mcp.aglit.ai"
   tunnelName: string; // e.g., "subdomain-verifier"
   verificationServiceUrl?: string;
   logLevel?: 'debug' | 'info' | 'warn' | 'error';
@@ -11,7 +11,7 @@ export interface CloudflareTunnelInfo {
   id: string;
   tunnelId: string; // Cloudflare tunnel UUID from API
   subdomain: string; // e.g., "abc123def456"
-  fullDomain: string; // e.g., "abc123def456.aglit.ai"
+  fullDomain: string; // e.g., "abc123def456.mcp.aglit.ai"
   targetPath: string; // e.g., "/agent-id/mcp"
   status: 'pending' | 'active' | 'error' | 'revoked';
   error?: string;
@@ -47,7 +47,7 @@ export class CloudflareTunnelService extends EventEmitter {
     this.debugMode = options?.debugMode || process.env.NODE_ENV === 'development';
     this.domain = options?.domain || process.env.CLOUDFLARE_DOMAIN || '';
     this.tunnelName = options?.tunnelName || process.env.CLOUDFLARE_TUNNEL_NAME || 'subdomain-verifier';
-    this.verificationServiceUrl = options?.verificationServiceUrl || process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit.ai';
+    this.verificationServiceUrl = options?.verificationServiceUrl || process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev';
   }
 
   async initialize(): Promise<void> {
@@ -84,11 +84,11 @@ export class CloudflareTunnelService extends EventEmitter {
 
     const tunnelInfo: CloudflareTunnelInfo = {
       id: tunnelInfoId,
-      tunnelId: '', // Will be populated by verification service
+      tunnelId: subdomainHash, // Use subdomain hash as tunnel ID for tracking
       subdomain: subdomainHash,
       fullDomain,
       targetPath,
-      status: 'pending',
+      status: 'pending', // Note: Actual tunnel creation would be manual or via future Cloudflare API integration
       config: {
         domain: this.domain,
         tunnelName: this.tunnelName,
@@ -100,82 +100,15 @@ export class CloudflareTunnelService extends EventEmitter {
     this.tunnels.set(tunnelInfoId, tunnelInfo);
     this.emit('tunnel-created', tunnelInfo);
 
-    try {
-      // Call verification service API to create tunnel
-      const verificationResult = await this.callVerificationServiceForTunnel(
-        subdomainHash,
-        agentId,
-        rsaProof,
-        port
-      );
+    this.log(`🔧 [Tunnel ${tunnelInfoId}] Local tunnel info created for: ${tunnelInfo.fullDomain}`);
+    this.log(`⚠️  [Tunnel ${tunnelInfoId}] Note: Actual tunnel creation requires manual Cloudflare setup`);
 
-      if (verificationResult.success && verificationResult.tunnelId) {
-        tunnelInfo.tunnelId = verificationResult.tunnelId;
-        tunnelInfo.status = 'active';
-        tunnelInfo.verificationResult = verificationResult;
-        this.log(`✅ [Tunnel ${tunnelInfoId}] Created via verification service: ${tunnelInfo.fullDomain}`);
-        this.emit('tunnel-established', tunnelInfo);
-      } else {
-        throw new Error(verificationResult.error || 'Verification service failed to create tunnel');
-      }
-
-      return tunnelInfo;
-    } catch (error) {
-      this.updateTunnelStatus(tunnelInfoId, 'error', error instanceof Error ? error.message : 'Unknown error');
-      throw error;
-    }
+    return tunnelInfo;
   }
 
-  /**
-   * Call the verification service API to create tunnel
-   */
-  private async callVerificationServiceForTunnel(
-    subdomainHash: string,
-    agentId: string,
-    rsaProof: { publicKey: string; signature: string; nonce: string },
-    port: number
-  ): Promise<{ success: boolean; tunnelId?: string; error?: string; ingressRules?: any[] }> {
-    try {
-      this.log(`🔐 [API] Calling verification service for subdomain: ${subdomainHash}.${this.domain}`);
-
-      // Dynamic import for node-fetch
-      const fetch = (await import('node-fetch')).default;
-
-      const response = await fetch(`${this.verificationServiceUrl}/api/v1/tunnel/create`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'Enterprise-Desktop-App/1.0'
-        },
-        body: JSON.stringify({
-          subdomain: subdomainHash,
-          agentId,
-          domain: this.domain,
-          targetPort: port,
-          rsaProof,
-          tunnelName: this.tunnelName
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`Verification service error: ${response.status} ${response.statusText}`);
-      }
-
-      const result = await response.json() as { success: boolean; tunnelId?: string; error?: string; ingressRules?: any[] };
-      this.log(`🔐 [API] Verification service response: ${result.success ? 'success' : 'failed'}`);
-
-      return result;
-    } catch (error) {
-      this.log(`❌ [API] Verification service call failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
-    }
-  }
 
   /**
-   * Close a tunnel via verification service API
+   * Close a tunnel (local tracking only)
    */
   async closeTunnel(tunnelInfoId: string): Promise<void> {
     const tunnelInfo = this.tunnels.get(tunnelInfoId);
@@ -183,80 +116,27 @@ export class CloudflareTunnelService extends EventEmitter {
       throw new Error(`Tunnel ${tunnelInfoId} not found`);
     }
 
-    this.log(`🛑 [Tunnel ${tunnelInfoId}] Closing tunnel via verification service...`);
-
-    try {
-      // Call verification service to revoke tunnel
-      const result = await this.callVerificationServiceRevoke(tunnelInfo.subdomain, 'user_requested');
-
-      if (result.success) {
-        this.tunnels.delete(tunnelInfoId);
-        this.log(`✅ [Tunnel ${tunnelInfoId}] Successfully closed via verification service`);
-        this.emit('tunnel-closed', tunnelInfo);
-      } else {
-        throw new Error(result.error || 'Failed to revoke tunnel via verification service');
-      }
-    } catch (error) {
-      this.log(`❌ [Tunnel ${tunnelInfoId}] Error closing: ${error}`);
-      throw error;
-    }
+    this.log(`🛑 [Tunnel ${tunnelInfoId}] Closing local tunnel tracking...`);
+    this.tunnels.delete(tunnelInfoId);
+    this.log(`✅ [Tunnel ${tunnelInfoId}] Local tunnel tracking removed`);
+    this.emit('tunnel-closed', tunnelInfo);
   }
 
-  /**
-   * Call verification service to revoke tunnel
-   */
-  private async callVerificationServiceRevoke(subdomainHash: string, reason: string): Promise<{ success: boolean; error?: string }> {
-    try {
-      const fetch = (await import('node-fetch')).default;
-
-      const response = await fetch(`${this.verificationServiceUrl}/api/v1/tunnel/revoke`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'Enterprise-Desktop-App/1.0'
-        },
-        body: JSON.stringify({
-          subdomain: subdomainHash,
-          reason
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`Verification service error: ${response.status} ${response.statusText}`);
-      }
-
-      return await response.json() as { success: boolean; error?: string };
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
-    }
-  }
 
   /**
-   * Close all tunnels via verification service
+   * Close all tunnels (local tracking only)
    */
   async closeAllTunnels(): Promise<void> {
-    this.log('🛑 Closing all tunnels via verification service...');
+    this.log('🛑 Closing all local tunnel tracking...');
 
     const tunnelIds = Array.from(this.tunnels.keys());
-    const errors: string[] = [];
 
-    // Close each tunnel via verification service
+    // Close each tunnel (local tracking only)
     for (const tunnelId of tunnelIds) {
-      try {
-        await this.closeTunnel(tunnelId);
-      } catch (error) {
-        errors.push(`Tunnel ${tunnelId}: ${error instanceof Error ? error.message : 'Unknown error'}`);
-      }
+      await this.closeTunnel(tunnelId);
     }
 
-    if (errors.length > 0) {
-      this.log(`⚠️ Some tunnels failed to close: ${errors.join(', ')}`);
-    } else {
-      this.log(`✅ All ${tunnelIds.length} tunnels closed successfully`);
-    }
+    this.log(`✅ All ${tunnelIds.length} local tunnel tracking cleared`);
   }
 
   listTunnels(): CloudflareTunnelInfo[] {
@@ -296,7 +176,7 @@ export class CloudflareTunnelService extends EventEmitter {
   }
 
   /**
-   * Test tunnel connectivity via verification service
+   * Test tunnel connectivity (local tracking only)
    */
   async testTunnel(tunnelInfoId: string): Promise<{ success: boolean; latency?: number; error?: string }> {
     const tunnel = this.tunnels.get(tunnelInfoId);
@@ -304,32 +184,15 @@ export class CloudflareTunnelService extends EventEmitter {
       return { success: false, error: 'Tunnel not found' };
     }
 
-    if (tunnel.status !== 'active') {
-      return { success: false, error: `Tunnel status is ${tunnel.status}` };
-    }
+    // For local tracking mode, just verify the tunnel info exists and update heartbeat
+    this.updateTunnelHeartbeat(tunnelInfoId);
+    this.log(`🔍 [Tunnel ${tunnelInfoId}] Local tracking verified for: ${tunnel.fullDomain}`);
 
-    try {
-      const startTime = Date.now();
-      const fetch = (await import('node-fetch')).default;
-      const response = await fetch(`https://${tunnel.fullDomain}/health`, {
-        method: 'GET'
-        // Note: timeout is not a standard fetch option, consider using AbortController for timeout
-      });
-
-      const latency = Date.now() - startTime;
-
-      if (response.ok) {
-        this.updateTunnelHeartbeat(tunnelInfoId);
-        return { success: true, latency };
-      } else {
-        return { success: false, error: `HTTP ${response.status}` };
-      }
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
-    }
+    return {
+      success: true,
+      latency: 0,
+      error: 'Note: Tunnel testing requires actual Cloudflare tunnel setup'
+    };
   }
 
   /**
@@ -384,6 +247,7 @@ export class CloudflareTunnelService extends EventEmitter {
     this.debugMode = enabled;
     this.log(`Debug mode ${enabled ? 'enabled' : 'disabled'}`);
   }
+
 
   /**
    * Log message if debug mode is enabled

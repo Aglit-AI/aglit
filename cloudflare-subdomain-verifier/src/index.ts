@@ -74,6 +74,11 @@ export default {
         return await handleSubdomainAPI(request, env, corsHeaders);
       }
 
+      // User subdomain routing (*.mcp.aglit.ai)
+      if (url.hostname.endsWith('.mcp.aglit.ai') && url.hostname !== 'mcp.aglit.ai') {
+        return await handleUserSubdomainRouting(request, env, corsHeaders);
+      }
+
       // Health check endpoint
       if (url.pathname === '/health') {
         return createSuccessResponse({
@@ -231,11 +236,11 @@ async function handleRegister(
       { expirationTtl: 365 * 24 * 60 * 60 }
     );
 
-    console.log(`✅ Registered subdomain: ${body.subdomain}.aglit.ai for user: ${body.userId}`);
+    console.log(`✅ Registered subdomain: ${body.subdomain}.mcp.aglit.ai for user: ${body.userId}`);
 
     return createSuccessResponse({
       registrationId: body.subdomain,
-      subdomain: `${body.subdomain}.aglit.ai`,
+      subdomain: `${body.subdomain}.mcp.aglit.ai`,
       status: 'registered',
       allowedAgents: registration.allowedAgents
     }, corsHeaders);
@@ -368,18 +373,18 @@ async function handleVerify(
       // Clean up challenge
       await env.SUBDOMAIN_KV.delete(`challenge:${body.nonce}`);
 
-      console.log(`✅ Signature verified for subdomain: ${challenge.subdomainHash}.aglit.ai`);
+      console.log(`✅ Signature verified for subdomain: ${challenge.subdomainHash}.mcp.aglit.ai`);
 
       return createSuccessResponse({
         verified: true,
-        subdomain: `${challenge.subdomainHash}.aglit.ai`,
+        subdomain: `${challenge.subdomainHash}.mcp.aglit.ai`,
         userId: registration.userId,
         allowedAgents: registration.allowedAgents,
         verifiedAt: registration.lastVerified
       }, corsHeaders);
 
     } else {
-      console.log(`❌ Signature verification failed for subdomain: ${challenge.subdomainHash}.aglit.ai`);
+      console.log(`❌ Signature verification failed for subdomain: ${challenge.subdomainHash}.mcp.aglit.ai`);
 
       return createSuccessResponse({
         verified: false,
@@ -424,7 +429,7 @@ async function handleStatus(
     const registration = JSON.parse(registrationData) as SubdomainRegistration;
 
     return createSuccessResponse({
-      subdomain: `${subdomain}.aglit.ai`,
+      subdomain: `${subdomain}.mcp.aglit.ai`,
       status: registration.status,
       registeredAt: registration.registeredAt,
       lastVerified: registration.lastVerified,
@@ -476,10 +481,10 @@ async function handleRevoke(
       JSON.stringify(registration)
     );
 
-    console.log(`🚨 Revoked subdomain: ${body.subdomain}.aglit.ai - Reason: ${body.reason}`);
+    console.log(`🚨 Revoked subdomain: ${body.subdomain}.mcp.aglit.ai - Reason: ${body.reason}`);
 
     return createSuccessResponse({
-      subdomain: `${body.subdomain}.aglit.ai`,
+      subdomain: `${body.subdomain}.mcp.aglit.ai`,
       status: 'revoked',
       reason: body.reason,
       revokedAt: new Date().toISOString()
@@ -508,7 +513,7 @@ async function generateSubdomainHash(publicKey: string): Promise<string> {
     .map(b => b.toString(16).padStart(2, '0'))
     .join('');
 
-  return hashHex.substring(0, 16); // 64-bit collision resistance
+  return hashHex.substring(0, 40); // 160-bit collision resistance
 }
 
 /**
@@ -690,6 +695,82 @@ function createErrorResponse(
 /**
  * Generate API documentation
  */
+/**
+ * Handle user subdomain routing (*.mcp.aglit.ai)
+ * Routes user subdomains to their localhost via tunnel information
+ */
+async function handleUserSubdomainRouting(
+  request: Request,
+  env: Env,
+  corsHeaders: any
+): Promise<Response> {
+  try {
+    const url = new URL(request.url);
+
+    // Extract subdomain hash from hostname (e.g., abc123...def.mcp.aglit.ai)
+    const hostname = url.hostname;
+    const subdomainHash = hostname.replace('.mcp.aglit.ai', '');
+
+    console.log(`🔗 [USER-ROUTING] Routing request for subdomain: ${subdomainHash}`);
+
+    // Look up subdomain registration
+    const registration = await env.SUBDOMAIN_KV.get(`subdomain:${subdomainHash}`);
+    if (!registration) {
+      console.log(`❌ [USER-ROUTING] Subdomain not registered: ${subdomainHash}`);
+      return createErrorResponse('Subdomain not found', 404, corsHeaders);
+    }
+
+    const subdomainData: SubdomainRegistration = JSON.parse(registration);
+
+    // Check if subdomain is active
+    if (subdomainData.status !== 'active') {
+      console.log(`❌ [USER-ROUTING] Subdomain not active: ${subdomainHash}, status: ${subdomainData.status}`);
+      return createErrorResponse('Subdomain not active', 403, corsHeaders);
+    }
+
+    // Look up tunnel information
+    const tunnelKey = `tunnel:${subdomainHash}`;
+    const tunnelInfo = await env.SUBDOMAIN_KV.get(tunnelKey);
+
+    if (!tunnelInfo) {
+      console.log(`❌ [USER-ROUTING] No tunnel configured for subdomain: ${subdomainHash}`);
+      return createErrorResponse('Tunnel not configured', 503, corsHeaders);
+    }
+
+    const tunnel = JSON.parse(tunnelInfo);
+    const targetUrl = `http://localhost:${tunnel.targetPort}${url.pathname}${url.search}`;
+
+    console.log(`🚀 [USER-ROUTING] Proxying to: ${targetUrl}`);
+
+    // Proxy the request to the user's localhost
+    try {
+      const proxyRequest = new Request(targetUrl, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body
+      });
+
+      const response = await fetch(proxyRequest);
+
+      // Update access count
+      subdomainData.accessCount = (subdomainData.accessCount || 0) + 1;
+      subdomainData.lastVerified = new Date().toISOString();
+      await env.SUBDOMAIN_KV.put(`subdomain:${subdomainHash}`, JSON.stringify(subdomainData));
+
+      console.log(`✅ [USER-ROUTING] Successfully proxied request for ${subdomainHash}`);
+      return response;
+
+    } catch (proxyError) {
+      console.log(`❌ [USER-ROUTING] Proxy error for ${subdomainHash}:`, proxyError);
+      return createErrorResponse('Service unavailable', 503, corsHeaders);
+    }
+
+  } catch (error) {
+    console.error('❌ [USER-ROUTING] Routing error:', error);
+    return createErrorResponse('Internal routing error', 500, corsHeaders);
+  }
+}
+
 function generateAPIDocumentation(): string {
   return `<!DOCTYPE html>
 <html>

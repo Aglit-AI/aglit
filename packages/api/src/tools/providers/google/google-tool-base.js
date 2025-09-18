@@ -1,0 +1,276 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GoogleToolBase = void 0;
+const googleapis_1 = require("googleapis");
+/**
+ * Abstract base class for Google tools providing common functionality
+ */
+class GoogleToolBase {
+    constructor() {
+        this.name = 'Google Tools';
+        this.requiresAuth = true;
+    }
+    /**
+     * Create authenticated Google API client
+     */
+    createAuthClient(userConnection) {
+        if (!userConnection?.tokens) {
+            throw this.createScopeRequiredError();
+        }
+        const auth = new googleapis_1.google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
+        auth.setCredentials({
+            access_token: userConnection.tokens.accessToken,
+            refresh_token: userConnection.tokens.refreshToken,
+        });
+        return auth;
+    }
+    /**
+     * Create MCP success response with structured data
+     */
+    createSuccessResult(data) {
+        // Return standard format - MCP server will handle Claude Desktop formatting
+        if (Array.isArray(data) && data.length > 0) {
+            // For arrays, return formatted text
+            const markdownText = `### Items (${data.length})\n\nFound ${data.length} items`;
+            return {
+                content: [{
+                        type: 'text',
+                        text: markdownText
+                    }],
+                is_error: false,
+                structuredContent: { items: data },
+                _meta: {
+                    toolResult: data,
+                    toolName: this.toolId
+                }
+            };
+        }
+        if (data && typeof data === 'object' && data.files) {
+            // Handle {files: [...]} structure with markdown formatting
+            let markdownText = `### Google Drive (${data.files.length} item${data.files.length === 1 ? '' : 's'})\n\n`;
+            // Add each file with markdown formatting
+            data.files.slice(0, 10).forEach((file, index) => {
+                const fileIcon = this.getFileIcon(file.mimeType);
+                const fileSize = file.size ? Math.round(parseInt(file.size) / 1024) + ' KB' : 'Unknown size';
+                const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString() : '';
+                const owner = file.owners?.[0]?.displayName || 'Unknown';
+                markdownText += `${index + 1}. ${fileIcon} **${file.name || 'Unnamed file'}**\n`;
+                markdownText += `   📊 Size: ${fileSize} | 📅 Modified: ${modified} | 👤 Owner: ${owner}\n`;
+                if (file.driveUrl) {
+                    markdownText += `   🔗 [Open in Google Drive](${file.driveUrl})\n`;
+                }
+                markdownText += `\n`;
+            });
+            if (data.files.length > 10) {
+                markdownText += `*... and ${data.files.length - 10} more files*\n`;
+            }
+            return {
+                content: [{
+                        type: 'text',
+                        text: markdownText
+                    }],
+                is_error: false,
+                structuredContent: data.files, // Keep for web UI compatibility
+                _meta: {
+                    toolResult: data,
+                    toolName: this.toolId,
+                    contentType: 'file_list'
+                }
+            };
+        }
+        if (data && typeof data === 'object' && data.messages) {
+            // Handle {messages: [...]} structure with markdown formatting
+            let markdownText = `### Gmail Messages (${data.messages.length} item${data.messages.length === 1 ? '' : 's'})\n\n`;
+            // Add each message with markdown formatting
+            data.messages.slice(0, 10).forEach((msg, index) => {
+                const subject = msg.subject || '(No Subject)';
+                const from = msg.from || 'Unknown sender';
+                const date = msg.date ? new Date(msg.date).toLocaleDateString() : '';
+                const snippet = msg.snippet ? msg.snippet.substring(0, 150) : '';
+                markdownText += `${index + 1}. 📧 **${subject}**\n`;
+                markdownText += `   👤 From: ${from} | 📅 Date: ${date}\n`;
+                if (snippet) {
+                    markdownText += `   💬 "${snippet}${snippet.length >= 150 ? '...' : ''}"\n`;
+                }
+                markdownText += `\n`;
+            });
+            if (data.messages.length > 10) {
+                markdownText += `*... and ${data.messages.length - 10} more messages*\n`;
+            }
+            return {
+                content: [{
+                        type: 'text',
+                        text: markdownText
+                    }],
+                is_error: false,
+                structuredContent: data.messages, // Keep for web UI compatibility
+                _meta: {
+                    toolResult: data,
+                    toolName: this.toolId,
+                    contentType: 'message_list'
+                }
+            };
+        }
+        // Fallback for other data types
+        return {
+            content: [{
+                    type: 'text',
+                    text: `### Tool Result\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
+                }],
+            is_error: false,
+            structuredContent: data,
+            _meta: {
+                toolResult: data,
+                toolName: this.toolId
+            }
+        };
+    }
+    /**
+     * Get file icon based on MIME type
+     */
+    getFileIcon(mimeType) {
+        if (!mimeType)
+            return '📄';
+        if (mimeType.includes('document'))
+            return '📝';
+        if (mimeType.includes('spreadsheet'))
+            return '📊';
+        if (mimeType.includes('presentation'))
+            return '📽️';
+        if (mimeType.includes('pdf'))
+            return '📕';
+        if (mimeType.includes('image'))
+            return '🖼️';
+        if (mimeType.includes('video'))
+            return '🎬';
+        if (mimeType.includes('audio'))
+            return '🎵';
+        if (mimeType.includes('folder'))
+            return '📁';
+        return '📄';
+    }
+    /**
+     * Create MCP error response
+     */
+    createErrorResult(error, meta) {
+        const content = {
+            type: 'text',
+            text: error
+        };
+        return {
+            content: [content],
+            is_error: true,
+            _meta: meta
+        };
+    }
+    /**
+     * Create SCOPE_REQUIRED error for OAuth
+     */
+    createScopeRequiredError() {
+        const scopeError = new Error('SCOPE_REQUIRED');
+        scopeError.scopeError = {
+            requiredScope: this.requiredScope,
+            providerId: 'google',
+            message: `This tool requires Google ${this.getServiceName()} access.`,
+        };
+        return scopeError;
+    }
+    /**
+     * Handle Google API errors with proper MCP format
+     */
+    handleGoogleApiError(error) {
+        console.error(`📧 ${this.toolName} error:`, error);
+        if (error.code === 401 || error.code === 403) {
+            throw this.createScopeRequiredError();
+        }
+        if (error.code === 404) {
+            return this.createErrorResult('Resource not found');
+        }
+        if (error.code === 400) {
+            const isParamError = error.message?.includes('Invalid value') ||
+                error.message?.includes('pageSize') ||
+                error.message?.includes('parameter');
+            if (isParamError) {
+                return this.createErrorResult(`Invalid parameters: ${error.message}`, { errorType: 'parameter_error' });
+            }
+        }
+        return this.createErrorResult(`${this.getServiceName()} API error: ${error.message || 'Unknown error'}`, { errorType: 'api_error', code: error.code });
+    }
+    /**
+     * Get service name for error messages
+     */
+    getServiceName() {
+        if (this.toolId.includes('drive'))
+            return 'Drive';
+        if (this.toolId.includes('calendar'))
+            return 'Calendar';
+        if (this.toolId.includes('gmail'))
+            return 'Gmail';
+        return 'Google';
+    }
+    /**
+     * Generate signed download URL for Google Drive files
+     */
+    generateSignedDownloadUrl(auth, fileId, fileName) {
+        try {
+            const accessToken = auth.credentials?.access_token;
+            if (!accessToken) {
+                return `https://drive.google.com/uc?export=download&id=${fileId}`;
+            }
+            return `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&access_token=${accessToken}`;
+        }
+        catch (error) {
+            return `https://drive.google.com/uc?export=download&id=${fileId}`;
+        }
+    }
+    /**
+     * Generate signed preview URL for Google Drive files
+     */
+    generateSignedPreviewUrl(auth, fileId, fileName) {
+        try {
+            const accessToken = auth.credentials?.access_token;
+            if (!accessToken) {
+                return `https://drive.google.com/file/d/${fileId}/preview`;
+            }
+            // Use the same default port as the Express server (8081)
+            const serverPort = process.env.SERVER_PORT || '8081';
+            const serverHost = process.env.SERVER_HOST || 'localhost';
+            return `http://${serverHost}:${serverPort}/proxy/preview/google/${fileId}?access_token=${accessToken}&user_id=default-user`;
+        }
+        catch (error) {
+            return `https://drive.google.com/file/d/${fileId}/preview`;
+        }
+    }
+    /**
+     * Get tool definition for registration
+     */
+    getToolDefinition() {
+        return {
+            id: this.toolId,
+            name: this.toolName,
+            description: this.toolDescription,
+            category: 'google',
+            providerId: 'google',
+            requiresAuth: true,
+            inputSchema: this.getInputSchema(),
+            outputSchema: this.getOutputSchema(),
+            execute: this.execute.bind(this)
+        };
+    }
+    /**
+     * Get single tool as array for ToolProvider interface
+     */
+    getTools() {
+        return [this.getToolDefinition()];
+    }
+    /**
+     * Execute tool by name for ToolProvider interface
+     */
+    async executeTool(toolName, args, userConnection, context) {
+        if (toolName !== this.toolId) {
+            throw new Error(`Unknown tool: ${toolName}`);
+        }
+        return await this.execute(args, userConnection);
+    }
+}
+exports.GoogleToolBase = GoogleToolBase;

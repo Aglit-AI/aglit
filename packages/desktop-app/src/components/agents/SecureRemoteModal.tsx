@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { X, Shield, Globe, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { X, Shield, Globe, Check, AlertCircle, Loader2, Copy, ExternalLink } from 'lucide-react';
 
 import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentRemoteStatus } from '../../hooks/useAgentRemoteStatus';
-import { useDomainSetup } from '../../hooks/useDomainSetup';
+import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
+import { useAgentStore } from '../../stores/agentStore';
 
 interface SecureRemoteModalProps {
   agent: AgentConfig;
@@ -16,8 +17,10 @@ type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error';
 
 export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureRemoteModalProps) {
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
+  const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
 
   const { isOnline, lastHeartbeat, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
+  const { setAgentRemoteAccess } = useAgentStore();
   const {
     setupRemoteAccess,
     reset: resetDomainSetup,
@@ -54,6 +57,10 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
       startMonitoring();
       const timer = setTimeout(() => {
         setCurrentStep('success');
+        // Update agent store with remote access state
+        if (remoteAccessResult && agent) {
+          setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain);
+        }
         onSuccess?.();
       }, 1000);
 
@@ -66,11 +73,14 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
       setCurrentStep('error');
       stopMonitoring();
     }
-  }, [domainStatus, onSuccess, startMonitoring, stopMonitoring]);
+  }, [domainStatus, onSuccess, startMonitoring, stopMonitoring, remoteAccessResult, agent, setAgentRemoteAccess]);
 
-  const handleEnableRemote = useCallback(() => {
+  const handleEnableRemote = useCallback(async () => {
     if (domainStatus === 'running') return;
-    void setupRemoteAccess();
+    const result = await setupRemoteAccess();
+    if (result) {
+      setRemoteAccessResult(result);
+    }
   }, [domainStatus, setupRemoteAccess]);
 
   const handleRetry = useCallback(() => {
@@ -201,6 +211,36 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                   Your agent is now accessible remotely with secure encryption.
                 </p>
               </div>
+
+              {remoteAccessResult && (
+                <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-2">
+                      <Globe className="h-4 w-4 text-blue-600" />
+                      <span className="text-sm font-medium text-blue-900">Public URL</span>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        onClick={() => navigator.clipboard.writeText(`https://${remoteAccessResult.domain}`)}
+                        className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
+                        title="Copy URL"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => window.open(`https://${remoteAccessResult.domain}`, '_blank')}
+                        className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
+                        title="Open in browser"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-sm text-blue-800 mt-2 font-mono bg-blue-100 px-2 py-1 rounded">
+                    https://{remoteAccessResult.domain}
+                  </p>
+                </div>
+              )}
 
               {isOnline && (
                 <div className="p-3 bg-green-50 rounded-lg">

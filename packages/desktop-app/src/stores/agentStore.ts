@@ -45,6 +45,8 @@ export interface Agent {
   categories?: string[]; // Array of category tags for the agent
   isDefault?: boolean; // Whether this is a default/system agent
   tags?: string[]; // General purpose tags for the agent
+  remoteAccessEnabled?: boolean; // Whether remote access is enabled for this agent
+  remoteAccessDomain?: string; // The public domain for remote access
 }
 
 interface AgentState {
@@ -65,6 +67,7 @@ interface AgentState {
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
+  setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string) => void;
   refreshAgents: () => Promise<void>;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
@@ -264,6 +267,19 @@ export const useAgentStore = create<AgentState>()(
       },
       setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)) }));
+      },
+      setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string) => {
+        set(state => ({
+          agents: state.agents.map(a =>
+            a.id === id
+              ? {
+                  ...a,
+                  remoteAccessEnabled: enabled,
+                  remoteAccessDomain: enabled ? domain : undefined,
+                }
+              : a
+          ),
+        }));
       },
       // Filter methods
       getAgentsByScope: (scope: AgentScope) => {

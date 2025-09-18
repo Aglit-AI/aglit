@@ -6,6 +6,7 @@ type SetupStatus = 'idle' | 'running' | 'success' | 'error';
 
 export interface RemoteAccessResult {
   subdomain: string;
+  domain: string;
   publicKey: string;
   tunnel?: {
     id: string;
@@ -96,10 +97,11 @@ export function useDomainSetup(agentId?: string) {
         throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
       }
 
-      const { success, publicKey, subdomain, tunnel } = data as {
+      const { success, publicKey, subdomain, domain, tunnel } = data as {
         success?: boolean;
         publicKey?: string;
         subdomain?: string;
+        domain?: string;
         tunnel?: RemoteAccessResult['tunnel'];
       };
 
@@ -117,6 +119,7 @@ export function useDomainSetup(agentId?: string) {
       return {
         publicKey,
         subdomain,
+        domain: domain || `${subdomain}.mcp.aglit.ai`, // Use provided domain or construct default
         tunnel,
       };
     } catch (error) {

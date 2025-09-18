@@ -1,4 +1,3 @@
-import { CloudflareTunnelService, CloudflareTunnelConfig, CloudflareTunnelInfo } from './cloudflare-tunnel-service';
 import { AgentManagementService } from './agent-management-service';
 import EventEmitter from 'events';
 
@@ -21,66 +20,44 @@ export interface RemoteMCPInfo {
 }
 
 /**
- * Simplified Remote MCP Service for Cloudflare tunnel management
- * Focuses on Cloudflare-only approach with maximum security always enabled
+ * DEPRECATED: Remote MCP Service - Local tracking only
+ * Use system-router /configure-agent-remote endpoint for new remote access setup
  */
 export class RemoteMCPService extends EventEmitter {
-  private cloudflareService: CloudflareTunnelService;
   private agentManagementService: AgentManagementService;
   private remoteMCPServers: Map<string, RemoteMCPInfo> = new Map();
 
-  constructor(
-    agentManagementService: AgentManagementService,
-    cloudflareService: CloudflareTunnelService
-  ) {
+  constructor(agentManagementService: AgentManagementService) {
     super();
     this.agentManagementService = agentManagementService;
-    this.cloudflareService = cloudflareService;
   }
 
   async initialize(): Promise<void> {
-    await this.cloudflareService.initialize();
-    console.log('✅ Remote MCP Service initialized with Cloudflare tunnels');
+    console.log('⚠️ Remote MCP Service initialized (DEPRECATED - use system-router endpoints)');
   }
 
   async createRemoteAccess(config: RemoteMCPConfig): Promise<RemoteMCPInfo> {
-    try {
-      // WARNING: This service is deprecated in favor of the remote-mcp-router.ts flow
-      // The proper RSA verification flow should use the remote-mcp-router endpoints
-      console.warn('⚠️ RemoteMCPService is deprecated. Use remote-mcp-router endpoints instead.');
+    console.warn('⚠️ RemoteMCPService.createRemoteAccess is deprecated. Use system-router /configure-agent-remote endpoint instead.');
 
-      // Generate minimal RSA proof for compatibility (this won't actually work with production service)
-      const mockRsaProof = {
-        publicKey: '',
-        signature: '',
-        nonce: Date.now().toString()
-      };
-      const tunnelInfo = await this.cloudflareService.createUserTunnel(
-        config.subdomain,
-        config.agentId,
-        mockRsaProof,
-        8081 // Default backend port
-      );
+    // Local tracking only - no actual tunnel creation
+    const remoteMCPInfo: RemoteMCPInfo = {
+      id: `local_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      agentId: config.agentId,
+      subdomain: config.subdomain,
+      fullDomain: `${config.subdomain}.${config.domain || 'mcp.aglit.ai'}`,
+      mcpUrl: `https://${config.subdomain}.${config.domain || 'mcp.aglit.ai'}/mcp`,
+      status: 'inactive', // Local tracking only - not actually active
+      createdAt: new Date().toISOString(),
+      config
+    };
 
-      const remoteMCPInfo: RemoteMCPInfo = {
-        id: tunnelInfo.id,
-        agentId: config.agentId,
-        subdomain: config.subdomain,
-        fullDomain: tunnelInfo.fullDomain,
-        mcpUrl: `https://${tunnelInfo.fullDomain}/mcp`,
-        status: 'active',
-        createdAt: new Date().toISOString(),
-        config
-      };
+    this.remoteMCPServers.set(config.agentId, remoteMCPInfo);
+    this.emit('remote-access-created', remoteMCPInfo);
 
-      this.remoteMCPServers.set(config.agentId, remoteMCPInfo);
-      this.emit('remote-access-created', remoteMCPInfo);
+    console.log(`📝 [RemoteMCP] Local tracking created for: ${remoteMCPInfo.fullDomain}`);
+    console.log(`⚠️  [RemoteMCP] Note: Use system-router endpoint for actual remote access setup`);
 
-      return remoteMCPInfo;
-    } catch (error) {
-      console.error('Failed to create remote access:', error);
-      throw error;
-    }
+    return remoteMCPInfo;
   }
 
   async removeRemoteAccess(agentId: string): Promise<void> {
@@ -89,14 +66,13 @@ export class RemoteMCPService extends EventEmitter {
       throw new Error(`Remote MCP server ${agentId} not found`);
     }
 
-    try {
-      await this.cloudflareService.closeTunnel(serverInfo.id);
-      this.remoteMCPServers.delete(agentId);
-      this.emit('remote-access-removed', { agentId });
-    } catch (error) {
-      console.error(`Failed to remove remote access for ${agentId}:`, error);
-      throw error;
-    }
+    console.warn('⚠️ RemoteMCPService.removeRemoteAccess is deprecated. Use system-router endpoints instead.');
+
+    // Local tracking removal only
+    this.remoteMCPServers.delete(agentId);
+    this.emit('remote-access-removed', { agentId });
+
+    console.log(`📝 [RemoteMCP] Local tracking removed for agent: ${agentId}`);
   }
 
   getRemoteAccessInfo(agentId: string): RemoteMCPInfo | undefined {
@@ -108,14 +84,20 @@ export class RemoteMCPService extends EventEmitter {
   }
 
   async getStats(): Promise<any> {
-    return this.cloudflareService.getStats();
+    const servers = Array.from(this.remoteMCPServers.values());
+    return {
+      totalServers: servers.length,
+      activeServers: servers.filter(s => s.status === 'active').length,
+      inactiveServers: servers.filter(s => s.status === 'inactive').length,
+      note: 'Local tracking only - use system-router endpoints for actual stats'
+    };
   }
 
   async emergencyShutdown(): Promise<void> {
-    console.log('🚨 Emergency shutdown of all remote MCP access');
-    await this.cloudflareService.closeAllTunnels();
+    console.log('🚨 Emergency shutdown of local remote MCP tracking (DEPRECATED)');
     this.remoteMCPServers.clear();
     this.emit('emergency-shutdown');
+    console.log('📝 [RemoteMCP] All local tracking cleared');
   }
 
   generateClaudeDesktopConfig(agentId: string): any {

@@ -268,7 +268,7 @@ export class ClaudeDesktopManager {
 
     for (const [agentId, serverInfo] of this.mcpServers) {
       const serverConfig = {
-        command: "node",
+        command: PathManager.getNodeExecutablePath(),
         args: [
           PathManager.getMCPStandalonePath(), // Use absolute path instead of relative
           "--agent-id",

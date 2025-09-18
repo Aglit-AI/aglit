@@ -445,7 +445,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
       .update(keyData, 'utf8')
       .digest('hex');
 
-    return hash.substring(0, 16); // 64-bit collision resistance
+    return hash.substring(0, 40); // 160-bit collision resistance
   }
 
   private async verifyRSASignature(data: string, signature: string, publicKeyPem: string): Promise<boolean> {

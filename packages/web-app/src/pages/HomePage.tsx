@@ -69,7 +69,7 @@ const useCaseHighlights = [
   },
   {
     heading: 'Customer teams',
-    body: 'Resolve issues end-to-end by blending browser actions, desktop tooling, and knowledge base updates.',
+    body: 'Resolve issues end-to-end by blending browser actions, desktop tooling, and knowledge-base updates.',
   },
   {
     heading: 'Security & IT',
@@ -281,7 +281,7 @@ export function HomePage() {
         </section>
 
         <section id="about" className="pb-24 pt-16">
-          <div className="mx_auto grid w-full max-w-6xl gap-10 px-6 sm:px-10 lg:grid-cols-[1.05fr_0.95fr]">
+          <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 sm:px-10 lg:grid-cols-[1.05fr_0.95fr]">
             <div className="space-y-6">
               <span className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-neutral-600">
                 About Aglit

@@ -35,12 +35,10 @@ import {
   createBrowserProfileRouter,
   createTerminalProfileRouter,
   createOAuthRouter,
-  createRemoteMCPRouter,
   createGeminiRouter,
   createSecureExternalMCPRouter,
   createOAuthServerRouter,
   createDomainRouter,
-  createTunnelRouter,
   // Services
   MCPService,
   OAuthCredentialService,
@@ -450,9 +448,7 @@ async function initializeServices() {
       });
 
       // Create and mount the system router
-      const systemRouter = createSystemRouter({
-        cloudflareService: cloudflareTunnelService
-      });
+      const systemRouter = createSystemRouter();
 
 
       // Create and mount the setup router
@@ -478,13 +474,6 @@ async function initializeServices() {
       });
       console.log('✅ Domain router created');
 
-      // Create and mount the tunnel router for secure tunneling
-      console.log('🔧 Creating tunnel router...');
-      const tunnelRouter = createTunnelRouter({
-        cloudflareService: cloudflareTunnelService,
-        domainVerificationService
-      });
-      console.log('✅ Tunnel router created');
 
       console.log('🔧 Creating Gemini router...');
       const geminiRouter = createGeminiRouter();
@@ -511,7 +500,6 @@ async function initializeServices() {
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
       let oauthRouter: any = null;
-      let remoteMCPRouter: any = null;
       let remoteMCPService: any = null;
       let activeRouterPaths: string[] = [];
 
@@ -519,7 +507,7 @@ async function initializeServices() {
       const getRemoteMCPService = () => {
         if (!remoteMCPService) {
           const { RemoteMCPService } = require('@aglit-ai/api');
-          remoteMCPService = new RemoteMCPService(agentManagementService, cloudflareTunnelService);
+          remoteMCPService = new RemoteMCPService(agentManagementService);
         }
         return remoteMCPService;
       };
@@ -539,13 +527,11 @@ async function initializeServices() {
 
           // Create routers
           oauthRouter = createOAuthRouter(oauthProxyService);
-          remoteMCPRouter = createRemoteMCPRouter(cloudflareTunnelService);
 
           // Mount routers
           validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
-          validateAndMountRouter('/', remoteMCPRouter, 'Remote MCP'); // Mount at root since it handles /system/* routes
 
-          activeRouterPaths = ['/oauth', '/remote-mcp'];
+          activeRouterPaths = ['/oauth'];
           remoteMCPEnabled = true;
 
           console.log('✅ Remote MCP access enabled');
@@ -602,7 +588,6 @@ async function initializeServices() {
           // Reset state
           remoteMCPEnabled = false;
           oauthRouter = null;
-          remoteMCPRouter = null;
           activeRouterPaths = [];
 
           console.log('✅ Remote MCP access disabled');
@@ -816,7 +801,6 @@ async function initializeServices() {
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/domains', domainRouter, 'Domain Verification');
-      validateAndMountRouter('/tunnels', tunnelRouter, 'Tunnel Management');
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       validateAndMountRouter('/external', externalMCPRouter, 'External MCP (Secure)');
       // validateAndMountRouter('/external', oauthServerRouter, 'OAuth Server (Per-Agent)'); // Temporarily disabled
@@ -830,6 +814,7 @@ async function initializeServices() {
             appInstallationPath: PathManager.getAppInstallationPath(),
             mcpStandalonePath: PathManager.getMCPStandalonePath(),
             mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+            nodeExecutablePath: PathManager.getNodeExecutablePath(),
             environment: {
               AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
               NODE_ENV: process.env.NODE_ENV || 'production'
@@ -880,7 +865,6 @@ async function initializeServices() {
           console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
           console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
-          console.log(`🌐 Tunnel management: http://${host}:${port}/tunnels/*`);
           console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
           console.log(`🔐 External MCP (Secure): http://${host}:${port}/external/*`);
 

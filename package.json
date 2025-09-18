@@ -5,15 +5,21 @@
   "workspaces": [
     "packages/*"
   ],
+  "engines": {
+    "node": ">=22.18.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
-    "dev": "concurrently -k \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\"",
+    "dev": "concurrently -k \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\" \"npm run dev --workspace=@aglit-ai/cli\"",
     "dev:desktop": "npm run dev --workspace=@aglit-ai/desktop-app",
     "dev:web": "npm run dev --workspace=@aglit-ai/web-app",
+    "dev:cli": "npm run dev --workspace=@aglit-ai/cli",
     "build": "npm run build --workspaces",
     "build:desktop": "npm run build --workspace=@aglit-ai/desktop-app",
     "build:web": "npm run build --workspace=@aglit-ai/web-app",
     "build:shared": "npm run build --workspace=@aglit-ai/shared-ui",
     "build:api": "npm run build --workspace=@aglit-ai/api",
+    "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "package": "npm run package --workspace=@aglit-ai/desktop-app",
     "package:all": "npm run package:all --workspace=@aglit-ai/desktop-app",
     "release": "npm run release --workspace=@aglit-ai/desktop-app",
@@ -32,6 +38,7 @@
     "start": "npm run start --workspace=@aglit-ai/desktop-app",
     "start:mcp": "npm run start:mcp --workspace=@aglit-ai/desktop-app",
     "start:mcp:executive-assistant": "npm run start:mcp:executive-assistant --workspace=@aglit-ai/desktop-app",
+    "aglit": "node packages/cli/bin/aglit.js",
     "lint": "npm run lint --workspaces",
     "lint:fix": "npm run lint:fix --workspaces",
     "format": "npm run format --workspaces",
@@ -51,6 +58,12 @@
     "test:e2e:resume-analysis": "npm run test:e2e:resume-analysis --workspace=@aglit-ai/desktop-app",
     "test:e2e:debug": "npm run test:e2e:debug --workspace=@aglit-ai/desktop-app",
     "test:all": "npm run test:all --workspace=@aglit-ai/desktop-app",
+    "test:cli": "npm run test:cli --workspace=@aglit-ai/cli",
+    "test:cli:claude": "npm run test:claude --workspace=@aglit-ai/cli",
+    "test:cli:gemini": "npm run test:gemini --workspace=@aglit-ai/cli",
+    "test:cli:codex": "npm run test:codex --workspace=@aglit-ai/cli",
+    "test:cli:grok": "npm run test:grok --workspace=@aglit-ai/cli",
+    "test:cli:all": "npm run test:all --workspace=@aglit-ai/cli",
     "prepare": "husky || true"
   },
   "devDependencies": {
