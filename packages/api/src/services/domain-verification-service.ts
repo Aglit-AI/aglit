@@ -1,20 +1,27 @@
-import { spawn, ChildProcess } from 'child_process';
+import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
+import { getFetch } from '../utils/fetch';
+import { RSAKeypair as RSAKeypairType, CryptoUtils, RSAOperations } from '@aglit-ai/crypto';
+import { tryCloudflareService, type TunnelStatusEvent } from './trycloudflare-service';
 
-// Cryptographically secure RSA configuration
-const RSA_KEY_SIZE = 4096; // Strong key size for enterprise security
-const RSA_PUBLIC_EXPONENT = 65537; // Standard secure exponent
-const HASH_ALGORITHM = 'sha256'; // Secure hash for subdomain generation
-const SIGNATURE_ALGORITHM = 'RSA-SHA256'; // Secure signature algorithm
+// Cryptographic constants for RSA subdomain verification
+const RSA_KEY_SIZE = 4096;
+const RSA_PUBLIC_EXPONENT = 65537;
+const HASH_ALGORITHM = 'sha256';
+const SIGNATURE_ALGORITHM = 'RSA-SHA256';
+
+// Re-export crypto utils for backward compatibility
+export const deriveSubdomainHash = CryptoUtils.deriveSubdomainHash;
+export const derivePublicKeyFingerprint = CryptoUtils.derivePublicKeyFingerprint;
 
 export interface DomainVerificationResult {
   isVerified: boolean;
   domain: string;
-  verificationMethod: 'cloudflare_cert' | 'tunnel_credentials' | 'rsa_cryptographic' | 'none';
+  verificationMethod: 'cloudflare_cert' | 'tunnel_credentials' | 'none';
   certificatePath?: string;
   tunnelId?: string;
   accountId?: string;
@@ -23,38 +30,6 @@ export interface DomainVerificationResult {
   warnings: string[];
   errors: string[];
   verifiedAt?: string;
-  // RSA cryptographic verification fields
-  rsaPublicKey?: string;
-  subdomainHash?: string;
-  cryptographicProof?: string;
-}
-
-export interface RSAKeypair {
-  publicKey: string;  // PEM format
-  privateKey: string; // PEM format
-  subdomainHash: string; // SHA256 hash for subdomain
-  fingerprint: string; // Key fingerprint for identification
-}
-
-export interface CryptographicSubdomain {
-  subdomain: string;
-  subdomainHash: string;
-  publicKey: string;
-  publicKeyFingerprint: string;
-  userId: string;
-  registeredAt: string;
-  lastVerified?: string;
-  allowedAgents: string[];
-  verificationService: 'cloudflare_workers' | 'self_hosted';
-  status: 'pending' | 'verified' | 'revoked';
-}
-
-export interface VerificationChallenge {
-  nonce: string;
-  subdomain: string;
-  expiresAt: string;
-  algorithm: string;
-  challengeData: string;
 }
 
 export interface SecurityAuditEvent {
@@ -83,41 +58,364 @@ export interface DomainSecurityPolicy {
   updatedAt: string;
 }
 
+
+export interface CryptographicSubdomain {
+  subdomain: string;
+  subdomainHash: string;
+  publicKey: string;
+  publicKeyFingerprint: string;
+  allowedAgents: string[];
+  verificationService: 'cloudflare_workers' | 'internal';
+  status: 'pending' | 'registered' | 'verified' | 'revoked';
+  registeredAt: string;
+  lastVerified?: string;
+}
+
+
+export interface RegistrationResult {
+  success: boolean;
+  registrationId?: string;
+  subdomainHash?: string;
+  error?: string;
+}
+
+export interface VerificationResult {
+  verified: boolean;
+  subdomain?: string;
+  error?: string;
+}
+
+interface DomainVerificationServiceOptions {
+  debugMode?: boolean;
+  verificationServiceUrl?: string;
+  verificationServiceAdminKey?: string;
+}
+
 export class DomainVerificationService extends EventEmitter {
   private credentialsDir: string;
   private auditLog: SecurityAuditEvent[] = [];
   private verificationCache: Map<string, DomainVerificationResult> = new Map();
   private securityPolicies: Map<string, DomainSecurityPolicy> = new Map();
-  private debugMode: boolean;
-  // RSA cryptographic subdomain management
   private cryptographicSubdomains: Map<string, CryptographicSubdomain> = new Map();
-  private verificationChallenges: Map<string, VerificationChallenge> = new Map();
+  private debugMode: boolean;
   private verificationServiceUrl: string;
+  private verificationServiceAdminKey: string;
 
-  constructor(options?: { debugMode?: boolean; verificationServiceUrl?: string }) {
+  constructor(options?: DomainVerificationServiceOptions) {
     super();
     this.credentialsDir = path.join(os.homedir(), '.cloudflared');
     this.debugMode = options?.debugMode || process.env.NODE_ENV === 'development';
     this.verificationServiceUrl = options?.verificationServiceUrl ||
       process.env.SUBDOMAIN_VERIFICATION_URL ||
       'https://subdomain-verifier.aglit-ai.workers.dev';
+    this.verificationServiceAdminKey = options?.verificationServiceAdminKey ||
+      process.env.SUBDOMAIN_VERIFICATION_ADMIN_KEY ||
+      '';
 
     // Security: Clear verification cache periodically for fresh checks
     setInterval(() => this.clearVerificationCache(), 30 * 60 * 1000); // 30 minutes
 
-    // Security: Clear expired challenges periodically
-    setInterval(() => this.cleanupExpiredChallenges(), 5 * 60 * 1000); // 5 minutes
+    // Initialize TryCloudflare tunnel monitoring
+    this.initializeTunnelMonitoring();
   }
 
   /**
-   * Perform comprehensive domain verification with cryptographic validation
+   * Initialize TryCloudflare tunnel monitoring
    */
-  async verifyDomainOwnership(domain: string, userId: string = 'default-user'): Promise<DomainVerificationResult> {
+  private initializeTunnelMonitoring(): void {
+    // Handle tunnel status changes
+    tryCloudflareService.on('tunnel-started', (tunnel) => {
+      this.log(`🌐 TryCloudflare tunnel started: ${tunnel.url}`);
+      this.emit('tunnel-available', tunnel);
+    });
+
+    tryCloudflareService.on('tunnel-stopped', (tunnel) => {
+      this.log(`🛑 TryCloudflare tunnel stopped: ${tunnel.url}`);
+      this.emit('tunnel-unavailable', tunnel);
+    });
+
+    tryCloudflareService.on('tunnel-error', (event: TunnelStatusEvent) => {
+      this.log(`⚠️ TryCloudflare tunnel error: ${event.error}`);
+      this.emit('tunnel-error', event);
+    });
+
+    this.log('🌐 TryCloudflare tunnel monitoring initialized');
+  }
+
+  /**
+   * Generate cryptographically secure RSA keypair for subdomain verification
+   */
+  async generateSecureRSAKeypair(): Promise<RSAKeypairType> {
+    const auditEvent: SecurityAuditEvent = {
+      timestamp: new Date().toISOString(),
+      eventType: 'domain_verification',
+      domain: 'rsa-keypair-generation',
+      userId: 'system',
+      success: false,
+      details: { step: 'rsa_keypair_generation' },
+      securityLevel: 'high'
+    };
+
+    try {
+      this.log('🔐 [RSA] Generating secure 4096-bit RSA keypair...');
+
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: RSA_KEY_SIZE,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicExponent: RSA_PUBLIC_EXPONENT
+      });
+
+      const subdomainHash = deriveSubdomainHash(publicKey);
+      const fingerprint = derivePublicKeyFingerprint(publicKey);
+
+      const keypair: RSAKeypairType = {
+        publicKey,
+        privateKey,
+        subdomainHash,
+        fingerprint,
+        createdAt: new Date().toISOString(),
+        keySize: RSA_KEY_SIZE
+      };
+
+      auditEvent.success = true;
+      auditEvent.details = {
+        step: 'rsa_keypair_generated',
+        subdomainHash,
+        fingerprint,
+        keySize: RSA_KEY_SIZE
+      };
+
+      this.addAuditEvent(auditEvent);
+      this.log(`✅ [RSA] Generated keypair with subdomain hash: ${subdomainHash}`);
+      return keypair;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown RSA generation error';
+      auditEvent.details.error = errorMessage;
+      auditEvent.securityLevel = 'critical';
+      this.addAuditEvent(auditEvent);
+      this.log(`❌ [RSA] Keypair generation failed: ${errorMessage}`);
+      throw new Error(`RSA keypair generation failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Auto-detect or start TryCloudflare tunnel
+   */
+  async ensureTunnelActive(): Promise<string> {
+    // Check if tunnel is already active
+    if (tryCloudflareService.isActive()) {
+      const tunnelUrl = tryCloudflareService.getTunnelUrl();
+      if (tunnelUrl) {
+        this.log(`✅ Using existing TryCloudflare tunnel: ${tunnelUrl}`);
+        return tunnelUrl;
+      }
+    }
+
+    // Start new tunnel
+    this.log('🚀 Starting TryCloudflare tunnel for MCP server...');
+    try {
+      const tunnel = await tryCloudflareService.startTunnel();
+      this.log(`✅ TryCloudflare tunnel started: ${tunnel.url}`);
+      return tunnel.url;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown tunnel error';
+      this.log(`❌ Failed to start TryCloudflare tunnel: ${errorMessage}`);
+      throw new Error(`Failed to start TryCloudflare tunnel: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Register cryptographic subdomain with immediate ownership verification
+   */
+  async registerCryptographicSubdomain(
+    keypair: RSAKeypairType,
+    allowedAgents: string[] = [],
+    agentId: string = 'unknown',
+    tools: string[] = []
+  ): Promise<RegistrationResult> {
+    const timestamp = Date.now();
+    const auditEvent: SecurityAuditEvent = {
+      timestamp: new Date().toISOString(),
+      eventType: 'domain_verification',
+      domain: `${keypair.subdomainHash}.aglit.ai`,
+      userId: 'system', // No longer using userId parameter, defaulting to 'system'
+      success: false,
+      details: { step: 'subdomain_registration_with_verification' },
+      securityLevel: 'high'
+    };
+
+    try {
+      this.log(`🔐 [RSA] Registering subdomain with verification: ${keypair.subdomainHash}.aglit.ai`);
+
+      // Generate signature using consolidated method (eliminates data format inconsistencies)
+      const signatureResult = RSAOperations.signForSubdomainRegistration(
+        keypair.publicKey,
+        timestamp,
+        keypair.privateKey
+      );
+      const signature = signatureResult.signature;
+
+      // Ensure TryCloudflare tunnel is active
+      const tunnelUrl = await this.ensureTunnelActive();
+
+      const registrationPayload = {
+        publicKey: keypair.publicKey,
+        fingerprint: keypair.fingerprint,
+        allowedAgents,
+        signature,
+        timestamp,
+        mcpServerInfo: {
+          localPort: 8081,
+          trycloudflareUrl: tunnelUrl,
+          tunnelStartedAt: new Date().toISOString(),
+          tunnelStatus: 'active' as const
+        },
+        agentConfiguration: {
+          agentId,
+          tools
+        }
+      };
+
+      if (this.debugMode) {
+        console.log('📤 [RSA] Register payload', {
+          fingerprint: registrationPayload.fingerprint,
+          timestamp: registrationPayload.timestamp,
+          signatureLength: signature.length
+        });
+      }
+
+      const response = await this.callVerificationService<{
+        registrationId: string;
+        subdomainHash: string;
+        subdomain: string;
+        status: string;
+      }>('register', registrationPayload);
+
+      // Create the stored record using the response data
+      const storedRecord: CryptographicSubdomain = {
+        subdomain: response.subdomainHash,
+        subdomainHash: response.subdomainHash,
+        publicKey: keypair.publicKey,
+        publicKeyFingerprint: keypair.fingerprint,
+        allowedAgents,
+        verificationService: 'cloudflare_workers',
+        status: 'verified', // Immediately verified via signature
+        registeredAt: new Date().toISOString(),
+        lastVerified: new Date().toISOString()
+      };
+
+      this.cryptographicSubdomains.set(response.subdomainHash, storedRecord);
+
+      auditEvent.success = true;
+      auditEvent.details = {
+        step: 'subdomain_registered_and_verified',
+        registrationId: response.registrationId,
+        subdomainHash: response.subdomainHash,
+        verificationMethod: 'rsa_signature'
+      };
+
+      this.log(`✅ [RSA] Subdomain registered and verified: ${response.subdomain}`);
+      this.addAuditEvent(auditEvent);
+      this.emit('subdomain-registered', storedRecord);
+
+      return {
+        success: true,
+        registrationId: response.registrationId,
+        subdomainHash: response.subdomainHash
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown registration error';
+      auditEvent.details.error = errorMessage;
+      auditEvent.securityLevel = 'critical';
+      this.addAuditEvent(auditEvent);
+      this.log(`❌ [RSA] Subdomain registration failed: ${errorMessage}`);
+      return { success: false, error: errorMessage };
+    }
+  }
+
+
+
+  /**
+   * Retrieve stored cryptographic subdomain data
+   */
+  getCryptographicSubdomain(subdomainHash: string): CryptographicSubdomain | null {
+    return this.cryptographicSubdomains.get(subdomainHash) || null;
+  }
+
+  /**
+   * List all cryptographic subdomains (no longer filtered by user since userId is removed)
+   */
+  listCryptographicSubdomains(): CryptographicSubdomain[] {
+    return Array.from(this.cryptographicSubdomains.values());
+  }
+
+  /**
+   * Revoke cryptographic subdomain access
+   */
+  async revokeCryptographicSubdomain(
+    subdomainHash: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const auditEvent: SecurityAuditEvent = {
+      timestamp: new Date().toISOString(),
+      eventType: 'emergency_action',
+      domain: `${subdomainHash}.aglit.ai`,
+      userId: 'system',
+      success: false,
+      details: { action: 'subdomain_revocation', reason, subdomainHash },
+      securityLevel: 'critical'
+    };
+
+    try {
+      const subdomain = this.cryptographicSubdomains.get(subdomainHash);
+      if (!subdomain) {
+        throw new Error('Subdomain not found');
+      }
+
+      subdomain.status = 'revoked';
+      this.cryptographicSubdomains.set(subdomainHash, subdomain);
+
+      const revokePayload: Record<string, any> = {
+        subdomain: subdomainHash,
+        reason
+      };
+
+      if (this.verificationServiceAdminKey) {
+        revokePayload.apiKey = this.verificationServiceAdminKey;
+      }
+
+      try {
+        await this.callVerificationService('revoke', revokePayload);
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : 'Remote revocation failed';
+        this.log(`⚠️ [RSA] Remote revocation failed: ${errorMessage}`);
+      }
+
+      auditEvent.success = true;
+      this.addAuditEvent(auditEvent);
+      this.emit('subdomain-revoked', { subdomainHash, reason, revokedAt: new Date().toISOString() });
+      this.log(`🚨 [RSA] Revoked subdomain: ${subdomainHash}.aglit.ai`);
+
+      return { success: true };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown revocation error';
+      auditEvent.details.error = errorMessage;
+      this.addAuditEvent(auditEvent);
+      this.log(`❌ [RSA] Subdomain revocation failed: ${errorMessage}`);
+      return { success: false, error: errorMessage };
+    }
+  }
+
+  /**
+   * Perform basic domain verification using Cloudflare credentials
+   */
+  async verifyDomainOwnership(domain: string): Promise<DomainVerificationResult> {
     const auditEvent: SecurityAuditEvent = {
       timestamp: new Date().toISOString(),
       eventType: 'domain_verification',
       domain,
-      userId,
+      userId: 'system',
       success: false,
       details: { step: 'initiated' },
       securityLevel: 'high'
@@ -144,7 +442,7 @@ export class DomainVerificationService extends EventEmitter {
         errors: []
       };
 
-      // Step 1: Verify cloudflared installation with security checks
+      // Step 1: Verify cloudflared installation
       const installationCheck = await this.verifyCloudflaredInstallation();
       if (!installationCheck.isValid) {
         result.errors.push(installationCheck.error || 'cloudflared not properly installed');
@@ -171,7 +469,7 @@ export class DomainVerificationService extends EventEmitter {
         result.errors.push(...(certValidation.errors || ['Certificate validation failed']));
       }
 
-      // Step 3: Check for existing tunnel credentials
+      // Step 3: Check for existing tunnel credentials as fallback
       const tunnelCredentials = await this.findSecureTunnelCredentials(domain);
       if (tunnelCredentials) {
         result.tunnelId = tunnelCredentials.tunnelId;
@@ -231,7 +529,7 @@ export class DomainVerificationService extends EventEmitter {
   }
 
   /**
-   * Generate domain authentication instructions with security warnings
+   * Generate domain authentication instructions
    */
   async generateAuthenticationInstructions(domain: string): Promise<{
     instructions: string;
@@ -258,7 +556,7 @@ export class DomainVerificationService extends EventEmitter {
       {
         step: 4,
         description: 'System will automatically verify domain ownership',
-        security: 'Verification uses cryptographic proof. False verification is not possible.'
+        security: 'Verification uses Cloudflare certificate. Domain ownership is cryptographically proven.'
       }
     ];
 
@@ -288,8 +586,8 @@ SECURITY REQUIREMENTS:
 - Keep authentication certificates secure and private
 
 AFTER AUTHENTICATION:
-- Domain ownership will be cryptographically verified
-- You can create secure agent-specific subdomains
+- Domain ownership will be verified using Cloudflare certificate
+- You can create secure tunnels for remote agent access
 - All remote access will be logged and auditable
 - Emergency kill switches will be available for immediate shutdown
 
@@ -372,14 +670,14 @@ Do NOT proceed unless you understand the security implications.
   /**
    * Emergency: Revoke domain verification and clear all credentials
    */
-  async emergencyRevokeDomain(domain: string, reason: string, userId: string): Promise<void> {
+  async emergencyRevokeDomain(domain: string, reason: string): Promise<void> {
     this.log(`🚨 [EMERGENCY] Revoking domain verification for: ${domain}`);
 
     const auditEvent: SecurityAuditEvent = {
       timestamp: new Date().toISOString(),
       eventType: 'emergency_action',
       domain,
-      userId,
+      userId: 'system',
       success: true,
       details: { action: 'emergency_domain_revocation', reason },
       securityLevel: 'critical'
@@ -388,6 +686,13 @@ Do NOT proceed unless you understand the security implications.
     try {
       // Clear verification cache
       this.verificationCache.delete(domain);
+
+      const domainParts = domain.split('.');
+      const subdomainHash = domainParts.length > 0 ? domainParts[0] : domain;
+      if (subdomainHash) {
+        this.cryptographicSubdomains.delete(subdomainHash);
+
+      }
 
       // Remove security policy
       this.securityPolicies.delete(domain);
@@ -418,440 +723,6 @@ Do NOT proceed unless you understand the security implications.
       auditEvent.details.error = error instanceof Error ? error.message : 'Unknown error';
       this.addAuditEvent(auditEvent);
       throw error;
-    }
-  }
-
-  /**
-   * Generate cryptographically secure RSA keypair for subdomain verification
-   */
-  async generateSecureRSAKeypair(): Promise<RSAKeypair> {
-    const auditEvent: SecurityAuditEvent = {
-      timestamp: new Date().toISOString(),
-      eventType: 'domain_verification',
-      domain: 'rsa-keypair-generation',
-      userId: 'system',
-      success: false,
-      details: { step: 'rsa_keypair_generation' },
-      securityLevel: 'high'
-    };
-
-    try {
-      this.log('🔐 [RSA] Generating secure 4096-bit RSA keypair...');
-
-      // Generate cryptographically secure RSA keypair
-      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-        modulusLength: RSA_KEY_SIZE,
-        publicKeyEncoding: {
-          type: 'spki',
-          format: 'pem'
-        },
-        privateKeyEncoding: {
-          type: 'pkcs8',
-          format: 'pem'
-        },
-        publicExponent: RSA_PUBLIC_EXPONENT
-      });
-
-      // Generate deterministic subdomain hash from public key
-      const subdomainHash = this.generateSubdomainHash(publicKey);
-
-      // Generate key fingerprint for identification
-      const fingerprint = this.generateKeyFingerprint(publicKey);
-
-      const keypair: RSAKeypair = {
-        publicKey,
-        privateKey,
-        subdomainHash,
-        fingerprint
-      };
-
-      auditEvent.success = true;
-      auditEvent.details = {
-        step: 'rsa_keypair_generated',
-        subdomainHash,
-        fingerprint,
-        keySize: RSA_KEY_SIZE
-      };
-
-      this.addAuditEvent(auditEvent);
-      this.log(`✅ [RSA] Generated keypair with subdomain hash: ${subdomainHash}`);
-
-      return keypair;
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown RSA generation error';
-      auditEvent.details.error = errorMessage;
-      auditEvent.securityLevel = 'critical';
-      this.addAuditEvent(auditEvent);
-
-      this.log(`❌ [RSA] Keypair generation failed: ${errorMessage}`);
-      throw new Error(`RSA keypair generation failed: ${errorMessage}`);
-    }
-  }
-
-  /**
-   * Generate deterministic subdomain hash from public key
-   */
-  generateSubdomainHash(publicKey: string): string {
-    // Remove PEM headers and whitespace for consistent hashing
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
-    // Create SHA256 hash and take first 16 characters for subdomain
-    const hash = crypto.createHash(HASH_ALGORITHM)
-      .update(keyData, 'utf8')
-      .digest('hex');
-
-    return hash.substring(0, 40); // 160-bit collision resistance
-  }
-
-  /**
-   * Generate key fingerprint for identification
-   */
-  generateKeyFingerprint(publicKey: string): string {
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
-    return crypto.createHash('sha256')
-      .update(keyData, 'utf8')
-      .digest('hex')
-      .substring(0, 32);
-  }
-
-  /**
-   * Register cryptographic subdomain with verification service
-   */
-  async registerCryptographicSubdomain(
-    subdomain: CryptographicSubdomain,
-    userId: string = 'default-user'
-  ): Promise<{ success: boolean; error?: string; registrationId?: string }> {
-    const auditEvent: SecurityAuditEvent = {
-      timestamp: new Date().toISOString(),
-      eventType: 'domain_verification',
-      domain: subdomain.subdomain,
-      userId,
-      success: false,
-      details: { step: 'subdomain_registration', verificationService: subdomain.verificationService },
-      securityLevel: 'high'
-    };
-
-    try {
-      this.log(`🔐 [RSA] Registering subdomain: ${subdomain.subdomain}.mcp.aglit.ai`);
-
-      // Validate subdomain hash matches public key
-      const expectedHash = this.generateSubdomainHash(subdomain.publicKey);
-      if (subdomain.subdomainHash !== expectedHash) {
-        throw new Error('Subdomain hash does not match public key');
-      }
-
-      // Register with external verification service
-      const registrationResult = await this.callVerificationService('register', {
-        subdomain: subdomain.subdomainHash,
-        publicKey: subdomain.publicKey,
-        fingerprint: subdomain.publicKeyFingerprint,
-        userId: subdomain.userId,
-        allowedAgents: subdomain.allowedAgents
-      });
-
-      if (registrationResult.success) {
-        // Store locally
-        this.cryptographicSubdomains.set(subdomain.subdomainHash, {
-          ...subdomain,
-          status: 'verified',
-          registeredAt: new Date().toISOString()
-        });
-
-        auditEvent.success = true;
-        auditEvent.details = {
-          step: 'subdomain_registered',
-          registrationId: registrationResult.registrationId,
-          verificationService: subdomain.verificationService
-        };
-
-        this.log(`✅ [RSA] Subdomain registered: ${subdomain.subdomain}.mcp.aglit.ai`);
-        this.emit('subdomain-registered', subdomain);
-
-        return {
-          success: true,
-          registrationId: registrationResult.registrationId
-        };
-      } else {
-        throw new Error(registrationResult.error || 'Registration failed');
-      }
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown registration error';
-      auditEvent.details.error = errorMessage;
-      auditEvent.securityLevel = 'critical';
-      this.addAuditEvent(auditEvent);
-
-      this.log(`❌ [RSA] Subdomain registration failed: ${errorMessage}`);
-      return { success: false, error: errorMessage };
-    } finally {
-      this.addAuditEvent(auditEvent);
-    }
-  }
-
-  /**
-   * Create verification challenge for cryptographic proof
-   */
-  async createVerificationChallenge(subdomainHash: string): Promise<VerificationChallenge> {
-    const subdomain = this.cryptographicSubdomains.get(subdomainHash);
-    if (!subdomain) {
-      throw new Error(`Subdomain not found: ${subdomainHash}`);
-    }
-
-    // Generate cryptographically secure random nonce
-    const nonce = crypto.randomBytes(32).toString('hex');
-    const challengeData = `subdomain=${subdomainHash}&nonce=${nonce}&timestamp=${Date.now()}`;
-
-    const challenge: VerificationChallenge = {
-      nonce,
-      subdomain: subdomainHash,
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(), // 5 minutes
-      algorithm: SIGNATURE_ALGORITHM,
-      challengeData
-    };
-
-    // Store challenge temporarily
-    this.verificationChallenges.set(nonce, challenge);
-
-    this.log(`🔐 [RSA] Created verification challenge for subdomain: ${subdomainHash}`);
-    return challenge;
-  }
-
-  /**
-   * Verify cryptographic signature for subdomain ownership
-   */
-  async verifyCryptographicSignature(
-    nonce: string,
-    signature: string,
-    userId: string = 'default-user'
-  ): Promise<{ verified: boolean; subdomain?: string; error?: string }> {
-    const auditEvent: SecurityAuditEvent = {
-      timestamp: new Date().toISOString(),
-      eventType: 'domain_verification',
-      domain: 'rsa-signature-verification',
-      userId,
-      success: false,
-      details: { step: 'signature_verification', nonce },
-      securityLevel: 'high'
-    };
-
-    try {
-      // Retrieve challenge
-      const challenge = this.verificationChallenges.get(nonce);
-      if (!challenge) {
-        throw new Error('Challenge not found or expired');
-      }
-
-      // Check expiration
-      if (new Date() > new Date(challenge.expiresAt)) {
-        this.verificationChallenges.delete(nonce);
-        throw new Error('Challenge expired');
-      }
-
-      // Get subdomain data
-      const subdomain = this.cryptographicSubdomains.get(challenge.subdomain);
-      if (!subdomain) {
-        throw new Error('Subdomain not found');
-      }
-
-      // Verify signature using stored public key
-      const isValid = crypto.verify(
-        SIGNATURE_ALGORITHM,
-        Buffer.from(challenge.challengeData, 'utf8'),
-        {
-          key: subdomain.publicKey,
-          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-        },
-        Buffer.from(signature, 'hex')
-      );
-
-      if (isValid) {
-        // Update last verified timestamp
-        subdomain.lastVerified = new Date().toISOString();
-        this.cryptographicSubdomains.set(challenge.subdomain, subdomain);
-
-        // Clean up challenge
-        this.verificationChallenges.delete(nonce);
-
-        auditEvent.success = true;
-        auditEvent.domain = `${challenge.subdomain}.mcp.aglit.ai`;
-        auditEvent.details = {
-          step: 'signature_verified',
-          subdomain: challenge.subdomain,
-          verificationMethod: 'rsa_cryptographic'
-        };
-
-        this.log(`✅ [RSA] Signature verified for subdomain: ${challenge.subdomain}.mcp.aglit.ai`);
-        this.emit('subdomain-verified', subdomain);
-
-        return {
-          verified: true,
-          subdomain: challenge.subdomain
-        };
-      } else {
-        throw new Error('Invalid signature');
-      }
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown verification error';
-      auditEvent.details.error = errorMessage;
-      auditEvent.securityLevel = 'critical';
-      this.addAuditEvent(auditEvent);
-
-      this.log(`❌ [RSA] Signature verification failed: ${errorMessage}`);
-      return { verified: false, error: errorMessage };
-    } finally {
-      this.addAuditEvent(auditEvent);
-    }
-  }
-
-  /**
-   * Get cryptographic subdomain information
-   */
-  getCryptographicSubdomain(subdomainHash: string): CryptographicSubdomain | null {
-    return this.cryptographicSubdomains.get(subdomainHash) || null;
-  }
-
-  /**
-   * List all registered cryptographic subdomains for a user
-   */
-  listCryptographicSubdomains(userId: string): CryptographicSubdomain[] {
-    return Array.from(this.cryptographicSubdomains.values())
-      .filter(subdomain => subdomain.userId === userId);
-  }
-
-  /**
-   * Revoke cryptographic subdomain
-   */
-  async revokeCryptographicSubdomain(
-    subdomainHash: string,
-    reason: string,
-    userId: string
-  ): Promise<{ success: boolean; error?: string }> {
-    const auditEvent: SecurityAuditEvent = {
-      timestamp: new Date().toISOString(),
-      eventType: 'emergency_action',
-      domain: `${subdomainHash}.mcp.aglit.ai`,
-      userId,
-      success: false,
-      details: { action: 'subdomain_revocation', reason, subdomainHash },
-      securityLevel: 'critical'
-    };
-
-    try {
-      const subdomain = this.cryptographicSubdomains.get(subdomainHash);
-      if (!subdomain) {
-        throw new Error('Subdomain not found');
-      }
-
-      // Update status to revoked
-      subdomain.status = 'revoked';
-      this.cryptographicSubdomains.set(subdomainHash, subdomain);
-
-      // Notify verification service
-      await this.callVerificationService('revoke', {
-        subdomain: subdomainHash,
-        reason
-      });
-
-      auditEvent.success = true;
-      this.addAuditEvent(auditEvent);
-      this.emit('subdomain-revoked', { subdomainHash, reason, revokedAt: new Date().toISOString() });
-
-      this.log(`🚨 [RSA] Revoked subdomain: ${subdomainHash}.mcp.aglit.ai`);
-      return { success: true };
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown revocation error';
-      auditEvent.details.error = errorMessage;
-      this.addAuditEvent(auditEvent);
-
-      this.log(`❌ [RSA] Subdomain revocation failed: ${errorMessage}`);
-      return { success: false, error: errorMessage };
-    }
-  }
-
-  /**
-   * Call external verification service (Cloudflare Workers)
-   */
-  private async callVerificationService(
-    action: 'register' | 'verify' | 'revoke' | 'status',
-    data: any
-  ): Promise<any> {
-    return new Promise((resolve, reject) => {
-      const https = require('https');
-      const url = require('url');
-
-      const requestData = JSON.stringify(data);
-      const parsedUrl = url.parse(`${this.verificationServiceUrl}/api/v1/subdomain/${action}`);
-
-      const options = {
-        hostname: parsedUrl.hostname,
-        port: parsedUrl.port || 443,
-        path: parsedUrl.path,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(requestData),
-          'User-Agent': 'Enterprise-Desktop-App/1.0'
-        }
-      };
-
-      const req = https.request(options, (res: any) => {
-        let responseData = '';
-
-        res.on('data', (chunk: any) => {
-          responseData += chunk;
-        });
-
-        res.on('end', () => {
-          try {
-            if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-              const result = JSON.parse(responseData);
-              resolve(result);
-            } else {
-              reject(new Error(`Verification service error: ${res.statusCode} ${res.statusMessage}`));
-            }
-          } catch (parseError) {
-            reject(new Error(`Failed to parse response: ${parseError instanceof Error ? parseError.message : 'Unknown error'}`));
-          }
-        });
-      });
-
-      req.on('error', (error: any) => {
-        this.log(`❌ [RSA] Verification service call failed: ${error.message}`);
-        reject(error);
-      });
-
-      req.write(requestData);
-      req.end();
-    });
-  }
-
-  /**
-   * Clean up expired verification challenges
-   */
-  private cleanupExpiredChallenges(): void {
-    const now = new Date();
-    let cleanedCount = 0;
-
-    for (const [nonce, challenge] of this.verificationChallenges.entries()) {
-      if (now > new Date(challenge.expiresAt)) {
-        this.verificationChallenges.delete(nonce);
-        cleanedCount++;
-      }
-    }
-
-    if (cleanedCount > 0) {
-      this.log(`🧹 [RSA] Cleaned up ${cleanedCount} expired verification challenges`);
     }
   }
 
@@ -1030,6 +901,67 @@ Do NOT proceed unless you understand the security implications.
     this.log('🔒 [Security] Verification cache cleared for security');
   }
 
+
+  private async callVerificationService<T = any>(action: string, data: Record<string, any>): Promise<T> {
+    const fetch = await getFetch();
+    const url = `${this.verificationServiceUrl}/api/v1/subdomain/${action}`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'Enterprise-Desktop-App/1.0'
+    };
+
+    if (this.verificationServiceAdminKey) {
+      headers['X-Verification-Admin-Key'] = this.verificationServiceAdminKey;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(data)
+    });
+
+    const rawBody = await response.text();
+    let parsed: any = null;
+
+    if (rawBody) {
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        parsed = rawBody;
+      }
+    }
+
+    if (!response.ok) {
+      const errorDetail = typeof parsed === 'string' ? parsed : parsed?.error;
+      const errorText = `${response.status} ${response.statusText}`;
+      if (this.debugMode) {
+        console.error('❌ [RSA] Verification service error', {
+          action,
+          request: data,
+          response: parsed
+        });
+      }
+      throw new Error(`Verification service error: ${errorText}${errorDetail ? ` - ${errorDetail}` : ''}`);
+    }
+
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.success) {
+        return (parsed.data ?? parsed) as T;
+      }
+      if (this.debugMode) {
+        console.warn('⚠️ [RSA] Verification service returned non-success response', {
+          action,
+          request: data,
+          response: parsed
+        });
+      }
+      return parsed as T;
+    }
+
+    return parsed as T;
+  }
+
   private addAuditEvent(event: SecurityAuditEvent): void {
     this.auditLog.push(event);
 
@@ -1046,5 +978,4 @@ Do NOT proceed unless you understand the security implications.
       console.log(`[DomainVerificationService] ${message}`);
     }
   }
-
 }

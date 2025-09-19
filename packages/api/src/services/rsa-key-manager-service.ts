@@ -1,65 +1,73 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import * as os from 'os';
 import { injectable, inject } from 'tsyringe';
 import { StorageManager } from './storage-manager';
+import { deriveSubdomainHash, derivePublicKeyFingerprint } from './domain-verification-service';
 
-// Cryptographically secure RSA configuration
-const RSA_KEY_SIZE = 4096; // Enterprise-grade security
-const RSA_PUBLIC_EXPONENT = 65537; // Standard secure exponent
-const HASH_ALGORITHM = 'sha256'; // Secure hash algorithm
-const SIGNATURE_ALGORITHM = 'RSA-SHA256'; // Industry standard signature algorithm
+const RSA_KEY_SIZE = 4096;
+const RSA_PUBLIC_EXPONENT = 65537;
+const SIGNATURE_ALGORITHM = 'RSA-SHA256';
 
 export interface RSAKeypair {
-  publicKey: string;  // PEM format
-  privateKey: string; // PEM format (encrypted)
-  subdomainHash: string; // SHA256 hash for subdomain
-  fingerprint: string; // Key fingerprint for identification
+  publicKey: string;
+  privateKey: string;
+  subdomainHash: string;
+  fingerprint: string;
   createdAt: string;
   keySize: number;
 }
 
-export interface StoredKeyInfo {
+interface StoredKeyInfo {
   fingerprint: string;
   subdomainHash: string;
   createdAt: string;
   keySize: number;
-  encryptionMethod: string;
-  lastUsed?: string;
+  encryptionMethod: 'none' | 'aes-256-gcm';
+  lastUsed: string;
 }
 
 export interface SignatureResult {
   signature: string;
-  algorithm: string;
+  algorithm: typeof SIGNATURE_ALGORITHM;
   timestamp: string;
   subdomainHash: string;
 }
 
 export interface VerificationResult {
   isValid: boolean;
-  algorithm: string;
+  algorithm: typeof SIGNATURE_ALGORITHM;
   timestamp: string;
   error?: string;
 }
 
-@injectable()
-export class RSAKeyManager {
-  private keyStorageDir: string;
-  private currentKeypair: RSAKeypair | null = null;
-  private encryptionKey: Buffer | null = null;
+export interface SecureStoreResult {
+  success: boolean;
+  keyId: string;
+  error?: string;
+}
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+export interface LoadPrivateKeyResult {
+  privateKey: string | null;
+  error?: string;
+}
+
+@injectable()
+export class RSAKeyManagerService {
+  private readonly keyStorageDir: string;
+  private currentKeypair: RSAKeypair | null = null;
+
+  constructor(@inject('StorageManager') private readonly storageManager: StorageManager) {
     this.keyStorageDir = path.join(this.storageManager.getPath('auth'), 'rsa');
-    this.initializeKeyStorage();
+    void this.initializeKeyStorage();
   }
 
   /**
-   * Initialize secure key storage directory
+   * Initialize secure key storage directory.
    */
   private async initializeKeyStorage(): Promise<void> {
     try {
-      await fs.mkdir(this.keyStorageDir, { recursive: true, mode: 0o700 }); // Owner only
+      await fs.mkdir(this.keyStorageDir, { recursive: true, mode: 0o700 });
       console.log(`🔐 [RSA-KEY-MANAGER] Initialized secure key storage: ${this.keyStorageDir}`);
     } catch (error) {
       console.error('❌ [RSA-KEY-MANAGER] Failed to initialize key storage:', error);
@@ -68,13 +76,12 @@ export class RSAKeyManager {
   }
 
   /**
-   * Generate cryptographically secure RSA keypair
+   * Generate a cryptographically secure RSA keypair.
    */
   async generateKeypair(password?: string): Promise<RSAKeypair> {
     try {
       console.log('🔐 [RSA-KEY-MANAGER] Generating secure 4096-bit RSA keypair...');
 
-      // Generate cryptographically secure RSA keypair
       const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
         modulusLength: RSA_KEY_SIZE,
         publicKeyEncoding: {
@@ -90,11 +97,8 @@ export class RSAKeyManager {
         publicExponent: RSA_PUBLIC_EXPONENT
       });
 
-      // Generate deterministic subdomain hash from public key
-      const subdomainHash = this.generateSubdomainHash(publicKey);
-
-      // Generate key fingerprint for identification
-      const fingerprint = this.generateKeyFingerprint(publicKey);
+      const subdomainHash = deriveSubdomainHash(publicKey);
+      const fingerprint = derivePublicKeyFingerprint(publicKey);
 
       const keypair: RSAKeypair = {
         publicKey,
@@ -105,14 +109,12 @@ export class RSAKeyManager {
         keySize: RSA_KEY_SIZE
       };
 
-      // Store current keypair in memory
       this.currentKeypair = keypair;
 
-      console.log(`✅ [RSA-KEY-MANAGER] Generated keypair with subdomain: ${subdomainHash}.mcp.aglit.ai`);
+      console.log(`✅ [RSA-KEY-MANAGER] Generated keypair with subdomain: ${subdomainHash}.aglit.ai`);
       console.log(`🔑 [RSA-KEY-MANAGER] Key fingerprint: ${fingerprint}`);
 
       return keypair;
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown keypair generation error';
       console.error(`❌ [RSA-KEY-MANAGER] Keypair generation failed: ${errorMessage}`);
@@ -121,21 +123,16 @@ export class RSAKeyManager {
   }
 
   /**
-   * Securely store private key with encryption
+   * Store the private key securely on disk.
    */
-  async secureStorePrivateKey(
-    keypair: RSAKeypair,
-    masterPassword?: string
-  ): Promise<{ success: boolean; keyId: string; error?: string }> {
+  async secureStorePrivateKey(keypair: RSAKeypair, masterPassword?: string): Promise<SecureStoreResult> {
     try {
       console.log(`🔐 [RSA-KEY-MANAGER] Storing private key securely for subdomain: ${keypair.subdomainHash}`);
 
-      // Generate unique key ID based on fingerprint
       const keyId = `rsa_${keypair.fingerprint.substring(0, 16)}`;
 
-      // Encrypt private key if master password provided
       let encryptedPrivateKey = keypair.privateKey;
-      let encryptionMethod = 'none';
+      let encryptionMethod: StoredKeyInfo['encryptionMethod'] = 'none';
 
       if (masterPassword) {
         const encryptionResult = await this.encryptPrivateKey(keypair.privateKey, masterPassword);
@@ -143,7 +140,6 @@ export class RSAKeyManager {
         encryptionMethod = encryptionResult.method;
       }
 
-      // Store key info metadata
       const keyInfo: StoredKeyInfo = {
         fingerprint: keypair.fingerprint,
         subdomainHash: keypair.subdomainHash,
@@ -153,20 +149,16 @@ export class RSAKeyManager {
         lastUsed: new Date().toISOString()
       };
 
-      // Write files with secure permissions
       const keyPath = path.join(this.keyStorageDir, `${keyId}.pem`);
       const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
-
-      await fs.writeFile(keyPath, encryptedPrivateKey, { mode: 0o600 }); // Owner read/write only
-      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2), { mode: 0o600 });
-
-      // Store public key separately for quick access
       const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
-      await fs.writeFile(pubKeyPath, keypair.publicKey, { mode: 0o644 }); // Owner read/write, others read
+
+      await fs.writeFile(keyPath, encryptedPrivateKey, { mode: 0o600 });
+      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2), { mode: 0o600 });
+      await fs.writeFile(pubKeyPath, keypair.publicKey, { mode: 0o644 });
 
       console.log(`✅ [RSA-KEY-MANAGER] Private key stored securely: ${keyId}`);
       return { success: true, keyId };
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown storage error';
       console.error(`❌ [RSA-KEY-MANAGER] Private key storage failed: ${errorMessage}`);
@@ -175,14 +167,10 @@ export class RSAKeyManager {
   }
 
   /**
-   * Load private key from secure storage
+   * Load a stored private key.
    */
-  async loadPrivateKey(
-    subdomainHash: string,
-    masterPassword?: string
-  ): Promise<{ privateKey: string | null; error?: string }> {
+  async loadPrivateKey(subdomainHash: string, masterPassword?: string): Promise<LoadPrivateKeyResult> {
     try {
-      // Find key by subdomain hash
       const keyInfo = await this.findKeyBySubdomain(subdomainHash);
       if (!keyInfo) {
         return { privateKey: null, error: 'Key not found' };
@@ -190,11 +178,10 @@ export class RSAKeyManager {
 
       const keyId = `rsa_${keyInfo.fingerprint.substring(0, 16)}`;
       const keyPath = path.join(this.keyStorageDir, `${keyId}.pem`);
+      const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
 
-      // Read encrypted private key
       const encryptedPrivateKey = await fs.readFile(keyPath, 'utf8');
 
-      // Decrypt if needed
       let privateKey = encryptedPrivateKey;
       if (keyInfo.encryptionMethod !== 'none') {
         if (!masterPassword) {
@@ -203,14 +190,11 @@ export class RSAKeyManager {
         privateKey = await this.decryptPrivateKey(encryptedPrivateKey, masterPassword, keyInfo.encryptionMethod);
       }
 
-      // Update last used timestamp
       keyInfo.lastUsed = new Date().toISOString();
-      const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
-      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2));
+      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2), { mode: 0o600 });
 
       console.log(`✅ [RSA-KEY-MANAGER] Private key loaded for subdomain: ${subdomainHash}`);
       return { privateKey };
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown loading error';
       console.error(`❌ [RSA-KEY-MANAGER] Private key loading failed: ${errorMessage}`);
@@ -219,82 +203,53 @@ export class RSAKeyManager {
   }
 
   /**
-   * Sign challenge data with private key
+   * Sign challenge data using the stored private key.
    */
-  async signChallenge(
-    challengeData: string,
-    subdomainHash: string,
-    masterPassword?: string
-  ): Promise<SignatureResult> {
-    try {
-      console.log(`🔐 [RSA-KEY-MANAGER] Signing challenge for subdomain: ${subdomainHash}`);
+  async signChallenge(challengeData: string, subdomainHash: string, masterPassword?: string): Promise<SignatureResult> {
+    console.log(`🔐 [RSA-KEY-MANAGER] Signing challenge for subdomain: ${subdomainHash}`);
 
-      // Load private key
-      const keyResult = await this.loadPrivateKey(subdomainHash, masterPassword);
-      if (!keyResult.privateKey) {
-        throw new Error(keyResult.error || 'Failed to load private key');
-      }
-
-      // Create signature using secure PSS padding
-      const signature = crypto.sign(
-        SIGNATURE_ALGORITHM,
-        Buffer.from(challengeData, 'utf8'),
-        {
-          key: keyResult.privateKey,
-          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-        }
-      );
-
-      const result: SignatureResult = {
-        signature: signature.toString('hex'),
-        algorithm: SIGNATURE_ALGORITHM,
-        timestamp: new Date().toISOString(),
-        subdomainHash
-      };
-
-      console.log(`✅ [RSA-KEY-MANAGER] Challenge signed successfully for subdomain: ${subdomainHash}`);
-      return result;
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown signing error';
-      console.error(`❌ [RSA-KEY-MANAGER] Challenge signing failed: ${errorMessage}`);
-      throw new Error(`Challenge signing failed: ${errorMessage}`);
+    const keyResult = await this.loadPrivateKey(subdomainHash, masterPassword);
+    if (!keyResult.privateKey) {
+      throw new Error(keyResult.error || 'Failed to load private key');
     }
+
+    const signature = crypto.sign(SIGNATURE_ALGORITHM, Buffer.from(challengeData, 'utf8'), {
+      key: keyResult.privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+
+    const result: SignatureResult = {
+      signature: signature.toString('hex'),
+      algorithm: SIGNATURE_ALGORITHM,
+      timestamp: new Date().toISOString(),
+      subdomainHash
+    };
+
+    console.log(`✅ [RSA-KEY-MANAGER] Challenge signed successfully for subdomain: ${subdomainHash}`);
+    return result;
   }
 
   /**
-   * Verify signature using public key
+   * Verify a signature with the provided public key.
    */
-  async verifySignature(
-    challengeData: string,
-    signature: string,
-    publicKey: string
-  ): Promise<VerificationResult> {
+  async verifySignature(challengeData: string, signature: string, publicKey: string): Promise<VerificationResult> {
     try {
       console.log('🔐 [RSA-KEY-MANAGER] Verifying signature...');
 
-      // Verify signature using public key
-      const isValid = crypto.verify(
-        SIGNATURE_ALGORITHM,
-        Buffer.from(challengeData, 'utf8'),
-        {
-          key: publicKey,
-          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-        },
-        Buffer.from(signature, 'hex')
-      );
+      const isValid = crypto.verify(SIGNATURE_ALGORITHM, Buffer.from(challengeData, 'utf8'), {
+        key: publicKey,
+        padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+      }, Buffer.from(signature, 'hex'));
 
-      const result: VerificationResult = {
+      console.log(`${isValid ? '✅' : '❌'} [RSA-KEY-MANAGER] Signature verification ${isValid ? 'passed' : 'failed'}`);
+
+      return {
         isValid,
         algorithm: SIGNATURE_ALGORITHM,
         timestamp: new Date().toISOString()
       };
-
-      console.log(`${isValid ? '✅' : '❌'} [RSA-KEY-MANAGER] Signature verification ${isValid ? 'passed' : 'failed'}`);
-      return result;
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown verification error';
       console.error(`❌ [RSA-KEY-MANAGER] Signature verification failed: ${errorMessage}`);
@@ -308,12 +263,12 @@ export class RSAKeyManager {
   }
 
   /**
-   * List all stored RSA keys
+   * List stored RSA keys metadata.
    */
   async listStoredKeys(): Promise<StoredKeyInfo[]> {
     try {
       const files = await fs.readdir(this.keyStorageDir);
-      const infoFiles = files.filter(f => f.endsWith('.json'));
+      const infoFiles = files.filter(file => file.endsWith('.json'));
 
       const keyInfos: StoredKeyInfo[] = [];
       for (const file of infoFiles) {
@@ -323,12 +278,11 @@ export class RSAKeyManager {
           const keyInfo = JSON.parse(content) as StoredKeyInfo;
           keyInfos.push(keyInfo);
         } catch {
-          // Skip invalid key info files
+          // Ignore malformed metadata files
         }
       }
 
       return keyInfos.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
     } catch (error) {
       console.error('❌ [RSA-KEY-MANAGER] Failed to list stored keys:', error);
       return [];
@@ -336,7 +290,7 @@ export class RSAKeyManager {
   }
 
   /**
-   * Get public key for a subdomain
+   * Retrieve a public key for a given subdomain hash.
    */
   async getPublicKey(subdomainHash: string): Promise<string | null> {
     try {
@@ -347,9 +301,7 @@ export class RSAKeyManager {
 
       const keyId = `rsa_${keyInfo.fingerprint.substring(0, 16)}`;
       const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
-
       return await fs.readFile(pubKeyPath, 'utf8');
-
     } catch (error) {
       console.error(`❌ [RSA-KEY-MANAGER] Failed to get public key for subdomain ${subdomainHash}:`, error);
       return null;
@@ -357,7 +309,7 @@ export class RSAKeyManager {
   }
 
   /**
-   * Delete stored RSA key
+   * Delete a stored RSA key.
    */
   async deleteKey(subdomainHash: string): Promise<{ success: boolean; error?: string }> {
     try {
@@ -371,7 +323,6 @@ export class RSAKeyManager {
       const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
       const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
 
-      // Securely delete files
       await Promise.all([
         fs.unlink(keyPath),
         fs.unlink(infoPath),
@@ -380,7 +331,6 @@ export class RSAKeyManager {
 
       console.log(`🗑️ [RSA-KEY-MANAGER] Deleted key for subdomain: ${subdomainHash}`);
       return { success: true };
-
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown deletion error';
       console.error(`❌ [RSA-KEY-MANAGER] Key deletion failed: ${errorMessage}`);
@@ -388,118 +338,60 @@ export class RSAKeyManager {
     }
   }
 
-  // Private utility methods
-
   /**
-   * Generate deterministic subdomain hash from public key
-   */
-  private generateSubdomainHash(publicKey: string): string {
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
-    const hash = crypto.createHash(HASH_ALGORITHM)
-      .update(keyData, 'utf8')
-      .digest('hex');
-
-    return hash.substring(0, 40); // 160-bit collision resistance
-  }
-
-  /**
-   * Generate key fingerprint for identification
-   */
-  private generateKeyFingerprint(publicKey: string): string {
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
-    return crypto.createHash('sha256')
-      .update(keyData, 'utf8')
-      .digest('hex')
-      .substring(0, 32);
-  }
-
-  /**
-   * Find key by subdomain hash
+   * Locate key metadata by subdomain hash.
    */
   private async findKeyBySubdomain(subdomainHash: string): Promise<StoredKeyInfo | null> {
     const keys = await this.listStoredKeys();
-    return keys.find(key => key.subdomainHash === subdomainHash) || null;
+    return keys.find(key => key.subdomainHash === subdomainHash) ?? null;
   }
 
   /**
-   * Encrypt private key with master password
+   * Encrypt private key with master password.
    */
-  private async encryptPrivateKey(
-    privateKey: string,
-    masterPassword: string
-  ): Promise<{ encryptedKey: string; method: string }> {
-    try {
-      // Derive encryption key from master password
-      const salt = crypto.randomBytes(32);
-      const key = crypto.scryptSync(masterPassword, salt, 32);
+  private async encryptPrivateKey(privateKey: string, masterPassword: string): Promise<{ encryptedKey: string; method: StoredKeyInfo['encryptionMethod'] }> {
+    const salt = crypto.randomBytes(32);
+    const key = crypto.scryptSync(masterPassword, salt, 32);
+    const iv = crypto.randomBytes(12);
 
-      // Encrypt private key using AES-256-GCM
-      const iv = crypto.randomBytes(16);
-      const cipher = crypto.createCipher('aes-256-gcm', key);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(privateKey, 'utf8'), cipher.final()]);
+    const authTag = cipher.getAuthTag();
 
-      let encrypted = cipher.update(privateKey, 'utf8', 'hex');
-      encrypted += cipher.final('hex');
+    const encryptedData = {
+      salt: salt.toString('hex'),
+      iv: iv.toString('hex'),
+      authTag: authTag.toString('hex'),
+      encrypted: encrypted.toString('hex')
+    };
 
-      const authTag = cipher.getAuthTag();
-
-      // Combine salt, iv, authTag, and encrypted data
-      const encryptedData = {
-        salt: salt.toString('hex'),
-        iv: iv.toString('hex'),
-        authTag: authTag.toString('hex'),
-        encrypted
-      };
-
-      return {
-        encryptedKey: JSON.stringify(encryptedData),
-        method: 'aes-256-gcm'
-      };
-
-    } catch (error) {
-      throw new Error(`Private key encryption failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    return {
+      encryptedKey: JSON.stringify(encryptedData),
+      method: 'aes-256-gcm'
+    };
   }
 
   /**
-   * Decrypt private key with master password
+   * Decrypt private key with master password.
    */
-  private async decryptPrivateKey(
-    encryptedData: string,
-    masterPassword: string,
-    method: string
-  ): Promise<string> {
-    try {
-      if (method !== 'aes-256-gcm') {
-        throw new Error(`Unsupported encryption method: ${method}`);
-      }
-
-      const data = JSON.parse(encryptedData);
-      const salt = Buffer.from(data.salt, 'hex');
-      const iv = Buffer.from(data.iv, 'hex');
-      const authTag = Buffer.from(data.authTag, 'hex');
-      const encrypted = data.encrypted;
-
-      // Derive decryption key from master password
-      const key = crypto.scryptSync(masterPassword, salt, 32);
-
-      // Decrypt private key
-      const decipher = crypto.createDecipher('aes-256-gcm', key);
-
-      let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-      decrypted += decipher.final('utf8');
-
-      return decrypted;
-
-    } catch (error) {
-      throw new Error(`Private key decryption failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+  private async decryptPrivateKey(encryptedData: string, masterPassword: string, method: StoredKeyInfo['encryptionMethod']): Promise<string> {
+    if (method !== 'aes-256-gcm') {
+      throw new Error(`Unsupported encryption method: ${method}`);
     }
+
+    const parsed = JSON.parse(encryptedData) as { salt: string; iv: string; authTag: string; encrypted: string };
+
+    const salt = Buffer.from(parsed.salt, 'hex');
+    const iv = Buffer.from(parsed.iv, 'hex');
+    const authTag = Buffer.from(parsed.authTag, 'hex');
+    const encrypted = Buffer.from(parsed.encrypted, 'hex');
+
+    const key = crypto.scryptSync(masterPassword, salt, 32);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(authTag);
+
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return decrypted.toString('utf8');
   }
+
 }

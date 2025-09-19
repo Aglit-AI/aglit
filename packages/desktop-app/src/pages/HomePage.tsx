@@ -2,7 +2,8 @@ import { GradientButton } from '@/components/universal/GradientButton';
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { HardDrive, Upload } from 'lucide-react';
+import { HardDrive, Upload, Settings } from 'lucide-react';
+import { getApiUrl } from '@/config/api';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -16,6 +17,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const setPendingAction = useAgentUiStore(state => state.setPendingAction);
   const { createChat, setActiveChat } = useChatStateStore();
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -23,6 +25,34 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }, 1000);
 
     return () => clearInterval(timer);
+  }, []);
+
+  // Check remote configuration status for all agents
+  useEffect(() => {
+    const checkRemoteStatus = async () => {
+      try {
+        const response = await fetch(`${getApiUrl()}/agent-remote/status`);
+        if (response.ok) {
+          const data = await response.json();
+          const statusMap: Record<string, boolean> = {};
+          if (data.agents && Array.isArray(data.agents)) {
+            data.agents.forEach((agent: any) => {
+              if (agent.agentId && agent.status === 'active') {
+                statusMap[agent.agentId] = true;
+              }
+            });
+          }
+          setRemoteConfigStatus(statusMap);
+        }
+      } catch (error) {
+        console.error('Failed to check remote status:', error);
+      }
+    };
+
+    checkRemoteStatus();
+    // Check status every 30 seconds
+    const interval = setInterval(checkRemoteStatus, 30000);
+    return () => clearInterval(interval);
   }, []);
 
   const handleCreateNewChat = async (message: string) => {
@@ -265,8 +295,17 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                             className="shine-button"
                             onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
                           >
-                            <Upload size={18} />
-                            Enable remotely
+                            {remoteConfigStatus[agent.id] ? (
+                              <>
+                                <Settings size={18} />
+                                Remote Configuration
+                              </>
+                            ) : (
+                              <>
+                                <Upload size={18} />
+                                Enable remotely
+                              </>
+                            )}
                           </GradientButton>
                           <GradientButton
                             variant="subtle"

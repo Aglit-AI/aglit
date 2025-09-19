@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { DomainVerificationService } from '../services/domain-verification-service';
-import { RSAKeyManager } from '../services/rsa-key-manager-service';
+import { RSAKeyManagerService } from '@aglit-ai/crypto';
 
 export interface DomainRouterDependencies {
   domainVerificationService: DomainVerificationService;
-  rsaKeyManager: RSAKeyManager;
+  rsaKeyManager: RSAKeyManagerService;
 }
 
 export function createDomainRouter(deps: DomainRouterDependencies, config?: BaseRouterConfig) {
@@ -31,23 +31,17 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
       });
 
       // Register with domain verification service
-      const registration = await deps.domainVerificationService.registerCryptographicSubdomain({
-        subdomain: keypair.subdomainHash,
-        subdomainHash: keypair.subdomainHash,
-        publicKey: keypair.publicKey,
-        publicKeyFingerprint: keypair.fingerprint,
-        userId: userId,
-        allowedAgents: allowedAgents || [],
-        verificationService,
-        status: 'pending',
-        registeredAt: new Date().toISOString()
-      });
+      const registration = await deps.domainVerificationService.registerCryptographicSubdomain(
+        keypair,
+        allowedAgents || [],
+        userId
+      );
 
-      console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.mcp.aglit.ai`);
+      console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.aglit.ai`);
 
       const result = {
         success: true,
-        subdomain: `${keypair.subdomainHash}.mcp.aglit.ai`,
+        subdomain: `${keypair.subdomainHash}.aglit.ai`,
         subdomainHash: keypair.subdomainHash,
         publicKeyFingerprint: keypair.fingerprint,
         keySize: 4096,
@@ -56,9 +50,9 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
         verificationService,
         status: 'pending',
         oauthUrls: {
-          authorizationUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/oauth/authorize`,
-          tokenUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/oauth/token`,
-          discoveryUrl: `https://${keypair.subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
+          authorizationUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/authorize`,
+          tokenUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/token`,
+          discoveryUrl: `https://${keypair.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
         }
       };
 
@@ -81,23 +75,10 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
 
       console.log('🎯 [DOMAIN_API] Generating verification challenge for subdomain:', subdomainHash);
 
-      const challenge = await deps.domainVerificationService.createVerificationChallenge(subdomainHash);
+      // DEPRECATED: Challenge-based verification removed in favor of immediate registration
+      throw new Error('Challenge-based verification is deprecated. Use direct registration instead.');
 
-      console.log('✅ [DOMAIN_API] Challenge generated:', {
-        nonce: challenge.nonce,
-        expiresAt: challenge.expiresAt,
-        algorithm: challenge.algorithm
-      });
-
-      res.json({
-        success: true,
-        challenge: {
-          nonce: challenge.nonce,
-          challengeData: challenge.challengeData,
-          algorithm: challenge.algorithm,
-          expiresAt: challenge.expiresAt
-        }
-      });
+      // This code path is deprecated
 
     } catch (error) {
       console.error('❌ [DOMAIN_API] Challenge generation failed:', error);
@@ -115,29 +96,10 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
 
       console.log('✔️ [DOMAIN_API] Verifying challenge signature for subdomain:', subdomainHash);
 
-      const verification = await deps.domainVerificationService.verifyCryptographicSignature(nonce, signature);
+      // DEPRECATED: Challenge-based verification removed in favor of immediate registration
+      throw new Error('Challenge-based verification is deprecated. Use direct registration instead.');
 
-      if (verification.verified) {
-        console.log('🎉 [DOMAIN_API] Subdomain ownership verified successfully');
-
-        // Note: updateSubdomainStatus method not yet implemented
-        console.log('✅ [DOMAIN_API] Subdomain verified - status update would happen here');
-
-        res.json({
-          success: true,
-          verified: true,
-          subdomainHash,
-          verifiedAt: new Date().toISOString(),
-          algorithm: 'RSA-SHA256'
-        });
-      } else {
-        console.log('❌ [DOMAIN_API] Subdomain ownership verification failed');
-        res.status(400).json({
-          success: false,
-          verified: false,
-          error: verification.error || 'Signature verification failed'
-        });
-      }
+      // This code path is deprecated
 
     } catch (error) {
       console.error('❌ [DOMAIN_API] Challenge verification failed:', error);
@@ -166,14 +128,14 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
       };
 
       console.log('✅ [DOMAIN_API] Subdomain status retrieved:', {
-        subdomain: `${subdomainHash}.mcp.aglit.ai`,
+        subdomain: `${subdomainHash}.aglit.ai`,
         status: registration.status
       });
 
       res.json({
         success: true,
         registration: {
-          subdomain: `${subdomainHash}.mcp.aglit.ai`,
+          subdomain: `${subdomainHash}.aglit.ai`,
           subdomainHash: registration.subdomainHash,
           status: registration.status,
           userId: registration.userId,
@@ -181,9 +143,9 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
           verificationService: registration.verificationService,
           registeredAt: registration.registeredAt,
           oauthUrls: {
-            authorizationUrl: `https://${subdomainHash}.mcp.aglit.ai/oauth/authorize`,
-            tokenUrl: `https://${subdomainHash}.mcp.aglit.ai/oauth/token`,
-            discoveryUrl: `https://${subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
+            authorizationUrl: `https://${subdomainHash}.aglit.ai/oauth/authorize`,
+            tokenUrl: `https://${subdomainHash}.aglit.ai/oauth/token`,
+            discoveryUrl: `https://${subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
           }
         }
       });
@@ -213,15 +175,15 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
         success: true,
         count: registrations.length,
         subdomains: registrations.map(reg => ({
-          subdomain: `${reg.subdomainHash}.mcp.aglit.ai`,
+          subdomain: `${reg.subdomainHash}.aglit.ai`,
           subdomainHash: reg.subdomainHash,
           status: reg.status,
           allowedAgents: reg.allowedAgents,
           registeredAt: reg.registeredAt,
           oauthUrls: {
-            authorizationUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/oauth/authorize`,
-            tokenUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/oauth/token`,
-            discoveryUrl: `https://${reg.subdomainHash}.mcp.aglit.ai/.well-known/oauth-authorization-server`
+            authorizationUrl: `https://${reg.subdomainHash}.aglit.ai/oauth/authorize`,
+            tokenUrl: `https://${reg.subdomainHash}.aglit.ai/oauth/token`,
+            discoveryUrl: `https://${reg.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
           }
         }))
       });

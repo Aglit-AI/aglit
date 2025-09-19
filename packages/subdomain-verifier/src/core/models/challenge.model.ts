@@ -29,16 +29,16 @@ export interface VerificationChallenge {
  */
 export interface ChallengeRequest {
   /** Subdomain hash to create challenge for */
-  subdomainHash: string;
+  subdomainHash?: string;
+
+  /** Legacy alias for subdomain hash */
+  subdomain?: string;
 }
 
 /**
  * Challenge response containing the challenge data
  */
 export interface ChallengeResponse {
-  /** Success indicator */
-  success: boolean;
-
   /** Challenge nonce */
   nonce?: string;
 
@@ -47,6 +47,9 @@ export interface ChallengeResponse {
 
   /** Expiration timestamp */
   expiresAt?: string;
+
+  /** Cryptographic algorithm used */
+  algorithm?: 'RSA-SHA256';
 
   /** Error message if unsuccessful */
   error?: string;
@@ -63,7 +66,7 @@ export interface SignatureVerificationRequest {
   signature: string;
 
   /** User ID making the request */
-  userId: string;
+  userId?: string;
 }
 
 /**

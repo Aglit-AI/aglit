@@ -7,7 +7,7 @@
 
 import express from 'express';
 import cors from 'cors';
-import { VerificationService } from '../../core/services/verification.service';
+import { VerificationService } from '../../core/services/verification-service';
 import { MemoryStorage } from '../../storage/memory.storage';
 import { StorageInterface } from '../../core/interfaces/storage.interface';
 import {
@@ -149,13 +149,12 @@ export class SubdomainVerifierServer {
     // Verify signature
     this.app.post('/api/v1/subdomain/verify', async (req, res) => {
       try {
-        const result = await this.verificationService.verifySignature(req.body as SignatureVerificationRequest);
+        const result = await this.verificationService.verifyOwnership(req.body);
         res.status(result.verified ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({
           verified: false,
-          error: 'Verification failed',
-          timestamp: new Date().toISOString()
+          error: 'Verification failed'
         });
       }
     });
@@ -163,14 +162,14 @@ export class SubdomainVerifierServer {
     // Revoke subdomain
     this.app.post('/api/v1/subdomain/revoke', async (req, res) => {
       try {
-        const { subdomainHash, userId } = req.body;
-        if (!subdomainHash || !userId) {
+        const { subdomainHash } = req.body;
+        if (!subdomainHash) {
           return res.status(400).json({
             success: false,
-            error: 'Missing subdomainHash or userId'
+            error: 'Missing subdomainHash'
           });
         }
-        const result = await this.verificationService.revoke(subdomainHash, userId);
+        const result = await this.verificationService.revoke(subdomainHash);
         res.status(result.success ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({

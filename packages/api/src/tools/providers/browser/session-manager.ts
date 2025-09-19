@@ -6,6 +6,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types';
 import { BrowserProfileService, BrowserProfile } from '../../../services/browser-profile-service';
+import { StorageManager } from '../../../services/storage-manager';
 
 const execAsync = promisify(exec);
 
@@ -13,6 +14,7 @@ export class BrowserSessionManager {
   public sessions: Map<string, BrowserSession> = new Map();
   private defaultSessionId = 'default';
   private browserProfileService?: BrowserProfileService;
+  private storageManager: StorageManager;
 
   // Network logging constants - preserve logs like Chrome DevTools "Preserve log" option
   private static readonly MAX_NETWORK_LOGS = 50000; // Chrome DevTools typically shows ~1000-2000
@@ -24,6 +26,7 @@ export class BrowserSessionManager {
 
   constructor(browserProfileService?: BrowserProfileService) {
     this.browserProfileService = browserProfileService;
+    this.storageManager = new StorageManager();
     console.log('🔧 [BrowserSessionManager] Initialized with persistent logging and remote debugging support');
   }
 
@@ -139,6 +142,14 @@ export class BrowserSessionManager {
 
   generateUniqueSessionId(): string {
     return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Get the session folder path for browser captures
+   */
+  private getSessionFolderPath(sessionId: string): string {
+    const userData = this.storageManager.getPath('userData');
+    return path.join(userData, 'browser-sessions', sessionId);
   }
 
   private async isChromeRunning(): Promise<boolean> {
@@ -543,6 +554,17 @@ export class BrowserSessionManager {
             console.log(`🗑️ [BrowserSessionManager] Cleaned up session profile: ${sessionDir}`);
           } catch (error) {
             console.warn(`⚠️ [BrowserSessionManager] Failed to clean up session profile: ${error}`);
+          }
+        }
+
+        // Clean up browser session capture folder
+        const sessionCaptureFolder = this.getSessionFolderPath(sessionId);
+        if (fs.existsSync(sessionCaptureFolder)) {
+          try {
+            await fs.promises.rm(sessionCaptureFolder, { recursive: true, force: true });
+            console.log(`🗑️ [BrowserSessionManager] Cleaned up session captures: ${sessionCaptureFolder}`);
+          } catch (error) {
+            console.warn(`⚠️ [BrowserSessionManager] Failed to clean up session captures: ${error}`);
           }
         }
 

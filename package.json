@@ -10,7 +10,9 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "concurrently -k \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\" \"npm run dev --workspace=@aglit-ai/cli\"",
+    "dev": "node scripts/dev-watch.js",
+    "dev:legacy": "concurrently -k \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\" \"npm run dev --workspace=@aglit-ai/cli\"",
+    "dev:watch": "concurrently -k \"npm run watch --workspace=@aglit-ai/types\" \"npm run build:watch --workspace=@aglit-ai/api\" \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\"",
     "dev:desktop": "npm run dev --workspace=@aglit-ai/desktop-app",
     "dev:web": "npm run dev --workspace=@aglit-ai/web-app",
     "dev:cli": "npm run dev --workspace=@aglit-ai/cli",
@@ -64,7 +66,8 @@
     "test:cli:codex": "npm run test:codex --workspace=@aglit-ai/cli",
     "test:cli:grok": "npm run test:grok --workspace=@aglit-ai/cli",
     "test:cli:all": "npm run test:all --workspace=@aglit-ai/cli",
-    "prepare": "husky || true"
+    "prepare": "husky || true",
+    "deploy": "node scripts/deploy-all.js"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",

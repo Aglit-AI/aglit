@@ -30,8 +30,8 @@
     "version": "node ../../scripts/release.js current",
     "test:updates": "node ../../scripts/test-updates.js",
     "start": "electron dist-electron/desktop-app/electron/main.js",
-    "start:mcp": "node dist-electron/desktop-app/electron/mcp-server/standalone.js",
-    "start:mcp:executive-assistant": "node dist-electron/desktop-app/electron/mcp-server/standalone.js --agent-id executive-assistant-default",
+    "start:mcp": "node node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js",
+    "start:mcp:executive-assistant": "node node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js --agent-id executive-assistant-default",
     "install-cli": "node scripts/install-cli.js",
     "uninstall-cli": "node scripts/install-cli.js uninstall",
     "lint": "eslint src --ext .ts,.tsx,.js,.jsx --quiet",
@@ -131,6 +131,7 @@
     "productName": "Aglit AI",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
+    "compression": "normal",
     "files": [
       "dist/**",
       "dist-electron/**",
@@ -171,7 +172,8 @@
     "linux": {
       "icon": "../../assets/icons/linux-icon.png",
       "target": "AppImage",
-      "category": "Development"
+      "category": "Development",
+      "compression": "normal"
     },
     "nsis": {
       "oneClick": false,

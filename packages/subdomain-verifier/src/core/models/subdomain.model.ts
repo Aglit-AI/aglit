@@ -5,7 +5,7 @@
  */
 
 export interface SubdomainRegistration {
-  /** Hash of the subdomain (16 hex characters) */
+  /** Hash of the subdomain (40 hex characters) */
   subdomainHash: string;
 
   /** RSA public key in PEM format */
@@ -13,9 +13,6 @@ export interface SubdomainRegistration {
 
   /** Fingerprint of the public key */
   publicKeyFingerprint: string;
-
-  /** User ID who registered this subdomain */
-  userId: string;
 
   /** List of agent IDs allowed to use this subdomain */
   allowedAgents: string[];
@@ -34,26 +31,68 @@ export interface SubdomainRegistration {
 
   /** Verification method used */
   verificationMethod: 'rsa-sha256';
+
+  /** MCP server connection information */
+  mcpServerInfo: {
+    /** Port the MCP server runs on locally */
+    localPort: number;
+    /** TryCloudflare tunnel URL (e.g., 'abc123-def456.trycloudflare.com') */
+    trycloudflareUrl: string;
+    /** When tunnel was started */
+    tunnelStartedAt: string;
+    /** Last successful tunnel heartbeat */
+    lastHeartbeat?: string;
+    /** Current tunnel status */
+    tunnelStatus: 'active' | 'inactive' | 'expired';
+  };
+
+  /** Agent configuration */
+  agentConfiguration: {
+    /** Which agent this subdomain serves */
+    agentId: string;
+    /** Available tools for this agent */
+    tools: string[];
+  };
 }
 
 /**
  * Subdomain registration request payload
  */
 export interface SubdomainRegistrationRequest {
-  /** Subdomain hash to register */
-  subdomain: string;
-
   /** RSA public key */
   publicKey: string;
 
   /** Public key fingerprint */
   fingerprint: string;
 
-  /** User ID */
-  userId: string;
-
   /** Optional list of allowed agents */
   allowedAgents?: string[];
+
+  /** RSA signature of (publicKey + timestamp) for ownership verification */
+  signature: string;
+
+  /** Timestamp being signed for replay protection */
+  timestamp: number;
+
+  /** MCP server connection information */
+  mcpServerInfo?: {
+    /** Port the MCP server runs on locally */
+    localPort: number;
+    /** TryCloudflare tunnel URL (e.g., 'abc123-def456.trycloudflare.com') */
+    trycloudflareUrl: string;
+    /** When tunnel was started */
+    tunnelStartedAt?: string;
+    /** Current tunnel status */
+    tunnelStatus?: 'active' | 'inactive' | 'expired';
+  };
+
+  /** Agent configuration */
+  agentConfiguration?: {
+    /** Which agent this subdomain serves */
+    agentId: string;
+    /** Available tools for this agent */
+    tools: string[];
+  };
 }
 
 /**

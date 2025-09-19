@@ -119,7 +119,7 @@ export function useDomainSetup(agentId?: string) {
       return {
         publicKey,
         subdomain,
-        domain: domain || `${subdomain}.mcp.aglit.ai`, // Use provided domain or construct default
+        domain: domain || `${subdomain}.aglit.ai`, // Use provided domain or construct default
         tunnel,
       };
     } catch (error) {

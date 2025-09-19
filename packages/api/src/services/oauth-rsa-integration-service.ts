@@ -1,6 +1,6 @@
 import { injectable, inject } from 'tsyringe';
 import { DomainVerificationService } from './domain-verification-service';
-import { RSAKeyManager } from './rsa-key-manager-service';
+import { RSAKeyManagerService } from '@aglit-ai/crypto';
 import { OAuthCredentialService } from './oauth-credential-service';
 import { PathManager } from '@aglit-ai/types';
 
@@ -39,7 +39,7 @@ export class OAuthRSAIntegrationService {
 
   constructor(
     @inject('DomainVerificationService') private domainService: DomainVerificationService,
-    @inject('RSAKeyManager') private rsaKeyManager: RSAKeyManager,
+    @inject('RSAKeyManagerService') private rsaKeyManager: RSAKeyManagerService,
     @inject('OAuthCredentialService') private oauthService: OAuthCredentialService
   ) {}
 
@@ -52,12 +52,9 @@ export class OAuthRSAIntegrationService {
     try {
       // Generate RSA keypair for cryptographic subdomain
       const keypair = await this.rsaKeyManager.generateKeypair();
-      const subdomainHash = keypair.subdomainHash;
-      const subdomain = `${subdomainHash}.aglit.ai`;
 
       console.log('✅ [RSA_OAUTH] Generated RSA keypair:', {
-        subdomainHash,
-        subdomain,
+        expectedSubdomainHash: keypair.subdomainHash,
         fingerprint: keypair.fingerprint
       });
 
@@ -69,18 +66,20 @@ export class OAuthRSAIntegrationService {
         clientId: oauthCredentials.clientId
       });
 
-      // Register cryptographic subdomain
-      const registration = await this.domainService.registerCryptographicSubdomain({
-        subdomain: subdomainHash,
-        subdomainHash: subdomainHash,
-        publicKey: keypair.publicKey,
-        publicKeyFingerprint: keypair.fingerprint,
-        userId: userId,
-        allowedAgents: [agentId],
-        verificationService: 'cloudflare_workers',
-        status: 'pending',
-        registeredAt: new Date().toISOString()
-      });
+      // Register cryptographic subdomain with immediate verification
+      const registration = await this.domainService.registerCryptographicSubdomain(
+        keypair,
+        [agentId],
+        userId
+      );
+
+      if (!registration.success || !registration.subdomainHash) {
+        throw new Error(`Registration failed: ${registration.error}`);
+      }
+
+      // Use the returned subdomain hash (verified by the worker)
+      const subdomainHash = registration.subdomainHash;
+      const subdomain = `${subdomainHash}.aglit.ai`;
 
       console.log('🌐 [RSA_OAUTH] Registered cryptographic subdomain:', subdomain);
 
@@ -96,7 +95,7 @@ export class OAuthRSAIntegrationService {
         allowedAgents: [agentId],
         userId,
         publicKeyFingerprint: keypair.fingerprint,
-        status: 'pending',
+        status: 'verified',
         createdAt: new Date().toISOString()
       };
 

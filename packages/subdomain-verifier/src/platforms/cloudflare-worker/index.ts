@@ -5,10 +5,11 @@
  * running on Cloudflare Workers with KV storage
  */
 
-import { VerificationService } from '../../core/services/verification.service';
+import { VerificationService } from '../../core/services/verification-service';
 import { createCloudflareKVStorage } from '../../storage/cloudflare-kv.storage';
 import {
-  SubdomainRegistrationRequest
+  SubdomainRegistrationRequest,
+  SubdomainRegistration
 } from '../../core/models';
 
 // Cloudflare Workers types
@@ -84,6 +85,11 @@ async function parseJSON(request: Request): Promise<any> {
 }
 
 /**
+ * Validate TryCloudflare URL format
+ */
+// TryCloudflare URL validation function removed - accepting any *.trycloudflare.com format
+
+/**
  * Main Cloudflare Worker fetch handler
  */
 export default {
@@ -106,6 +112,52 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname;
       const method = request.method;
+      const hostname = url.hostname.toLowerCase();
+
+      // Attempt to proxy hashed aglit.ai subdomains to their registered TryCloudflare tunnels
+      if (hostname.endsWith('.aglit.ai')) {
+        const subdomain = hostname.substring(0, hostname.length - '.aglit.ai'.length);
+        const isLikelyRegistration = /^[a-z0-9-]{8,}$/i.test(subdomain);
+
+        if (isLikelyRegistration) {
+          const registration = await storage.get<SubdomainRegistration>(`subdomain:${subdomain}`);
+
+          if (registration?.mcpServerInfo?.trycloudflareUrl) {
+            const targetHost = registration.mcpServerInfo.trycloudflareUrl.replace(/^https?:\/\//i, '');
+
+            if (targetHost) {
+              try {
+                const upstreamUrl = new URL(request.url);
+                upstreamUrl.hostname = targetHost;
+                upstreamUrl.protocol = 'https:';
+                upstreamUrl.port = '';
+
+                const proxiedRequest = new Request(upstreamUrl.toString(), request);
+                const upstreamResponse = await fetch(proxiedRequest, {
+                  redirect: 'manual'
+                });
+
+                const responseHeaders = new Headers(upstreamResponse.headers);
+                Object.entries(CORS_HEADERS).forEach(([key, value]) => {
+                  responseHeaders.set(key, value);
+                });
+
+                return new Response(upstreamResponse.body, {
+                  status: upstreamResponse.status,
+                  statusText: upstreamResponse.statusText,
+                  headers: responseHeaders
+                });
+              } catch (error) {
+                console.error('Proxy error for subdomain:', subdomain, error);
+                return jsonResponse({
+                  error: 'ProxyFailure',
+                  message: error instanceof Error ? error.message : 'Unknown proxy error'
+                }, 502);
+              }
+            }
+          }
+        }
+      }
 
       // Health check endpoint
       if (path === '/health' && method === 'GET') {
@@ -126,40 +178,29 @@ export default {
           case '/register':
             if (method === 'POST') {
               const request_data = await parseJSON(request) as SubdomainRegistrationRequest;
+
+              // Note: TryCloudflare URL validation removed - accepting any format
+              // TryCloudflare generates various formats (e.g., pit-communication-rider-peterson.trycloudflare.com)
+
               const result = await verificationService.register(request_data);
               return jsonResponse(result, result.success ? 200 : 400);
             }
             break;
 
-          case '/verify':
-            if (method === 'POST') {
-              const request_data = await parseJSON(request);
-              const result = await verificationService.verifyOwnership(request_data);
-              return jsonResponse(result, result.verified ? 200 : 400);
-            }
-            break;
 
           case '/revoke':
             if (method === 'POST') {
-              const { subdomainHash, userId } = await parseJSON(request);
-              if (!subdomainHash || !userId) {
-                return jsonResponse({ success: false, error: 'Missing subdomainHash or userId' }, 400);
+              const { subdomainHash } = await parseJSON(request);
+              if (!subdomainHash) {
+                return jsonResponse({ success: false, error: 'Missing subdomainHash' }, 400);
               }
-              const result = await verificationService.revoke(subdomainHash, userId);
+              const result = await verificationService.revoke(subdomainHash);
               return jsonResponse(result, result.success ? 200 : 400);
             }
             break;
 
           default:
-            // Handle status requests: /status/:subdomainHash
-            if (subPath.startsWith('/status/') && method === 'GET') {
-              const subdomainHash = subPath.replace('/status/', '');
-              if (!subdomainHash) {
-                return jsonResponse({ error: 'Missing subdomain hash' }, 400);
-              }
-              const result = await verificationService.getStatus(subdomainHash);
-              return jsonResponse(result);
-            }
+            // No other endpoints supported
         }
       }
 
@@ -170,10 +211,8 @@ export default {
           version: '1.0.0',
           description: 'Cryptographic subdomain verification service',
           endpoints: {
-            'POST /api/v1/subdomain/register': 'Register a new subdomain',
-            'POST /api/v1/subdomain/verify': 'Verify ownership via RSA signature',
+            'POST /api/v1/subdomain/register': 'Register a new subdomain with immediate verification',
             'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
-            'GET /api/v1/subdomain/status/:hash': 'Get subdomain status',
             'GET /health': 'Service health check'
           }
         });

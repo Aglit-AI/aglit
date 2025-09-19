@@ -436,16 +436,12 @@ export class MockCloudflareWorkersService extends EventEmitter {
   // Private helper methods
 
   private async generateSubdomainHash(publicKey: string): Promise<string> {
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
+    const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
     const hash = crypto.createHash('sha256')
-      .update(keyData, 'utf8')
+      .update(keyBody, 'utf8')
       .digest('hex');
 
-    return hash.substring(0, 40); // 160-bit collision resistance
+    return hash.substring(0, 16); // Short hash for subdomain format
   }
 
   private async verifyRSASignature(data: string, signature: string, publicKeyPem: string): Promise<boolean> {

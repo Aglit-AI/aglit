@@ -4,11 +4,7 @@
  */
 
 import { promises as fs } from 'fs';
-// Dynamic import for node-fetch (ES module)
-async function getFetch() {
-  const fetch = (await import('node-fetch')).default;
-  return fetch;
-}
+import { getFetch } from '../../../../utils/fetch';
 // Use Node.js built-in FormData (available in Node 18+)
 import { CompressedMedia, UploadServiceConfig } from '../types';
 
@@ -218,11 +214,12 @@ export class UploadServiceManager {
   private async uploadToTransferSh(filePath: string, service: UploadServiceConfig): Promise<string> {
     const fileBuffer = await fs.readFile(filePath);
     const fileName = filePath.split('/').pop() || 'file';
+    const fileBlob = new Blob([new Uint8Array(fileBuffer)]);
 
     const fetch = await getFetch();
     const response = await fetch(`${service.endpoint}/${fileName}`, {
       method: 'PUT',
-      body: fileBuffer,
+      body: fileBlob,
       headers: {
         ...service.headers,
         'Content-Type': 'application/octet-stream'
