@@ -51,7 +51,7 @@ function createGitTag(version) {
 
 function pushToRemote() {
   try {
-    execSync('git push origin main', { stdio: 'inherit' });
+    execSync('git push origin master', { stdio: 'inherit' });
     execSync('git push origin --tags', { stdio: 'inherit' });
     console.log('✅ Pushed changes and tags to remote');
   } catch (error) {
@@ -131,7 +131,7 @@ Examples:
    npm run release:push
 
 2. Or push manually:
-   git push origin main
+   git push origin master
    git push origin --tags
 
 3. GitHub Actions will automatically:

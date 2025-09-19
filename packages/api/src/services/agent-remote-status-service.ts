@@ -49,7 +49,7 @@ export class AgentRemoteStatusService extends EventEmitter {
       isOnline: false,
       subdomainHash: config.subdomainHash,
       lastHeartbeat: new Date(),
-      verificationUrl: `https://${config.subdomainHash}.mcp.aglit.ai`,
+      verificationUrl: `https://${config.subdomainHash}.aglit.ai`,
       allowedPlatforms: config.allowedPlatforms,
       connectionCount: 0
     };

@@ -9,7 +9,7 @@ import { ToolRegistry } from '../tools/tool-registry';
 import { AgentChatService } from '../services/agent-chat-service';
 import { AgentManagementService } from '../services/agent-management-service';
 import { ClaudeDesktopManager } from '../services/claude-desktop-manager';
-import { AgentToolContext, CompareVersionsResponse, ToolName } from '@aglit-ai/types';
+import { AgentToolContext, CompareVersionsResponse, ToolName, PathManager } from '@aglit-ai/types';
 import { ChatService } from '../services/chat-service';
 
 export interface AgentRouterDependencies {
@@ -206,8 +206,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Add or update the MCP server for this agent with version support
       const versionSuffix = version ? ` (${version})` : '';
       const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
-      const projectRoot = process.cwd();
-      const standaloneMcp = path.join(projectRoot, 'dist-electron', 'electron', 'mcp-server', 'standalone.js');
+      const standaloneMcp = PathManager.getMCPStandalonePath();
 
       const serverArgs = ["--agent-id", agentId];
       if (version) {
@@ -217,7 +216,9 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       config.mcpServers[serverName] = {
         command: "node",
         args: [standaloneMcp, ...serverArgs],
-        env: {}
+        env: {
+          "AGLIT_AI_PATH": PathManager.getAppInstallationPath()
+        }
       };
 
       // Ensure the directory exists

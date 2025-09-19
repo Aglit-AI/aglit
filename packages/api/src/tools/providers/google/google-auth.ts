@@ -1,12 +1,7 @@
 import { google } from 'googleapis';
 
 import { AuthProvider, OAuthConfig, TokenData } from '@aglit-ai/types';
-
-// Dynamic import for node-fetch (ES module)
-async function getFetch() {
-  const fetch = (await import('node-fetch')).default;
-  return fetch;
-}
+import { getFetch } from '../../../utils/fetch';
 
 export class GoogleAuthProvider implements AuthProvider {
   id = 'google';

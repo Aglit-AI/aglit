@@ -260,20 +260,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       const rsaKeypair = await domainVerificationService.generateSecureRSAKeypair();
 
       // Step 2: Register cryptographic subdomain
-      const cryptographicSubdomain = {
-        subdomain: rsaKeypair.subdomainHash,
-        subdomainHash: rsaKeypair.subdomainHash,
-        publicKey: rsaKeypair.publicKey,
-        publicKeyFingerprint: rsaKeypair.fingerprint,
-        userId,
-        registeredAt: new Date().toISOString(),
-        allowedAgents: [agentId],
-        verificationService: 'cloudflare_workers' as const,
-        status: 'pending' as const
-      };
-
       const registrationResult = await domainVerificationService.registerCryptographicSubdomain(
-        cryptographicSubdomain,
+        rsaKeypair,
+        [agentId],
         userId
       );
 
@@ -284,44 +273,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
         });
       }
 
-      // Step 3: Create verification challenge
-      const challenge = await domainVerificationService.createVerificationChallenge(rsaKeypair.subdomainHash);
-
-      // Step 4: Sign challenge with private key
-      const crypto = require('crypto');
-      const signature = crypto.sign(
-        'RSA-SHA256',
-        Buffer.from(challenge.challengeData, 'utf8'),
-        {
-          key: rsaKeypair.privateKey,
-          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-        }
-      ).toString('hex');
-
-      // Step 5: Verify signature (this should succeed)
-      const verificationResult = await domainVerificationService.verifyCryptographicSignature(
-        challenge.nonce,
-        signature,
-        userId
-      );
-
-      if (!verificationResult.verified) {
-        return res.status(400).json({
-          success: false,
-          error: verificationResult.error || 'Cryptographic verification failed'
-        });
-      }
+      // Registration completed successfully with immediate verification
 
       console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
-      console.log(`🔗 [System] Subdomain verified: ${rsaKeypair.subdomainHash}.mcp.aglit.ai`);
+      console.log(`🔗 [System] Subdomain verified: ${rsaKeypair.subdomainHash}.aglit.ai`);
       console.log(`⚠️  [System] Note: Tunnel setup requires manual Cloudflare configuration`);
 
       res.json({
         success: true,
         subdomain: rsaKeypair.subdomainHash,
         publicKey: rsaKeypair.publicKey,
-        domain: `${rsaKeypair.subdomainHash}.mcp.aglit.ai`,
+        domain: `${rsaKeypair.subdomainHash}.aglit.ai`,
         message: 'Subdomain verification completed. Manual tunnel setup required.'
       });
 

@@ -56,7 +56,7 @@ program
     }
 
     // Parse additional arguments if provided
-    const additionalArgs = args ? args.split(' ').filter(arg => arg.trim()) : [];
+    const additionalArgs = args ? args.split(' ').filter((arg: string) => arg.trim().length > 0) : [];
 
     if (verbose && additionalArgs.length > 0) {
       console.log('📝 [Aglit CLI] Additional arguments:', additionalArgs);

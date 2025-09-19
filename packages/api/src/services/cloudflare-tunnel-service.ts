@@ -11,7 +11,7 @@ export interface CloudflareTunnelInfo {
   id: string;
   tunnelId: string; // Cloudflare tunnel UUID from API
   subdomain: string; // e.g., "abc123def456"
-  fullDomain: string; // e.g., "abc123def456.mcp.aglit.ai"
+  fullDomain: string; // e.g., "abc123def456.aglit.ai"
   targetPath: string; // e.g., "/agent-id/mcp"
   status: 'pending' | 'active' | 'error' | 'revoked';
   error?: string;

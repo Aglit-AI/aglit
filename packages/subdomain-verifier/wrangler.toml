@@ -5,13 +5,8 @@ main = "dist/platforms/cloudflare-worker/index.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
-# Enable workers.dev subdomain alongside custom domain
-workers_dev = true
-
-# Custom domain configuration
-routes = [
-  { pattern = "subdomain-verifier.aglit.ai", zone_name = "aglit.ai" }
-]
+# Default deployments target the production worker so the backend URL always resolves
+workers_dev = false
 
 # KV namespace binding for persistent storage
 [[kv_namespaces]]
@@ -25,15 +20,28 @@ CHALLENGE_EXPIRY_MINUTES = "5"
 RATE_LIMIT_WINDOW_MINUTES = "15"
 MAX_REQUESTS_PER_WINDOW = "100"
 
-# Production environment overrides
+# Production environment configuration (explicit for clarity)
 [env.production]
 name = "subdomain-verifier"
+workers_dev = false
+routes = [
+  { pattern = "subdomain-verifier.aglit.ai/*", zone_name = "aglit.ai" },
+  { pattern = "*.aglit.ai/*", zone_name = "aglit.ai" }
+]
 [env.production.vars]
 DEBUG = "false"
+CHALLENGE_EXPIRY_MINUTES = "5"
+RATE_LIMIT_WINDOW_MINUTES = "15"
+MAX_REQUESTS_PER_WINDOW = "100"
+
+[[env.production.kv_namespaces]]
+binding = "SUBDOMAIN_REGISTRY"
+id = "4124fec10b344c7faf0a7c7236bd7d17"
 
 # Development environment
 [env.development]
 name = "subdomain-verifier-dev"
+workers_dev = true
 [env.development.vars]
 DEBUG = "true"
 CHALLENGE_EXPIRY_MINUTES = "10"

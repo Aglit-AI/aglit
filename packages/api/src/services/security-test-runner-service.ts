@@ -6,8 +6,8 @@
 import { EventEmitter } from 'events';
 import * as crypto from 'crypto';
 import { performance } from 'perf_hooks';
-import { DomainVerificationService } from './domain-verification-service';
-import { RSAKeyManager } from './rsa-key-manager-service';
+import { DomainVerificationService, deriveSubdomainHash } from './domain-verification-service';
+import { RSAKeyManagerService } from '@aglit-ai/crypto';
 import { MockCloudflareWorkersService } from './tests/security/domain-verification/mock-cloudflare-workers-service';
 
 export interface SecurityTestResult {
@@ -76,7 +76,7 @@ export interface SecurityVulnerability {
  */
 export class SecurityTestRunnerService extends EventEmitter {
   private domainService: DomainVerificationService;
-  private rsaKeyManager: RSAKeyManager;
+  private rsaKeyManager: RSAKeyManagerService;
   private mockService: MockCloudflareWorkersService;
   private testResults: SecurityTestResult[] = [];
   private isRunning: boolean = false;
@@ -84,7 +84,7 @@ export class SecurityTestRunnerService extends EventEmitter {
   constructor() {
     super();
     this.domainService = new DomainVerificationService({ debugMode: true });
-    this.rsaKeyManager = new RSAKeyManager({
+    this.rsaKeyManager = new RSAKeyManagerService({
       getPath: () => '/tmp/test-security-keys'
     } as any);
     this.mockService = new MockCloudflareWorkersService('test-admin-key');
@@ -516,9 +516,9 @@ export class SecurityTestRunnerService extends EventEmitter {
         const keypair = await this.domainService.generateSecureRSAKeypair();
 
         // Generate hash multiple times
-        const hash1 = this.domainService.generateSubdomainHash(keypair.publicKey);
-        const hash2 = this.domainService.generateSubdomainHash(keypair.publicKey);
-        const hash3 = this.domainService.generateSubdomainHash(keypair.publicKey);
+        const hash1 = deriveSubdomainHash(keypair.publicKey);
+        const hash2 = deriveSubdomainHash(keypair.publicKey);
+        const hash3 = deriveSubdomainHash(keypair.publicKey);
 
         const consistent = hash1 === hash2 && hash2 === hash3 && hash1 === keypair.subdomainHash;
 

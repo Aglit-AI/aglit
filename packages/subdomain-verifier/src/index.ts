@@ -12,7 +12,7 @@ export * from './core/models/subdomain.model';
 export * from './core/models/challenge.model';
 
 // Services
-export { VerificationService, VerificationServiceConfig } from './core/services/verification.service';
+export { VerificationService, VerificationServiceConfig } from './core/services/verification-service';
 
 // Storage implementations
 export { MemoryStorage } from './storage/memory.storage';

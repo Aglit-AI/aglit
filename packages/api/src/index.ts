@@ -6,7 +6,7 @@
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createChatRouter } from './routers/chat-router';
-export { createMCPRouter } from './routers/mcp-router';
+export { createMCPHttpRouter } from './routers/mcp-http-router';
 export { createModelRouter } from './routers/model-router';
 export { createProxyRouter } from './routers/proxy-router';
 export { createSystemRouter } from './routers/system-router';
@@ -39,7 +39,8 @@ export { ModelManagementService } from './services/model-management-service';
 export { UserToolsService } from './services/user-tools-service';
 export { DomainVerificationService } from './services/domain-verification-service';
 export { CloudflareTunnelService } from './services/cloudflare-tunnel-service';
-export { RSAKeyManager } from './services/rsa-key-manager-service';
+// RSA services are now exported from the crypto package
+// export { RSAKeyManagerService } from '@aglit-ai/crypto';
 export { AgentRemoteStatusService } from './services/agent-remote-status-service';
 export { RemoteMCPService } from './services/remote-mcp-service';
 

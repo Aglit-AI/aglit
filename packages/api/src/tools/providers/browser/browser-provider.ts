@@ -8,17 +8,12 @@ import { BrowserTool } from './base-browser-tool';
 import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
 import { BrowserProfileService } from '../../../services/browser-profile-service';
 import { ToolExecutionOptions } from '@aglit-ai/types';
-import { NavigateTool } from './tools/browse-website';
+import { BrowseWebsiteTool } from './tools/browse-website';
+import { BrowserAnalysisTool } from './tools/browser-analysis';
 import { SearchNetworkLogsTool } from './tools/search-network-logs';
-import { GetPageElementsTool } from './tools/get-page-elements';
-import { ClickElementTool } from './tools/click-element';
-import { InputTextTool } from './tools/input-text';
-import { ScrollActionsTool } from './tools/scroll-actions';
 import { ExtractPageContentTool } from './tools/extract-page-content';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { GetConsoleLogsTool } from './tools/get-console-logs';
-import { StartRecordTool } from './tools/start-record';
-import { EndRecordTool } from './tools/end-record';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -38,17 +33,12 @@ export class BrowserProvider implements ToolProvider {
 
     // Register all browser tools dynamically
     this.registerTools([
-      NavigateTool,
+      BrowseWebsiteTool,
+      BrowserAnalysisTool,
       SearchNetworkLogsTool,
-      GetPageElementsTool,
-      ClickElementTool,
-      InputTextTool,
-      ScrollActionsTool,
       ExtractPageContentTool,
       ExecuteJavaScriptTool,
-      GetConsoleLogsTool,
-      StartRecordTool,
-      EndRecordTool
+      GetConsoleLogsTool
     ]);
 
     console.log(`🔧 [ModularBrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
@@ -60,6 +50,10 @@ export class BrowserProvider implements ToolProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
+        console.log(`🔧 [BrowserProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        if (!ToolClass) {
+          throw new Error('Tool class is undefined');
+        }
         const tool = new ToolClass();
 
         // Validate that tool implements the BrowserTool interface properly

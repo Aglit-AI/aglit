@@ -26,7 +26,7 @@ import {
   // Routers
   createAgentRouter,
   createChatRouter,
-  createMCPRouter,
+  createMCPHttpRouter,
   createModelRouter,
   createProxyRouter,
   createSystemRouter,
@@ -53,7 +53,6 @@ import {
   AgentManagementService,
   DomainVerificationService,
   CloudflareTunnelService,
-  RSAKeyManager,
   AgentRemoteStatusService,
   // Tools
   OAuthManager,
@@ -63,6 +62,9 @@ import {
   // Utils
   PathManager
 } from '@aglit-ai/api';
+
+// Crypto services
+import { RSAKeyManagerService } from '@aglit-ai/crypto';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
@@ -308,7 +310,7 @@ async function initializeServices() {
       }
 
       // Initialize RSA and Domain services for secure remote access
-      const rsaKeyManager = new RSAKeyManager(storageManager);
+      const rsaKeyManager = new RSAKeyManagerService(storageManager);
       const domainVerificationService = new DomainVerificationService();
       const cloudflareTunnelService = new CloudflareTunnelService({
         debugMode: process.env.NODE_ENV === 'development',
@@ -318,7 +320,7 @@ async function initializeServices() {
 
       await cloudflareTunnelService.initialize();
 
-      container.registerInstance('RSAKeyManager', rsaKeyManager);
+      container.registerInstance('RSAKeyManagerService', rsaKeyManager);
       container.registerInstance('DomainVerificationService', domainVerificationService);
       container.registerInstance('CloudflareTunnelService', cloudflareTunnelService);
 

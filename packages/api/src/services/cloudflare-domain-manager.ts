@@ -2,11 +2,7 @@ import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-// Dynamic import for node-fetch (ES module)
-async function getFetch() {
-  const fetch = (await import('node-fetch')).default;
-  return fetch;
-}
+import { getFetch } from '../utils/fetch';
 
 export interface DomainVerificationResult {
   isVerified: boolean;
