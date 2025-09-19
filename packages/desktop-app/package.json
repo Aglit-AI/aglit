@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "private": true,
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
@@ -34,6 +34,10 @@
     "release:manual:version": "gh workflow run manual-release.yml --field draft=true --field",
     "release:help": "node scripts/release.js help",
     "release:status": "node scripts/release.js status",
+    "deploy": "npm run release:patch:push",
+    "deploy:minor": "npm run release:minor:push",
+    "deploy:major": "npm run release:major:push",
+    "deploy:manual": "npm run release:manual",
     "version": "node ../../scripts/release.js current",
     "test:updates": "node ../../scripts/test-updates.js",
     "start": "electron dist-electron/desktop-app/electron/main.js",
