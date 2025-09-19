@@ -308,16 +308,14 @@ async function initializeServices() {
 
       // Initialize RSA service for secure remote access
       const rsaKeyManager = new RSAKeyManagerService(storageManager);
-      const remoteAccessService = container.resolve(RemoteAccessService);
-
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
 
-      // Initialize Agent Remote Status Service
+      // Initialize Agent Remote Status Service FIRST (required by RemoteAccessService)
       const agentRemoteStatusService = new AgentRemoteStatusService();
       container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
 
-      // Initialize OAuth/MCP multi-tenant services in dependency order
-      // Register RemoteAccessService (unified service for subdomain mapping and remote access)
+      // Now resolve RemoteAccessService (which depends on AgentRemoteStatusService)
+      const remoteAccessService = container.resolve(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)

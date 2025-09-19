@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { X, Shield, Globe, Check, AlertCircle, Loader2, Copy, ExternalLink, Code } from 'lucide-react';
+import { AlertCircle, Check, Code, Copy, ExternalLink, Globe, Loader2, Shield, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentRemoteStatus } from '../../hooks/useAgentRemoteStatus';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
+import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentStore } from '../../stores/agentStore';
+import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
-import { truncateUrl, copyToClipboard } from '../../utils/urlUtils';
 
 interface SecureRemoteModalProps {
   agent: AgentConfig;
@@ -27,9 +27,10 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
 
   const { isOnline, lastHeartbeat, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
-  const { setAgentRemoteAccess } = useAgentStore();
+  const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
     setupRemoteAccess,
+    unpublishRemoteAccess,
     reset: resetDomainSetup,
     status: domainStatus,
     progress,
@@ -114,16 +115,30 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   const handleDisable = useCallback(async () => {
     setCurrentStep('disabling');
     try {
-      // Disable remote access in the store
-      setAgentRemoteAccess(agent.id, false);
-      // TODO: Call backend API to actually disable the tunnel/domain
-      await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate API call
-      onClose();
+      // Call backend API to unpublish the agent
+      const success = await unpublishRemoteAccess();
+
+      if (success) {
+        // Update local store after successful API call
+        setAgentRemoteAccess(agent.id, false);
+
+        // Refresh agents from backend to ensure state consistency
+        await refreshAgents();
+
+        // Stop monitoring since agent is no longer published
+        stopMonitoring();
+
+        // Close the modal
+        onClose();
+      } else {
+        // If unpublish failed, show error state
+        setCurrentStep('error');
+      }
     } catch (error) {
       console.error('Failed to disable remote access:', error);
       setCurrentStep('error');
     }
-  }, [agent.id, setAgentRemoteAccess, onClose]);
+  }, [agent.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, stopMonitoring, onClose]);
 
   const handleClose = useCallback(() => {
     if (currentStep === 'setting-up') return; // Prevent closing during setup
@@ -247,7 +262,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                 </div>
                 <h4 className="font-medium text-gray-900 mb-2">Agent Published Successfully</h4>
                 <p className="text-sm text-gray-600">
-                  Your agent is now accessible remotely with secure encryption.
+                  Your agent is now accessible remotely with secure encryption gated by OAuth. You can control who has access to your agent in the Access tab.
                 </p>
               </div>
 

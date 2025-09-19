@@ -9,6 +9,7 @@ import { ToolRegistry } from '../tools/tool-registry';
 import { AgentChatService } from '../services/agent-chat-service';
 import { AgentManagementService } from '../services/agent-management-service';
 import { ClaudeDesktopManager } from '../services/claude-desktop-manager';
+import { RemoteAccessService } from '../services/remote-access-service';
 import { AgentToolContext, CompareVersionsResponse, ToolName, PathManager } from '@aglit-ai/types';
 import { ChatService } from '../services/chat-service';
 
@@ -30,7 +31,20 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
   router.get('/', async (req, res) => {
     try {
       const agents = await agentManagementService.getAllAgents();
-      res.json({ agents });
+
+      // Enhance agents with remote access status from RemoteAccessService
+      const remoteAccessService = container.resolve(RemoteAccessService);
+      const enhancedAgents = agents.map(agent => {
+        const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
+        return {
+          ...agent,
+          remoteAccessEnabled: remoteMapping?.enabled || false,
+          remoteAccessDomain: remoteMapping?.domain || undefined,
+          remoteAccessPublicKey: remoteMapping?.publicKey || undefined,
+        };
+      });
+
+      res.json({ agents: enhancedAgents });
     } catch (error) {
       console.error('Get all agents error:', error);
       res.status(500).json({ error: 'Failed to get agents' });
@@ -87,11 +101,18 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         };
       });
 
-      // Return agent with embedded tools data
+      // Enhance agent with remote access status from RemoteAccessService
+      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
+
+      // Return agent with embedded tools data and remote access status
       const agentWithTools = {
         ...agent,
         tools: agentTools,
         agentSpecificToolContext,
+        remoteAccessEnabled: remoteMapping?.enabled || false,
+        remoteAccessDomain: remoteMapping?.domain || undefined,
+        remoteAccessPublicKey: remoteMapping?.publicKey || undefined,
       };
 
       res.json(agentWithTools);

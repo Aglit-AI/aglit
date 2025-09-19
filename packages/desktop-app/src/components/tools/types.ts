@@ -1,5 +1,7 @@
+import { ToolBody, ToolType } from '@aglit-ai/types';
+
 // Shared types for tool editing interfaces
-export type CustomToolType = 'code' | 'browser';
+export type CustomToolType = ToolType;
 
 export interface ToolFormState {
   id: string | null;
@@ -26,11 +28,12 @@ export interface ToolMetaInfo {
   metadata?: Record<string, any>;
 }
 
-export interface AllToolShape {
+export interface ToolListItem {
   id: string;
   name: string;
   description?: string;
   category: string;
+  security?: string;
   providerId?: string;
   requiresAuth?: boolean;
   inputSchema?: any;
@@ -42,10 +45,8 @@ export interface AllToolShape {
   testCases?: any[];
   metadata?: any;
   isCustom?: boolean;
+  isDraft?: boolean;
+  body?: ToolBody;
 }
 
-export interface ToolListItemShape extends AllToolShape {
-  isDraft?: boolean;
-  integrationInstructions?: string;
-  testCases?: any[];
-}
+export type ToolFormErrors = Partial<Record<keyof ToolFormState, string>>;

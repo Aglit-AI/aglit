@@ -4,6 +4,7 @@ import {
   Code as CodeIcon,
   FileText,
   Globe,
+  KeyRound,
   SlidersHorizontal,
   TestTube,
   Timer,
@@ -53,9 +54,9 @@ export function ToolEditorTabs({
   testResult,
   canRunTest,
 }: ToolEditorTabsProps) {
-  const [activeTab, setActiveTab] = useState<'details' | 'implementation' | 'schemas' | 'testing'>(
-    'details',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'details' | 'implementation' | 'input' | 'output' | 'security' | 'testing'
+  >('details');
 
   const isCodeTool = formState.type === 'code';
 
@@ -73,10 +74,12 @@ export function ToolEditorTabs({
           { id: 'details', name: 'Details', icon: <FileText size={14} /> },
           {
             id: 'implementation',
-            name: isCodeTool ? 'Code' : 'Browser',
+            name: isCodeTool ? 'Implementation' : 'Workflow',
             icon: isCodeTool ? <CodeIcon size={14} /> : <Globe size={14} />,
           },
-          { id: 'schemas', name: 'Schemas', icon: <SlidersHorizontal size={14} /> },
+          { id: 'input', name: 'Input', icon: <SlidersHorizontal size={14} /> },
+          { id: 'output', name: 'Output', icon: <SlidersHorizontal size={14} /> },
+          { id: 'security', name: 'Security', icon: <KeyRound size={14} /> },
           { id: 'testing', name: 'Testing', icon: <TestTube size={14} /> },
         ]}
         activeTab={activeTab}
@@ -90,98 +93,41 @@ export function ToolEditorTabs({
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Name
+                    Category
                   </label>
                   <input
-                    value={formState.name}
-                    onChange={event => onFieldChange('name', event.target.value)}
-                    className={inputClasses(Boolean(errors.name))}
-                    placeholder="Enter a descriptive tool name"
+                    value={formState.category}
+                    onChange={event => onFieldChange('category', event.target.value)}
+                    className={inputClasses(Boolean(errors.category))}
+                    placeholder="automation"
                   />
-                  {errors.name && (
-                    <p className="text-xs text-red-500 mt-1">{errors.name}</p>
-                  )}
+                  {errors.category && <p className="text-xs text-red-500 mt-1">{errors.category}</p>}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Description
-                  </label>
-                  <textarea
-                    value={formState.description}
-                    onChange={event => onFieldChange('description', event.target.value)}
-                    className={textareaClasses(Boolean(errors.description))}
-                    placeholder="Explain what the tool does and any important context"
-                    rows={6}
-                  />
-                  {errors.description && (
-                    <p className="text-xs text-red-500 mt-1">{errors.description}</p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                      Category
-                    </label>
-                    <input
-                      value={formState.category}
-                      onChange={event => onFieldChange('category', event.target.value)}
-                      className={inputClasses(Boolean(errors.category))}
-                      placeholder="e.g. automation"
-                    />
-                    {errors.category && (
-                      <p className="text-xs text-red-500 mt-1">{errors.category}</p>
-                    )}
+                <div className="text-sm text-neutral-600 dark:text-neutral-400 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-lg px-4 py-3">
+                  <div className="font-semibold text-neutral-700 dark:text-neutral-200 mb-1">
+                    Overview
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                      Tool Type
-                    </label>
-                    <select
-                      value={formState.type}
-                      onChange={event => handleTypeChange(event.target.value)}
-                      className={inputClasses(false)}
-                    >
-                      <option value="code">Code Tool</option>
-                      <option value="browser">Browser Tool</option>
-                    </select>
-                  </div>
+                  <p>
+                    {formState.description.trim() ||
+                      'Use the header above to provide a concise description for teammates.'}
+                  </p>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Setup Instructions
+                    Tool Type
                   </label>
-                  <textarea
-                    value={formState.setup}
-                    onChange={event => onFieldChange('setup', event.target.value)}
-                    className={textareaClasses(Boolean(errors.setup))}
-                    placeholder="Document how to configure and use this tool"
-                    rows={6}
-                  />
-                  {errors.setup && (
-                    <p className="text-xs text-red-500 mt-1">{errors.setup}</p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Security Notes
-                  </label>
-                  <textarea
-                    value={formState.security}
-                    onChange={event => onFieldChange('security', event.target.value)}
-                    className={textareaClasses(Boolean(errors.security))}
-                    placeholder="Outline any security considerations, required permissions, or guardrails"
-                    rows={4}
-                  />
-                  {errors.security && (
-                    <p className="text-xs text-red-500 mt-1">{errors.security}</p>
-                  )}
+                  <select
+                    value={formState.type}
+                    onChange={event => handleTypeChange(event.target.value)}
+                    className={inputClasses(false)}
+                  >
+                    <option value="code">Code Tool</option>
+                    <option value="browser">Browser Tool</option>
+                  </select>
                 </div>
 
                 {(createdAtFormatted || updatedAtFormatted) && (
@@ -222,8 +168,9 @@ export function ToolEditorTabs({
                       value={formState.language}
                       onChange={event => onFieldChange('language', event.target.value)}
                       className={inputClasses(Boolean(errors.language))}
-                      placeholder="e.g. typescript"
+                      placeholder="typescript"
                     />
+                    {errors.language && <p className="text-xs text-red-500 mt-1">{errors.language}</p>}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2 flex items-center gap-1">
@@ -237,9 +184,7 @@ export function ToolEditorTabs({
                       placeholder="30000"
                       min={0}
                     />
-                    {errors.maxTimeout && (
-                      <p className="text-xs text-red-500 mt-1">{errors.maxTimeout}</p>
-                    )}
+                    {errors.maxTimeout && <p className="text-xs text-red-500 mt-1">{errors.maxTimeout}</p>}
                   </div>
                   {meta?.codeFilePath && (
                     <div>
@@ -261,9 +206,25 @@ export function ToolEditorTabs({
                     value={formState.code}
                     onChange={event => onFieldChange('code', event.target.value)}
                     className={`${textareaClasses(Boolean(errors.code))} font-mono min-h-[240px] whitespace-pre`}
-                    placeholder={`export async function run(...) {\n  // Implementation\n}`}
+                    placeholder={`export async function run(...) {
+  // Implementation
+}`}
                   />
                   {errors.code && <p className="text-xs text-red-500 mt-1">{errors.code}</p>}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Setup Instructions
+                  </label>
+                  <textarea
+                    value={formState.setup}
+                    onChange={event => onFieldChange('setup', event.target.value)}
+                    className={textareaClasses(Boolean(errors.setup))}
+                    placeholder="Document how to configure and use this tool"
+                    rows={6}
+                  />
+                  {errors.setup && <p className="text-xs text-red-500 mt-1">{errors.setup}</p>}
                 </div>
               </>
             ) : (
@@ -279,6 +240,9 @@ export function ToolEditorTabs({
                       className={inputClasses(Boolean(errors.browserStartUrl))}
                       placeholder="https://example.com"
                     />
+                    {errors.browserStartUrl && (
+                      <p className="text-xs text-red-500 mt-1">{errors.browserStartUrl}</p>
+                    )}
                   </div>
                 </div>
 
@@ -296,12 +260,26 @@ export function ToolEditorTabs({
                     <p className="text-xs text-red-500 mt-1">{errors.browserWorkflow}</p>
                   )}
                 </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Setup Instructions
+                  </label>
+                  <textarea
+                    value={formState.setup}
+                    onChange={event => onFieldChange('setup', event.target.value)}
+                    className={textareaClasses(Boolean(errors.setup))}
+                    placeholder="Document how to configure and use this tool"
+                    rows={6}
+                  />
+                  {errors.setup && <p className="text-xs text-red-500 mt-1">{errors.setup}</p>}
+                </div>
               </>
             )}
           </div>
         )}
 
-        {activeTab === 'schemas' && (
+        {activeTab === 'input' && (
           <div className="p-8 space-y-6">
             <div>
               <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
@@ -321,7 +299,11 @@ export function ToolEditorTabs({
                 <p className="text-xs text-red-500 mt-1">{errors.inputSchemaText}</p>
               )}
             </div>
+          </div>
+        )}
 
+        {activeTab === 'output' && (
+          <div className="p-8 space-y-6">
             <div>
               <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
                 Output Schema (JSON)
@@ -332,13 +314,53 @@ export function ToolEditorTabs({
                 className={`${textareaClasses(Boolean(errors.outputSchemaText))} font-mono min-h-[220px]`}
                 placeholder={`{
   "type": "object",
-  "properties": { ... }
+  "properties": {
+    "results": { "type": "array" }
+  }
 }`}
               />
               {errors.outputSchemaText && (
                 <p className="text-xs text-red-500 mt-1">{errors.outputSchemaText}</p>
               )}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'security' && (
+          <div className="p-8 space-y-6">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                Security Notes
+              </label>
+              <textarea
+                value={formState.security}
+                onChange={event => onFieldChange('security', event.target.value)}
+                className={`${textareaClasses(Boolean(errors.security))} min-h-[220px]`}
+                placeholder="Outline guardrails, permissions, or sensitive data requirements..."
+              />
+              {errors.security && <p className="text-xs text-red-500 mt-1">{errors.security}</p>}
+            </div>
+
+            {(createdAtFormatted || updatedAtFormatted) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+                {createdAtFormatted && (
+                  <div>
+                    <span className="font-semibold block text-neutral-600 dark:text-neutral-300">
+                      Created
+                    </span>
+                    <span>{createdAtFormatted}</span>
+                  </div>
+                )}
+                {updatedAtFormatted && (
+                  <div>
+                    <span className="font-semibold block text-neutral-600 dark:text-neutral-300">
+                      Updated
+                    </span>
+                    <span>{updatedAtFormatted}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -352,11 +374,13 @@ export function ToolEditorTabs({
                 value={formState.testCasesText}
                 onChange={event => onFieldChange('testCasesText', event.target.value)}
                 className={`${textareaClasses(Boolean(errors.testCasesText))} font-mono min-h-[220px]`}
-                placeholder={`[{
-  "name": "Happy path",
-  "input": {...},
-  "expectedOutput": {...}
-}]`}
+                placeholder={`[
+  {
+    "name": "Happy path",
+    "input": {},
+    "expectedOutput": {}
+  }
+]`}
               />
               {errors.testCasesText && (
                 <p className="text-xs text-red-500 mt-1">{errors.testCasesText}</p>
@@ -364,12 +388,8 @@ export function ToolEditorTabs({
             </div>
 
             <div className="flex items-center gap-3">
-              <GradientButton
-                onClick={onRunTest}
-                disabled={!canRunTest || isTesting}
-                variant="subtle"
-              >
-                {isTesting ? 'Testing…' : 'Run Test'}
+              <GradientButton onClick={onRunTest} disabled={!canRunTest || isTesting} variant="subtle">
+                {isTesting ? 'Testing...' : 'Run Test'}
               </GradientButton>
               {!canRunTest && (
                 <span className="text-xs text-neutral-500 dark:text-neutral-400">

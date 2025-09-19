@@ -1,9 +1,9 @@
 import React from 'react';
 
-import { AllTool } from '../../../pages/ToolsPage';
+import type { ToolListItem } from '../types';
 
 interface OutputStructureTabProps {
-  tool: AllTool;
+  tool: ToolListItem;
 }
 
 export function OutputStructureTab({ tool }: OutputStructureTabProps) {

@@ -2,12 +2,12 @@ import React from 'react';
 
 import { Play } from 'lucide-react';
 
-import { AllTool } from '../../../pages/ToolsPage';
+import type { ToolListItem } from '../types';
 
 interface DescriptionTabProps {
-  tool: AllTool;
-  getToolIcon: (tool: AllTool) => React.ReactNode;
-  getProviderName: (tool: AllTool) => string;
+  tool: ToolListItem;
+  getToolIcon: (tool: ToolListItem) => React.ReactNode;
+  getProviderName: (tool: ToolListItem) => string;
   onTestTool: (toolId: string) => void;
   onDeleteTool: (toolId: string) => void;
 }
@@ -139,7 +139,7 @@ export function DescriptionTab({
         </div>
 
         {/* Integration Instructions - Only for custom tools */}
-        {tool.isCustom && tool.integrationInstructions && (
+        {tool.integrationInstructions && (
           <div>
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
               Integration Instructions
@@ -152,14 +152,14 @@ export function DescriptionTab({
           </div>
         )}
 
-        {tool.metadata?.security && (
+        {tool.security && (
           <div>
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
               Security Considerations
             </h3>
             <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
               <p className="text-sm text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
-                {tool.metadata.security}
+                {tool.security}
               </p>
             </div>
           </div>

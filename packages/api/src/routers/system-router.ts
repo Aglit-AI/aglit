@@ -299,9 +299,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
-      // Step 2: Disable remote access using the dedicated service
-      await remoteAccessService.disableRemoteAccess(agentId);
-      console.log(`✅ [System] Agent ${agentId} remote access disabled`);
+      // Step 2: Disable remote access using the dedicated service (completely remove mapping)
+      await remoteAccessService.disableRemoteAccess(agentId, true);
+      console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping removed`);
 
       // Step 3: Revoke subdomain from production API
       if (subdomainHash) {

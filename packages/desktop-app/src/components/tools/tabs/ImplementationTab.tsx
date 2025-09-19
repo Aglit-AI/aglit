@@ -1,11 +1,11 @@
 import React from 'react';
 
-import { Code, FileText, TestTube } from 'lucide-react';
+import { Code, FileText, Globe, TestTube } from 'lucide-react';
 
-import { AllTool } from '../../../pages/ToolsPage';
+import type { ToolListItem } from '../types';
 
 interface ImplementationTabProps {
-  tool: AllTool;
+  tool: ToolListItem;
 }
 
 export function ImplementationTab({ tool }: ImplementationTabProps) {
@@ -24,6 +24,9 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
     );
   }
 
+  const body: any = tool.body || {};
+  const isCodeTool = tool.type === 'code' && body.kind === 'code';
+
   return (
     <div className="flex-1 p-8 overflow-y-auto">
       <div className="max-w-4xl space-y-6">
@@ -37,16 +40,16 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
         </div>
 
         {/* Tool Code */}
-        {tool.toolCode && (
+        {isCodeTool && tool.toolCode && (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Code size={16} />
               <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 Source Code
               </h4>
-              {tool.metadata?.language && (
+              {body.language && (
                 <span className="text-xs px-2 py-1 bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 rounded">
-                  {tool.metadata.language}
+                  {body.language}
                 </span>
               )}
             </div>
@@ -55,6 +58,43 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
                 {tool.toolCode}
               </pre>
             </div>
+            {tool.codeFilePath && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Stored at: {tool.codeFilePath}
+              </p>
+            )}
+            {body.maxTimeout && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Max timeout: {body.maxTimeout}ms
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Browser workflow */}
+        {tool.type === 'browser' && body.workflow && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe size={16} />
+              <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Browser Workflow
+              </h4>
+            </div>
+            <div className="bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-lg p-4">
+              <pre className="text-sm text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap">
+                {body.workflow}
+              </pre>
+            </div>
+            {body.startUrl && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Starting URL: {body.startUrl}
+              </p>
+            )}
+            {body.replayMode && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Replay mode: {body.replayMode}
+              </p>
+            )}
           </div>
         )}
 

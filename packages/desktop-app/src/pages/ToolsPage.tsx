@@ -4,267 +4,28 @@ import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap } from 'lucide-
 
 import { ToolDetailTabs } from '../components/tools/ToolDetailTabs';
 import { ToolEditorTabs } from '../components/tools/ToolEditorTabs';
+import {
+  CustomToolType,
+  ToolFormErrors,
+  ToolFormState,
+  ToolListItem,
+  ToolMetaInfo,
+} from '../components/tools/types';
 import { GradientButton } from '../components/universal/GradientButton';
 import { getApiUrl } from '../config/api';
-import type { CustomToolType, ToolFormState, ToolMetaInfo } from '../components/tools/types';
-
-interface CustomTool {
-  id: string;
-  name: string;
-  description: string;
-  type: CustomToolType;
-  category: string;
-  toolCode: string;
-  codeFilePath?: string;
-  integrationInstructions: string;
-  testCases: any[];
-  metadata: {
-    createdAt: string;
-    updatedAt: string;
-    maxTimeout?: number;
-    language?: string;
-    replayMode?: string;
-    security?: string;
-    setup?: string;
-    browserStartUrl?: string;
-    browserWorkflow?: string;
-    [key: string]: any;
-  };
-  inputSchema?: any;
-  outputSchema?: any;
-}
-
-export interface AllTool {
-  id: string;
-  name: string;
-  description?: string;
-  category: string;
-  providerId?: string;
-  requiresAuth?: boolean;
-  inputSchema?: any;
-  outputSchema?: any;
-  type?: CustomToolType;
-  toolCode?: string;
-  codeFilePath?: string;
-  integrationInstructions?: string;
-  testCases?: any[];
-  metadata?: any;
-  isCustom?: boolean;
-}
-
-interface ToolListItem extends AllTool {
-  isDraft?: boolean;
-  integrationInstructions?: string;
-  testCases?: any[];
-}
+import {
+  CustomToolApiModel,
+  createDraftTool,
+  extractTestPayload,
+  mapBuiltinTool,
+  mapCustomTool,
+  sortTools,
+  toolToFormState,
+  validateFormState,
+} from './tools/utils';
 
 type ToolFilter = 'all' | 'custom' | 'builtin' | 'code' | 'browser';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
-type ToolFormErrors = Partial<Record<keyof ToolFormState, string>>;
-
-const sortTools = (a: ToolListItem, b: ToolListItem) => {
-  if ((a.isCustom ? 1 : 0) !== (b.isCustom ? 1 : 0)) {
-    return b.isCustom ? 1 : -1;
-  }
-  const aName = (a.name || '').toLowerCase();
-  const bName = (b.name || '').toLowerCase();
-  return aName.localeCompare(bName);
-};
-
-const defaultFormState = (type: CustomToolType = 'code'): ToolFormState => ({
-  id: null,
-  name: '',
-  description: '',
-  category: 'custom',
-  type,
-  language: type === 'code' ? 'typescript' : '',
-  security: '',
-  setup: '',
-  code: '',
-  browserStartUrl: '',
-  browserWorkflow: '',
-  maxTimeout: '',
-  inputSchemaText: '',
-  outputSchemaText: '',
-  testCasesText: '',
-});
-
-const createDraftTool = (type: CustomToolType = 'code') => {
-  const draftId = `draft-${Date.now()}`;
-  const createdAt = new Date().toISOString();
-  const form = defaultFormState(type);
-
-  const tool: ToolListItem = {
-    id: draftId,
-    name: 'Untitled Tool',
-    description: '',
-    category: 'custom',
-    type,
-    toolCode: '',
-    integrationInstructions: '',
-    testCases: [],
-    metadata: {
-      createdAt,
-      updatedAt: createdAt,
-      type,
-      language: type === 'code' ? 'typescript' : undefined,
-      security: '',
-      setup: '',
-    },
-    isCustom: true,
-    isDraft: true,
-  };
-
-  const meta: ToolMetaInfo = {
-    createdAt,
-    updatedAt: createdAt,
-    codeFilePath: undefined,
-    metadata: tool.metadata,
-  };
-
-  return { tool, form, meta };
-};
-
-const mapCustomTool = (tool: CustomTool): ToolListItem => ({
-  id: tool.id,
-  name: tool.name,
-  description: tool.description,
-  category: tool.category || 'custom',
-  type: tool.type || 'code',
-  toolCode: tool.toolCode,
-  codeFilePath: tool.codeFilePath,
-  integrationInstructions: tool.integrationInstructions,
-  testCases: tool.testCases,
-  metadata: tool.metadata,
-  inputSchema: tool.inputSchema,
-  outputSchema: tool.outputSchema,
-  isCustom: true,
-});
-
-const mapBuiltinTool = (tool: any): ToolListItem => ({
-  id: tool.id,
-  name: tool.name,
-  description: tool.description,
-  category: tool.category || 'system',
-  providerId: tool.providerId,
-  requiresAuth: tool.requiresAuth,
-  inputSchema: tool.inputSchema,
-  outputSchema: tool.outputSchema,
-  type: 'code',
-  isCustom: false,
-});
-
-const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolMetaInfo } => {
-  const metadata = tool.metadata || {};
-  const form: ToolFormState = {
-    id: tool.isDraft ? null : tool.id,
-    name: tool.name || '',
-    description: tool.description || '',
-    category: tool.category || 'custom',
-    type: (tool.type as CustomToolType) || 'code',
-    language: metadata.language || (tool.type === 'code' ? 'typescript' : ''),
-    security: metadata.security || '',
-    setup: metadata.setup || tool.integrationInstructions || '',
-    code: (tool.toolCode as string) || '',
-    browserStartUrl: metadata.browserStartUrl || '',
-    browserWorkflow: metadata.browserWorkflow || '',
-    maxTimeout:
-      typeof metadata.maxTimeout === 'number' && !Number.isNaN(metadata.maxTimeout)
-        ? String(metadata.maxTimeout)
-        : '',
-    inputSchemaText: tool.inputSchema ? JSON.stringify(tool.inputSchema, null, 2) : '',
-    outputSchemaText: tool.outputSchema ? JSON.stringify(tool.outputSchema, null, 2) : '',
-    testCasesText:
-      tool.testCases && tool.testCases.length > 0 ? JSON.stringify(tool.testCases, null, 2) : '',
-  };
-
-  const meta: ToolMetaInfo = {
-    createdAt: metadata.createdAt,
-    updatedAt: metadata.updatedAt,
-    codeFilePath: tool.codeFilePath,
-    metadata,
-  };
-
-  return { form, meta };
-};
-
-const validateFormState = (form: ToolFormState) => {
-  const errors: ToolFormErrors = {};
-
-  if (!form.name.trim()) errors.name = 'Name is required';
-  if (!form.description.trim()) errors.description = 'Description is required';
-  if (!form.category.trim()) errors.category = 'Category is required';
-  if (!form.setup.trim()) errors.setup = 'Setup instructions are required';
-
-  if (form.type === 'code' && !form.code.trim()) {
-    errors.code = 'Provide the code implementation for this tool';
-  }
-
-  if (form.type === 'browser' && !form.browserWorkflow.trim()) {
-    errors.browserWorkflow = 'Describe the browser workflow for this tool';
-  }
-
-  const trimmedTimeout = form.maxTimeout.trim();
-  let maxTimeout: number | undefined;
-  if (trimmedTimeout) {
-    const parsedTimeout = Number(trimmedTimeout);
-    if (Number.isNaN(parsedTimeout)) {
-      errors.maxTimeout = 'Max timeout must be a number';
-    } else {
-      maxTimeout = parsedTimeout;
-    }
-  }
-
-  let inputSchema: any | undefined;
-  if (form.inputSchemaText.trim()) {
-    try {
-      inputSchema = JSON.parse(form.inputSchemaText);
-    } catch (error) {
-      errors.inputSchemaText = 'Input schema must be valid JSON';
-    }
-  }
-
-  let outputSchema: any | undefined;
-  if (form.outputSchemaText.trim()) {
-    try {
-      outputSchema = JSON.parse(form.outputSchemaText);
-    } catch (error) {
-      errors.outputSchemaText = 'Output schema must be valid JSON';
-    }
-  }
-
-  let testCases: any[] | undefined;
-  if (form.testCasesText.trim()) {
-    try {
-      const parsed = JSON.parse(form.testCasesText);
-      if (!Array.isArray(parsed)) {
-        errors.testCasesText = 'Test cases must be provided as an array';
-      } else {
-        testCases = parsed;
-      }
-    } catch (error) {
-      errors.testCasesText = 'Test cases must be valid JSON';
-    }
-  }
-
-  return { errors, inputSchema, outputSchema, testCases, maxTimeout };
-};
-
-const extractTestPayload = (form: ToolFormState) => {
-  if (!form.testCasesText.trim()) return {};
-  try {
-    const parsed = JSON.parse(form.testCasesText);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const firstCase = parsed[0];
-      if (firstCase && typeof firstCase === 'object' && firstCase.input) {
-        return firstCase.input;
-      }
-    }
-  } catch (error) {
-    // Ignore parse errors here; validation handles it elsewhere
-  }
-  return {};
-};
 
 const getToolIcon = (tool: ToolListItem) => {
   if (tool.isCustom) {
@@ -293,6 +54,49 @@ const getProviderName = (tool: ToolListItem) => {
   if (tool.category === 'system') return 'System Tools';
   if (tool.category === 'agent-builder') return 'Agent Builder';
   return 'Built-in Tool';
+};
+
+const buildSavePayload = (
+  form: ToolFormState,
+  inputSchema: any,
+  outputSchema: any,
+  testCases: any[] | undefined,
+  maxTimeout: number | undefined,
+  existingId?: string | null,
+) => {
+  const type: CustomToolType = form.type;
+  const baseTool: any = {
+    id: existingId || undefined,
+    name: form.name.trim(),
+    description: form.description.trim(),
+    category: form.category.trim() || 'custom',
+    security: form.security.trim(),
+    inputSchema,
+    outputSchema,
+    type,
+  };
+
+  if (type === 'code') {
+    baseTool.body = {
+      kind: 'code' as const,
+      code: form.code,
+      language: form.language.trim() || 'typescript',
+      documentation: form.setup.trim(),
+      maxTimeout,
+    };
+  } else {
+    baseTool.body = {
+      kind: 'browser' as const,
+      workflow: form.browserWorkflow.trim(),
+      startUrl: form.browserStartUrl.trim() || undefined,
+      documentation: form.setup.trim(),
+    };
+  }
+
+  return {
+    tool: baseTool,
+    testCases: testCases || [],
+  };
 };
 
 export function ToolsPage() {
@@ -332,7 +136,9 @@ export function ToolsPage() {
       const customData = await customResponse.json();
 
       const builtinTools: ToolListItem[] = (builtinData.tools || []).map(mapBuiltinTool);
-      const customTools: ToolListItem[] = (customData.tools || []).map(mapCustomTool);
+      const customTools: ToolListItem[] = (customData.tools || []).map((entry: CustomToolApiModel) =>
+        mapCustomTool(entry),
+      );
 
       const combined = [...customTools, ...builtinTools].sort(sortTools);
 
@@ -419,7 +225,7 @@ export function ToolsPage() {
     const query = searchQuery.trim().toLowerCase();
     if (query) {
       filtered = filtered.filter(tool => {
-        const haystack = [tool.name, tool.description, tool.category, tool.providerId]
+        const haystack = [tool.name, tool.description, tool.category, tool.providerId, tool.security]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -500,51 +306,14 @@ export function ToolsPage() {
       return;
     }
 
-    const metadata: Record<string, any> = {
-      name: formState.name.trim(),
-      description: formState.description.trim(),
-      category: formState.category.trim() || 'custom',
-      type: formState.type,
-      setup: formState.setup.trim(),
-      security: formState.security.trim(),
-    };
-
-    if (formState.type === 'code') {
-      metadata.language = formState.language.trim() || 'typescript';
-    } else if (formState.language.trim()) {
-      metadata.language = formState.language.trim();
-    }
-
-    if (formState.type === 'browser' && formState.browserStartUrl.trim()) {
-      metadata.browserStartUrl = formState.browserStartUrl.trim();
-    }
-    if (formState.type === 'browser' && formState.browserWorkflow.trim()) {
-      metadata.browserWorkflow = formState.browserWorkflow.trim();
-    }
-
-    if (typeof maxTimeout !== 'undefined') {
-      metadata.maxTimeout = maxTimeout;
-    }
-    if (typeof inputSchema !== 'undefined') {
-      metadata.inputSchema = inputSchema;
-    }
-    if (typeof outputSchema !== 'undefined') {
-      metadata.outputSchema = outputSchema;
-    }
-
-    const payload: Record<string, any> = {
-      metadata,
-      integrationInstructions: formState.setup,
-      toolCode: formState.type === 'code' ? formState.code : '',
-      testCases: testCases || [],
-    };
-
-    if (typeof inputSchema !== 'undefined') {
-      payload.inputSchema = inputSchema;
-    }
-    if (typeof outputSchema !== 'undefined') {
-      payload.outputSchema = outputSchema;
-    }
+    const payload = buildSavePayload(
+      formState,
+      inputSchema,
+      outputSchema,
+      testCases,
+      maxTimeout,
+      selectedTool.isDraft ? null : selectedTool.id,
+    );
 
     setSaveStatus('saving');
     setSaveError(null);
@@ -567,7 +336,7 @@ export function ToolsPage() {
       }
 
       const data = await response.json();
-      const savedTool = mapCustomTool(data.tool);
+      const savedTool = mapCustomTool(data.tool as CustomToolApiModel);
 
       setTools(prev => prev.map(tool => (tool.id === selectedTool.id ? savedTool : tool)).sort(sortTools));
       setSelectedToolId(savedTool.id);
@@ -663,7 +432,7 @@ export function ToolsPage() {
     }
   };
 
-  const handleReadOnlyTest = (_toolId?: string) => {
+  const handleReadOnlyTest = (_toolId: string) => {
     alert('To test this built-in tool, configure it in an agent and run it inside a conversation.');
   };
 
@@ -704,61 +473,6 @@ export function ToolsPage() {
               {displayDescription || 'No description available'}
             </div>
           </div>
-        </div>
-        <div className="mt-3 flex items-center gap-2 text-[10px] uppercase tracking-wide">
-          <span
-            className={`px-2 py-0.5 rounded-full font-semibold ${
-              isSelected
-                ? 'bg-white/20 text-white'
-                : 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300'
-            }`}
-          >
-            {getProviderName(tool)}
-          </span>
-          {tool.isCustom && (
-            <span
-              className={`px-2 py-0.5 rounded-full ${
-                isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-amber-100 dark:bg-amber-900/20 text-amber-600 dark:text-amber-300'
-              }`}
-            >
-              Custom
-            </span>
-          )}
-          {tool.isDraft && (
-            <span
-              className={`px-2 py-0.5 rounded-full ${
-                isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-sky-100 dark:bg-sky-900/20 text-sky-600 dark:text-sky-300'
-              }`}
-            >
-              Draft
-            </span>
-          )}
-          {tool.type && (
-            <span
-              className={`px-2 py-0.5 rounded-full ${
-                isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-300'
-              }`}
-            >
-              {tool.type === 'browser' ? 'Browser' : 'Code'}
-            </span>
-          )}
-          {tool.requiresAuth && (
-            <span
-              className={`px-2 py-0.5 rounded-full ${
-                isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-rose-100 dark:bg-rose-900/20 text-rose-600 dark:text-rose-300'
-              }`}
-            >
-              Auth
-            </span>
-          )}
         </div>
       </div>
     );
@@ -831,7 +545,7 @@ export function ToolsPage() {
         <div className="flex-1 min-h-0 flex flex-col">
           {loading ? (
             <div className="flex-1 flex items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Loading tools…
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Loading tools...
             </div>
           ) : error ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
@@ -870,42 +584,75 @@ export function ToolsPage() {
           selectedTool.isCustom || selectedTool.isDraft ? (
             formState && (
               <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-dark-surface-100">
-                <div className="px-6 pt-6 pb-4 border-b border-neutral-200/60 dark:border-neutral-800/60 flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                      {formState.name || 'New Custom Tool'}
-                    </div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {(selectedTool.isDraft ? 'Draft' : 'Custom') + ' · ' + (formState.type === 'browser' ? 'Browser Tool' : 'Code Tool')}
-                    </div>
+                <div className="px-6 pt-6 pb-4 border-b border-neutral-200/60 dark:border-neutral-800/60">
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <input
+                    value={formState.name}
+                    onChange={event => handleFieldChange('name', event.target.value)}
+                    className={`w-full text-2xl font-semibold bg-transparent border-b border-transparent focus:border-sky-500 focus:outline-none text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 ${
+                      validationErrors.name ? 'border-red-500 focus:border-red-500' : ''
+                    }`}
+                    placeholder="Untitled Tool"
+                  />
+                  {validationErrors.name && (
+                    <p className="text-xs text-red-500 mt-1">{validationErrors.name}</p>
+                  )}
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                    {(selectedTool.isDraft ? 'Draft Tool' : 'Custom Tool') +
+                      ' · ' +
+                      (formState.type === 'browser' ? 'Browser Tool' : 'Code Tool')}
                   </div>
-                  <div className="flex items-center gap-2">
-                    {saveStatus === 'error' && saveError && (
-                      <span className="text-xs text-red-500 mr-2">{saveError}</span>
-                    )}
-                    {saveStatus === 'saved' && (
-                      <span className="text-xs text-emerald-500 mr-2">Saved</span>
-                    )}
-                    <GradientButton
-                      onClick={handleSave}
-                      disabled={!hasChanges || saveStatus === 'saving'}
-                      size="sm"
-                    >
-                      {saveStatus === 'saving' ? 'Saving…' : 'Save'}
-                    </GradientButton>
-                    <button
-                      onClick={handleRevert}
-                      disabled={!hasChanges}
-                      className="flex items-center gap-1 px-3 py-2 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 rounded-lg transition-colors text-sm"
-                    >
-                      Revert
-                    </button>
-                    <button
-                      onClick={handleDelete}
-                      className="flex items-center gap-1 px-3 py-2 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-colors text-sm"
-                    >
-                      <Trash2 size={14} /> Delete
-                    </button>
+                </div>
+                    <div>
+                      <textarea
+                        value={formState.description}
+                        onChange={event => handleFieldChange('description', event.target.value)}
+                        className={`w-full bg-transparent border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-700 dark:text-neutral-200 placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/40 transition-colors min-h-[80px] ${
+                          validationErrors.description ? 'border-red-500 focus:border-red-500 focus:ring-red-500/40' : ''
+                        }`}
+                        placeholder="Describe what this tool does and how to use it..."
+                      />
+                      {validationErrors.description && (
+                        <p className="text-xs text-red-500 mt-1">{validationErrors.description}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {(selectedTool.isDraft ? 'Draft Tool' : 'Custom Tool') +
+                          ' · ' +
+                          (formState.type === 'browser' ? 'Browser Tool' : 'Code Tool')}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {saveStatus === 'error' && saveError && (
+                          <span className="text-xs text-red-500 mr-2">{saveError}</span>
+                        )}
+                        {saveStatus === 'saved' && (
+                          <span className="text-xs text-emerald-500 mr-2">Saved</span>
+                        )}
+                        <GradientButton
+                          onClick={handleSave}
+                          disabled={!hasChanges || saveStatus === 'saving'}
+                          size="sm"
+                        >
+                          {saveStatus === 'saving' ? 'Saving...' : 'Save'}
+                        </GradientButton>
+                        <button
+                          onClick={handleRevert}
+                          disabled={!hasChanges}
+                          className="px-3 py-2 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 rounded-lg transition-colors text-sm"
+                        >
+                          Revert
+                        </button>
+                        <button
+                          onClick={handleDelete}
+                          className="px-3 py-2 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-colors text-sm"
+                        >
+                          <Trash2 size={14} /> Delete
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
 

@@ -37,9 +37,17 @@ export class OAuthCredentialService {
   }
 
   /**
-   * Generate OAuth credentials for an agent
+   * Generate OAuth credentials for an agent (or return existing ones if they exist)
    */
   generateCredentials(agentId: string): OAuthCredentials {
+    // Check if credentials already exist for this agent
+    const existing = this.credentials.get(agentId);
+    if (existing?.remoteAccess.oauthCredentials) {
+      console.log(`🔄 [OAUTH-CREDS] Reusing existing credentials for agent ${agentId}`);
+      return existing.remoteAccess.oauthCredentials;
+    }
+
+    // Generate new credentials only if none exist
     const randomId = crypto.randomBytes(4).toString('hex');
     const clientId = `agent-${agentId}-${randomId}`;
     const clientSecret = crypto.randomBytes(32).toString('hex');
@@ -53,7 +61,7 @@ export class OAuthCredentialService {
     };
 
     // Store credentials
-    const existing = this.credentials.get(agentId) || {
+    const config = existing || {
       agentId,
       remoteAccess: {
         enabled: false,
@@ -61,8 +69,8 @@ export class OAuthCredentialService {
       }
     };
 
-    existing.remoteAccess.oauthCredentials = credentials;
-    this.credentials.set(agentId, existing);
+    config.remoteAccess.oauthCredentials = credentials;
+    this.credentials.set(agentId, config);
     this.saveCredentials();
 
     console.log(`🔐 [OAUTH-CREDS] Generated credentials for agent ${agentId}`);
@@ -87,9 +95,12 @@ export class OAuthCredentialService {
 
     config.remoteAccess.enabled = true;
 
-    // Generate credentials if they don't exist
+    // Use existing credentials or generate new ones if they don't exist
     if (!config.remoteAccess.oauthCredentials) {
+      console.log(`🔐 [OAUTH-CREDS] No existing credentials found for agent ${agentId}, generating new ones`);
       config.remoteAccess.oauthCredentials = this.generateCredentials(agentId);
+    } else {
+      console.log(`✅ [OAUTH-CREDS] Reusing existing credentials for agent ${agentId}`);
     }
 
     this.credentials.set(agentId, config);

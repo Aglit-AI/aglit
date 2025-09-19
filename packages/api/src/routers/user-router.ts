@@ -44,7 +44,7 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
       res.json({ 
         success: true, 
         tool: customTool,
-        message: `Custom tool '${customTool.name}' saved successfully` 
+        message: `Custom tool '${customTool.tool.name}' saved successfully` 
       });
     } catch (error) {
       console.error('Save custom tool error:', error);
@@ -117,7 +117,7 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
       res.json({
         success: true,
         tool: updatedTool,
-        message: `Custom tool '${updatedTool.name}' updated successfully`,
+        message: `Custom tool '${updatedTool.tool.name}' updated successfully`,
       });
     } catch (error) {
       console.error('Update custom tool error:', error);

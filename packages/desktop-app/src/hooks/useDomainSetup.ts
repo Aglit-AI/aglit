@@ -134,8 +134,71 @@ export function useDomainSetup(agentId?: string) {
     }
   }, [agentId]);
 
+  const unpublishRemoteAccess = useCallback(async (): Promise<boolean> => {
+    if (!agentId) {
+      const message = 'Agent ID is required to unpublish remote access.';
+      setState({
+        status: 'error',
+        progress: 0,
+        statusMessage: message,
+        error: message,
+      });
+      return false;
+    }
+
+    setState({
+      status: 'running',
+      progress: 0,
+      statusMessage: 'Unpublishing agent...',
+      error: null,
+    });
+
+    try {
+      setState(prev => ({
+        ...prev,
+        progress: 50,
+        statusMessage: 'Disabling remote access and cleaning up tunnels...',
+      }));
+
+      const response = await fetch(getApiUrl('/system/unpublish-agent'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId }),
+      });
+
+      const data = await readJsonSafe(response);
+      if (!response.ok || !data) {
+        throw new Error(parseErrorMessage(data, 'Failed to unpublish agent'));
+      }
+
+      const { success } = data as { success: boolean };
+      if (!success) {
+        throw new Error('Unpublish operation failed');
+      }
+
+      setState({
+        status: 'success',
+        progress: 100,
+        statusMessage: 'Agent unpublished successfully',
+        error: null,
+      });
+
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to unpublish agent';
+      setState({
+        status: 'error',
+        progress: 0,
+        statusMessage: message,
+        error: message,
+      });
+      return false;
+    }
+  }, [agentId]);
+
   return {
     setupRemoteAccess,
+    unpublishRemoteAccess,
     reset,
     status: state.status,
     progress: state.progress,
