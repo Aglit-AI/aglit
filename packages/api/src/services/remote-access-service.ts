@@ -608,7 +608,10 @@ export class RemoteAccessService extends EventEmitter {
     // Check if tunnel already exists for this agent
     const existingTunnel = this.agentTunnels.get(agentId);
     if (existingTunnel) {
-      throw new Error(`Tunnel already running for agent ${agentId}`);
+      this.log(`🔄 [RemoteAccess] Cleaning up existing tunnel for agent ${agentId}`);
+      this.cleanupAgentTunnel(agentId);
+      // Wait a moment for cleanup to complete
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
     await this.ensureCloudflaredInstalled();
