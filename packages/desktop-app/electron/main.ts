@@ -36,7 +36,6 @@ import {
   createTerminalProfileRouter,
   createOAuthRouter,
   createGeminiRouter,
-  createSecureExternalMCPRouter,
   createOAuthServerRouter,
   createDomainRouter,
   // Services
@@ -54,6 +53,9 @@ import {
   DomainVerificationService,
   CloudflareTunnelService,
   AgentRemoteStatusService,
+  DynamicClientRegistry,
+  SubdomainMappingService,
+  TunnelIntegrationService,
   // Tools
   OAuthManager,
   ToolRegistry,
@@ -328,6 +330,22 @@ async function initializeServices() {
       const agentRemoteStatusService = new AgentRemoteStatusService();
       container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
 
+      // Initialize OAuth/MCP multi-tenant services in dependency order
+      // 1. Register SubdomainMappingService first (no dependencies on other new services)
+      const subdomainMappingService = container.resolve(SubdomainMappingService);
+      container.registerInstance('SubdomainMappingService', subdomainMappingService);
+
+      // 2. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
+      const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+
+      // 3. Register TunnelIntegrationService last (depends on SubdomainMappingService)
+      const tunnelIntegrationService = container.resolve(TunnelIntegrationService);
+      container.registerInstance('TunnelIntegrationService', tunnelIntegrationService);
+
+      // Initialize tunnel integration service
+      await tunnelIntegrationService.initialize();
+
       type RemoteAccessState = {
         subdomain: string;
         subdomainHash: string;
@@ -481,17 +499,6 @@ async function initializeServices() {
       const geminiRouter = createGeminiRouter();
       console.log('✅ Gemini router created');
 
-      console.log('🔧 Creating secure external MCP router...');
-      const externalMCPRouter = createSecureExternalMCPRouter({
-        allowedAgents: [], // Empty array = all agents allowed
-        corsOrigins: [
-          'https://claude.ai',
-          'https://api.anthropic.com',
-          'http://localhost:3000',
-          'http://localhost:5173'
-        ]
-      });
-      console.log('✅ Secure external MCP router created');
 
       console.log('🔧 Creating OAuth server router...');
       // Temporarily disabled to isolate path-to-regexp issue
@@ -804,8 +811,7 @@ async function initializeServices() {
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/domains', domainRouter, 'Domain Verification');
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
-      validateAndMountRouter('/external', externalMCPRouter, 'External MCP (Secure)');
-      // validateAndMountRouter('/external', oauthServerRouter, 'OAuth Server (Per-Agent)'); // Temporarily disabled
+      // OAuth Server router temporarily disabled
 
       console.log('✅ All routers mounted successfully');
 
@@ -868,7 +874,6 @@ async function initializeServices() {
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
           console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
           console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
-          console.log(`🔐 External MCP (Secure): http://${host}:${port}/external/*`);
 
           // Production startup validation
           if (!isDev) {
