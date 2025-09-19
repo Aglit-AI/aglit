@@ -356,7 +356,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                             </div>
                             <div className="flex items-center space-x-2">
                               <button
-                                onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
+                                onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}`)}
                                 className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
                                 title="Copy MCP URL"
                               >
@@ -375,11 +375,11 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                           </div>
                           <div
                             className="bg-blue-100 px-3 py-2 rounded font-mono text-sm text-blue-800 cursor-pointer hover:bg-blue-200 transition-colors"
-                            onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
-                            title={`Click to copy: https://${remoteAccessResult.domain}/mcp`}
+                            onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}`)}
+                            title={`Click to copy: https://${remoteAccessResult.domain}`}
                           >
                             <span>
-                              {truncateUrl(`https://${remoteAccessResult.domain}/mcp`, 50)}
+                              {truncateUrl(`https://${remoteAccessResult.domain}`, 50)}
                             </span>
                           </div>
                           <p className="text-xs text-blue-600 mt-2">
@@ -429,7 +429,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                             <button
                               onClick={() => {
                                 const agentIdSanitized = agent.id.replace(/[^a-zA-Z0-9_-]/g, '-');
-                                const mcpUrl = `https://${remoteAccessResult.domain}/mcp`;
+                                const mcpUrl = `https://${remoteAccessResult.domain}`;
 
                                 const codeExample = activeCompanyTab === 'anthropic'
                                   ? `import Anthropic from '@anthropic-ai/sdk';\nconst client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });\nconst response = await client.beta.tools.messages.create({\n  model: 'claude-3-7-sonnet-20250219',\n  betas: ['mcp-tool-use-2025-02-12'],\n  tools: [{ type: 'mcp', name: '${agentIdSanitized}', server: { type: 'http', url: '${mcpUrl}' } }],\n  messages: [{ role: 'user', content: 'List your tools.' }],\n});`
@@ -454,7 +454,7 @@ const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
 const response = await client.beta.tools.messages.create({
   model: 'claude-3-7-sonnet-20250219',
   betas: ['mcp-tool-use-2025-02-12'],
-  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { type: 'http', url: 'https://${remoteAccessResult.domain}/mcp' } }],
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { type: 'http', url: 'https://${remoteAccessResult.domain}' } }],
   messages: [{ role: 'user', content: 'List your tools.' }],
 });`}
 
@@ -464,7 +464,7 @@ const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
 const response = await client.responses.create({
   model: 'gpt-4.1-mini',
   input: 'List your tools.',
-  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}', transport: 'http' } }],
 });`}
 
                             {activeCompanyTab === 'google' &&
@@ -472,7 +472,7 @@ const response = await client.responses.create({
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
 const model = genAI.getGenerativeModel({
   model: 'gemini-2.0-flash',
-  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}', transport: 'http' } }],
 });
 const result = await model.generateContent('List your tools.');`}
 
@@ -482,7 +482,7 @@ const client = new Xai({ apiKey: process.env.XAI_API_KEY! });
 const response = await client.responses.create({
   model: 'grok-2-latest',
   input: 'List your tools.',
-  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}', transport: 'http' } }],
 });`}
                           </pre>
 

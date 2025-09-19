@@ -45,7 +45,7 @@ export class RemoteMCPService extends EventEmitter {
       agentId: config.agentId,
       subdomain: config.subdomain,
       fullDomain: `${config.subdomain}.${config.domain || 'aglit.ai'}`,
-      mcpUrl: `https://${config.subdomain}.${config.domain || 'aglit.ai'}/mcp`,
+      mcpUrl: `https://${config.subdomain}.${config.domain || 'aglit.ai'}`,
       status: 'inactive', // Local tracking only - not actually active
       createdAt: new Date().toISOString(),
       config

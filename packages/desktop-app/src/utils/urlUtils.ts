@@ -2,7 +2,7 @@
  * Truncates a URL in the middle while preserving important parts
  * @param url - The URL to truncate
  * @param maxLength - Maximum length of the displayed URL (default: 50)
- * @returns Truncated URL with ellipsis in the middle, ensuring aglit.ai/mcp is visible
+ * @returns Truncated URL with ellipsis in the middle, ensuring aglit.ai domain is visible
  */
 export function truncateUrl(url: string, maxLength: number = 50): string {
   if (url.length <= maxLength) {
@@ -15,9 +15,9 @@ export function truncateUrl(url: string, maxLength: number = 50): string {
   const domain = urlObj.hostname;
   const path = urlObj.pathname + urlObj.search + urlObj.hash;
 
-  // For aglit.ai MCP endpoints, prioritize showing domain ending and /mcp
-  if (domain.includes('aglit.ai') && path.includes('/mcp')) {
-    const importantSuffix = '.aglit.ai/mcp';
+  // For aglit.ai MCP endpoints, prioritize showing domain ending
+  if (domain.includes('aglit.ai')) {
+    const importantSuffix = '.aglit.ai';
     const protocolPrefix = `${protocol}//`;
 
     // If we can't fit the important parts, just truncate the domain in the middle

@@ -724,7 +724,23 @@ async function initializeServices() {
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
 
-      // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/* (NEW!)
+      // Mount MCP router at subdomain root for external access (NEW!)
+      // This allows OAuth discovery at /.well-known/oauth-authorization-server
+      expressApp.use('/', (req: any, res: any, next: any) => {
+        // Only handle requests that have subdomain resolution
+        // The subdomain resolver middleware already sets req.resolvedAgent if applicable
+        if (req.resolvedAgent?.agentId) {
+          req.agentId = req.resolvedAgent.agentId;
+          req.agentVersion = 'latest'; // Subdomain routing defaults to latest version
+          console.log(`🔍 [MCP Route] Matched subdomain root route for agent: ${req.agentId}`);
+          return mcpRouterInstance(req, res, next);
+        }
+
+        // If no subdomain resolution, continue to other routes
+        next();
+      });
+
+      // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
       expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
         // Skip if agentId matches reserved static route names
         const { agentId, versionId } = req.params;
@@ -741,7 +757,7 @@ async function initializeServices() {
         next();
       }, mcpRouterInstance);
 
-      // Mount MCP router with legacy URL structure: /agent-id/mcp/* (LEGACY - backwards compatibility)
+      // Mount MCP router with URL structure: /agent-id/mcp/* (backwards compatibility)
       expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
         // Skip if agentId matches reserved static route names
         const agentId = req.params.agentId;
