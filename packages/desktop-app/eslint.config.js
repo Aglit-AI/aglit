@@ -98,8 +98,8 @@ module.exports = [
           message: 'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility'
         },
         {
-          selector: "Literal[value*='dist-electron'][value*='standalone.js']",
-          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded paths to standalone.js for Electron compatibility'
+          selector: "Literal[value*='mcp-stdio-server.js']",
+          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for Electron compatibility'
         },
         {
           selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",

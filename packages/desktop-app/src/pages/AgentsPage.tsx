@@ -873,33 +873,7 @@ export function AgentsPage() {
                               </div>
                             )}
 
-                            {/* Default agent badge */}
-                            {agent.isDefault && (
-                              <div className="flex items-center gap-1 mt-1">
-                                <span
-                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wider ${
-                                    isSelected
-                                      ? 'bg-white/15 text-white/90'
-                                      : 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200'
-                                  }`}
-                                >
-                                  Default
-                                </span>
-                              </div>
-                            )}
 
-                            {/* Agent Categories at bottom of card */}
-                            {agent.categories && agent.categories.length > 0 && (
-                              <div
-                                className={`text-xs mt-2 truncate ${
-                                  isSelected
-                                    ? 'text-white/50'
-                                    : 'text-neutral-400 dark:text-neutral-500'
-                                }`}
-                              >
-                                {agent.categories.join(', ')}
-                              </div>
-                            )}
                           </div>
                         </div>
                       </div>
