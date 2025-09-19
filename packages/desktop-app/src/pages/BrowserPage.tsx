@@ -155,7 +155,7 @@ export function BrowserPage() {
           url: 'about:blank', // Default starting page
           browserProfile: profileId, // Use the browser profile
           headless: false, // Visible browser
-          profileMode: 'isolated', // Use isolated profile for faster launch and true separation
+          // Profile mode determined by agent security settings
         }
       );
 

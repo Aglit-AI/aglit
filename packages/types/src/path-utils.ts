@@ -64,29 +64,12 @@ export class PathManager {
     // Define path candidates based on scenario
     let candidatePaths: string[] = [];
 
-    if (isElectronBundle) {
-      // Bundled Electron app - standalone.js is in the asar.unpacked structure
-      candidatePaths = [
-        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
-        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    } else if (isInPackageDir) {
-      // Development from packages/desktop-app directory
-      candidatePaths = [
-        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    } else if (isMonorepoRoot) {
-      // Development from monorepo root
-      candidatePaths = [
-        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    } else {
-      // Custom installation or fallback - try both patterns
-      candidatePaths = [
-        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
-        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    }
+    candidatePaths = [
+      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+      path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+    ];
 
     // Try each candidate path and return the first one that exists
     try {
@@ -116,7 +99,7 @@ export class PathManager {
   static getMCPStandaloneRelativePath(): string {
     // The relative path is the same for both development and production
     // since both environments have dist-electron in their AGLIT_AI_PATH
-    const relativePath = "dist-electron/desktop-app/electron/mcp-server/standalone.js";
+    const relativePath = 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
     console.log('🔍 [Path Detection] Using relative MCP path for Claude Desktop:', relativePath);
     return relativePath;
   }

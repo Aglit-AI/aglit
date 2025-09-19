@@ -107,6 +107,12 @@ export interface AgentSecurityConfig {
   terminalProfileId?: string; // Optional - defaults to system default
 }
 
+// Access control configuration for agents
+export interface AgentAccessControl {
+  allowedEmails: string[];
+  allowedDomains: string[];
+}
+
 export interface AgentConfig {
   id: string;
   toolIds: ToolName[];
@@ -116,6 +122,9 @@ export interface AgentConfig {
 
   // Security configuration
   securityConfig?: AgentSecurityConfig;
+
+  // Access control configuration
+  accessControl?: AgentAccessControl;
 
   // Agent metadata
   name?: string;

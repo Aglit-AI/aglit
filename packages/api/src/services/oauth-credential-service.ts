@@ -305,6 +305,44 @@ export class OAuthCredentialService {
   }
 
   /**
+   * Auto-generate OAuth credentials for all agents during app installation
+   */
+  autoGenerateCredentialsForAllAgents(agentIds: string[]): Record<string, OAuthCredentials> {
+    const generatedCredentials: Record<string, OAuthCredentials> = {};
+
+    for (const agentId of agentIds) {
+      // Check if credentials already exist
+      const existing = this.credentials.get(agentId);
+      if (existing?.remoteAccess.oauthCredentials) {
+        console.log(`🔄 [OAUTH-CREDS] Agent ${agentId} already has credentials, skipping`);
+        generatedCredentials[agentId] = existing.remoteAccess.oauthCredentials;
+        continue;
+      }
+
+      // Generate new credentials for this agent
+      const credentials = this.generateCredentials(agentId);
+      generatedCredentials[agentId] = credentials;
+    }
+
+    console.log(`🚀 [OAUTH-CREDS] Auto-generated OAuth credentials for ${Object.keys(generatedCredentials).length} agents`);
+    return generatedCredentials;
+  }
+
+  /**
+   * Initialize default agents with OAuth credentials
+   */
+  initializeDefaultAgents(): Record<string, OAuthCredentials> {
+    const defaultAgentIds = [
+      'executive-assistant-default',
+      'browser-explorer',
+      'web-development-agent',
+      'agent-builder'
+    ];
+
+    return this.autoGenerateCredentialsForAllAgents(defaultAgentIds);
+  }
+
+  /**
    * Set base URL for OAuth endpoints (for testing or domain changes)
    */
   setBaseUrl(baseUrl: string): void {

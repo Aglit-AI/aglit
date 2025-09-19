@@ -6,6 +6,7 @@ export interface OnlineStatusIndicatorProps {
   className?: string;
   showLabel?: boolean;
   lastSeen?: Date | string;
+  isPublished?: boolean;
 }
 
 export function OnlineStatusIndicator({
@@ -13,7 +14,8 @@ export function OnlineStatusIndicator({
   size = 'md',
   className = '',
   showLabel = false,
-  lastSeen
+  lastSeen,
+  isPublished = false
 }: OnlineStatusIndicatorProps) {
   const sizeClasses = {
     sm: 'w-2 h-2',
@@ -49,12 +51,12 @@ export function OnlineStatusIndicator({
       <div className="relative">
         <div
           className={`${sizeClasses[size]} rounded-full transition-all duration-300 ${
-            isOnline
+            isOnline || isPublished
               ? 'bg-green-500 shadow-sm'
               : 'bg-neutral-400 dark:bg-neutral-500'
           }`}
         />
-        {isOnline && (
+        {(isOnline || isPublished) && (
           <>
             {/* Pulsing animation ring */}
             <div
@@ -71,12 +73,12 @@ export function OnlineStatusIndicator({
       {showLabel && (
         <span
           className={`${labelSizeClasses[size]} font-medium transition-colors duration-300 ${
-            isOnline
+            isOnline || isPublished
               ? 'text-green-600 dark:text-green-400'
               : 'text-neutral-500 dark:text-neutral-400'
           }`}
         >
-          {isOnline ? 'Online' : lastSeenText || 'Offline'}
+          {isOnline ? 'Online' : isPublished ? 'Published' : lastSeenText || 'Offline'}
         </span>
       )}
     </div>
@@ -87,16 +89,24 @@ export function OnlineStatusIndicator({
 export function AgentStatusIndicator({
   agentId,
   size = 'md',
-  showLabel = false
+  showLabel = false,
+  agent
 }: {
   agentId: string;
   size?: 'sm' | 'md' | 'lg';
   showLabel?: boolean;
+  agent?: { remoteAccessEnabled?: boolean };
 }) {
   const [isOnline, setIsOnline] = React.useState(false);
   const [lastSeen, setLastSeen] = React.useState<Date | undefined>(undefined);
 
   React.useEffect(() => {
+    // If agent is not published, don't show online status
+    if (!agent?.remoteAccessEnabled) {
+      setIsOnline(false);
+      return;
+    }
+
     // Check agent status via API
     const checkAgentStatus = async () => {
       try {
@@ -117,7 +127,12 @@ export function AgentStatusIndicator({
     const interval = setInterval(checkAgentStatus, 30000);
 
     return () => clearInterval(interval);
-  }, [agentId]);
+  }, [agentId, agent?.remoteAccessEnabled]);
+
+  // Always show indicator for published agents, but only for published agents
+  if (!agent?.remoteAccessEnabled) {
+    return null;
+  }
 
   return (
     <OnlineStatusIndicator
@@ -125,6 +140,7 @@ export function AgentStatusIndicator({
       size={size}
       showLabel={showLabel}
       lastSeen={lastSeen}
+      isPublished={agent?.remoteAccessEnabled}
     />
   );
 }

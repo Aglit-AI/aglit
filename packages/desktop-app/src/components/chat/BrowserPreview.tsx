@@ -45,7 +45,7 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
           url: defaultUrl,
           sessionId: previewData.sessionId, // Reuse the same session if possible
           headless: false, // Force visible browser
-          profileMode: 'existing', // Use existing profile for login persistence
+          // Profile mode determined by agent security settings
         },
         'default-user',
         agentId,

@@ -205,7 +205,7 @@ export function AgentsPage() {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
   const [activeTab, setActiveTab] = useState<
-    'details' | 'tools' | 'security' | 'versions' | 'evaluation'
+    'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'access-control'
   >('details');
   const { getUserTools } = useGetUserTools();
   const { executeAgentTool } = useExecuteAgentTool();
@@ -828,7 +828,7 @@ export function AgentsPage() {
                         <div className="flex items-start gap-3 relative">
                           {/* Online Status Indicator - Fixed top-right */}
                           <div className="absolute top-0 right-0">
-                            <AgentStatusIndicator agentId={agent.id} size="sm" />
+                            <AgentStatusIndicator agentId={agent.id} size="sm" agent={agent} />
                           </div>
 
                           {/* Agent Avatar */}
@@ -942,21 +942,19 @@ export function AgentsPage() {
                   <GradientButton
                     onClick={() => {
                       if (current?.remoteAccessEnabled) {
-                        // Disable remote access
-                        if (current) {
-                          setAgentRemoteAccess(current.id, false);
-                        }
+                        // Show modal to disable remote access
+                        setShowPublishModal(true);
                       } else {
                         // Enable remote access
                         setShowPublishModal(true);
                       }
                     }}
-                    variant={current?.remoteAccessEnabled ? "destructive" : "light"}
+                    variant={current?.remoteAccessEnabled ? "subtle" : "light"}
                     size="md"
                     className={current?.remoteAccessEnabled ? "" : "shine-button"}
                   >
                     <Upload size={18} />
-                    {current?.remoteAccessEnabled ? "Disable Remotely" : "Enable Remotely"}
+                    {current?.remoteAccessEnabled ? "Published" : "Publish"}
                   </GradientButton>
                 </div>
               </div>

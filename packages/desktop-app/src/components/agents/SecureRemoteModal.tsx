@@ -5,6 +5,8 @@ import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentRemoteStatus } from '../../hooks/useAgentRemoteStatus';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useAgentStore } from '../../stores/agentStore';
+import { RemoteSdkSnippets } from './RemoteSdkSnippets';
+import { truncateUrl, copyToClipboard } from '../../utils/urlUtils';
 
 interface SecureRemoteModalProps {
   agent: AgentConfig;
@@ -13,7 +15,7 @@ interface SecureRemoteModalProps {
   onSuccess?: () => void;
 }
 
-type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error';
+type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error' | 'disable-confirm' | 'disabling';
 
 export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureRemoteModalProps) {
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
@@ -37,11 +39,27 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
 
   useEffect(() => {
     if (!isOpen) {
-      setCurrentStep('confirm');
       resetDomainSetup();
       stopMonitoring();
+    } else {
+      // Determine initial step based on agent state
+      if (agent?.remoteAccessEnabled) {
+        setCurrentStep('success');
+        // Set up existing remote access result
+        if (agent.remoteAccessDomain) {
+          setRemoteAccessResult({
+            domain: agent.remoteAccessDomain,
+            subdomain: agent.remoteAccessDomain.split('.')[0],
+            tunnelId: '', // We don't store tunnel ID, but it's not needed for display
+            publicKey: '', // We don't store public key, but it's not needed for display
+          });
+        }
+        startMonitoring();
+      } else {
+        setCurrentStep('confirm');
+      }
     }
-  }, [isOpen, resetDomainSetup, stopMonitoring]);
+  }, [isOpen, agent?.remoteAccessEnabled, agent?.remoteAccessDomain, resetDomainSetup, stopMonitoring, startMonitoring]);
 
   useEffect(() => {
     if (domainStatus === 'idle') {
@@ -88,6 +106,20 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
     setCurrentStep('confirm');
   }, [resetDomainSetup]);
 
+  const handleDisable = useCallback(async () => {
+    setCurrentStep('disabling');
+    try {
+      // Disable remote access in the store
+      setAgentRemoteAccess(agent.id, false);
+      // TODO: Call backend API to actually disable the tunnel/domain
+      await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate API call
+      onClose();
+    } catch (error) {
+      console.error('Failed to disable remote access:', error);
+      setCurrentStep('error');
+    }
+  }, [agent.id, setAgentRemoteAccess, onClose]);
+
   const handleClose = useCallback(() => {
     if (currentStep === 'setting-up') return; // Prevent closing during setup
     resetDomainSetup();
@@ -106,7 +138,9 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
               <Globe className="h-5 w-5 text-blue-600" />
             </div>
             <div>
-              <h3 className="text-lg font-semibold text-gray-900">Enable Remote Access</h3>
+              <h3 className="text-lg font-semibold text-gray-900">
+                {currentStep === 'success' || agent?.remoteAccessEnabled ? 'Published Agent' : 'Publish Agent'}
+              </h3>
               <p className="text-sm text-gray-500">{agent.name || agent.id}</p>
             </div>
           </div>
@@ -127,9 +161,9 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
               <div className="flex items-start space-x-3 p-4 bg-blue-50 rounded-lg">
                 <Shield className="h-5 w-5 text-blue-600 mt-0.5" />
                 <div>
-                  <h4 className="font-medium text-gray-900">Secure Remote Access</h4>
+                  <h4 className="font-medium text-gray-900">Publish Agent</h4>
                   <p className="text-sm text-gray-600 mt-1">
-                    This will enable secure remote access to your agent using RSA-4096 encryption
+                    This will publish your agent with secure remote access using RSA-4096 encryption
                     and subdomain verification.
                   </p>
                 </div>
@@ -166,7 +200,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                   disabled={domainStatus === 'running'}
                   className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Enable Remote Access
+                  Publish
                 </button>
               </div>
             </div>
@@ -178,7 +212,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                 <div className="mx-auto w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mb-4">
                   <Loader2 className="h-8 w-8 text-blue-600 animate-spin" />
                 </div>
-                <h4 className="font-medium text-gray-900 mb-2">Setting up remote access</h4>
+                <h4 className="font-medium text-gray-900 mb-2">Publishing agent</h4>
                 <p className="text-sm text-gray-600">This may take a few moments...</p>
               </div>
 
@@ -201,51 +235,66 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           )}
 
           {currentStep === 'success' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
               <div className="text-center">
                 <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
                   <Check className="h-8 w-8 text-green-600" />
                 </div>
-                <h4 className="font-medium text-gray-900 mb-2">Remote access enabled</h4>
+                <h4 className="font-medium text-gray-900 mb-2">Agent Published Successfully</h4>
                 <p className="text-sm text-gray-600">
                   Your agent is now accessible remotely with secure encryption.
                 </p>
               </div>
 
               {remoteAccessResult && (
-                <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-2">
-                      <Globe className="h-4 w-4 text-blue-600" />
-                      <span className="text-sm font-medium text-blue-900">Public URL</span>
+                <div className="space-y-4">
+                  {/* MCP Endpoint URL */}
+                  <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center space-x-2">
+                        <Globe className="h-4 w-4 text-blue-600" />
+                        <span className="text-sm font-medium text-blue-900">MCP Endpoint</span>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <button
+                          onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
+                          className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
+                          title="Copy MCP URL"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() => window.open(`https://${remoteAccessResult.domain}`, '_blank')}
+                          className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
+                          title="Open in browser"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => navigator.clipboard.writeText(`https://${remoteAccessResult.domain}`)}
-                        className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
-                        title="Copy URL"
-                      >
-                        <Copy className="h-4 w-4" />
-                      </button>
-                      <button
-                        onClick={() => window.open(`https://${remoteAccessResult.domain}`, '_blank')}
-                        className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
-                        title="Open in browser"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </button>
+                    <div className="bg-blue-100 px-3 py-2 rounded font-mono text-sm text-blue-800">
+                      <span title={`https://${remoteAccessResult.domain}/mcp`}>
+                        {truncateUrl(`https://${remoteAccessResult.domain}/mcp`, 45)}
+                      </span>
                     </div>
+                    <p className="text-xs text-blue-600 mt-2">
+                      Use this URL in OpenAI, Anthropic, Google, or xAI MCP configurations
+                    </p>
                   </div>
-                  <p className="text-sm text-blue-800 mt-2 font-mono bg-blue-100 px-2 py-1 rounded">
-                    https://{remoteAccessResult.domain}
-                  </p>
+
+                  {/* Provider Instructions */}
+                  <RemoteSdkSnippets
+                    agentId={agent.id}
+                    domain={remoteAccessResult.domain.split('.').slice(1).join('.')}
+                    subdomain={remoteAccessResult.domain.split('.')[0]}
+                  />
                 </div>
               )}
 
               {isOnline && (
                 <div className="p-3 bg-green-50 rounded-lg">
                   <div className="flex items-center space-x-2">
-                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
                     <span className="text-sm font-medium text-green-800">Agent is online</span>
                   </div>
                   {lastHeartbeat && (
@@ -256,12 +305,32 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                 </div>
               )}
 
-              <button
-                onClick={handleClose}
-                className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-              >
-                Done
-              </button>
+              <div className="flex space-x-3">
+                <button
+                  onClick={handleDisable}
+                  className="flex-1 px-4 py-2 bg-red-100 text-red-700 rounded-md hover:bg-red-200 transition-colors"
+                >
+                  Unpublish
+                </button>
+                <button
+                  onClick={handleClose}
+                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+
+          {currentStep === 'disabling' && (
+            <div className="space-y-6">
+              <div className="text-center">
+                <div className="mx-auto w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mb-4">
+                  <Loader2 className="h-8 w-8 text-red-600 animate-spin" />
+                </div>
+                <h4 className="font-medium text-gray-900 mb-2">Unpublishing agent</h4>
+                <p className="text-sm text-gray-600">Taking your agent offline...</p>
+              </div>
             </div>
           )}
 

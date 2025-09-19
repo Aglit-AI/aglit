@@ -16,7 +16,6 @@ export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createOAuthRouter } from './routers/oauth-router';
 export { createGeminiRouter } from './routers/gemini-router';
-export { createSecureExternalMCPRouter } from './routers/external-mcp-router';
 export { createOAuthServerRouter } from './routers/oauth-server-router';
 export { createDomainRouter } from './routers/domain-router';
 
@@ -43,11 +42,24 @@ export { CloudflareTunnelService } from './services/cloudflare-tunnel-service';
 // export { RSAKeyManagerService } from '@aglit-ai/crypto';
 export { AgentRemoteStatusService } from './services/agent-remote-status-service';
 export { RemoteMCPService } from './services/remote-mcp-service';
+export { DynamicClientRegistry } from './services/dynamic-client-registry';
+export { SubdomainMappingService } from './services/subdomain-mapping-service';
+export { TunnelIntegrationService } from './services/tunnel-integration-service';
 
 // Export tools and utilities
 export { OAuthManager } from './tools/auth/oauth-manager';
 export { ToolRegistry } from './tools/tool-registry';
 export { BaseRouter } from './utils/base-router';
+
+// Export middleware
+export {
+  createSubdomainResolver,
+  requireResolvedAgent,
+  getResolvedAgentId,
+  hasVerifiedAgent,
+  generateSubdomainForAgent,
+  createAgentSubdomainUrl
+} from './middleware/subdomain-resolver';
 
 // Export LLM services
 export { OllamaInstaller } from './llm/ollama-installer';

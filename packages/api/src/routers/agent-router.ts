@@ -649,6 +649,63 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
   //   }
   // });
 
+  // Access Control endpoints
+  router.get('/:agentId/access-control', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+
+      // Get agent to verify it exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // For now, return default access control configuration
+      // In a real implementation, this would load from storage
+      const accessControlConfig = {
+        allowedEmails: [],
+        allowedDomains: [],
+        ...agent.accessControl // Use existing config if available
+      };
+
+      res.json(accessControlConfig);
+    } catch (error) {
+      console.error('Get access control error:', error);
+      res.status(500).json({ error: 'Failed to get access control configuration' });
+    }
+  });
+
+  router.put('/:agentId/access-control', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const accessControlConfig = req.body;
+
+      // Get agent to verify it exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Update agent with access control configuration
+      const updatedAgent = await agentManagementService.updateAgent(agentId, {
+        accessControl: accessControlConfig
+      });
+
+      if (!updatedAgent) {
+        return res.status(404).json({ error: 'Failed to update agent' });
+      }
+
+      res.json({
+        success: true,
+        message: 'Access control configuration updated successfully',
+        accessControl: accessControlConfig
+      });
+    } catch (error) {
+      console.error('Update access control error:', error);
+      res.status(500).json({ error: 'Failed to update access control configuration' });
+    }
+  });
+
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // Version management endpoints
 

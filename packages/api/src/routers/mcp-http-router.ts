@@ -1,5 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
@@ -7,8 +9,10 @@ import {
   ReadResourceRequestSchema,
   LATEST_PROTOCOL_VERSION,
   ServerCapabilities,
+  isInitializeRequest,
 } from '@modelcontextprotocol/sdk/types.js';
-import { Request, Response, Router, json } from 'express';
+import { Request, Response, Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 
 import { ChatService } from '../services/chat-service';
@@ -28,6 +32,10 @@ import { TerminalProvider } from '../tools/providers/terminal/terminal-provider'
 import { ToolRegistry } from '../tools/tool-registry';
 import { AgentManagementService } from '../services/agent-management-service';
 import { UserToolsService } from '../services/user-tools-service';
+import { createSubdomainResolver, getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
+import { DynamicClientRegistry } from '../services/dynamic-client-registry';
+import { SubdomainMappingService } from '../services/subdomain-mapping-service';
+import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -204,11 +212,25 @@ export interface MCPRouterDependencies {
   mcpServer: Server;
 }
 
-export function createMCPHttpRouter(config: MCPRouterConfig) {
+// Session storage for MCP transports
+interface MCPSession {
+  transport: StreamableHTTPServerTransport;
+  mcpServer: McpServer;
+  agentId: string;
+  version?: string;
+  createdAt: Date;
+}
+
+export async function createMCPHttpRouter(config: MCPRouterConfig) {
   const router = Router({ mergeParams: true });
 
-  // Ensure JSON bodies are parsed for JSON-RPC over HTTP requests
-  router.use(json({ limit: '2mb' }));
+  // Add subdomain resolution middleware for multi-tenant routing
+  router.use(createSubdomainResolver({
+    allowLocalhost: true,
+    fallbackAgentId: 'executive-assistant-default'
+  }));
+
+  // Note: JSON body parsing is handled by the main Express app
 
   const SERVER_INFO = {
     name: 'aglit-ai-mcp',
@@ -222,24 +244,33 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
     },
   };
 
-  // Router-level middleware to capture agentId and version from parent route
+  // Router-level middleware to capture agentId and version (supports both subdomain and URL patterns)
   router.use((req: any, res: any, next: any) => {
-    // The agentId should be available in the original URL
-    const urlPath = req.originalUrl || req.url;
+    // First try to use subdomain-resolved agent
+    const resolvedAgentId = getResolvedAgentId(req as SubdomainRequest);
 
-    // Check for versioned URL pattern: /agent-id/versions/version-id/mcp
-    const versionedMatches = urlPath.match(/\/([^\/]+)\/versions\/([^\/]+)\/mcp/);
-    if (versionedMatches) {
-      req.agentId = versionedMatches[1];
-      req.agentVersion = versionedMatches[2];
-      console.log(`🔍 [MCP Middleware] Captured versioned route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+    if (resolvedAgentId && resolvedAgentId !== 'executive-assistant-default') {
+      req.agentId = resolvedAgentId;
+      req.agentVersion = 'latest'; // Subdomain routing defaults to latest version
+      console.log(`🔍 [MCP Middleware] Using subdomain-resolved agent: ${req.agentId}`);
     } else {
-      // Legacy URL pattern: /agent-id/mcp
-      const legacyMatches = urlPath.match(/\/([^\/]+)\/mcp/);
-      if (legacyMatches) {
-        req.agentId = legacyMatches[1];
-        req.agentVersion = req.agentVersion || 'latest'; // Use version from main middleware or default to latest
-        console.log(`🔍 [MCP Middleware] Captured legacy route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+      // Fallback to URL pattern matching for backward compatibility
+      const urlPath = req.originalUrl || req.url;
+
+      // Check for versioned URL pattern: /agent-id/versions/version-id/mcp
+      const versionedMatches = urlPath.match(/\/([^\/]+)\/versions\/([^\/]+)\/mcp/);
+      if (versionedMatches) {
+        req.agentId = versionedMatches[1];
+        req.agentVersion = versionedMatches[2];
+        console.log(`🔍 [MCP Middleware] Captured versioned route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+      } else {
+        // Legacy URL pattern: /agent-id/mcp
+        const legacyMatches = urlPath.match(/\/([^\/]+)\/mcp/);
+        if (legacyMatches) {
+          req.agentId = legacyMatches[1];
+          req.agentVersion = req.agentVersion || 'latest';
+          console.log(`🔍 [MCP Middleware] Captured legacy route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+        }
       }
     }
     next();
@@ -352,7 +383,17 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
   };
 
   router.post(['/', ''], async (req: Request, res: Response) => {
-    const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+    // Try direct host-to-agent lookup first (for external tunnels)
+    const host = req.get('Host');
+    let agentId = (req as any).agentId || req.params.agentId;
+
+    if (!agentId && host) {
+      agentId = cloudflareService.getAgentIdForHost(host);
+    }
+
+    // Fallback to default only if no agent found via tunnel lookup
+    agentId = agentId || 'executive-assistant-default';
+
     const version = (req as any).agentVersion;
 
     const body = req.body;
@@ -397,6 +438,24 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
   // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
   const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
   container.registerInstance('AgentManagementService', agentManagementService);
+
+  // Initialize and register DynamicClientRegistry
+  const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+  container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+
+  // Initialize and register SubdomainMappingService
+  const subdomainMappingService = container.resolve(SubdomainMappingService);
+  container.registerInstance('SubdomainMappingService', subdomainMappingService);
+
+  // Initialize and register CloudflareTunnelService
+  const cloudflareService = new CloudflareTunnelService({
+    debugMode: process.env.NODE_ENV === 'development',
+    domain: process.env.CLOUDFLARE_DOMAIN || 'aglit.ai',
+    tunnelName: process.env.CLOUDFLARE_TUNNEL_NAME,
+    verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL
+  });
+  await cloudflareService.initialize();
+  container.registerInstance('CloudflareTunnelService', cloudflareService);
 
   const resolveAgent = async (agentId: string, version?: string) => {
     const normalizedVersion = version && version !== 'latest' && version !== 'current'
@@ -754,42 +813,6 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
     }
   });
 
-  // MCP specification routes
-  router.get('/tools/:agentId', async (req: Request, res: Response) => {
-    try {
-      console.log('🎯 [MCP Debug] PARAM /tools/:agentId route hit - URL:', req.url, 'originalUrl:', req.originalUrl);
-      const { agentId } = req.params;
-      const allTools = toolRegistry.getAllTools();
-
-      // Get agent configuration to filter tools
-      const agent = await agentManagementService.getAgent(agentId);
-
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      // Filter tools based on agent configuration
-      const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-
-      // System tools have been moved to frontend - no backend tools to exclude
-      const systemTools: string[] = [];
-
-      // Filter out system tools from MCP exposure (keep them internal only)
-      const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
-
-      // Convert to MCP format
-      const mcpTools = externalTools.map(tool => ({
-        name: tool.id,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      }));
-
-      res.json({ tools: mcpTools });
-    } catch (error) {
-      console.error('List tools error:', error);
-      res.status(500).json({ error: 'Failed to list tools' });
-    }
-  });
 
   // Main tools endpoint with version support: /agent-id/mcp/tools or /agent-id/versions/version/mcp/tools
   router.get('/tools', async (req: Request, res: Response) => {
@@ -852,78 +875,13 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
     }
   });
 
-  router.post('/tools/execute', async (req: Request, res: Response) => {
-    // NEVER auto-execute tools - all tools require manual approval
-    res.status(403).json({
-      success: false,
-      error: 'Tool execution blocked - all tools require manual approval',
-    });
-  });
 
   // Health and diagnostics
   router.get('/health', async (req: Request, res: Response) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  router.get('/health/detailed', async (req: Request, res: Response) => {
-    try {
-      const health = {
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        providers: toolRegistry.getProviders().length,
-        totalTools: toolRegistry.getAllTools().length,
-        uptime: process.uptime(),
-      };
 
-      res.json(health);
-    } catch (error) {
-      console.error('Detailed health check error:', error);
-      res.status(500).json({ error: 'Health check failed' });
-    }
-  });
-
-  // Start MCP server for a specific agent (stdio mode)
-  const startMCPServerForAgent = async (agentId: string): Promise<void> => {
-    try {
-      // Filter tools for the specific agent
-      const agent = await agentManagementService.getAgent(agentId);
-
-      if (!agent) {
-        throw new Error(`Agent not found: ${agentId}`);
-      }
-
-      // Override the tool list handler to filter for this agent only
-      mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-        const allTools = toolRegistry.getAllTools();
-
-        // Filter tools based on agent configuration (this is already correct)
-        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-
-        // System tools have been moved to frontend - no backend tools to exclude
-        const systemTools: string[] = [];
-        const externalTools = agentTools.filter(tool => !systemTools.includes(tool.id));
-
-        // Convert to MCP format
-        const mcpTools = externalTools.map(tool => ({
-          name: tool.id,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        }));
-
-        return { tools: mcpTools };
-      });
-
-      // Start with stdio transport
-      const transport = new StdioServerTransport();
-      await mcpServer.connect(transport);
-
-      process.stderr.write(`✅ MCP server connected via stdio for agent: ${agent.name}\n`);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      process.stderr.write(`❌ Failed to start MCP server for agent: ${errorMessage}\n`);
-      throw error;
-    }
-  };
 
   // Expose MCP service methods
   (router as any).getOAuthManager = () => oauthManager;
@@ -931,7 +889,6 @@ export function createMCPHttpRouter(config: MCPRouterConfig) {
   (router as any).getAgentManagementService = () => agentManagementService;
   (router as any).getMCPServer = () => mcpServer;
   (router as any).startMCPServer = startMCPServer;
-  (router as any).startMCPServerForAgent = startMCPServerForAgent;
   (router as any).stopMCPServer = stopMCPServer;
   (router as any).isServiceInitialized = () => true; // Router is always initialized
 

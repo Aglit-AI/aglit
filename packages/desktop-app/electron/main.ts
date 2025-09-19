@@ -316,9 +316,12 @@ async function initializeServices() {
       const domainVerificationService = new DomainVerificationService();
       const cloudflareTunnelService = new CloudflareTunnelService({
         debugMode: process.env.NODE_ENV === 'development',
-        domain: process.env.CLOUDFLARE_DOMAIN,
+        domain: process.env.CLOUDFLARE_DOMAIN || 'aglit.ai',
         tunnelName: process.env.CLOUDFLARE_TUNNEL_NAME,
+        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL
       });
+
+      // Initialize the service
 
       await cloudflareTunnelService.initialize();
 
