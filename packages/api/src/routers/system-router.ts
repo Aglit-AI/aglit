@@ -2,7 +2,7 @@ import { PathManager } from '@aglit-ai/types';
 import { BrowserWindow } from 'electron';
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessService } from '../services/remote-access-service';
+import { RemoteAccessService, RateLimitError, TunnelError, RegistrationError } from '../services/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -269,10 +269,42 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
 
     } catch (error) {
       console.error('❌ [System] Configure agent remote failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to configure remote access'
-      });
+
+      // Provide specific error handling for different failure types
+      if (error instanceof RateLimitError) {
+        res.status(429).json({
+          success: false,
+          error: 'rate_limit',
+          message: error.message,
+          retryAfter: error.retryAfter,
+          userMessage: 'Too many requests. Please wait before trying again.'
+        });
+      } else if (error instanceof RegistrationError) {
+        res.status(error.isTemporary ? 503 : 400).json({
+          success: false,
+          error: 'registration_failed',
+          message: error.message,
+          isTemporary: error.isTemporary,
+          userMessage: error.isTemporary
+            ? 'Service temporarily unavailable. Please try again later.'
+            : 'Registration failed. Please check your configuration.'
+        });
+      } else if (error instanceof TunnelError) {
+        res.status(500).json({
+          success: false,
+          error: 'tunnel_failed',
+          message: error.message,
+          agentId: error.agentId,
+          userMessage: 'Tunnel setup failed. The agent may still be published but not accessible externally.'
+        });
+      } else {
+        res.status(500).json({
+          success: false,
+          error: 'unknown',
+          message: error instanceof Error ? error.message : 'Failed to configure remote access',
+          userMessage: 'An unexpected error occurred. Please try again.'
+        });
+      }
     }
   });
 

@@ -8,6 +8,28 @@ import { StorageManager } from './storage-manager';
 import { RSAKeypair as RSAKeypairType, RSAOperations, deriveSubdomainHash, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import { getFetch } from '../utils/fetch';
 
+// Custom error types for better error handling
+export class RateLimitError extends Error {
+  constructor(message: string, public retryAfter?: number) {
+    super(message);
+    this.name = 'RateLimitError';
+  }
+}
+
+export class TunnelError extends Error {
+  constructor(message: string, public agentId?: string) {
+    super(message);
+    this.name = 'TunnelError';
+  }
+}
+
+export class RegistrationError extends Error {
+  constructor(message: string, public isTemporary = false) {
+    super(message);
+    this.name = 'RegistrationError';
+  }
+}
+
 export interface RemoteAccessMapping {
   agentId: string;
   subdomainHash: string;
@@ -92,6 +114,12 @@ export class RemoteAccessService extends EventEmitter {
   private agentTunnelInitialized: Map<string, boolean> = new Map();
   private agentTunnelInitializationPromises: Map<string, Promise<string> | null> = new Map();
 
+  // Registration rate limiting and backoff state
+  private registrationAttempts: Map<string, { attempts: number; lastAttempt: number; cooldownUntil: number }> = new Map();
+  private maxRegistrationAttempts = 3;
+  private baseCooldownMs = 30000; // 30 seconds
+  private maxCooldownMs = 300000; // 5 minutes
+
   constructor(
     @inject('StorageManager') private storageManager: StorageManager,
     @inject('AgentRemoteStatusService') private agentStatusService?: any
@@ -123,8 +151,12 @@ export class RemoteAccessService extends EventEmitter {
     try {
       console.log(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
 
-      // Ensure agent-specific tunnel is initialized before proceeding
-      await this.ensureAgentTunnelInitialized(agentId);
+      // Check if agent is in registration cooldown
+      if (this.isInRegistrationCooldown(agentId)) {
+        const remainingMs = this.getRemainingCooldown(agentId);
+        const remainingSec = Math.ceil(remainingMs / 1000);
+        throw new RateLimitError(`Agent ${agentId} is in cooldown period. Try again in ${remainingSec} seconds.`, remainingMs);
+      }
 
       // Check if remote access is already enabled for this agent
       const existingMapping = this.remoteAccessMappings.get(agentId);
@@ -132,35 +164,63 @@ export class RemoteAccessService extends EventEmitter {
         console.log(`✅ [RemoteAccess] Remote access already enabled for agent: ${agentId}`);
         console.log(`🔗 [RemoteAccess] Reusing existing domain: ${existingMapping.domain}`);
 
-        // Update tunnel URL if needed
-        const currentTunnelUrl = this.getAgentTunnelUrl(agentId);
-        if (currentTunnelUrl && existingMapping.tunnelUrl !== currentTunnelUrl) {
-          existingMapping.tunnelUrl = currentTunnelUrl;
-          existingMapping.updatedAt = new Date().toISOString();
-          this.saveMappingsToDisk();
-          console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
+        // Try to ensure tunnel is running, but don't fail if tunnel fails
+        try {
+          await this.ensureAgentTunnelInitialized(agentId);
+          const currentTunnelUrl = this.getAgentTunnelUrl(agentId);
+          if (currentTunnelUrl && existingMapping.tunnelUrl !== currentTunnelUrl) {
+            existingMapping.tunnelUrl = currentTunnelUrl;
+            existingMapping.updatedAt = new Date().toISOString();
+            this.saveMappingsToDisk();
+            console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
+          }
+        } catch (tunnelError) {
+          console.warn(`⚠️ [RemoteAccess] Tunnel initialization failed for existing mapping, but continuing: ${tunnelError}`);
+          // Continue with existing mapping even if tunnel fails
         }
 
         return existingMapping;
       }
 
-      // Step 1: Generate RSA keypair for cryptographic verification (only if no existing mapping)
-      const rsaKeypair = await this.generateSecureRSAKeypair();
+      let tunnelUrl: string | undefined;
 
-      // Step 2: Register cryptographic subdomain with verification
-      const registrationResult = await this.registerCryptographicSubdomain(
-        rsaKeypair,
-        [agentId], // allowedAgents
-        agentId
-      );
-
-      if (!registrationResult.success) {
-        throw new Error(registrationResult.error || 'Failed to register cryptographic subdomain');
+      // Step 1: Try to initialize tunnel (separate from registration)
+      try {
+        tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
+        console.log(`✅ [RemoteAccess] Tunnel initialized for agent ${agentId}: ${tunnelUrl}`);
+      } catch (tunnelError) {
+        console.warn(`⚠️ [RemoteAccess] Tunnel initialization failed, but continuing with registration: ${tunnelError}`);
+        // Continue without tunnel - it can be started later
       }
 
-      // Step 3: Create the mapping with tunnel URL
+      // Step 2: Generate RSA keypair for cryptographic verification
+      const rsaKeypair = await this.generateSecureRSAKeypair();
+
+      // Step 3: Register cryptographic subdomain with verification (with cooldown protection)
+      let registrationResult;
+      try {
+        registrationResult = await this.registerCryptographicSubdomain(
+          rsaKeypair,
+          [agentId], // allowedAgents
+          agentId
+        );
+
+        if (!registrationResult.success) {
+          throw new RegistrationError(registrationResult.error || 'Failed to register cryptographic subdomain');
+        }
+
+        // Success - record the successful attempt
+        this.recordRegistrationAttempt(agentId, false);
+      } catch (error) {
+        // Record failed attempt for cooldown calculation
+        this.recordRegistrationAttempt(agentId, true);
+
+        // Re-throw the error to be handled by the outer catch
+        throw error;
+      }
+
+      // Step 4: Create the mapping with tunnel URL
       const domain = `${rsaKeypair.subdomainHash}.aglit.ai`;
-      const tunnelUrl = this.getAgentTunnelUrl(agentId) || undefined; // Get agent-specific tunnel URL
       const now = new Date().toISOString();
       const existing = this.remoteAccessMappings.get(agentId);
 
@@ -199,6 +259,13 @@ export class RemoteAccessService extends EventEmitter {
       return mapping;
     } catch (error) {
       console.error(`❌ [RemoteAccess] Failed to enable remote access for agent ${agentId}:`, error);
+
+      // Don't trigger tunnel auto-restart for registration failures
+      if (error instanceof RateLimitError || error instanceof RegistrationError) {
+        // These are registration-related failures, not tunnel failures
+        console.log(`🚫 [RemoteAccess] Registration failure for agent ${agentId} - not triggering tunnel restart`);
+      }
+
       throw error;
     }
   }
@@ -442,9 +509,9 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Call verification service with proper error handling
+   * Call verification service with rate limiting detection and backoff
    */
-  private async callVerificationService<T>(endpoint: string, payload: any): Promise<T> {
+  private async callVerificationService<T>(endpoint: string, payload: any, retryCount = 0): Promise<T> {
     const fetch = await getFetch();
     const url = `${this.verificationServiceUrl}/${endpoint}`;
 
@@ -460,10 +527,85 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Verification service error (${response.status}): ${errorText}`);
+
+      // Handle rate limiting specifically
+      if (response.status === 429) {
+        const retryAfter = response.headers.get('retry-after');
+        const retryAfterMs = retryAfter ? parseInt(retryAfter) * 1000 : this.baseCooldownMs;
+
+        this.log(`⚠️ [Verification] Rate limited (429). Retry after: ${retryAfterMs}ms`);
+
+        // Implement exponential backoff for retries
+        if (retryCount < 3) {
+          const backoffMs = Math.min(this.baseCooldownMs * Math.pow(2, retryCount), this.maxCooldownMs);
+          const jitter = Math.random() * 1000; // Add jitter to prevent thundering herd
+          const totalWait = Math.max(retryAfterMs, backoffMs) + jitter;
+
+          this.log(`🔄 [Verification] Backing off for ${Math.round(totalWait)}ms (attempt ${retryCount + 1}/3)`);
+          await new Promise(resolve => setTimeout(resolve, totalWait));
+
+          return this.callVerificationService<T>(endpoint, payload, retryCount + 1);
+        }
+
+        throw new RateLimitError(`Rate limited by verification service. Try again later.`, retryAfterMs);
+      }
+
+      // Handle other HTTP errors
+      if (response.status >= 500) {
+        throw new RegistrationError(`Verification service unavailable (${response.status}): ${errorText}`, true);
+      }
+
+      throw new RegistrationError(`Verification service error (${response.status}): ${errorText}`, false);
     }
 
     return response.json() as T;
+  }
+
+  /**
+   * Check if agent is in registration cooldown period
+   */
+  private isInRegistrationCooldown(agentId: string): boolean {
+    const attempt = this.registrationAttempts.get(agentId);
+    if (!attempt) return false;
+
+    const now = Date.now();
+    return now < attempt.cooldownUntil;
+  }
+
+  /**
+   * Record registration attempt and calculate cooldown
+   */
+  private recordRegistrationAttempt(agentId: string, failed: boolean): void {
+    const now = Date.now();
+    const existing = this.registrationAttempts.get(agentId) || { attempts: 0, lastAttempt: 0, cooldownUntil: 0 };
+
+    if (failed) {
+      const newAttempts = existing.attempts + 1;
+      const cooldownMs = Math.min(this.baseCooldownMs * Math.pow(2, newAttempts - 1), this.maxCooldownMs);
+
+      this.registrationAttempts.set(agentId, {
+        attempts: newAttempts,
+        lastAttempt: now,
+        cooldownUntil: now + cooldownMs
+      });
+
+      this.log(`📊 [Registration] Agent ${agentId} failed attempt ${newAttempts}/${this.maxRegistrationAttempts}. Cooldown: ${cooldownMs}ms`);
+    } else {
+      // Success - reset attempts
+      this.registrationAttempts.delete(agentId);
+      this.log(`✅ [Registration] Agent ${agentId} registration successful. Cooldown reset.`);
+    }
+  }
+
+  /**
+   * Get remaining cooldown time for an agent
+   */
+  private getRemainingCooldown(agentId: string): number {
+    const attempt = this.registrationAttempts.get(agentId);
+    if (!attempt) return 0;
+
+    const now = Date.now();
+    return Math.max(0, attempt.cooldownUntil - now);
   }
 
   // ===============================
@@ -747,10 +889,20 @@ export class RemoteAccessService extends EventEmitter {
         this.emit('tunnel-stopped', tunnelEntry.info);
       }
 
-      if (this.tunnelConfig.autoRestart && tunnelEntry.restartAttempts < this.maxRestartAttempts) {
+      // Only auto-restart for actual tunnel failures, not registration failures
+      // Check if agent is in registration cooldown - if so, don't restart
+      const inCooldown = this.isInRegistrationCooldown(agentId);
+
+      if (this.tunnelConfig.autoRestart &&
+          tunnelEntry.restartAttempts < this.maxRestartAttempts &&
+          !inCooldown) {
         this.log(`🔄 Auto-restarting tunnel for agent ${agentId} (attempt ${tunnelEntry.restartAttempts + 1}/${this.maxRestartAttempts})`);
         tunnelEntry.restartAttempts++;
-        setTimeout(() => this.startAgentTunnel(agentId).catch(() => {}), 5000);
+        setTimeout(() => this.startAgentTunnel(agentId).catch(error => {
+          this.log(`❌ Tunnel restart failed for agent ${agentId}: ${error.message}`);
+        }), 5000);
+      } else if (inCooldown) {
+        this.log(`🚫 Skipping tunnel auto-restart for agent ${agentId} due to registration cooldown`);
       }
 
       this.cleanupAgentTunnel(agentId);

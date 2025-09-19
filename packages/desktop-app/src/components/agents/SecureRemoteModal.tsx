@@ -534,10 +534,27 @@ const response = await client.responses.create({
                 <div className="mx-auto w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mb-4">
                   <AlertCircle className="h-8 w-8 text-red-600" />
                 </div>
-                <h4 className="font-medium text-gray-900 mb-2">Setup failed</h4>
+                <h4 className="font-medium text-gray-900 mb-2">
+                  {error?.includes('Rate limited') ? 'Rate limited' : 'Setup failed'}
+                </h4>
                 <p className="text-sm text-gray-600 mb-4">
-                  {error || 'An unexpected error occurred while setting up remote access.'}
+                  {error?.includes('Rate limited')
+                    ? 'Too many requests have been made recently. Please wait before trying again to avoid overloading the verification service.'
+                    : error?.includes('Registration failed')
+                    ? 'The domain registration service is temporarily unavailable. This usually resolves quickly.'
+                    : error?.includes('Tunnel setup failed')
+                    ? 'Your agent was published successfully, but the tunnel connection failed. You can try refreshing or the tunnel may reconnect automatically.'
+                    : error || 'An unexpected error occurred while setting up remote access.'
+                  }
                 </p>
+                {error?.includes('Rate limited') && (
+                  <div className="bg-blue-50 border border-blue-200 rounded-md p-3 mb-4">
+                    <p className="text-xs text-blue-700">
+                      💡 <strong>Tip:</strong> Rate limiting protects the service from overload.
+                      The wait time increases with repeated attempts, so waiting longer before retrying helps.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="flex space-x-3">
