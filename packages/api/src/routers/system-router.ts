@@ -4,6 +4,8 @@ import { container } from 'tsyringe';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { PathManager } from '@aglit-ai/types';
 import { DomainVerificationService } from '../services/domain-verification-service';
+import { SubdomainMappingService } from '../services/subdomain-mapping-service';
+import { AgentManagementService } from '../services/agent-management-service';
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
 }
@@ -274,6 +276,26 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       }
 
       // Registration completed successfully with immediate verification
+
+      // Step 3: Register the subdomain mapping
+      const subdomainMappingService = container.resolve<SubdomainMappingService>('SubdomainMappingService');
+      const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+
+      // Register the subdomain mapping
+      await subdomainMappingService.registerAgentSubdomain(agentId, rsaKeypair.publicKey);
+      console.log(`✅ [System] Subdomain mapping registered for agent: ${agentId}`);
+
+      // Step 4: Update the agent configuration
+      try {
+        await agentManagementService.updateAgent(agentId, {
+          remoteAccessEnabled: true,
+          remoteAccessDomain: `${rsaKeypair.subdomainHash}.aglit.ai`,
+          remoteAccessPublicKey: rsaKeypair.publicKey
+        });
+        console.log(`✅ [System] Agent configuration updated with remote access`);
+      } catch (updateError: any) {
+        console.warn(`⚠️ [System] Agent update failed (continuing anyway):`, (updateError as Error).message);
+      }
 
       console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
       console.log(`🔗 [System] Subdomain verified: ${rsaKeypair.subdomainHash}.aglit.ai`);

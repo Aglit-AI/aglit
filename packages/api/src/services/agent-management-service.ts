@@ -970,9 +970,16 @@ export class AgentManagementService {
       throw new Error(`Agent not found: ${agentId}`);
     }
 
-    // Prevent editing of default agents
+    // Prevent editing of default agents, except for remote access configuration
     if (existingAgent.isDefault) {
-      throw new Error(`Cannot update default agent: ${agentId}. Default agents are read-only.`);
+      // Allow only remote access and publication-related updates for default agents
+      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
+      const updateKeys = Object.keys(updates);
+      const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
+
+      if (hasDisallowedUpdates) {
+        throw new Error(`Cannot update default agent: ${agentId}. Only remote access configuration can be updated for default agents.`);
+      }
     }
 
     const previousVersion = existingAgent.version;

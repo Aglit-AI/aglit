@@ -4,6 +4,7 @@ import { persist } from 'zustand/middleware';
 import { AgentConfigHelpers, AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { getApiUrl } from '../config/api';
 import api from '../services/api';
+import { RemoteAccessService } from '../services/remoteAccessService';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -47,6 +48,7 @@ export interface Agent {
   tags?: string[]; // General purpose tags for the agent
   remoteAccessEnabled?: boolean; // Whether remote access is enabled for this agent
   remoteAccessDomain?: string; // The public domain for remote access
+  remoteAccessPublicKey?: string; // The RSA public key for this agent's remote access
 }
 
 interface AgentState {
@@ -67,7 +69,7 @@ interface AgentState {
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
-  setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string) => void;
+  setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => void;
   refreshAgents: () => Promise<void>;
   // Filter methods
   getAgentsByScope: (scope: AgentScope) => Agent[];
@@ -268,7 +270,7 @@ export const useAgentStore = create<AgentState>()(
       setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
         set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)) }));
       },
-      setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string) => {
+      setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => {
         set(state => ({
           agents: state.agents.map(a =>
             a.id === id
@@ -276,6 +278,7 @@ export const useAgentStore = create<AgentState>()(
                   ...a,
                   remoteAccessEnabled: enabled,
                   remoteAccessDomain: enabled ? domain : undefined,
+                  remoteAccessPublicKey: enabled ? publicKey : undefined,
                 }
               : a
           ),
@@ -325,6 +328,22 @@ export const useAgentStore = create<AgentState>()(
             if (!state.currentAgentId || !state.agents.find(a => a.id === state.currentAgentId)) {
               state.currentAgentId = backendAgents[0].id;
             }
+          }
+
+          // Attempt to reconnect agents with remote access enabled
+          try {
+            const reconnectionResult = await RemoteAccessService.reconnectAllAgents(state.agents);
+
+            if (reconnectionResult.reconnected.length > 0) {
+              console.log(`🔄 [AgentStore] Successfully reconnected ${reconnectionResult.reconnected.length} agents`);
+            }
+
+            if (reconnectionResult.failed.length > 0) {
+              console.warn(`⚠️ [AgentStore] Failed to reconnect ${reconnectionResult.failed.length} agents:`,
+                reconnectionResult.failed.map(f => `${f.agent.name}: ${f.error}`).join(', '));
+            }
+          } catch (error) {
+            console.error('❌ [AgentStore] Error during agent reconnection:', error);
           }
         }
       },

@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
+import { injectable } from 'tsyringe';
 import { getFetch } from '../utils/fetch';
 import { RSAKeypair as RSAKeypairType, CryptoUtils, RSAOperations } from '@aglit-ai/crypto';
 import { tryCloudflareService, type TunnelStatusEvent } from './trycloudflare-service';
@@ -91,6 +92,7 @@ interface DomainVerificationServiceOptions {
   verificationServiceAdminKey?: string;
 }
 
+@injectable()
 export class DomainVerificationService extends EventEmitter {
   private credentialsDir: string;
   private auditLog: SecurityAuditEvent[] = [];
