@@ -7,6 +7,7 @@ import { BrowserSession } from './types';
 import { BrowserTool } from './base-browser-tool';
 import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
 import { BrowserProfileService } from '../../../services/browser-profile-service';
+import { AgentManagementService } from '../../../services/agent-management-service';
 import { ToolExecutionOptions } from '@aglit-ai/types';
 import { BrowseWebsiteTool } from './tools/browse-website';
 import { BrowserAnalysisTool } from './tools/browser-analysis';
@@ -23,7 +24,10 @@ export class BrowserProvider implements ToolProvider {
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, BrowserTool> = new Map();
 
-  constructor(@inject('BrowserProfileService') private browserProfileService: BrowserProfileService) {
+  constructor(
+    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
+    @inject('AgentManagementService') private agentManagementService: AgentManagementService
+  ) {
     this.sessionManager = new BrowserSessionManager(this.browserProfileService);
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 5000, // 5 seconds default for browser operations
@@ -42,6 +46,29 @@ export class BrowserProvider implements ToolProvider {
     ]);
 
     console.log(`🔧 [ModularBrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
+  }
+
+  /**
+   * Get browser profile from agent security configuration
+   */
+  private async getBrowserProfileFromAgent(context?: ToolExecutionContext, userSpecifiedProfile?: string): Promise<string | undefined> {
+    // If user explicitly specified a profile, use that
+    if (userSpecifiedProfile) {
+      return userSpecifiedProfile;
+    }
+
+    // If no agent context, fall back to default
+    if (!context?.agentId) {
+      return undefined;
+    }
+
+    try {
+      const agent = await this.agentManagementService.getAgent(context.agentId);
+      return agent?.securityConfig?.browserProfileId;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserProvider] Failed to get agent security config for ${context.agentId}:`, error);
+      return undefined;
+    }
   }
 
   /**
@@ -105,10 +132,9 @@ export class BrowserProvider implements ToolProvider {
         if (executionOptions.run_in_background && context?.userId) {
           const executeFunction = async () => {
             const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
-            const profileMode = toolArgs.profileMode || 'existing';
             const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
-            const browserProfile = toolArgs.browserProfile;
-            const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
+            const browserProfile = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfile);
+            const session = await this.sessionManager.getOrCreateSession(sessionId, 'existing', headless, browserProfile);
             return await tool.execute(session, toolArgs);
           };
 
@@ -140,10 +166,9 @@ export class BrowserProvider implements ToolProvider {
 
         // Handle session creation for browse_website (synchronous execution)
         const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
-        const profileMode = toolArgs.profileMode || 'existing';
         const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
-        const browserProfile = toolArgs.browserProfile;
-        const session = await this.sessionManager.getOrCreateSession(sessionId, profileMode, headless, browserProfile);
+        const browserProfile = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfile);
+        const session = await this.sessionManager.getOrCreateSession(sessionId, 'existing', headless, browserProfile);
 
         return await tool.execute(session, toolArgs);
       }

@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { OAuthProxyService, AuthorizationRequest } from '../services/oauth-proxy-service';
+import { AgentManagementService } from '../services/agent-management-service';
 import crypto from 'crypto';
 
-export function createOAuthRouter(oauthService: OAuthProxyService): Router {
+export function createOAuthRouter(oauthService: OAuthProxyService, agentManagementService?: AgentManagementService): Router {
   const router = Router();
 
   // OAuth Authorization endpoint
@@ -369,7 +370,7 @@ export function createOAuthRouter(oauthService: OAuthProxyService): Router {
   return router;
 }
 
-// Middleware to validate OAuth tokens
+// Middleware to validate OAuth tokens with access control
 export function createOAuthMiddleware(oauthService: OAuthProxyService) {
   return async (req: any, res: any, next: any) => {
     const authHeader = req.headers.authorization;
@@ -391,16 +392,75 @@ export function createOAuthMiddleware(oauthService: OAuthProxyService) {
       });
     }
 
+    // Check access control if agent is specified
+    const agentId = req.params.agentId || extractAgentFromPath(req.path);
+    if (agentId) {
+      const accessAllowed = await checkAgentAccessControl(agentId, tokenInfo.userEmail);
+      if (!accessAllowed) {
+        return res.status(403).json({
+          error: 'access_denied',
+          error_description: 'Your email address is not authorized to access this agent'
+        });
+      }
+    }
+
     // Add token info to request for use in route handlers
     req.oauth = {
       token: tokenInfo,
       userId: tokenInfo.userId,
       clientId: tokenInfo.clientId,
-      scopes: tokenInfo.scopes
+      scopes: tokenInfo.scopes,
+      userEmail: tokenInfo.userEmail
     };
 
     next();
   };
+}
+
+// Helper function to extract agent ID from URL path
+function extractAgentFromPath(path: string): string | null {
+  // Extract from paths like /agents/agent-id/... or /external/agent-id/...
+  const agentMatch = path.match(/\/(agents|external)\/([^\/]+)/);
+  return agentMatch ? agentMatch[2] : null;
+}
+
+// Helper function to check agent access control
+async function checkAgentAccessControl(agentId: string, userEmail: string | undefined): Promise<boolean> {
+  if (!userEmail) {
+    return false; // No email provided in token
+  }
+
+  try {
+    // Call the access control API to get agent configuration
+    const response = await fetch(`http://localhost:8081/agents/${agentId}/access-control`);
+    if (!response.ok) {
+      console.warn(`Failed to get access control for agent ${agentId}`);
+      return true; // Default to allow if configuration cannot be retrieved
+    }
+
+    const accessControl = await response.json();
+
+    // If no restrictions are configured, allow access
+    if (accessControl.allowedEmails.length === 0 && accessControl.allowedDomains.length === 0) {
+      return true; // No restrictions configured, allow access
+    }
+
+    // Check email whitelist
+    if (accessControl.allowedEmails.includes(userEmail)) {
+      return true;
+    }
+
+    // Check domain whitelist
+    const emailDomain = userEmail.split('@')[1];
+    if (emailDomain && accessControl.allowedDomains.includes(emailDomain)) {
+      return true;
+    }
+
+    return false; // Not in whitelist
+  } catch (error) {
+    console.error('Error checking access control:', error);
+    return true; // Default to allow on error to prevent service disruption
+  }
 }
 
 // Middleware to check specific scopes

@@ -45,7 +45,7 @@ describe('Claude CLI Integration', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.stdout).toContain('standalone.js');
+      expect(result.stdout).toContain('mcp-stdio-server.js');
       expect(result.stdout).toContain('--agent-id browser-explorer');
     });
   });
@@ -108,7 +108,7 @@ describe('Claude CLI Integration', () => {
       expect(command).toBeTruthy();
       expect(command).toContain('claude mcp add');
       expect(command).toContain('aglit-browser-explorer');
-      expect(command).toContain('standalone.js');
+      expect(command).toContain('mcp-stdio-server.js');
       expect(command).toContain('--agent-id browser-explorer');
     });
 

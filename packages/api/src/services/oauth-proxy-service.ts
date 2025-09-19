@@ -8,6 +8,7 @@ export interface OAuthToken {
   scopes: string[];
   userId: string;
   clientId: string;
+  userEmail?: string; // Add userEmail for access control
 }
 
 export interface OAuthClient {

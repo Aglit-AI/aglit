@@ -19,6 +19,15 @@ import { BackgroundExecutionManager } from './background-execution-manager';
 import { StorageManager } from './storage-manager';
 import { PathManager } from '@aglit-ai/types';
 
+// System tools that should be automatically available to every agent
+const SYSTEM_TOOLS: ToolName[] = ['get_system_prompt', 'conversation_complete'];
+
+// Default system tool contexts
+const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
+  get_system_prompt: { autoExecute: true, customDescription: 'Get system prompt for agent context' },
+  conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
+};
+
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
   name: 'Agent Builder',
@@ -462,6 +471,26 @@ export class AgentManagementService {
     return this.backgroundManager;
   }
 
+  /**
+   * Inject system tools into an agent configuration
+   */
+  private injectSystemTools(agent: AgentConfig): AgentConfig {
+    // Create unique toolIds array with system tools automatically included
+    const toolIds = [...new Set([...agent.toolIds, ...SYSTEM_TOOLS])];
+
+    // Merge system tool contexts with existing contexts
+    const agentSpecificToolContext = {
+      ...DEFAULT_SYSTEM_TOOL_CONTEXT,
+      ...agent.agentSpecificToolContext,
+    };
+
+    return {
+      ...agent,
+      toolIds,
+      agentSpecificToolContext,
+    };
+  }
+
   private extractToolContext(meta: any): AgentToolContext | undefined {
     if (!meta || typeof meta !== 'object') {
       return undefined;
@@ -807,19 +836,22 @@ export class AgentManagementService {
   async getAgent(agentId: string): Promise<AgentConfig | null> {
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      return {
+      const agent = {
         ...defaultAgent,
         agentSpecificToolContext: defaultAgent.agentSpecificToolContext || {},
       };
+      return this.injectSystemTools(agent);
     }
     // Check user-created agents
     const agent = this.userCreatedAgents.get(agentId);
-    return agent
-      ? {
+    if (agent) {
+      const agentWithContext = {
         ...agent,
         agentSpecificToolContext: agent.agentSpecificToolContext || {},
-      }
-      : null;
+      };
+      return this.injectSystemTools(agentWithContext);
+    }
+    return null;
   }
 
   // Get agent by specific version
@@ -845,10 +877,11 @@ export class AgentManagementService {
     // Find specific version
     const agentVersion = versionHistory.versions.find(v => v.version === versionNum);
     if (agentVersion) {
-      return {
+      const agent = {
         ...agentVersion,
         agentSpecificToolContext: agentVersion.agentSpecificToolContext || {},
       };
+      return this.injectSystemTools(agent);
     }
 
     // Fallback to latest version if specific version not found
@@ -866,10 +899,11 @@ export class AgentManagementService {
 
     // Get the most recent version
     const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
-    return {
+    const agent = {
       ...latestVersion,
       agentSpecificToolContext: latestVersion.agentSpecificToolContext || {},
     };
+    return this.injectSystemTools(agent);
   }
 
   // Resolve version string to actual version

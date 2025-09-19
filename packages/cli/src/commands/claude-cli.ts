@@ -58,7 +58,7 @@ done`;
     const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
     const mcpServerPath = this.installationInfo.mcpStandalonePath ||
       this.installationInfo.mcpStandaloneRelativePath ||
-      'dist-electron/desktop-app/electron/mcp-server/standalone.js';
+      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
 
     this.log(`Adding agent server: ${serverName}`);
     this.log(`Using Node.js: ${nodeExecutable}`);

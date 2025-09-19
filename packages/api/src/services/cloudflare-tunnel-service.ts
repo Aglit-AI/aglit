@@ -13,6 +13,7 @@ export interface CloudflareTunnelInfo {
   subdomain: string; // e.g., "abc123def456"
   fullDomain: string; // e.g., "abc123def456.aglit.ai"
   targetPath: string; // e.g., "/agent-id/mcp"
+  agentId: string; // Direct agent ID for fast lookup (e.g., "web-development-agent")
   status: 'pending' | 'active' | 'error' | 'revoked';
   error?: string;
   config: CloudflareTunnelConfig;
@@ -88,6 +89,7 @@ export class CloudflareTunnelService extends EventEmitter {
       subdomain: subdomainHash,
       fullDomain,
       targetPath,
+      agentId, // Store agent ID directly for fast lookup
       status: 'pending', // Note: Actual tunnel creation would be manual or via future Cloudflare API integration
       config: {
         domain: this.domain,
@@ -154,6 +156,26 @@ export class CloudflareTunnelService extends EventEmitter {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Get tunnel information by host/domain (for direct agent resolution)
+   */
+  getTunnelByHost(host: string): CloudflareTunnelInfo | undefined {
+    for (const tunnel of this.tunnels.values()) {
+      if (tunnel.fullDomain === host) {
+        return tunnel;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Get agent ID directly from host/domain (for MCP router)
+   */
+  getAgentIdForHost(host: string): string | null {
+    const tunnel = this.getTunnelByHost(host);
+    return tunnel?.agentId || null;
   }
 
   getStats(): TunnelStats {

@@ -1,10 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BrowserSession } from '../types';
-import { BaseBrowserTool } from '../base-browser-tool';
-import * as path from 'path';
 import * as fs from 'fs';
-import sharp from 'sharp';
+import * as path from 'path';
 import { StorageManager } from '../../../../services/storage-manager';
+import { BaseBrowserTool } from '../base-browser-tool';
+import { BrowserSession } from '../types';
 
 /**
  * Timeout wrapper for operations that might hang
@@ -40,7 +39,7 @@ export class BrowseWebsiteTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Navigate to a website and automatically capture all assets (HTML, CSS, JS, images, network requests, console logs) to a session folder for analysis. All subsequent browser activity is continuously recorded.';
+    return 'Navigate to a website and automatically capture all assets (HTML, CSS, JS, images, network requests, console logs) to a session folder for analysis. All subsequent browser activity is continuously recorded. Browser security profile is determined by the agent\'s security settings.';
   }
 
   get suggestedTimeout(): number {
@@ -59,12 +58,6 @@ export class BrowseWebsiteTool extends BaseBrowserTool {
           type: 'string',
           description: 'Optional session ID to reuse existing session. If not provided, generates unique session ID.'
         },
-        profileMode: {
-          type: 'string',
-          enum: ['existing', 'dedicated', 'isolated'],
-          description: 'Profile mode: "existing" copies complete Chrome profile data, "dedicated" creates persistent automation profile, "isolated" creates temporary session',
-          default: 'existing'
-        },
         run_in_background: {
           type: 'boolean',
           description: 'Whether to run this tool in the background. Recommended for potentially slow navigation.'
@@ -79,8 +72,8 @@ export class BrowseWebsiteTool extends BaseBrowserTool {
         },
         headless: {
           type: 'boolean',
-          description: 'Run browser in headless mode (recommended for most tasks unless debugging)',
-          default: true
+          description: 'Run browser in headless mode',
+          default: false
         },
         browserProfile: {
           type: 'string',

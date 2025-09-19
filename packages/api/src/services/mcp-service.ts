@@ -31,6 +31,7 @@ import { TerminalProvider } from '../tools/providers/terminal/terminal-provider'
 import { ToolRegistry } from '../tools/tool-registry';
 import { AgentManagementService } from './agent-management-service';
 import { UserToolsService } from './user-tools-service';
+import { createMCPHttpRouter } from '../routers/mcp-http-router';
 
 export interface MCPServiceConfig {
   chatService: ChatService;
@@ -61,7 +62,7 @@ export class MCPService {
     await this.registerAllProviders();
 
     // Setup express routes
-    this.setupExpressRoutes();
+    await this.setupExpressRoutes();
 
     console.log('✅ MCP router service initialized successfully');
 
@@ -237,76 +238,28 @@ export class MCPService {
     }
   }
 
-  private setupExpressRoutes(): void {
-    // Health check endpoint
+  private async setupExpressRoutes(): Promise<void> {
+    // Use our MCP-compliant router implementation
+    const mcpRouter = await createMCPHttpRouter({
+      chatService: this.config.chatService,
+      enableToolExecution: true,
+      google: process.env.GOOGLE_CLIENT_ID ? {
+        clientId: process.env.GOOGLE_CLIENT_ID,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+        redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/auth/google/callback'
+      } : undefined
+    });
+
+    // Mount the MCP router at the root path
+    this.router.use('/', mcpRouter);
+
+    // Keep the health check endpoint for backward compatibility
     this.router.get('/health', (req, res) => {
       res.json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
         service: 'mcp-router-service'
       });
-    });
-
-    // MCP tools endpoint
-    this.router.get('/tools', async (req, res) => {
-      try {
-        const allTools = this.toolRegistry.getAllTools();
-
-        // Get agent ID from request (set by middleware)
-        const agentId = (req as any).agentId || 'executive-assistant-default';
-        console.log('🔍 [MCP-SERVICE] Tools request for agent:', agentId);
-        console.log('🔍 [MCP-SERVICE] Request object agentId:', (req as any).agentId);
-        console.log('🔍 [MCP-SERVICE] Request params:', req.params);
-        console.log('🔍 [MCP-SERVICE] Request url:', req.url);
-
-        // Get agent configuration to filter tools
-        const agent = await this.agentManagementService.getAgent(agentId);
-
-        if (!agent) {
-          return res.status(404).json({ error: `Agent ${agentId} not found` });
-        }
-
-        console.log(`🔍 [MCP-SERVICE Debug] Agent ${agentId} has toolIds:`, agent.toolIds.slice(0, 3));
-        console.log(`🔍 [MCP-SERVICE Debug] First 3 registry tools:`, allTools.slice(0, 3).map(t => ({ id: t.id, name: t.name })));
-
-        // Filter tools based on agent configuration
-        const agentTools = allTools.filter(tool => agent.toolIds.includes(tool.id as any));
-        console.log(`🔍 [MCP-SERVICE Debug] Filtered to ${agentTools.length} tools from ${allTools.length} total`);
-
-        const tools = agentTools.map(tool => ({
-          name: tool.id,  // Use tool.id as name for MCP protocol compatibility
-          description: tool.description,
-          category: tool.category,
-          inputSchema: tool.inputSchema
-        }));
-        res.json({ tools, total: tools.length });
-      } catch (error) {
-        console.error('Error getting tools:', error);
-        res.status(500).json({ error: 'Failed to get tools' });
-      }
-    });
-
-    // MCP tool execution endpoint
-    this.router.post('/tools/:toolName/execute', async (req, res) => {
-      try {
-        const { toolName } = req.params;
-        const { arguments: args = {}, userId = 'mcp-user' } = req.body;
-
-        const result = await this.toolRegistry.executeTool(
-          toolName,
-          args,
-          userId,
-          undefined,
-          undefined,
-          undefined,
-          'executive-assistant-default'
-        );
-
-        res.json(result);
-      } catch (error) {
-        console.error(`Error executing tool ${req.params.toolName}:`, error);
-        res.status(500).json({ error: 'Tool execution failed' });
-      }
     });
   }
 

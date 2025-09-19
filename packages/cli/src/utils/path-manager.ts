@@ -23,20 +23,12 @@ export class PathManager {
     const appPath = this.getAppInstallationPath();
 
     // Try different path patterns based on deployment scenario
-    let candidatePaths: string[] = [];
-
-    if (process.cwd().includes('packages/desktop-app')) {
-      // Development from desktop-app directory
-      candidatePaths = [
-        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    } else {
-      // Custom installation or fallback - try both patterns
-      candidatePaths = [
-        path.join(appPath, "dist-electron/desktop-app/electron/mcp-server/standalone.js"),
-        path.join(appPath, "packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js")
-      ];
-    }
+    const candidatePaths: string[] = [
+      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+      path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+    ];
 
     // Try each candidate path and return the first one that exists
     try {
@@ -55,7 +47,7 @@ export class PathManager {
   }
 
   static getMCPStandaloneRelativePath(): string {
-    return "dist-electron/desktop-app/electron/mcp-server/standalone.js";
+    return 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
   }
 
   static getNodeExecutablePath(): string {
