@@ -1,10 +1,9 @@
-import { Router, Request, Response } from 'express';
-import { container } from 'tsyringe';
 import * as crypto from 'crypto';
-import * as jwt from 'jsonwebtoken';
-import { OAuthCredentialService } from '../services/oauth-credential-service';
-import { DynamicClientRegistry, ClientRegistrationRequest } from '../services/dynamic-client-registry';
+import { Response, Router } from 'express';
+import { container } from 'tsyringe';
 import { createSubdomainResolver, getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
+import { ClientRegistrationRequest, DynamicClientRegistry } from '../services/dynamic-client-registry';
+import { OAuthCredentialService } from '../services/oauth-credential-service';
 
 interface OAuthRequest extends SubdomainRequest {
   agentId?: string;
@@ -185,7 +184,7 @@ export function createOAuthServerRouter(): Router {
 
   // OAuth Discovery Metadata Endpoint (supports both :agentId and subdomain routing)
   router.get(['/.well-known/oauth-authorization-server', '/:agentId/.well-known/oauth-authorization-server'], (req: OAuthRequest, res: Response) => {
-    const agentId = getResolvedAgentId(req, req.params.agentId);
+    const agentId = getResolvedAgentId(req);
     const baseUrl = process.env.OAUTH_BASE_URL || `${req.protocol}://${req.get('host')}`;
 
     // For subdomain routing, use root paths; for :agentId routing, use /external paths
@@ -230,7 +229,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Authorization Endpoint (supports both :agentId and subdomain routing)
   router.get(['/oauth/authorize', '/:agentId/oauth/authorize'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req, req.params.agentId);
+      const agentId = getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -331,7 +330,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Authorization Decision Endpoint (POST from authorization page)
   router.post(['/oauth/authorize', '/:agentId/oauth/authorize'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req, req.params.agentId);
+      const agentId = getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -403,7 +402,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Token Endpoint (supports both :agentId and subdomain routing)
   router.post(['/oauth/token', '/:agentId/oauth/token'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req, req.params.agentId);
+      const agentId = getResolvedAgentId(req);
       const {
         grant_type,
         code,
@@ -560,7 +559,7 @@ export function createOAuthServerRouter(): Router {
     }
 
     // Get agent ID from subdomain resolution or URL parameter
-    const agentId = getResolvedAgentId(req, req.params.agentId);
+    const agentId = getResolvedAgentId(req);
 
     if (tokenData.agentId !== agentId) {
       return res.status(403).json({

@@ -10,10 +10,12 @@ export interface StoragePaths {
   agents: string;
   agentVersions: string;
   customTools: string;
+  customToolsDir: string;
   context: string;
   vectors: string;
   logs: string;
   temp: string;
+  remoteAccess: string;
 }
 
 export interface MigrationResult {
@@ -83,10 +85,12 @@ export class StorageManager {
       agents: path.join(baseUserDataPath, 'agents.json'),
       agentVersions: path.join(baseUserDataPath, 'agent-versions.json'),
       customTools: path.join(baseUserDataPath, 'custom-tools.json'),
+      customToolsDir: path.join(baseUserDataPath, 'custom-tools'),
       context: path.join(baseUserDataPath, 'context'),
       vectors: path.join(baseUserDataPath, 'context', 'vectors'),
       logs: this.getLogsPath(),
-      temp: this.getTempPath()
+      temp: this.getTempPath(),
+      remoteAccess: path.join(baseUserDataPath, 'remote-access-configs.json')
     };
 
     return paths;
@@ -138,6 +142,7 @@ export class StorageManager {
       this.paths.chats,
       this.paths.auth,
       this.paths.context,
+      this.paths.customToolsDir,
       this.paths.vectors,
       this.paths.logs,
       this.paths.temp
@@ -204,6 +209,10 @@ export class StorageManager {
     return this.paths.customTools;
   }
 
+  getCustomToolsDirectory(): string {
+    return this.paths.customToolsDir;
+  }
+
   /**
    * Get context storage directory
    */
@@ -230,6 +239,13 @@ export class StorageManager {
    */
   getTempDir(): string {
     return this.paths.temp;
+  }
+
+  /**
+   * Get remote access configurations file path
+   */
+  getRemoteAccessPath(): string {
+    return this.paths.remoteAccess;
   }
 
   /**

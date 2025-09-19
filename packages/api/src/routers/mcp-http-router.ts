@@ -34,8 +34,7 @@ import { AgentManagementService } from '../services/agent-management-service';
 import { UserToolsService } from '../services/user-tools-service';
 import { createSubdomainResolver, getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
 import { DynamicClientRegistry } from '../services/dynamic-client-registry';
-import { SubdomainMappingService } from '../services/subdomain-mapping-service';
-import { CloudflareTunnelService } from '../services/cloudflare-tunnel-service';
+import { RemoteAccessService } from '../services/remote-access-service';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -226,8 +225,8 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
   // Add subdomain resolution middleware for multi-tenant routing
   router.use(createSubdomainResolver({
-    allowLocalhost: true,
-    fallbackAgentId: 'executive-assistant-default'
+    allowLocalhost: true
+    // No fallback - force proper subdomain resolution
   }));
 
   // Note: JSON body parsing is handled by the main Express app
@@ -244,41 +243,164 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     },
   };
 
-  // Router-level middleware to capture agentId and version (supports both subdomain and URL patterns)
-  router.use((req: any, res: any, next: any) => {
-    // First try to use subdomain-resolved agent
-    const resolvedAgentId = getResolvedAgentId(req as SubdomainRequest);
+  /**
+   * Validate request origin for external requests
+   * Checks Cloudflare headers and registered tunnel URLs
+   */
+  function validateRequestOrigin(req: any, agentId: string): { valid: boolean; reason: string } {
+    try {
+      // Get domain configuration from environment variables
+      const allowedDomain = process.env.CLOUDFLARE_DOMAIN || process.env.AGLIT_DOMAIN || 'aglit.ai';
+      const allowDevTunnels = process.env.ALLOW_DEV_TUNNELS !== 'false'; // Default true for development
 
-    if (resolvedAgentId && resolvedAgentId !== 'executive-assistant-default') {
-      req.agentId = resolvedAgentId;
-      req.agentVersion = 'latest'; // Subdomain routing defaults to latest version
-      console.log(`🔍 [MCP Middleware] Using subdomain-resolved agent: ${req.agentId}`);
-    } else {
-      // Fallback to URL pattern matching for backward compatibility
-      const urlPath = req.originalUrl || req.url;
+      // Check for Cloudflare headers that indicate request came through Cloudflare
+      const cfRay = req.headers['cf-ray'];
+      const cfConnectingIp = req.headers['cf-connecting-ip'];
+      const cfIpCountry = req.headers['cf-ipcountry'];
 
-      // Check for versioned URL pattern: /agent-id/versions/version-id/mcp
-      const versionedMatches = urlPath.match(/\/([^\/]+)\/versions\/([^\/]+)\/mcp/);
-      if (versionedMatches) {
-        req.agentId = versionedMatches[1];
-        req.agentVersion = versionedMatches[2];
-        console.log(`🔍 [MCP Middleware] Captured versioned route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
-      } else {
-        // Legacy URL pattern: /agent-id/mcp
-        const legacyMatches = urlPath.match(/\/([^\/]+)\/mcp/);
-        if (legacyMatches) {
-          req.agentId = legacyMatches[1];
-          req.agentVersion = req.agentVersion || 'latest';
-          console.log(`🔍 [MCP Middleware] Captured legacy route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+      // If request has Cloudflare headers, it came through Cloudflare infrastructure
+      if (cfRay || cfConnectingIp || cfIpCountry) {
+        console.log(`✅ [Origin Validation] Request has Cloudflare headers (CF-Ray: ${cfRay || 'none'})`);
+        return { valid: true, reason: 'Valid Cloudflare tunnel request' };
+      }
+
+      // Check if the request hostname matches expected subdomain pattern for configured domain
+      const hostname = req.hostname || req.headers.host;
+      if (hostname && hostname.endsWith(`.${allowedDomain}`)) {
+        const subdomain = hostname.split('.')[0];
+        if (/^[a-f0-9]{40}$/i.test(subdomain)) {
+          console.log(`✅ [Origin Validation] Request from valid ${allowedDomain} subdomain: ${hostname}`);
+          return { valid: true, reason: `Valid ${allowedDomain} subdomain` };
         }
       }
+
+      // For development/testing, allow requests from development tunnels if enabled
+      if (allowDevTunnels && hostname && hostname.includes('trycloudflare.com')) {
+        console.log(`✅ [Origin Validation] Request from development tunnel: ${hostname}`);
+        return { valid: true, reason: 'Valid development tunnel' };
+      }
+
+      // Check for additional allowed domains from environment
+      const additionalDomains = process.env.ALLOWED_TUNNEL_DOMAINS?.split(',') || [];
+      for (const domain of additionalDomains) {
+        if (hostname && hostname.endsWith(`.${domain.trim()}`)) {
+          console.log(`✅ [Origin Validation] Request from allowed domain: ${hostname}`);
+          return { valid: true, reason: `Valid allowed domain: ${domain}` };
+        }
+      }
+
+      // Reject requests that don't have proper origin indicators
+      console.log(`❌ [Origin Validation] Invalid origin - hostname: ${hostname}, CF-Ray: ${cfRay || 'none'}, allowed domain: ${allowedDomain}`);
+      return {
+        valid: false,
+        reason: `Request must come from a registered tunnel on ${allowedDomain} or have valid Cloudflare headers. Direct access not allowed.`
+      };
+
+    } catch (error) {
+      console.error(`❌ [Origin Validation] Error validating origin:`, error);
+      return {
+        valid: false,
+        reason: 'Origin validation failed due to internal error'
+      };
     }
-    next();
+  }
+
+  // Router-level middleware to capture agentId and version (supports both subdomain and URL patterns)
+  router.use(async (req: any, res: any, next: any) => {
+    try {
+      // Try to use subdomain-resolved agent (will throw error if not resolved)
+      const resolvedAgentId = getResolvedAgentId(req as SubdomainRequest);
+
+      if (resolvedAgentId) {
+        req.agentId = resolvedAgentId;
+        req.agentVersion = 'latest'; // Subdomain routing defaults to latest version
+        console.log(`🔍 [MCP Middleware] Using subdomain-resolved agent: ${req.agentId}`);
+
+        // Check if this is an external request (not localhost) and verify publication status
+        const isExternalRequest = !req.hostname.includes('localhost') &&
+                                  !req.hostname.includes('127.0.0.1') &&
+                                  !req.hostname.includes('0.0.0.0');
+
+        if (isExternalRequest) {
+          console.log(`🔒 [MCP Middleware] External request detected for agent: ${req.agentId}`);
+
+          // Validate request origin for external requests
+          const originValidation = validateRequestOrigin(req, resolvedAgentId);
+          if (!originValidation.valid) {
+            console.log(`❌ [MCP Middleware] Origin validation failed: ${originValidation.reason}`);
+            return res.status(403).json({
+              error: 'Invalid request origin',
+              message: originValidation.reason,
+              agentId: resolvedAgentId,
+              timestamp: new Date().toISOString()
+            });
+          }
+
+          try {
+            const remoteAccessService = container.resolve(RemoteAccessService);
+
+            if (!remoteAccessService.isRemoteAccessEnabled(resolvedAgentId)) {
+              console.log(`❌ [MCP Middleware] Agent ${resolvedAgentId} not published for external access`);
+              return res.status(403).json({
+                error: 'Agent not published',
+                message: 'This agent is not available for external access. Only published agents can be accessed via external URLs.',
+                agentId: resolvedAgentId,
+                published: false,
+                timestamp: new Date().toISOString()
+              });
+            }
+
+            console.log(`✅ [MCP Middleware] Agent ${resolvedAgentId} is published and accessible externally`);
+          } catch (agentCheckError) {
+            console.error(`❌ [MCP Middleware] Error checking agent publication status:`, agentCheckError);
+            return res.status(500).json({
+              error: 'Agent verification failed',
+              message: 'Could not verify agent publication status',
+              agentId: resolvedAgentId,
+              timestamp: new Date().toISOString()
+            });
+          }
+        } else {
+          console.log(`🔓 [MCP Middleware] Local request detected, allowing access to agent: ${req.agentId}`);
+        }
+      } else {
+        // Fallback to URL pattern matching for backward compatibility
+        const urlPath = req.originalUrl || req.url;
+
+        // Check for versioned URL pattern: /agent-id/versions/version-id/mcp
+        const versionedMatches = urlPath.match(/\/([^\/]+)\/versions\/([^\/]+)\/mcp/);
+        if (versionedMatches) {
+          req.agentId = versionedMatches[1];
+          req.agentVersion = versionedMatches[2];
+          console.log(`🔍 [MCP Middleware] Captured versioned route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+        } else {
+          // Legacy URL pattern: /agent-id/mcp
+          const legacyMatches = urlPath.match(/\/([^\/]+)\/mcp/);
+          if (legacyMatches) {
+            req.agentId = legacyMatches[1];
+            req.agentVersion = req.agentVersion || 'latest';
+            console.log(`🔍 [MCP Middleware] Captured legacy route - Agent: ${req.agentId}, Version: ${req.agentVersion}`);
+          }
+        }
+      }
+      next();
+    } catch (error) {
+      console.error('❌ [MCP Middleware] Unexpected error:', error);
+      next(); // Continue processing even if middleware fails
+    }
   });
 
   const sendRootStatus = (req: Request, res: Response) => {
-    const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+    const agentId = (req as any).agentId || req.params.agentId;
     const version = (req as any).agentVersion || 'latest';
+
+    if (!agentId) {
+      return res.status(404).json({
+        error: 'Agent not found',
+        message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
+        timestamp: new Date().toISOString()
+      });
+    }
 
     res.json({
       status: 'ok',
@@ -387,12 +509,15 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     const host = req.get('Host');
     let agentId = (req as any).agentId || req.params.agentId;
 
-    if (!agentId && host) {
-      agentId = cloudflareService.getAgentIdForHost(host);
-    }
 
-    // Fallback to default only if no agent found via tunnel lookup
-    agentId = agentId || 'executive-assistant-default';
+    // Require agent resolution - no fallbacks
+    if (!agentId) {
+      return res.status(404).json({
+        error: 'Agent not found',
+        message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
+        timestamp: new Date().toISOString()
+      });
+    }
 
     const version = (req as any).agentVersion;
 
@@ -443,19 +568,8 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
   container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
-  // Initialize and register SubdomainMappingService
-  const subdomainMappingService = container.resolve(SubdomainMappingService);
-  container.registerInstance('SubdomainMappingService', subdomainMappingService);
+  // RemoteAccessService is already registered in main.ts
 
-  // Initialize and register CloudflareTunnelService
-  const cloudflareService = new CloudflareTunnelService({
-    debugMode: process.env.NODE_ENV === 'development',
-    domain: process.env.CLOUDFLARE_DOMAIN || 'aglit.ai',
-    tunnelName: process.env.CLOUDFLARE_TUNNEL_NAME,
-    verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL
-  });
-  await cloudflareService.initialize();
-  container.registerInstance('CloudflareTunnelService', cloudflareService);
 
   const resolveAgent = async (agentId: string, version?: string) => {
     const normalizedVersion = version && version !== 'latest' && version !== 'current'
@@ -819,8 +933,17 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     try {
       console.log('🎯 [MCP Debug] MAIN /tools route hit - URL:', req.url, 'originalUrl:', req.originalUrl);
       // AgentId and version come from router middleware that parses the URL
-      const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+      const agentId = (req as any).agentId || req.params.agentId;
       const version = (req as any).agentVersion;
+
+      if (!agentId) {
+        return res.status(404).json({
+          error: 'Agent not found',
+          message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
+          timestamp: new Date().toISOString()
+        });
+      }
+
       console.log('🔍 [MCP] Tools for agent:', agentId, 'version:', version || 'latest');
 
       const { tools, agent } = await buildToolList(agentId, version);
@@ -849,7 +972,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   // Version listing endpoint: /agent-id/versions
   router.get('/versions', async (req: Request, res: Response) => {
     try {
-      const agentId = (req as any).agentId || req.params.agentId || 'executive-assistant-default';
+      const agentId = (req as any).agentId || req.params.agentId;
+
+      if (!agentId) {
+        return res.status(404).json({
+          error: 'Agent not found',
+          message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
+          timestamp: new Date().toISOString()
+        });
+      }
+
       console.log('🔍 [MCP] Listing versions for agent:', agentId);
 
       const versionHistory = agentManagementService.getAgentVersionHistory(agentId);

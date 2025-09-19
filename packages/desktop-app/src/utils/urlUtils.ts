@@ -2,7 +2,7 @@
  * Truncates a URL in the middle while preserving important parts
  * @param url - The URL to truncate
  * @param maxLength - Maximum length of the displayed URL (default: 50)
- * @returns Truncated URL with ellipsis in the middle
+ * @returns Truncated URL with ellipsis in the middle, ensuring aglit.ai/mcp is visible
  */
 export function truncateUrl(url: string, maxLength: number = 50): string {
   if (url.length <= maxLength) {
@@ -15,6 +15,41 @@ export function truncateUrl(url: string, maxLength: number = 50): string {
   const domain = urlObj.hostname;
   const path = urlObj.pathname + urlObj.search + urlObj.hash;
 
+  // For aglit.ai MCP endpoints, prioritize showing domain ending and /mcp
+  if (domain.includes('aglit.ai') && path.includes('/mcp')) {
+    const importantSuffix = '.aglit.ai/mcp';
+    const protocolPrefix = `${protocol}//`;
+
+    // If we can't fit the important parts, just truncate the domain in the middle
+    if (protocolPrefix.length + importantSuffix.length + 3 > maxLength) {
+      // Fallback to domain truncation
+      const availableLength = maxLength - protocolPrefix.length - 3;
+      const truncatedDomain = domain.substring(0, availableLength);
+      return `${protocolPrefix}${truncatedDomain}...`;
+    }
+
+    // Calculate how much of the subdomain hash we can show
+    const availableForHash = maxLength - protocolPrefix.length - importantSuffix.length - 3; // 3 for "..."
+
+    if (availableForHash <= 0) {
+      return `${protocolPrefix}...${importantSuffix}`;
+    }
+
+    // Extract subdomain hash (everything before .aglit.ai)
+    const subdomainHash = domain.split('.aglit.ai')[0];
+
+    if (subdomainHash.length <= availableForHash) {
+      return url; // Full URL fits
+    }
+
+    // Truncate the subdomain hash in the middle
+    const hashStart = subdomainHash.substring(0, Math.floor(availableForHash / 2));
+    const hashEnd = subdomainHash.substring(subdomainHash.length - Math.floor(availableForHash / 2));
+
+    return `${protocolPrefix}${hashStart}...${hashEnd}${importantSuffix}`;
+  }
+
+  // Fallback to original logic for non-aglit.ai URLs
   const protocolDomain = `${protocol}//${domain}`;
 
   // If even the protocol + domain is too long, truncate domain

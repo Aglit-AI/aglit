@@ -1,5 +1,5 @@
 {
-  "watch": ["electron/**/*", "shared/**/*", "../api/src/**/*"],
+  "watch": ["electron/**/*", "shared/**/*", "../api/src/**/*", "../types/src/**/*"],
   "ext": "ts",
   "ignore": [
     "node_modules/**/*",
@@ -9,16 +9,18 @@
     "playwright-report/**/*",
     "test-artifacts/**/*",
     ".coverage/**/*",
-    "coverage/**/*"
+    "coverage/**/*",
+    "../api/dist/**/*",
+    "../types/dist/**/*"
   ],
-  "delay": 1000,
+  "delay": 1500,
   "env": {
     "NODE_ENV": "development"
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "npm run build --workspace=@aglit-ai/api --if-present && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "echo '🔄 Rebuilding API and Electron...' && npm run build --workspace=@aglit-ai/api && npm run build --workspace=@aglit-ai/types --if-present && tsc -p tsconfig.electron.json --noEmitOnError false --skipLibCheck && echo '✅ Starting Electron...' && electron dist-electron/desktop-app/electron/main.js",
   "events": {
-    "restart": "echo '🔄 Electron process restarted due to changes'"
+    "restart": "echo '🔄 Electron process restarted due to API/Electron changes'"
   }
 }

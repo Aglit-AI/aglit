@@ -62,13 +62,13 @@ export function UpgradePrompt({ targetFeature, currentTier, className = '' }: Up
     <div className={`flex-1 flex flex-col items-center justify-center p-8 ${className}`}>
       <div className="text-center max-w-md">
         <div className="flex justify-center mb-6">
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-100 to-emerald-200 dark:from-emerald-900/20 dark:to-emerald-800/20 text-black dark:text-black">
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200 dark:from-blue-900/20 dark:to-blue-800/20 text-black dark:text-black">
             {icon}
           </div>
         </div>
 
         <div className="flex items-center justify-center gap-2 mb-4">
-          <div className="text-black dark:text-black">{titleIcon}</div>
+          <div className="text-blue-600 dark:text-blue-400">{titleIcon}</div>
           <h3 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
             {isPersonalFeature
               ? 'Personal Agents'
@@ -89,8 +89,8 @@ export function UpgradePrompt({ targetFeature, currentTier, className = '' }: Up
                 key={index}
                 className="flex items-center gap-3 text-sm text-neutral-700 dark:text-neutral-300"
               >
-                <div className="flex-shrink-0 w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-900/20 flex items-center justify-center">
-                  <Zap className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                <div className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-900/20 flex items-center justify-center">
+                  <Zap className="h-3 w-3 text-blue-600 dark:text-blue-400" />
                 </div>
                 {feature}
               </li>

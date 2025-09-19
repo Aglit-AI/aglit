@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Edit2, HardDrive, Search, Terminal, Trash2, Upload } from 'lucide-react';
+import { Edit2, HardDrive, Plus, Search, Terminal, Trash2, Upload } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
@@ -754,8 +754,23 @@ export function AgentsPage() {
           'w-80 border-r border-white/15 dark:border-slate-800/60 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
         }
       >
-        {/* Search Bar */}
-        <div className="px-4 pt-8 pb-4">
+        {/* Header with Search and Create Button */}
+        <div className="px-4 pt-8 pb-4 border-b border-white/15 dark:border-slate-800/60">
+          <div className="flex items-center justify-between mb-4">
+            <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+              Agents
+            </div>
+            <GradientButton
+              onClick={() => {
+                const newAgent = createAgent(undefined, activeAgentTab as AgentScope);
+                setCurrentAgent(newAgent.id);
+              }}
+              variant="subtle"
+              className=""
+            >
+              <Plus size={16} /> Create
+            </GradientButton>
+          </div>
           <div className="relative">
             <Search
               size={16}

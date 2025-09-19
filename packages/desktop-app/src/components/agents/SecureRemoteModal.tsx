@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { X, Shield, Globe, Check, AlertCircle, Loader2, Copy, ExternalLink } from 'lucide-react';
+import { X, Shield, Globe, Check, AlertCircle, Loader2, Copy, ExternalLink, Code } from 'lucide-react';
 
 import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentRemoteStatus } from '../../hooks/useAgentRemoteStatus';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useAgentStore } from '../../stores/agentStore';
-import { RemoteSdkSnippets } from './RemoteSdkSnippets';
+import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { truncateUrl, copyToClipboard } from '../../utils/urlUtils';
 
 interface SecureRemoteModalProps {
@@ -17,9 +17,14 @@ interface SecureRemoteModalProps {
 
 type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error' | 'disable-confirm' | 'disabling';
 
+type CompanyTab = 'anthropic' | 'openai' | 'google' | 'xai';
+type ImplementationType = 'website' | 'sdk';
+
 export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureRemoteModalProps) {
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
+  const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
+  const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
 
   const { isOnline, lastHeartbeat, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
   const { setAgentRemoteAccess } = useAgentStore();
@@ -77,7 +82,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
         setCurrentStep('success');
         // Update agent store with remote access state
         if (remoteAccessResult && agent) {
-          setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain);
+          setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain, remoteAccessResult.publicKey);
         }
         onSuccess?.();
       }, 1000);
@@ -130,7 +135,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
+      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b">
           <div className="flex items-center space-x-3">
@@ -246,51 +251,6 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                 </p>
               </div>
 
-              {remoteAccessResult && (
-                <div className="space-y-4">
-                  {/* MCP Endpoint URL */}
-                  <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center space-x-2">
-                        <Globe className="h-4 w-4 text-blue-600" />
-                        <span className="text-sm font-medium text-blue-900">MCP Endpoint</span>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <button
-                          onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
-                          className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
-                          title="Copy MCP URL"
-                        >
-                          <Copy className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => window.open(`https://${remoteAccessResult.domain}`, '_blank')}
-                          className="p-1 text-blue-600 hover:text-blue-800 transition-colors"
-                          title="Open in browser"
-                        >
-                          <ExternalLink className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="bg-blue-100 px-3 py-2 rounded font-mono text-sm text-blue-800">
-                      <span title={`https://${remoteAccessResult.domain}/mcp`}>
-                        {truncateUrl(`https://${remoteAccessResult.domain}/mcp`, 45)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-blue-600 mt-2">
-                      Use this URL in OpenAI, Anthropic, Google, or xAI MCP configurations
-                    </p>
-                  </div>
-
-                  {/* Provider Instructions */}
-                  <RemoteSdkSnippets
-                    agentId={agent.id}
-                    domain={remoteAccessResult.domain.split('.').slice(1).join('.')}
-                    subdomain={remoteAccessResult.domain.split('.')[0]}
-                  />
-                </div>
-              )}
-
               {isOnline && (
                 <div className="p-3 bg-green-50 rounded-lg">
                   <div className="flex items-center space-x-2">
@@ -302,6 +262,225 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                       Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
                     </p>
                   )}
+                </div>
+              )}
+
+              {remoteAccessResult && (
+                <div className="space-y-4">
+                  {/* Company Tabs */}
+                  <FlexibleTabs
+                    tabs={[
+                      {
+                        id: 'anthropic',
+                        name: 'Anthropic',
+                        icon: <img src="/anthropic.png" alt="Anthropic" className="w-5 h-5 rounded" />,
+                      },
+                      {
+                        id: 'openai',
+                        name: 'OpenAI',
+                        icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-5 h-5 rounded" />,
+                      },
+                      {
+                        id: 'google',
+                        name: 'Google',
+                        icon: <img src="/google.png" alt="Google" className="w-5 h-5 rounded" />,
+                      },
+                      {
+                        id: 'xai',
+                        name: 'xAI',
+                        icon: <img src="/xai.png" alt="xAI" className="w-5 h-5 rounded" />,
+                      },
+                    ]}
+                    activeTab={activeCompanyTab}
+                    onTabChange={tabId => setActiveCompanyTab(tabId as CompanyTab)}
+                    variant="pills"
+                  />
+
+                  {/* Implementation Pills */}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setActiveImplementation('website')}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        activeImplementation === 'website'
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      <Globe className="h-3 w-3" />
+                      Website
+                    </button>
+                    <button
+                      onClick={() => setActiveImplementation('sdk')}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        activeImplementation === 'sdk'
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      <Code className="h-3 w-3" />
+                      SDK
+                    </button>
+                  </div>
+
+                  {/* Content based on company + implementation */}
+                  <div className="border border-gray-200 rounded-lg p-4">
+                    {activeImplementation === 'website' && (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-semibold text-gray-900">
+                          {activeCompanyTab === 'anthropic' && 'Claude MCP Integration'}
+                          {activeCompanyTab === 'openai' && 'ChatGPT MCP Integration'}
+                          {activeCompanyTab === 'google' && 'Gemini MCP Integration'}
+                          {activeCompanyTab === 'xai' && 'Grok MCP Integration'}
+                        </h3>
+
+                        <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center space-x-2">
+                              <Globe className="h-4 w-4 text-blue-600" />
+                              <span className="text-sm font-medium text-blue-900">MCP Endpoint</span>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <button
+                                onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
+                                className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
+                                title="Copy MCP URL"
+                              >
+                                <Copy className="h-3 w-3 inline mr-1" />
+                                Copy
+                              </button>
+                              <button
+                                onClick={() => window.open(`https://${remoteAccessResult.domain}`, '_blank')}
+                                className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
+                                title="Open in browser"
+                              >
+                                <ExternalLink className="h-3 w-3 inline mr-1" />
+                                Visit
+                              </button>
+                            </div>
+                          </div>
+                          <div
+                            className="bg-blue-100 px-3 py-2 rounded font-mono text-sm text-blue-800 cursor-pointer hover:bg-blue-200 transition-colors"
+                            onClick={() => copyToClipboard(`https://${remoteAccessResult.domain}/mcp`)}
+                            title={`Click to copy: https://${remoteAccessResult.domain}/mcp`}
+                          >
+                            <span>
+                              {truncateUrl(`https://${remoteAccessResult.domain}/mcp`, 50)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-blue-600 mt-2">
+                            {activeCompanyTab === 'anthropic' && 'Configure in Claude Desktop settings under Model Context Protocol'}
+                            {activeCompanyTab === 'openai' && 'Add to your ChatGPT MCP server configurations'}
+                            {activeCompanyTab === 'google' && 'Configure in Gemini API MCP settings'}
+                            {activeCompanyTab === 'xai' && 'Add to your Grok MCP server list'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeImplementation === 'sdk' && (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-semibold text-gray-900">
+                          {activeCompanyTab === 'anthropic' && 'Anthropic SDK Integration'}
+                          {activeCompanyTab === 'openai' && 'OpenAI SDK Integration'}
+                          {activeCompanyTab === 'google' && 'Google AI SDK Integration'}
+                          {activeCompanyTab === 'xai' && 'xAI SDK Integration'}
+                        </h3>
+
+                        {/* SDK Code Example */}
+                        <div>
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-semibold text-gray-700">
+                              {activeCompanyTab === 'anthropic' && 'npm install @anthropic-ai/sdk'}
+                              {activeCompanyTab === 'openai' && 'npm install openai'}
+                              {activeCompanyTab === 'google' && 'npm install @google-ai/generative-ai'}
+                              {activeCompanyTab === 'xai' && 'npm install @xai/sdk'}
+                            </span>
+                            <button
+                              onClick={() => {
+                                const installCmd = activeCompanyTab === 'anthropic' ? 'npm install @anthropic-ai/sdk' :
+                                                  activeCompanyTab === 'openai' ? 'npm install openai' :
+                                                  activeCompanyTab === 'google' ? 'npm install @google-ai/generative-ai' :
+                                                  'npm install @xai/sdk';
+                                copyToClipboard(installCmd);
+                              }}
+                              className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
+                            >
+                              Copy
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-semibold text-gray-700">Node.js Example</span>
+                            <button
+                              onClick={() => {
+                                const agentIdSanitized = agent.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+                                const mcpUrl = `https://${remoteAccessResult.domain}/mcp`;
+
+                                const codeExample = activeCompanyTab === 'anthropic'
+                                  ? `import Anthropic from '@anthropic-ai/sdk';\nconst client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });\nconst response = await client.beta.tools.messages.create({\n  model: 'claude-3-7-sonnet-20250219',\n  betas: ['mcp-tool-use-2025-02-12'],\n  tools: [{ type: 'mcp', name: '${agentIdSanitized}', server: { type: 'http', url: '${mcpUrl}' } }],\n  messages: [{ role: 'user', content: 'List your tools.' }],\n});`
+                                  : activeCompanyTab === 'openai'
+                                  ? `import OpenAI from 'openai';\nconst client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });\nconst response = await client.responses.create({\n  model: 'gpt-4.1-mini',\n  input: 'List your tools.',\n  tools: [{ type: 'mcp', name: '${agentIdSanitized}', server: { url: '${mcpUrl}', transport: 'http' } }],\n});`
+                                  : activeCompanyTab === 'google'
+                                  ? `import { GoogleGenerativeAI } from '@google-ai/generative-ai';\nconst genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);\nconst model = genAI.getGenerativeModel({\n  model: 'gemini-2.0-flash',\n  tools: [{ type: 'mcp', name: '${agentIdSanitized}', server: { url: '${mcpUrl}', transport: 'http' } }],\n});\nconst result = await model.generateContent('List your tools.');`
+                                  : `import Xai from 'xai';\nconst client = new Xai({ apiKey: process.env.XAI_API_KEY! });\nconst response = await client.responses.create({\n  model: 'grok-2-latest',\n  input: 'List your tools.',\n  tools: [{ type: 'mcp', name: '${agentIdSanitized}', server: { url: '${mcpUrl}', transport: 'http' } }],\n});`;
+
+                                copyToClipboard(codeExample);
+                              }}
+                              className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
+                            >
+                              Copy
+                            </button>
+                          </div>
+
+                          <pre className="text-xs text-gray-800 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 whitespace-pre overflow-x-auto max-h-32">
+                            {activeCompanyTab === 'anthropic' &&
+`import Anthropic from '@anthropic-ai/sdk';
+const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
+const response = await client.beta.tools.messages.create({
+  model: 'claude-3-7-sonnet-20250219',
+  betas: ['mcp-tool-use-2025-02-12'],
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { type: 'http', url: 'https://${remoteAccessResult.domain}/mcp' } }],
+  messages: [{ role: 'user', content: 'List your tools.' }],
+});`}
+
+                            {activeCompanyTab === 'openai' &&
+`import OpenAI from 'openai';
+const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+const response = await client.responses.create({
+  model: 'gpt-4.1-mini',
+  input: 'List your tools.',
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+});`}
+
+                            {activeCompanyTab === 'google' &&
+`import { GoogleGenerativeAI } from '@google-ai/generative-ai';
+const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+const model = genAI.getGenerativeModel({
+  model: 'gemini-2.0-flash',
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+});
+const result = await model.generateContent('List your tools.');`}
+
+                            {activeCompanyTab === 'xai' &&
+`import Xai from 'xai';
+const client = new Xai({ apiKey: process.env.XAI_API_KEY! });
+const response = await client.responses.create({
+  model: 'grok-2-latest',
+  input: 'List your tools.',
+  tools: [{ type: 'mcp', name: '${agent.id.replace(/[^a-zA-Z0-9_-]/g, '-')}', server: { url: 'https://${remoteAccessResult.domain}/mcp', transport: 'http' } }],
+});`}
+                          </pre>
+
+                          <p className="text-xs text-gray-600 mt-2">
+                            {activeCompanyTab === 'anthropic' && 'Enable the Claude MCP beta for your workspace before using this sample.'}
+                            {activeCompanyTab === 'openai' && 'Requires openai@4.56.0+ for Responses API MCP support with OPENAI_API_KEY set.'}
+                            {activeCompanyTab === 'google' && 'Gemini MCP bindings are in preview; confirm the SDK release you install.'}
+                            {activeCompanyTab === 'xai' && 'Grok MCP support is evolving; adjust method names to the SDK build you use.'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

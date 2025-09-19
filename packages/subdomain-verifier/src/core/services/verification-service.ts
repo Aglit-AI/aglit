@@ -119,10 +119,6 @@ export class VerificationService {
           tunnelStartedAt: request.mcpServerInfo?.tunnelStartedAt || new Date().toISOString(),
           lastHeartbeat: new Date().toISOString(),
           tunnelStatus: request.mcpServerInfo?.tunnelStatus || 'active'
-        },
-        agentConfiguration: {
-          agentId: request.agentConfiguration?.agentId || 'unknown',
-          tools: request.agentConfiguration?.tools || []
         }
       };
 

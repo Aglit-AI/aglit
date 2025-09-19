@@ -5,14 +5,16 @@ import { Code, Download, Edit, Globe, Play, Plus, Settings, Trash2, Upload } fro
 import api from '../../services/api';
 import { getApiUrl } from '../../config/api';
 import { ToolCard } from './ui';
+import type { CustomToolType } from './types';
 
 interface CustomTool {
   id: string;
   name: string;
   description: string;
-  type: 'script' | 'web_automation';
+  type: CustomToolType;
   category: string;
   toolCode: string;
+  codeFilePath?: string;
   integrationInstructions: string;
   testCases: any[];
   metadata: {
@@ -169,13 +171,13 @@ export function CustomToolBuilder() {
                 <ToolCard key={tool.id} hoverable className="p-4">
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center space-x-2">
-                      {tool.type === 'script' ? (
+                      {tool.type === 'code' ? (
                         <Code className="w-5 h-5 text-blue-600" />
                       ) : (
                         <Globe className="w-5 h-5 text-green-600" />
                       )}
                       <span className="text-xs px-2 py-1 bg-warm-100 dark:bg-dark-surface-200 text-warm-700 dark:text-dark-surface-700 rounded capitalize">
-                        {tool.type === 'web_automation' ? 'web' : tool.type}
+                        {tool.type === 'browser' ? 'web' : tool.type}
                       </span>
                     </div>
 

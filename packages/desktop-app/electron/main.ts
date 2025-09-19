@@ -1,4 +1,9 @@
 import * as dotenv from 'dotenv';
+import * as os from 'os';
+import * as path from 'path';
+import 'reflect-metadata';
+import { container } from 'tsyringe';
+import * as url from 'url';
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any, Menu: any, Notification: any, app: any, ipcMain: any, BrowserView: any;
 
@@ -15,54 +20,44 @@ try {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
-import * as path from 'path';
-import * as os from 'os';
-import 'reflect-metadata';
-import { container } from 'tsyringe';
-import * as url from 'url';
 
 // Import API services and routers from the centralized API package
 import {
+  AgentManagementService,
+  AgentRemoteStatusService,
+  AutoUpdaterService,
+  BrowserProfileService,
+  ChatService,
   // Routers
   createAgentRouter,
-  createChatRouter,
-  createMCPHttpRouter,
-  createModelRouter,
-  createProxyRouter,
-  createSystemRouter,
-  createUserRouter,
-  createSetupRouter,
   createBrowserProfileRouter,
-  createTerminalProfileRouter,
-  createOAuthRouter,
-  createGeminiRouter,
-  createOAuthServerRouter,
+  createChatRouter,
   createDomainRouter,
+  createGeminiRouter,
+  createModelRouter,
+  createOAuthRouter,
+  createProxyRouter,
+  createSetupRouter,
+  createSystemRouter,
+  createTerminalProfileRouter,
+  createUserRouter,
+  DynamicClientRegistry,
   // Services
   MCPService,
   OAuthCredentialService,
-  ChatService,
-  ProxyService,
-  StorageManager,
-  BrowserProfileService,
-  TerminalProfileService,
-  OAuthProxyService,
-  UserAuthService,
-  AutoUpdaterService,
-  AgentManagementService,
-  DomainVerificationService,
-  CloudflareTunnelService,
-  AgentRemoteStatusService,
-  DynamicClientRegistry,
-  SubdomainMappingService,
-  TunnelIntegrationService,
   // Tools
   OAuthManager,
-  ToolRegistry,
+  OAuthProxyService,
   // LLM
   OllamaInstaller,
   // Utils
-  PathManager
+  PathManager,
+  ProxyService,
+  RemoteAccessService,
+  StorageManager,
+  TerminalProfileService,
+  ToolRegistry,
+  UserAuthService
 } from '@aglit-ai/api';
 
 // Crypto services
@@ -112,10 +107,10 @@ let autoUpdaterService: AutoUpdaterService | null = null;
 /*
 global.createBrowserViewFromTool = async function(url: string, userProfilePath?: string): Promise<string> {
   const viewId = `browser-view-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-  
+
   try {
     console.log(`🚀 Creating browser view from 'tool for URL: ${url}`)';
-    
+
     // Configure browser view with optional user profile support
     const webPreferences: any = {
       nodeIntegration: false,
@@ -132,7 +127,7 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
       const userSession = session.fromPartition(`persist:user-profile`, {
         cache: true
       });
-      
+
       // Configure the session to use user profile data
       webPreferences.session = userSession;
       console.log(`🔐 Using user profile path: ${profilePath}`);
@@ -151,27 +146,27 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
       height: Math.max(600, windowBounds.height - 150)
     };
     browserView.setBounds(viewBounds);
-    
+
     // Store the browser view
     browserViews.set(viewId, browserView);
-    
+
     // Add the browser view to the main window and make it visible
     if (mainWindow) {
       mainWindow.addBrowserView(browserView);
-      
+
       // Bring the main window to front
       if (!mainWindow.isVisible()) {
         mainWindow.show();
       }
       mainWindow.focus();
-      
+
       console.log(`🌐 Browser view added to main window with bounds:`, viewBounds);
     }
-    
+
     // Load the URL after adding to window
     await browserView.webContents.loadURL(url);
     console.log(`🌐 Loaded URL: ${url}`);
-    
+
     console.log(`✅ Browser view created with ID: ${viewId}`);
     return viewId;
   } catch (error) {
@@ -311,43 +306,25 @@ async function initializeServices() {
         console.log('✅ Auto-updater service initialized');
       }
 
-      // Initialize RSA and Domain services for secure remote access
+      // Initialize RSA service for secure remote access
       const rsaKeyManager = new RSAKeyManagerService(storageManager);
-      const domainVerificationService = new DomainVerificationService();
-      const cloudflareTunnelService = new CloudflareTunnelService({
-        debugMode: process.env.NODE_ENV === 'development',
-        domain: process.env.CLOUDFLARE_DOMAIN || 'aglit.ai',
-        tunnelName: process.env.CLOUDFLARE_TUNNEL_NAME,
-        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL
-      });
-
-      // Initialize the service
-
-      await cloudflareTunnelService.initialize();
+      const remoteAccessService = container.resolve(RemoteAccessService);
 
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
-      container.registerInstance('DomainVerificationService', domainVerificationService);
-      container.registerInstance('CloudflareTunnelService', cloudflareTunnelService);
 
       // Initialize Agent Remote Status Service
       const agentRemoteStatusService = new AgentRemoteStatusService();
       container.registerInstance('AgentRemoteStatusService', agentRemoteStatusService);
 
       // Initialize OAuth/MCP multi-tenant services in dependency order
-      // 1. Register SubdomainMappingService first (no dependencies on other new services)
-      const subdomainMappingService = container.resolve(SubdomainMappingService);
-      container.registerInstance('SubdomainMappingService', subdomainMappingService);
+      // Register RemoteAccessService (unified service for subdomain mapping and remote access)
+      container.registerInstance('RemoteAccessService', remoteAccessService);
 
-      // 2. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
+      // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
-      // 3. Register TunnelIntegrationService last (depends on SubdomainMappingService)
-      const tunnelIntegrationService = container.resolve(TunnelIntegrationService);
-      container.registerInstance('TunnelIntegrationService', tunnelIntegrationService);
-
-      // Initialize tunnel integration service
-      await tunnelIntegrationService.initialize();
+      // Tunnel integration services removed - using TryCloudflareService directly
 
       type RemoteAccessState = {
         subdomain: string;
@@ -492,7 +469,6 @@ async function initializeServices() {
       // Create and mount the domain router for RSA subdomain verification
       console.log('🔧 Creating domain router...');
       const domainRouter = createDomainRouter({
-        domainVerificationService,
         rsaKeyManager
       });
       console.log('✅ Domain router created');
@@ -1445,7 +1421,7 @@ function setupBrowserViewHandlers() {
               document.removeEventListener('mouseup', window.__selectionListener);
               document.removeEventListener('keyup', window.__selectionListener);
             }
-            
+
             // Create new selection listener
             window.__selectionListener = function() {
               const selection = window.getSelection();
@@ -1454,7 +1430,7 @@ function setupBrowserViewHandlers() {
                 console.log('TEXT_SELECTED:', selectedText);
               }
             };
-            
+
             // Add event listeners
             document.addEventListener('mouseup', window.__selectionListener);
             document.addEventListener('keyup', window.__selectionListener);

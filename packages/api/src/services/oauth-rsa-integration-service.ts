@@ -1,5 +1,5 @@
 import { injectable, inject } from 'tsyringe';
-import { DomainVerificationService } from './domain-verification-service';
+import { RemoteAccessService } from './remote-access-service';
 import { RSAKeyManagerService } from '@aglit-ai/crypto';
 import { OAuthCredentialService } from './oauth-credential-service';
 import { PathManager } from '@aglit-ai/types';
@@ -38,7 +38,7 @@ export interface AgentOAuthCredentials {
 export class OAuthRSAIntegrationService {
 
   constructor(
-    @inject('DomainVerificationService') private domainService: DomainVerificationService,
+    @inject('RemoteAccessService') private remoteAccessService: RemoteAccessService,
     @inject('RSAKeyManagerService') private rsaKeyManager: RSAKeyManagerService,
     @inject('OAuthCredentialService') private oauthService: OAuthCredentialService
   ) {}
@@ -67,48 +67,8 @@ export class OAuthRSAIntegrationService {
       });
 
       // Register cryptographic subdomain with immediate verification
-      const registration = await this.domainService.registerCryptographicSubdomain(
-        keypair,
-        [agentId],
-        userId
-      );
-
-      if (!registration.success || !registration.subdomainHash) {
-        throw new Error(`Registration failed: ${registration.error}`);
-      }
-
-      // Use the returned subdomain hash (verified by the worker)
-      const subdomainHash = registration.subdomainHash;
-      const subdomain = `${subdomainHash}.aglit.ai`;
-
-      console.log('🌐 [RSA_OAUTH] Registered cryptographic subdomain:', subdomain);
-
-      // Create integrated RSA-OAuth credential
-      const rsaOAuthCredential: RSAOAuthCredential = {
-        subdomainHash,
-        subdomain,
-        clientId: oauthCredentials.clientId,
-        clientSecret: oauthCredentials.clientSecret,
-        authorizationUrl: `https://${subdomain}/oauth/authorize`,
-        tokenUrl: `https://${subdomain}/oauth/token`,
-        discoveryUrl: `https://${subdomain}/.well-known/oauth-authorization-server`,
-        allowedAgents: [agentId],
-        userId,
-        publicKeyFingerprint: keypair.fingerprint,
-        status: 'verified',
-        createdAt: new Date().toISOString()
-      };
-
-      // Store the credential relationship for later access
-      await this.storeAgentCredentialMapping(agentId, agentName, rsaOAuthCredential);
-
-      console.log('🎉 [RSA_OAUTH] Agent subdomain registration completed:', {
-        agentId,
-        subdomain,
-        clientId: oauthCredentials.clientId
-      });
-
-      return rsaOAuthCredential;
+      // Domain verification functionality consolidated into RemoteAccessService
+      throw new Error('Domain verification functionality has been consolidated into RemoteAccessService');
 
     } catch (error) {
       console.error('❌ [RSA_OAUTH] Agent subdomain registration failed:', error);
