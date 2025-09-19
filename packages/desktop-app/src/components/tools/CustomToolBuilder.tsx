@@ -1,39 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { Code, Download, Edit, Globe, Play, Plus, Settings, Trash2, Upload } from 'lucide-react';
 
-import api from '../../services/api';
 import { getApiUrl } from '../../config/api';
 import { ToolCard } from './ui';
-import type { CustomToolType } from './types';
-
-interface CustomTool {
-  id: string;
-  name: string;
-  description: string;
-  type: CustomToolType;
-  category: string;
-  toolCode: string;
-  codeFilePath?: string;
-  integrationInstructions: string;
-  testCases: any[];
-  metadata: {
-    createdAt: string;
-    updatedAt: string;
-    maxTimeout?: number;
-    language?: string;
-    replayMode?: string;
-    [key: string]: any;
-  };
-  inputSchema?: any;
-  outputSchema?: any;
-}
+import type { ToolListItem } from './types';
+import type { CustomToolApiModel } from '../../pages/tools/utils';
+import { mapCustomTool } from '../../pages/tools/utils';
 
 // Templates removed - tools are now created via create_tool MCP command
 
 export function CustomToolBuilder() {
   // Removed templates and create modal - tools created via create_tool MCP command only
-  const [customTools, setCustomTools] = useState<CustomTool[]>([]);
+  const [customTools, setCustomTools] = useState<ToolListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,8 +31,11 @@ export function CustomToolBuilder() {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
       const data = await response.json();
-      setCustomTools(data.tools || []);
-      console.log('📦 [CUSTOM-TOOLS] Loaded tools:', data.tools?.length || 0);
+      const mapped: ToolListItem[] = (data.tools || []).map((entry: CustomToolApiModel) =>
+        mapCustomTool(entry),
+      );
+      setCustomTools(mapped);
+      console.log('📦 [CUSTOM-TOOLS] Loaded tools:', mapped.length);
     } catch (error) {
       console.error('Failed to load custom tools:', error);
       setError('Failed to load custom tools');
@@ -158,7 +140,9 @@ export function CustomToolBuilder() {
                 Use the create_tool MCP command in Claude Desktop to generate custom tools that will appear here
               </div>
               <button
-                onClick={() => handleCreateTool()}
+                onClick={() =>
+                  alert('Use the create_tool MCP command in Claude Desktop to generate custom tools.')
+                }
                 className="inline-flex items-center space-x-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
               >
                 <Plus className="w-4 h-4" />
@@ -195,8 +179,12 @@ export function CustomToolBuilder() {
                   </p>
 
                   <div className="text-xs text-warm-500 dark:text-dark-surface-500 mb-3">
-                    Created {new Date(tool.metadata.createdAt).toLocaleDateString()}
-                    {tool.metadata.maxTimeout && (
+                    {tool.metadata?.createdAt && (
+                      <>
+                        Created {new Date(tool.metadata.createdAt).toLocaleDateString()}
+                      </>
+                    )}
+                    {tool.metadata?.maxTimeout && (
                       <span className="ml-2">• Timeout: {tool.metadata.maxTimeout}ms</span>
                     )}
                   </div>

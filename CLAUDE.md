@@ -47,12 +47,16 @@ npm run type-check
 
 # Linting
 npm run lint
-
-# Start development servers
-npm run dev                    # Full stack (both frontend and backend)
-npm run dev:web               # Frontend only (port 5173)
-npm run dev:electron          # Backend only (port 8081)
 ```
+
+### ⚠️ CRITICAL: DO NOT START THE SERVER
+**THE DEVELOPMENT SERVER IS ALWAYS ALREADY RUNNING**
+- **NEVER** run `npm run dev`, `npm run dev:web`, or `npm run dev:electron`
+- **NEVER** try to start port 8081 or 5173 - they're persistent
+- **ALWAYS** check logs instead: use `BashOutput` tool to read existing server logs
+- **KILL PORTS FIRST**: If needed, use `lsof -ti :8081 | xargs kill -9` and `lsof -ti :5173 | xargs kill -9`
+- Server runs persistently for optimal development experience
+- Starting additional servers causes port conflicts and system instability
 
 ### Testing
 ```bash

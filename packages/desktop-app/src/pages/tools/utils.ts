@@ -1,0 +1,286 @@
+import { ToolInterface, ToolType } from '@aglit-ai/types';
+
+import type {
+  CustomToolType,
+  ToolFormErrors,
+  ToolFormState,
+  ToolListItem,
+  ToolMetaInfo,
+} from '../../components/tools/types';
+
+export interface CustomToolApiModel {
+  id: string;
+  tool: ToolInterface;
+  testCases: any[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const sortTools = (a: ToolListItem, b: ToolListItem) => {
+  if ((a.isCustom ? 1 : 0) !== (b.isCustom ? 1 : 0)) {
+    return b.isCustom ? 1 : -1;
+  }
+  const aName = (a.name || '').toLowerCase();
+  const bName = (b.name || '').toLowerCase();
+  return aName.localeCompare(bName);
+};
+
+export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState => ({
+  id: null,
+  name: '',
+  description: '',
+  category: 'custom',
+  type,
+  language: type === 'code' ? 'typescript' : '',
+  security: '',
+  setup: '',
+  code: '',
+  browserStartUrl: '',
+  browserWorkflow: '',
+  maxTimeout: '',
+  inputSchemaText: '',
+  outputSchemaText: '',
+  testCasesText: '',
+});
+
+export interface DraftToolBundle {
+  tool: ToolListItem;
+  form: ToolFormState;
+  meta: ToolMetaInfo;
+}
+
+export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle => {
+  const draftId = `draft-${Date.now()}`;
+  const createdAt = new Date().toISOString();
+  const form = defaultFormState(type);
+
+  const metadata: Record<string, any> = {
+    createdAt,
+    updatedAt: createdAt,
+    type,
+    language: type === 'code' ? 'typescript' : undefined,
+    security: '',
+    setup: '',
+  };
+
+  const tool: ToolListItem = {
+    id: draftId,
+    name: 'Untitled Tool',
+    description: '',
+    category: 'custom',
+    type,
+    toolCode: '',
+    integrationInstructions: '',
+    testCases: [],
+    metadata,
+    isCustom: true,
+    isDraft: true,
+    security: '',
+    body: type === 'code'
+      ? { kind: 'code', filePath: '', code: '', language: 'typescript' }
+      : { kind: 'browser', workflow: '', documentation: '' },
+  };
+
+  const meta: ToolMetaInfo = {
+    createdAt,
+    updatedAt: createdAt,
+    codeFilePath: undefined,
+    metadata,
+  };
+
+  return { tool, form, meta };
+};
+
+const normalizeToolType = (type?: ToolType | string | null): CustomToolType => {
+  if (!type) return 'code';
+  return type === 'browser' ? 'browser' : 'code';
+};
+
+export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
+  const { tool, createdAt, updatedAt, testCases } = entry;
+  const type = normalizeToolType(tool.type);
+  const body = tool.body || {};
+  const isCode = type === 'code' && body && (body as any).kind === 'code';
+  const isBrowser = type === 'browser' && body && (body as any).kind === 'browser';
+
+  const createdAtValue = createdAt || new Date().toISOString();
+  const updatedAtValue = updatedAt || createdAtValue;
+
+  const metadata: Record<string, any> = {
+    createdAt: createdAtValue,
+    updatedAt: updatedAtValue,
+    type,
+  };
+
+  let toolCode: string | undefined;
+  let codeFilePath: string | undefined;
+
+  if (isCode) {
+    toolCode = (body as any).code || '';
+    codeFilePath = (body as any).filePath;
+    metadata.language = (body as any).language;
+    metadata.maxTimeout = (body as any).maxTimeout;
+  }
+
+  if (isBrowser) {
+    metadata.browserStartUrl = (body as any).startUrl;
+    metadata.replayMode = (body as any).replayMode;
+  }
+
+  if ((body as any).documentation) {
+    metadata.setup = (body as any).documentation;
+  }
+
+  const listItem: ToolListItem = {
+    id: entry.id,
+    name: tool.name,
+    description: tool.description,
+    category: tool.category,
+    security: tool.security,
+    inputSchema: tool.inputSchema,
+    outputSchema: tool.outputSchema,
+    type,
+    body: tool.body,
+    toolCode,
+    codeFilePath,
+    integrationInstructions: (body as any).documentation,
+    testCases,
+    metadata,
+    isCustom: true,
+  };
+
+  return listItem;
+};
+
+export const mapBuiltinTool = (tool: any): ToolListItem => ({
+  id: tool.id,
+  name: tool.name,
+  description: tool.description,
+  category: tool.category || 'system',
+  providerId: tool.providerId,
+  requiresAuth: tool.requiresAuth,
+  inputSchema: tool.inputSchema,
+  outputSchema: tool.outputSchema,
+  type: 'code',
+  isCustom: false,
+});
+
+export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolMetaInfo } => {
+  const body: any = tool.body || {};
+  const form: ToolFormState = {
+    id: tool.isDraft ? null : tool.id,
+    name: tool.name || '',
+    description: tool.description || '',
+    category: tool.category || 'custom',
+    type: normalizeToolType(tool.type),
+    language: body.language || (tool.type === 'code' ? 'typescript' : ''),
+    security: tool.security || '',
+    setup: (body.documentation as string) || '',
+    code: tool.toolCode || '',
+    browserStartUrl: body.startUrl || '',
+    browserWorkflow: body.workflow || '',
+    maxTimeout:
+      typeof body.maxTimeout === 'number' && !Number.isNaN(body.maxTimeout)
+        ? String(body.maxTimeout)
+        : '',
+    inputSchemaText: tool.inputSchema ? JSON.stringify(tool.inputSchema, null, 2) : '',
+    outputSchemaText: tool.outputSchema ? JSON.stringify(tool.outputSchema, null, 2) : '',
+    testCasesText:
+      tool.testCases && tool.testCases.length > 0 ? JSON.stringify(tool.testCases, null, 2) : '',
+  };
+
+  const meta: ToolMetaInfo = {
+    createdAt: tool.metadata?.createdAt,
+    updatedAt: tool.metadata?.updatedAt,
+    codeFilePath: tool.codeFilePath,
+    metadata: tool.metadata,
+  };
+
+  return { form, meta };
+};
+
+export interface ValidationResult {
+  errors: ToolFormErrors;
+  inputSchema?: any;
+  outputSchema?: any;
+  testCases?: any[];
+  maxTimeout?: number;
+}
+
+export const validateFormState = (form: ToolFormState): ValidationResult => {
+  const errors: ToolFormErrors = {};
+
+  if (!form.name.trim()) errors.name = 'Name is required';
+  if (!form.description.trim()) errors.description = 'Description is required';
+  if (!form.category.trim()) errors.category = 'Category is required';
+  if (!form.setup.trim()) errors.setup = 'Setup instructions are required';
+
+  if (form.type === 'code' && !form.code.trim()) {
+    errors.code = 'Provide the code implementation for this tool';
+  }
+
+  if (form.type === 'browser' && !form.browserWorkflow.trim()) {
+    errors.browserWorkflow = 'Describe the browser workflow for this tool';
+  }
+
+  const trimmedTimeout = form.maxTimeout.trim();
+  let maxTimeout: number | undefined;
+  if (trimmedTimeout) {
+    const parsedTimeout = Number(trimmedTimeout);
+    if (Number.isNaN(parsedTimeout)) {
+      errors.maxTimeout = 'Max timeout must be a number';
+    } else {
+      maxTimeout = parsedTimeout;
+    }
+  }
+
+  let inputSchema: any | undefined;
+  if (form.inputSchemaText.trim()) {
+    try {
+      inputSchema = JSON.parse(form.inputSchemaText);
+    } catch (error) {
+      errors.inputSchemaText = 'Input schema must be valid JSON';
+    }
+  }
+
+  let outputSchema: any | undefined;
+  if (form.outputSchemaText.trim()) {
+    try {
+      outputSchema = JSON.parse(form.outputSchemaText);
+    } catch (error) {
+      errors.outputSchemaText = 'Output schema must be valid JSON';
+    }
+  }
+
+  let testCases: any[] | undefined;
+  if (form.testCasesText.trim()) {
+    try {
+      const parsed = JSON.parse(form.testCasesText);
+      if (!Array.isArray(parsed)) {
+        errors.testCasesText = 'Test cases must be provided as an array';
+      } else {
+        testCases = parsed;
+      }
+    } catch (error) {
+      errors.testCasesText = 'Test cases must be valid JSON';
+    }
+  }
+
+  return { errors, inputSchema, outputSchema, testCases, maxTimeout };
+};
+
+export const extractTestPayload = (form: ToolFormState) => {
+  if (!form.testCasesText.trim()) return {};
+  try {
+    const parsed = JSON.parse(form.testCasesText);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const firstCase = parsed[0];
+      if (firstCase && typeof firstCase === 'object' && firstCase.input) {
+        return firstCase.input;
+      }
+    }
+  } catch (error) {
+    // ignore; validation handles this case
+  }
+  return {};
+};

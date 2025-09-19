@@ -2,10 +2,10 @@ import React from 'react';
 
 import { Clock, Globe, Key, Settings2, Shield, Tag } from 'lucide-react';
 
-import { AllTool } from '../../../pages/ToolsPage';
+import type { ToolListItem } from '../types';
 
 interface FlagsTabProps {
-  tool: AllTool;
+  tool: ToolListItem;
 }
 
 export function FlagsTab({ tool }: FlagsTabProps) {
@@ -35,10 +35,15 @@ export function FlagsTab({ tool }: FlagsTabProps) {
           value: tool.category || 'Uncategorized',
           type: 'info',
         },
-        tool.isCustom && {
+        tool.type && {
           label: 'Tool Type',
-          value: tool.type === 'browser' ? 'Browser Automation' : tool.type || 'Code',
+          value: tool.type === 'browser' ? 'Browser Automation' : 'Code',
           type: 'info',
+        },
+        tool.security && {
+          label: 'Security Notes',
+          value: tool.security,
+          type: 'warning',
         },
         {
           label: 'Custom Tool',
@@ -52,27 +57,27 @@ export function FlagsTab({ tool }: FlagsTabProps) {
         title: 'Custom Tool Metadata',
         icon: <Tag size={16} />,
         items: [
-          tool.metadata.language && {
+          tool.metadata?.language && {
             label: 'Programming Language',
             value: tool.metadata.language,
             type: 'info',
           },
-          tool.metadata.maxTimeout && {
+          tool.metadata?.maxTimeout && {
             label: 'Maximum Timeout',
             value: `${tool.metadata.maxTimeout}ms`,
             type: 'warning',
           },
-          tool.metadata.replayMode && {
+          tool.metadata?.replayMode && {
             label: 'Replay Mode',
             value: tool.metadata.replayMode,
             type: 'info',
           },
-          tool.metadata.createdAt && {
+          tool.metadata?.createdAt && {
             label: 'Created At',
             value: new Date(tool.metadata.createdAt).toLocaleString(),
             type: 'neutral',
           },
-          tool.metadata.updatedAt && {
+          tool.metadata?.updatedAt && {
             label: 'Last Updated',
             value: new Date(tool.metadata.updatedAt).toLocaleString(),
             type: 'neutral',
@@ -175,6 +180,7 @@ export function FlagsTab({ tool }: FlagsTabProps) {
                             'language',
                             'maxTimeout',
                             'replayMode',
+                            'setup',
                           ].includes(key)
                       )
                     ),

@@ -73,12 +73,14 @@ export class RemoteAccessService extends EventEmitter {
   private remoteAccessMappings: Map<string, RemoteAccessMapping> = new Map(); // keyed by agentId
   private storagePath: string;
 
-  // Tunnel management properties
-  private tunnelProcess: ChildProcess | null = null;
-  private tunnel: TunnelInfo | null = null;
+  // Per-agent tunnel management properties
+  private agentTunnels: Map<string, {
+    process: ChildProcess;
+    info: TunnelInfo;
+    heartbeatInterval: NodeJS.Timeout | null;
+    restartAttempts: number;
+  }> = new Map();
   private tunnelConfig: TryCloudflareConfig;
-  private heartbeatInterval: NodeJS.Timeout | null = null;
-  private restartAttempts = 0;
   private maxRestartAttempts = 3;
   private configFilePath: string | null = null;
 
@@ -86,7 +88,14 @@ export class RemoteAccessService extends EventEmitter {
   private verificationServiceUrl: string;
   private verificationServiceAdminKey: string;
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  // Per-agent lazy tunnel initialization state
+  private agentTunnelInitialized: Map<string, boolean> = new Map();
+  private agentTunnelInitializationPromises: Map<string, Promise<string> | null> = new Map();
+
+  constructor(
+    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('AgentRemoteStatusService') private agentStatusService?: any
+  ) {
     super();
     this.storagePath = this.storageManager.getRemoteAccessPath();
 
@@ -114,7 +123,28 @@ export class RemoteAccessService extends EventEmitter {
     try {
       console.log(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
 
-      // Step 1: Generate RSA keypair for cryptographic verification
+      // Ensure agent-specific tunnel is initialized before proceeding
+      await this.ensureAgentTunnelInitialized(agentId);
+
+      // Check if remote access is already enabled for this agent
+      const existingMapping = this.remoteAccessMappings.get(agentId);
+      if (existingMapping && existingMapping.enabled) {
+        console.log(`✅ [RemoteAccess] Remote access already enabled for agent: ${agentId}`);
+        console.log(`🔗 [RemoteAccess] Reusing existing domain: ${existingMapping.domain}`);
+
+        // Update tunnel URL if needed
+        const currentTunnelUrl = this.getAgentTunnelUrl(agentId);
+        if (currentTunnelUrl && existingMapping.tunnelUrl !== currentTunnelUrl) {
+          existingMapping.tunnelUrl = currentTunnelUrl;
+          existingMapping.updatedAt = new Date().toISOString();
+          this.saveMappingsToDisk();
+          console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
+        }
+
+        return existingMapping;
+      }
+
+      // Step 1: Generate RSA keypair for cryptographic verification (only if no existing mapping)
       const rsaKeypair = await this.generateSecureRSAKeypair();
 
       // Step 2: Register cryptographic subdomain with verification
@@ -130,7 +160,7 @@ export class RemoteAccessService extends EventEmitter {
 
       // Step 3: Create the mapping with tunnel URL
       const domain = `${rsaKeypair.subdomainHash}.aglit.ai`;
-      const tunnelUrl = this.getTunnelUrl() || undefined; // Get current tunnel URL
+      const tunnelUrl = this.getAgentTunnelUrl(agentId) || undefined; // Get agent-specific tunnel URL
       const now = new Date().toISOString();
       const existing = this.remoteAccessMappings.get(agentId);
 
@@ -150,6 +180,15 @@ export class RemoteAccessService extends EventEmitter {
       this.remoteAccessMappings.set(agentId, mapping);
       this.saveMappingsToDisk();
 
+      // Register with agent status service for monitoring
+      if (this.agentStatusService) {
+        this.agentStatusService.registerAgent(agentId, {
+          subdomainHash: rsaKeypair.subdomainHash,
+          allowedPlatforms: ['desktop', 'web']
+        });
+        console.log(`📊 [RemoteAccess] Registered agent ${agentId} with status service`);
+      }
+
       console.log(`✅ [RemoteAccess] Enabled remote access for agent: ${agentId}`);
       console.log(`🔗 [RemoteAccess] Domain: ${domain}`);
       console.log(`🔍 [RemoteAccess] Subdomain hash: ${rsaKeypair.subdomainHash}`);
@@ -167,23 +206,44 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Disable remote access for an agent
    */
-  async disableRemoteAccess(agentId: string): Promise<void> {
+  async disableRemoteAccess(agentId: string, removeMapping: boolean = false): Promise<void> {
     const existing = this.remoteAccessMappings.get(agentId);
     if (existing) {
-      const mapping: RemoteAccessMapping = {
-        ...existing,
-        enabled: false,
-        isActive: false,
-        updatedAt: new Date().toISOString()
-      };
+      if (removeMapping) {
+        // Completely remove the mapping
+        this.remoteAccessMappings.delete(agentId);
+        console.log(`🗑️ [RemoteAccess] Removed remote access mapping for agent: ${agentId}`);
+      } else {
+        // Just disable the mapping
+        const mapping: RemoteAccessMapping = {
+          ...existing,
+          enabled: false,
+          isActive: false,
+          updatedAt: new Date().toISOString()
+        };
+        this.remoteAccessMappings.set(agentId, mapping);
+        console.log(`🔒 [RemoteAccess] Disabled remote access for agent: ${agentId}`);
+      }
 
-      this.remoteAccessMappings.set(agentId, mapping);
       this.saveMappingsToDisk();
 
-      console.log(`🔒 [RemoteAccess] Disabled remote access for agent: ${agentId}`);
+      // Stop the agent-specific tunnel
+      console.log(`🛑 [RemoteAccess] Stopping tunnel for agent: ${agentId}`);
+      this.cleanupAgentTunnel(agentId);
+      console.log(`✅ [RemoteAccess] Agent tunnel stopped and resources cleaned up`);
+
+      // Unregister from agent status service
+      if (this.agentStatusService) {
+        this.agentStatusService.unregisterAgent(agentId);
+        console.log(`📊 [RemoteAccess] Unregistered agent ${agentId} from status service`);
+      }
+
+      // Check if any agents still need remote access
+      const stillEnabledAgents = this.getEnabledRemoteAccessMappings();
+      console.log(`ℹ️ [RemoteAccess] ${stillEnabledAgents.length} agents still have remote access enabled`);
 
       // Emit event for UI updates
-      this.emit('remote-access-disabled', mapping);
+      this.emit('remote-access-disabled', existing);
     }
   }
 
@@ -339,8 +399,8 @@ export class RemoteAccessService extends EventEmitter {
       );
       const signature = signatureResult.signature;
 
-      // Ensure TryCloudflare tunnel is active
-      const tunnelUrl = await this.ensureTunnelActive();
+      // Ensure agent-specific tunnel is active
+      const tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
 
       const registrationPayload = {
         publicKey: keypair.publicKey,
@@ -473,251 +533,6 @@ export class RemoteAccessService extends EventEmitter {
     });
   }
 
-  /**
-   * Ensure TryCloudflare tunnel is active (public method for domain verification)
-   */
-  async ensureTunnelActive(): Promise<string> {
-    // Check if tunnel is already active
-    if (this.isTunnelActive()) {
-      const tunnelUrl = this.getTunnelUrl();
-      if (tunnelUrl) {
-        this.log(`✅ Using existing TryCloudflare tunnel: ${tunnelUrl}`);
-        return tunnelUrl;
-      }
-    }
-
-    // Start new tunnel
-    this.log('🚀 Starting TryCloudflare tunnel for MCP server...');
-    try {
-      const tunnel = await this.startTunnel();
-      this.log(`✅ TryCloudflare tunnel started: ${tunnel.url}`);
-      return tunnel.url;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown tunnel error';
-      this.log(`❌ Failed to start TryCloudflare tunnel: ${errorMessage}`);
-      throw new Error(`Failed to start TryCloudflare tunnel: ${errorMessage}`);
-    }
-  }
-
-  /**
-   * Start TryCloudflare tunnel
-   */
-  private async startTunnel(): Promise<TunnelInfo> {
-    if (this.tunnelProcess) {
-      throw new Error('Tunnel is already running');
-    }
-
-    await this.ensureCloudflaredInstalled();
-
-    this.log('🌐 Starting TryCloudflare tunnel...');
-
-    return new Promise((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        this.cleanup();
-        reject(new Error('Tunnel startup timeout (30 seconds)'));
-      }, 30000);
-
-      // Start cloudflared process - simple TryCloudflare tunnel
-      const args = [
-        'tunnel',
-        '--url', `http://localhost:${this.tunnelConfig.localPort}`
-      ];
-
-      this.tunnelProcess = spawn('cloudflared', args, {
-        stdio: ['ignore', 'pipe', 'pipe']
-      });
-
-      this.setupTunnelHandlers(resolve, reject, timeoutId);
-    });
-  }
-
-  /**
-   * Setup tunnel process handlers
-   */
-  private setupTunnelHandlers(resolve: (value: TunnelInfo) => void, reject: (reason?: any) => void, timeoutId: NodeJS.Timeout): void {
-    if (!this.tunnelProcess) {
-      reject(new Error('Process not initialized'));
-      return;
-    }
-
-    let urlFound = false;
-
-    // Listen for tunnel URL in stdout
-    this.tunnelProcess.stdout?.on('data', (data) => {
-      const output = data.toString();
-      this.debug(`stdout: ${output}`);
-
-      // Extract tunnel URL from cloudflared output
-      let tunnelUrl: string | null = null;
-      const urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-      if (urlMatch) {
-        tunnelUrl = urlMatch[1]; // Extract domain from capture group
-      }
-
-      if (tunnelUrl && !urlFound) {
-        urlFound = true;
-        clearTimeout(timeoutId);
-        this.tunnel = {
-          url: tunnelUrl,
-          localPort: this.tunnelConfig.localPort,
-          startedAt: new Date().toISOString(),
-          status: 'active'
-        };
-
-        this.log(`✅ TryCloudflare tunnel active: ${tunnelUrl}`);
-        this.startHeartbeat();
-        this.emit('tunnel-started', this.tunnel);
-        resolve(this.tunnel);
-      }
-    });
-
-    // Listen for tunnel URL in stderr (cloudflared outputs to stderr)
-    this.tunnelProcess.stderr?.on('data', (data) => {
-      const output = data.toString();
-      this.debug(`stderr: ${output}`);
-
-      // Extract tunnel URL from cloudflared output - try multiple patterns
-      let tunnelUrl: string | null = null;
-
-      // First try to match full https URL with capture group
-      let urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-      if (urlMatch) {
-        tunnelUrl = urlMatch[1]; // Extract domain from capture group
-      }
-
-      // Alternative: match domain directly without https
-      if (!tunnelUrl) {
-        urlMatch = output.match(/([a-z0-9-]+\.trycloudflare\.com)/);
-        if (urlMatch) {
-          tunnelUrl = urlMatch[1]; // Extract domain from capture group
-        }
-      }
-
-      // Look for any mention of trycloudflare.com and extract the subdomain
-      if (!tunnelUrl && output.includes('trycloudflare.com')) {
-        const domainMatch = output.match(/([a-z0-9-]+)\.trycloudflare\.com/);
-        if (domainMatch) {
-          // Build the full domain format expected by verification service
-          tunnelUrl = `${domainMatch[1]}.trycloudflare.com`;
-        }
-      }
-
-      if (tunnelUrl && !urlFound) {
-        urlFound = true;
-        clearTimeout(timeoutId);
-        this.tunnel = {
-          url: tunnelUrl,
-          localPort: this.tunnelConfig.localPort,
-          startedAt: new Date().toISOString(),
-          status: 'active'
-        };
-
-        this.log(`✅ TryCloudflare tunnel active: ${tunnelUrl}`);
-        this.startHeartbeat();
-        this.emit('tunnel-started', this.tunnel);
-        resolve(this.tunnel);
-      }
-
-      // Check for actual errors
-      if (!urlFound && (output.includes('ERR') || output.includes('error'))) {
-        clearTimeout(timeoutId);
-        this.cleanup();
-        reject(new Error(`Tunnel startup failed: ${output}`));
-      }
-    });
-
-    // Handle process exit
-    this.tunnelProcess.on('exit', (code, signal) => {
-      this.log(`🛑 Tunnel process exited: code=${code}, signal=${signal}`);
-
-      if (this.tunnel) {
-        this.tunnel.status = 'inactive';
-        this.emit('tunnel-stopped', this.tunnel);
-      }
-
-      if (this.tunnelConfig.autoRestart && this.restartAttempts < this.maxRestartAttempts) {
-        this.log(`🔄 Auto-restarting tunnel (attempt ${this.restartAttempts + 1}/${this.maxRestartAttempts})`);
-        this.restartAttempts++;
-        setTimeout(() => this.startTunnel().catch(() => {}), 5000);
-      }
-
-      this.cleanup();
-    });
-
-    this.tunnelProcess.on('error', (error) => {
-      clearTimeout(timeoutId);
-      this.log(`❌ Tunnel process error: ${error.message}`);
-      this.cleanup();
-
-      if (!urlFound) {
-        reject(error);
-      }
-    });
-  }
-
-  /**
-   * Stop TryCloudflare tunnel
-   */
-  private async stopTunnel(): Promise<void> {
-    if (!this.tunnelProcess) {
-      return;
-    }
-
-    this.log('🛑 Stopping TryCloudflare tunnel...');
-
-    this.tunnelConfig.autoRestart = false; // Prevent auto-restart
-    this.cleanup();
-
-    if (this.tunnel) {
-      this.tunnel.status = 'inactive';
-      this.emit('tunnel-stopped', this.tunnel);
-    }
-  }
-
-  /**
-   * Check if tunnel is active
-   */
-  private isTunnelActive(): boolean {
-    return this.tunnel?.status === 'active' && this.tunnelProcess !== null;
-  }
-
-  /**
-   * Get tunnel URL for registration
-   */
-  private getTunnelUrl(): string | null {
-    return this.tunnel?.url || null;
-  }
-
-  /**
-   * Test tunnel connectivity
-   */
-  private async testTunnel(): Promise<{ success: boolean; latency?: number; error?: string }> {
-    if (!this.tunnel || this.tunnel.status !== 'active') {
-      return { success: false, error: 'Tunnel not active' };
-    }
-
-    try {
-      const start = Date.now();
-
-      // Test the tunnel URL
-      const response = await fetch(`https://${this.tunnel.url}/health`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(10000)
-      });
-
-      const latency = Date.now() - start;
-
-      if (response.ok) {
-        this.updateHeartbeat();
-        return { success: true, latency };
-      } else {
-        return { success: false, error: `HTTP ${response.status}` };
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      return { success: false, error: errorMessage };
-    }
-  }
 
   /**
    * Ensure cloudflared is installed
@@ -741,52 +556,333 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+
   /**
-   * Start heartbeat monitoring
+   * Ensure tunnel is initialized for a specific agent (lazy initialization with singleton pattern)
    */
-  private startHeartbeat(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
+  private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
+    if (this.agentTunnelInitialized.get(agentId)) {
+      const tunnel = this.agentTunnels.get(agentId);
+      if (tunnel) {
+        return tunnel.info.url;
+      }
     }
 
-    this.heartbeatInterval = setInterval(async () => {
-      const result = await this.testTunnel();
+    const existingPromise = this.agentTunnelInitializationPromises.get(agentId);
+    if (existingPromise) {
+      return existingPromise;
+    }
 
-      if (!result.success) {
-        this.log(`⚠️ Tunnel heartbeat failed: ${result.error}`);
+    const initPromise = this.initializeAgentTunnel(agentId);
+    this.agentTunnelInitializationPromises.set(agentId, initPromise);
 
-        if (this.tunnel) {
-          this.tunnel.status = 'error';
-          this.tunnel.error = result.error;
-          this.emit('tunnel-error', { ...this.tunnel, timestamp: new Date() });
+    const tunnelUrl = await initPromise;
+    this.agentTunnelInitialized.set(agentId, true);
+
+    return tunnelUrl;
+  }
+
+  /**
+   * Initialize tunnel for a specific agent
+   */
+  private async initializeAgentTunnel(agentId: string): Promise<string> {
+    try {
+      this.log(`🚀 Starting dedicated tunnel for agent: ${agentId}`);
+
+      // Start tunnel for this specific agent
+      const tunnel = await this.startAgentTunnel(agentId);
+      this.log(`✅ Tunnel started for agent ${agentId}: ${tunnel.url}`);
+
+      return tunnel.url;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.log(`❌ Failed to initialize tunnel for agent ${agentId}: ${errorMessage}`);
+      throw new Error(`Failed to start tunnel for agent ${agentId}: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Start TryCloudflare tunnel for a specific agent
+   */
+  private async startAgentTunnel(agentId: string): Promise<TunnelInfo> {
+    // Check if tunnel already exists for this agent
+    const existingTunnel = this.agentTunnels.get(agentId);
+    if (existingTunnel) {
+      throw new Error(`Tunnel already running for agent ${agentId}`);
+    }
+
+    await this.ensureCloudflaredInstalled();
+
+    this.log(`🌐 Starting TryCloudflare tunnel for agent ${agentId}...`);
+
+    return new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        this.cleanupAgentTunnel(agentId);
+        reject(new Error(`Tunnel startup timeout (30 seconds) for agent ${agentId}`));
+      }, 30000);
+
+      // Start cloudflared process - simple TryCloudflare tunnel
+      const args = [
+        'tunnel',
+        '--url', `http://localhost:${this.tunnelConfig.localPort}`
+      ];
+
+      const tunnelProcess = spawn('cloudflared', args, {
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+
+      // Create tunnel entry
+      const tunnelEntry = {
+        process: tunnelProcess,
+        info: {
+          url: '',
+          localPort: this.tunnelConfig.localPort,
+          startedAt: new Date().toISOString(),
+          status: 'starting' as const
+        },
+        heartbeatInterval: null,
+        restartAttempts: 0
+      };
+
+      this.agentTunnels.set(agentId, tunnelEntry);
+      this.setupAgentTunnelHandlers(agentId, resolve, reject, timeoutId);
+    });
+  }
+
+  /**
+   * Setup tunnel process handlers for a specific agent
+   */
+  private setupAgentTunnelHandlers(
+    agentId: string,
+    resolve: (value: TunnelInfo) => void,
+    reject: (reason?: any) => void,
+    timeoutId: NodeJS.Timeout
+  ): void {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    if (!tunnelEntry) {
+      reject(new Error(`Tunnel entry not found for agent ${agentId}`));
+      return;
+    }
+
+    const tunnelProcess = tunnelEntry.process;
+    let urlFound = false;
+
+    // Helper function to handle URL found
+    const handleUrlFound = (tunnelUrl: string) => {
+      if (urlFound) return;
+      urlFound = true;
+      clearTimeout(timeoutId);
+
+      tunnelEntry.info.url = tunnelUrl;
+      tunnelEntry.info.status = 'active';
+
+      this.log(`✅ TryCloudflare tunnel active for agent ${agentId}: ${tunnelUrl}`);
+      this.startAgentHeartbeat(agentId);
+      this.emit('tunnel-started', tunnelEntry.info);
+      resolve(tunnelEntry.info);
+    };
+
+    // Listen for tunnel URL in stdout
+    tunnelProcess.stdout?.on('data', (data) => {
+      const output = data.toString();
+      this.debug(`[${agentId}] stdout: ${output}`);
+
+      const urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
+      if (urlMatch) {
+        handleUrlFound(urlMatch[1]);
+      }
+    });
+
+    // Listen for tunnel URL in stderr (cloudflared outputs to stderr)
+    tunnelProcess.stderr?.on('data', (data) => {
+      const output = data.toString();
+      this.debug(`[${agentId}] stderr: ${output}`);
+
+      // Extract tunnel URL from cloudflared output
+      let tunnelUrl: string | null = null;
+
+      // First try to match full https URL with capture group
+      let urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
+      if (urlMatch) {
+        tunnelUrl = urlMatch[1];
+      }
+
+      // Alternative: match domain directly without https
+      if (!tunnelUrl) {
+        urlMatch = output.match(/([a-z0-9-]+\.trycloudflare\.com)/);
+        if (urlMatch) {
+          tunnelUrl = urlMatch[1];
         }
       }
-    }, 30000); // Check every 30 seconds
+
+      // Look for any mention of trycloudflare.com and extract the subdomain
+      if (!tunnelUrl && output.includes('trycloudflare.com')) {
+        const domainMatch = output.match(/([a-z0-9-]+)\.trycloudflare\.com/);
+        if (domainMatch) {
+          tunnelUrl = `${domainMatch[1]}.trycloudflare.com`;
+        }
+      }
+
+      if (tunnelUrl) {
+        handleUrlFound(tunnelUrl);
+      }
+
+      // Check for actual errors
+      if (!urlFound && (output.includes('ERR') || output.includes('error'))) {
+        clearTimeout(timeoutId);
+        this.cleanupAgentTunnel(agentId);
+        reject(new Error(`Tunnel startup failed for agent ${agentId}: ${output}`));
+      }
+    });
+
+    // Handle process exit
+    tunnelProcess.on('exit', (code, signal) => {
+      this.log(`🛑 Tunnel process exited for agent ${agentId}: code=${code}, signal=${signal}`);
+
+      if (tunnelEntry.info) {
+        tunnelEntry.info.status = 'inactive';
+        this.emit('tunnel-stopped', tunnelEntry.info);
+      }
+
+      if (this.tunnelConfig.autoRestart && tunnelEntry.restartAttempts < this.maxRestartAttempts) {
+        this.log(`🔄 Auto-restarting tunnel for agent ${agentId} (attempt ${tunnelEntry.restartAttempts + 1}/${this.maxRestartAttempts})`);
+        tunnelEntry.restartAttempts++;
+        setTimeout(() => this.startAgentTunnel(agentId).catch(() => {}), 5000);
+      }
+
+      this.cleanupAgentTunnel(agentId);
+    });
+
+    tunnelProcess.on('error', (error) => {
+      clearTimeout(timeoutId);
+      this.log(`❌ Tunnel process error for agent ${agentId}: ${error.message}`);
+      this.cleanupAgentTunnel(agentId);
+
+      if (!urlFound) {
+        reject(error);
+      }
+    });
   }
 
   /**
-   * Update tunnel heartbeat timestamp
+   * Start heartbeat monitoring for a specific agent tunnel
+   * Note: We now rely on AgentRemoteStatusService for status monitoring
    */
-  private updateHeartbeat(): void {
-    if (this.tunnel) {
-      this.tunnel.lastHeartbeat = new Date().toISOString();
-      this.tunnel.status = 'active';
-      this.tunnel.error = undefined;
+  private startAgentHeartbeat(agentId: string): void {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    if (!tunnelEntry) return;
+
+    // Clear existing heartbeat if any
+    if (tunnelEntry.heartbeatInterval) {
+      clearInterval(tunnelEntry.heartbeatInterval);
     }
+
+    // Start minimal heartbeat for tunnel process health (much less frequent)
+    tunnelEntry.heartbeatInterval = setInterval(async () => {
+      // Just update the last heartbeat timestamp - no actual HTTP request
+      // The AgentRemoteStatusService handles the real status monitoring
+      tunnelEntry.info.lastHeartbeat = new Date().toISOString();
+      this.debug(`💓 Agent ${agentId} tunnel process heartbeat: ${tunnelEntry.info.url}`);
+    }, 300000); // 5 minute intervals (much less frequent)
   }
 
   /**
-   * Cleanup resources
+   * Stop heartbeat monitoring for a specific agent tunnel
    */
-  private cleanup(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
+  private stopAgentHeartbeat(agentId: string): void {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    if (!tunnelEntry || !tunnelEntry.heartbeatInterval) return;
+
+    clearInterval(tunnelEntry.heartbeatInterval);
+    tunnelEntry.heartbeatInterval = null;
+    this.debug(`🛑 Stopped heartbeat for agent ${agentId} tunnel`);
+  }
+
+  /**
+   * Cleanup agent tunnel resources
+   */
+  private cleanupAgentTunnel(agentId: string): void {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    if (!tunnelEntry) return;
+
+    // Stop heartbeat
+    this.stopAgentHeartbeat(agentId);
+
+    // Kill process if still running
+    if (tunnelEntry.process && !tunnelEntry.process.killed) {
+      tunnelEntry.process.kill('SIGTERM');
     }
 
-    if (this.tunnelProcess) {
-      this.tunnelProcess.kill('SIGTERM');
-      this.tunnelProcess = null;
+    // Remove from map
+    this.agentTunnels.delete(agentId);
+    this.agentTunnelInitialized.set(agentId, false);
+    this.agentTunnelInitializationPromises.set(agentId, null);
+
+    this.log(`🧹 Cleaned up tunnel resources for agent ${agentId}`);
+  }
+
+  /**
+   * Get tunnel URL for a specific agent
+   */
+  private getAgentTunnelUrl(agentId: string): string | null {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    if (!tunnelEntry || tunnelEntry.info.status !== 'active') {
+      return null;
+    }
+    return tunnelEntry.info.url;
+  }
+
+  /**
+   * Check if agent tunnel is active
+   */
+  private isAgentTunnelActive(agentId: string): boolean {
+    const tunnelEntry = this.agentTunnels.get(agentId);
+    return !!(tunnelEntry && tunnelEntry.info.status === 'active' && tunnelEntry.process && !tunnelEntry.process.killed);
+  }
+
+  /**
+   * Initialize auto tunnel for existing published agents (legacy compatibility)
+   */
+  private async initializeAutoTunnel(): Promise<void> {
+    try {
+      // Check if we have any published agents that need tunnel access
+      const enabledMappings = this.getEnabledRemoteAccessMappings();
+      if (enabledMappings.length === 0) {
+        this.log('No published agents found, skipping tunnel auto-start');
+        return;
+      }
+
+      this.log(`Found ${enabledMappings.length} published agents, starting individual tunnels...`);
+
+      // Start individual tunnels for each enabled agent
+      for (const mapping of enabledMappings) {
+        try {
+          const agentId = mapping.agentId;
+          this.log(`🚀 Initializing tunnel for agent: ${agentId}`);
+
+          // Start agent-specific tunnel
+          const tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
+
+          // Update mapping with agent-specific tunnel URL
+          if (mapping.tunnelUrl !== tunnelUrl) {
+            mapping.tunnelUrl = tunnelUrl;
+            mapping.updatedAt = new Date().toISOString();
+            this.log(`✅ Updated tunnel URL for agent ${agentId}: ${tunnelUrl}`);
+          }
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+          this.log(`❌ Failed to initialize tunnel for agent ${mapping.agentId}: ${errorMessage}`);
+        }
+      }
+
+      // Save updated mappings
+      this.saveMappingsToDisk();
+      this.log(`Auto-tunnel initialization complete for ${enabledMappings.length} agents`);
+
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.log(`Auto-tunnel initialization failed: ${errorMessage}`);
+      // Don't throw - let the service start even if tunnel fails
     }
   }
 
@@ -812,7 +908,10 @@ export class RemoteAccessService extends EventEmitter {
    * Cleanup on service destruction
    */
   destroy(): void {
-    this.stopTunnel();
+    // Clean up all agent tunnels
+    for (const agentId of this.agentTunnels.keys()) {
+      this.cleanupAgentTunnel(agentId);
+    }
     this.removeAllListeners();
   }
 }
