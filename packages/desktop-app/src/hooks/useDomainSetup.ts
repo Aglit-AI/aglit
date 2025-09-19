@@ -94,6 +94,16 @@ export function useDomainSetup(agentId?: string) {
 
       const data = await readJsonSafe(response);
       if (!response.ok || !data) {
+        // Handle specific error types from backend
+        if (response.status === 429 && data?.error === 'rate_limit') {
+          const retryAfter = data.retryAfter || 30000;
+          const retrySeconds = Math.ceil(retryAfter / 1000);
+          throw new Error(`Rate limited. Please wait ${retrySeconds} seconds before trying again.`);
+        } else if (data?.error === 'registration_failed') {
+          throw new Error(data.userMessage || 'Registration failed. Please try again later.');
+        } else if (data?.error === 'tunnel_failed') {
+          throw new Error(data.userMessage || 'Tunnel setup failed. The agent may still be published.');
+        }
         throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
       }
 
