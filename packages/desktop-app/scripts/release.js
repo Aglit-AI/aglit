@@ -36,9 +36,16 @@ Available Commands:
   current            - Show current version
   status             - Show git and release status
 
+Deploy Commands (same as release):
+  npm run deploy          # Deploy with patch increment (default)
+  npm run deploy:minor    # Deploy with minor increment
+  npm run deploy:major    # Deploy with major increment
+  npm run deploy:manual   # Manual deploy trigger
+
 Examples:
-  npm run release:patch:push    # Quick patch release
-  npm run release:manual        # Manual release with current version
+  npm run deploy               # Quick patch deployment
+  npm run release:patch:push   # Same as deploy
+  npm run release:manual       # Manual release with current version
   node scripts/release.js manual v1.2.3  # Manual release with specific version
 
 Workflow:
