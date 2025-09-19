@@ -103,6 +103,31 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     }
   };
 
+  const updateCustomToolHandler = async (req: any, res: any) => {
+    try {
+      const userId = 'default-user'; // TODO: Extract from auth
+      const { toolId } = req.params;
+      const updatePayload = req.body;
+
+      if (!updatePayload) {
+        return res.status(400).json({ error: 'Update payload is required' });
+      }
+
+      const updatedTool = await userToolsService.updateCustomTool(userId, toolId, updatePayload);
+      res.json({
+        success: true,
+        tool: updatedTool,
+        message: `Custom tool '${updatedTool.name}' updated successfully`,
+      });
+    } catch (error) {
+      console.error('Update custom tool error:', error);
+      if (error instanceof Error && error.message.includes('not found')) {
+        return res.status(404).json({ error: error.message });
+      }
+      res.status(500).json({ error: 'Failed to update custom tool' });
+    }
+  };
+
   const testCustomToolHandler = async (req: any, res: any) => {
     try {
       const userId = 'default-user'; // TODO: Extract from auth
@@ -149,6 +174,12 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
       method: 'DELETE',
       handler: deleteCustomToolHandler,
       ipcChannel: 'deleteCustomTool'
+    },
+    {
+      path: '/tools/custom/:toolId',
+      method: 'PUT',
+      handler: updateCustomToolHandler,
+      ipcChannel: 'updateCustomTool'
     },
     {
       path: '/tools/custom/:toolId/test',

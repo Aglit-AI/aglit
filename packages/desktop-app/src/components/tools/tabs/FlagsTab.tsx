@@ -37,7 +37,7 @@ export function FlagsTab({ tool }: FlagsTabProps) {
         },
         tool.isCustom && {
           label: 'Tool Type',
-          value: tool.type === 'web_automation' ? 'Web Automation' : tool.type || 'Script',
+          value: tool.type === 'browser' ? 'Browser Automation' : tool.type || 'Code',
           type: 'info',
         },
         {

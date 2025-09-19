@@ -188,6 +188,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
           return this.createErrorResult(`Unsupported tool type: ${type}. Supported types: script, web_automation`);
       }
 
+      const normalizedType = type === 'web_automation' ? 'browser' : 'code';
+
       const result = {
         toolCode,
         integrationInstructions,
@@ -196,7 +198,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
           name,
           description,
           category,
-          type,
+          type: normalizedType,
           generatedAt: new Date().toISOString(),
           codeLength: toolCode.length,
           ...(type === 'script' && {

@@ -5,46 +5,43 @@
 
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
+export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createChatRouter } from './routers/chat-router';
+export { createDomainRouter } from './routers/domain-router';
+export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 export { createModelRouter } from './routers/model-router';
-export { createProxyRouter } from './routers/proxy-router';
-export { createSystemRouter } from './routers/system-router';
-export { createUserRouter } from './routers/user-router';
-export { createSetupRouter } from './routers/setup-router';
-export { createBrowserProfileRouter } from './routers/browser-profile-router';
-export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createOAuthRouter } from './routers/oauth-router';
-export { createGeminiRouter } from './routers/gemini-router';
 export { createOAuthServerRouter } from './routers/oauth-server-router';
-export { createDomainRouter } from './routers/domain-router';
+export { createProxyRouter } from './routers/proxy-router';
+export { createSetupRouter } from './routers/setup-router';
+export { createSystemRouter } from './routers/system-router';
+export { createTerminalProfileRouter } from './routers/terminal-profile-router';
+export { createUserRouter } from './routers/user-router';
 
 // Export core services
+export { AgentChatService } from './services/agent-chat-service';
+export { AgentManagementService } from './services/agent-management-service';
+export { AutoUpdaterService } from './services/auto-updater-service';
+export { BrowserProfileService } from './services/browser-profile-service';
 export { ChatService } from './services/chat-service';
+export { ChatGPTDesktopManager } from './services/chatgpt-desktop-manager';
+export { ClaudeDesktopManager } from './services/claude-desktop-manager';
 export { MCPService } from './services/mcp-service';
+export { ModelManagementService } from './services/model-management-service';
 export { OAuthCredentialService } from './services/oauth-credential-service';
+export { OAuthProxyService } from './services/oauth-proxy-service';
 export { ProxyService } from './services/proxy-service';
 export { StorageManager } from './services/storage-manager';
-export { BrowserProfileService } from './services/browser-profile-service';
 export { TerminalProfileService } from './services/terminal-profile-service';
-export { OAuthProxyService } from './services/oauth-proxy-service';
 export { UserAuthService } from './services/user-auth-service';
-export { AutoUpdaterService } from './services/auto-updater-service';
-export { AgentManagementService } from './services/agent-management-service';
-export { ClaudeDesktopManager } from './services/claude-desktop-manager';
-export { ChatGPTDesktopManager } from './services/chatgpt-desktop-manager';
-export { AgentChatService } from './services/agent-chat-service';
-export { ModelManagementService } from './services/model-management-service';
 export { UserToolsService } from './services/user-tools-service';
-export { DomainVerificationService } from './services/domain-verification-service';
-export { CloudflareTunnelService } from './services/cloudflare-tunnel-service';
 // RSA services are now exported from the crypto package
 // export { RSAKeyManagerService } from '@aglit-ai/crypto';
 export { AgentRemoteStatusService } from './services/agent-remote-status-service';
-export { RemoteMCPService } from './services/remote-mcp-service';
 export { DynamicClientRegistry } from './services/dynamic-client-registry';
-export { SubdomainMappingService } from './services/subdomain-mapping-service';
-export { TunnelIntegrationService } from './services/tunnel-integration-service';
+export { RemoteAccessService } from './services/remote-access-service';
+export { RemoteMCPService } from './services/remote-mcp-service';
 
 // Export tools and utilities
 export { OAuthManager } from './tools/auth/oauth-manager';
@@ -53,12 +50,8 @@ export { BaseRouter } from './utils/base-router';
 
 // Export middleware
 export {
-  createSubdomainResolver,
-  requireResolvedAgent,
-  getResolvedAgentId,
-  hasVerifiedAgent,
-  generateSubdomainForAgent,
-  createAgentSubdomainUrl
+  createAgentSubdomainUrl, createSubdomainResolver, generateSubdomainForAgent, getResolvedAgentId,
+  hasVerifiedAgent
 } from './middleware/subdomain-resolver';
 
 // Export LLM services

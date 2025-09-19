@@ -10,7 +10,7 @@ interface AllTool {
   requiresAuth?: boolean;
   inputSchema?: any;
   outputSchema?: any;
-  type?: 'script' | 'web_automation';
+  type?: 'code' | 'browser';
   toolCode?: string;
   integrationInstructions?: string;
   testCases?: any[];

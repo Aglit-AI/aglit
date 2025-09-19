@@ -19,4 +19,9 @@ export {
 } from './rsa-operations';
 
 // Crypto Utilities
-export { CryptoUtils } from './crypto-utils';
+import { CryptoUtils } from './crypto-utils';
+export { CryptoUtils };
+
+// Export specific functions for convenience
+export const deriveSubdomainHash = CryptoUtils.deriveSubdomainHash;
+export const derivePublicKeyFingerprint = CryptoUtils.derivePublicKeyFingerprint;

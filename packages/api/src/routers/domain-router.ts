@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { DomainVerificationService } from '../services/domain-verification-service';
+// import { DomainVerificationService } from '../services/domain-verification-service';
 import { RSAKeyManagerService } from '@aglit-ai/crypto';
 
 export interface DomainRouterDependencies {
-  domainVerificationService: DomainVerificationService;
+  // domainVerificationService functionality now consolidated into RemoteAccessService
   rsaKeyManager: RSAKeyManagerService;
 }
 
@@ -31,11 +31,8 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
       });
 
       // Register with domain verification service
-      const registration = await deps.domainVerificationService.registerCryptographicSubdomain(
-        keypair,
-        allowedAgents || [],
-        userId
-      );
+      // Domain verification functionality consolidated into RemoteAccessService
+      throw new Error('Domain verification functionality has been consolidated into RemoteAccessService');
 
       console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.aglit.ai`);
 

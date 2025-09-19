@@ -57,6 +57,9 @@ export function Sidebar({
   const { isStreaming } = useMessageStore();
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
   const [showDeleteAllModal, setShowDeleteAllModal] = React.useState(false);
+
+  // Check if any agents are published
+  const hasPublishedAgents = agents.some(agent => agent.remoteAccessEnabled);
   const [showUserModal, setShowUserModal] = React.useState(false);
   const [chatToDelete, setChatToDelete] = React.useState<string | null>(null);
   const [editingChatId, setEditingChatId] = React.useState<string | null>(null);
@@ -202,7 +205,16 @@ export function Sidebar({
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
             title={collapsed ? 'Agents' : undefined}
           >
-            <Bot size={14} />
+            <div className="relative">
+              <Bot size={14} />
+              {hasPublishedAgents && (
+                <div className="absolute -top-1 -right-1">
+                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                  <div className="absolute inset-0 w-2 h-2 bg-green-500 rounded-full animate-ping opacity-75"></div>
+                  <div className="absolute inset-0 w-2 h-2 bg-green-400 rounded-full animate-pulse opacity-40"></div>
+                </div>
+              )}
+            </div>
             {!collapsed && 'Agents'}
           </button>
           <button

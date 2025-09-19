@@ -46,13 +46,6 @@ export interface SubdomainRegistration {
     tunnelStatus: 'active' | 'inactive' | 'expired';
   };
 
-  /** Agent configuration */
-  agentConfiguration: {
-    /** Which agent this subdomain serves */
-    agentId: string;
-    /** Available tools for this agent */
-    tools: string[];
-  };
 }
 
 /**
@@ -86,13 +79,6 @@ export interface SubdomainRegistrationRequest {
     tunnelStatus?: 'active' | 'inactive' | 'expired';
   };
 
-  /** Agent configuration */
-  agentConfiguration?: {
-    /** Which agent this subdomain serves */
-    agentId: string;
-    /** Available tools for this agent */
-    tools: string[];
-  };
 }
 
 /**

@@ -1,11 +1,9 @@
-import { Router } from 'express';
-import { BrowserWindow } from 'electron';
-import { container } from 'tsyringe';
-import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { PathManager } from '@aglit-ai/types';
-import { DomainVerificationService } from '../services/domain-verification-service';
-import { SubdomainMappingService } from '../services/subdomain-mapping-service';
-import { AgentManagementService } from '../services/agent-management-service';
+import { BrowserWindow } from 'electron';
+import { Router } from 'express';
+import { container } from 'tsyringe';
+import { RemoteAccessService } from '../services/remote-access-service';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
 }
@@ -252,61 +250,21 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       // Enable Remote MCP Router if not already enabled
       await remoteMCPControlCallbacks.enable();
 
-      // Initialize domain verification service
-      const domainVerificationService = new DomainVerificationService({
-        debugMode: process.env.NODE_ENV === 'development',
-        verificationServiceUrl: process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev'
-      });
-
-      // Step 1: Generate RSA keypair for cryptographic verification
-      const rsaKeypair = await domainVerificationService.generateSecureRSAKeypair();
-
-      // Step 2: Register cryptographic subdomain
-      const registrationResult = await domainVerificationService.registerCryptographicSubdomain(
-        rsaKeypair,
-        [agentId],
-        userId
-      );
-
-      if (!registrationResult.success) {
-        return res.status(400).json({
-          success: false,
-          error: registrationResult.error || 'Failed to register cryptographic subdomain'
-        });
-      }
-
-      // Registration completed successfully with immediate verification
-
-      // Step 3: Register the subdomain mapping
-      const subdomainMappingService = container.resolve<SubdomainMappingService>('SubdomainMappingService');
-      const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
-
-      // Register the subdomain mapping
-      await subdomainMappingService.registerAgentSubdomain(agentId, rsaKeypair.publicKey);
-      console.log(`✅ [System] Subdomain mapping registered for agent: ${agentId}`);
-
-      // Step 4: Update the agent configuration
-      try {
-        await agentManagementService.updateAgent(agentId, {
-          remoteAccessEnabled: true,
-          remoteAccessDomain: `${rsaKeypair.subdomainHash}.aglit.ai`,
-          remoteAccessPublicKey: rsaKeypair.publicKey
-        });
-        console.log(`✅ [System] Agent configuration updated with remote access`);
-      } catch (updateError: any) {
-        console.warn(`⚠️ [System] Agent update failed (continuing anyway):`, (updateError as Error).message);
-      }
+      // Get RemoteAccessService and enable remote access
+      // This handles everything: keypair generation, domain registration, tunnel setup
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(agentId);
 
       console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
-      console.log(`🔗 [System] Subdomain verified: ${rsaKeypair.subdomainHash}.aglit.ai`);
-      console.log(`⚠️  [System] Note: Tunnel setup requires manual Cloudflare configuration`);
+      console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
+      console.log(`🔄 [System] Tunnel health monitoring will verify tunnel status automatically`);
 
       res.json({
         success: true,
-        subdomain: rsaKeypair.subdomainHash,
-        publicKey: rsaKeypair.publicKey,
-        domain: `${rsaKeypair.subdomainHash}.aglit.ai`,
-        message: 'Subdomain verification completed. Manual tunnel setup required.'
+        subdomain: remoteAccessConfig.subdomainHash,
+        publicKey: remoteAccessConfig.publicKey,
+        domain: remoteAccessConfig.domain,
+        message: 'Agent published successfully. Tunnel health monitoring active.'
       });
 
     } catch (error) {
@@ -314,6 +272,85 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to configure remote access'
+      });
+    }
+  });
+
+  // Unpublish agent and clean up tunnel
+  router.post('/unpublish-agent', async (req, res) => {
+    try {
+      const { agentId, userId = 'default-user' } = req.body as {
+        agentId: string;
+        userId?: string;
+      };
+
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required'
+        });
+      }
+
+      console.log(`🔒 [System] Unpublish agent requested for: ${agentId}`);
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+      // Step 1: Get current subdomain hash for the agent
+      const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+      const subdomainHash = remoteAccessMapping?.subdomainHash;
+
+      // Step 2: Disable remote access using the dedicated service
+      await remoteAccessService.disableRemoteAccess(agentId);
+      console.log(`✅ [System] Agent ${agentId} remote access disabled`);
+
+      // Step 3: Revoke subdomain from production API
+      if (subdomainHash) {
+        try {
+          const verificationServiceUrl = process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev';
+          const revokeUrl = `${verificationServiceUrl}/api/v1/subdomain/revoke`;
+
+          const response = await fetch(revokeUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              subdomainHash: subdomainHash
+            })
+          });
+
+          if (response.ok) {
+            console.log(`✅ [System] Subdomain ${subdomainHash} revoked from production`);
+          } else {
+            const errorText = await response.text();
+            console.warn(`⚠️ [System] Subdomain revocation failed: ${response.status} ${errorText}`);
+          }
+        } catch (revokeError) {
+          console.warn(`⚠️ [System] Subdomain revocation error:`, revokeError);
+        }
+
+        // Step 5: Clean up local subdomain mapping
+        try {
+          // This is handled by the remoteAccessService.disableRemoteAccess() call above
+          console.log(`✅ [System] Local subdomain mapping cleaned up for: ${agentId}`);
+        } catch (mappingError) {
+          console.warn(`⚠️ [System] Mapping cleanup failed:`, mappingError);
+        }
+      }
+
+      console.log(`✅ [System] Agent ${agentId} unpublished successfully`);
+
+      res.json({
+        success: true,
+        agentId: agentId,
+        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.'
+      });
+
+    } catch (error) {
+      console.error('❌ [System] Unpublish agent failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to unpublish agent'
       });
     }
   });

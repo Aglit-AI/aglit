@@ -126,6 +126,11 @@ export interface AgentConfig {
   // Access control configuration
   accessControl?: AgentAccessControl;
 
+  // Remote access configuration
+  remoteAccessEnabled?: boolean;
+  remoteAccessDomain?: string;
+  remoteAccessPublicKey?: string;
+
   // Agent metadata
   name?: string;
   description?: string;

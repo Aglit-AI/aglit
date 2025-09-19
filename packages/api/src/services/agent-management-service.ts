@@ -997,14 +997,23 @@ export class AgentManagementService {
         updates.agentSpecificToolContext ?? existingAgent.agentSpecificToolContext ?? {},
     };
 
-    // Validate the updated configuration
-    const validationResult = await this.validateAgentConfig(updatedAgent);
-    if (!validationResult.isValid) {
-      throw new Error(`Agent update validation failed: ${validationResult.errors.join(', ')}`);
+    // Skip validation for remote access only updates on default agents
+    const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
+      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
+
+    if (!isRemoteAccessOnlyUpdate) {
+      // Validate the updated configuration
+      const validationResult = await this.validateAgentConfig(updatedAgent);
+      if (!validationResult.isValid) {
+        throw new Error(`Agent update validation failed: ${validationResult.errors.join(', ')}`);
+      }
     }
 
-    // Save to user-created agents map if it's a user-created agent
-    if (this.userCreatedAgents.has(agentId)) {
+    // Save to user-created agents map - includes both user-created agents and default agents with custom updates
+    const isUserCreatedAgent = this.userCreatedAgents.has(agentId);
+    const isDefaultAgentWithRemoteAccess = existingAgent.isDefault && isRemoteAccessOnlyUpdate;
+
+    if (isUserCreatedAgent || isDefaultAgentWithRemoteAccess) {
       this.userCreatedAgents.set(agentId, updatedAgent);
 
       // Create a new version
@@ -1014,6 +1023,10 @@ export class AgentManagementService {
 
       // Persist to disk
       this.saveAgentsToDisk();
+
+      if (isDefaultAgentWithRemoteAccess) {
+        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with remote access configuration and persisted to disk`);
+      }
     }
     console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', { agentId, updates: Object.keys(updates), newVersion });
 

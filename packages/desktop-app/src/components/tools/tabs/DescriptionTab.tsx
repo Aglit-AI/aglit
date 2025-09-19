@@ -41,7 +41,7 @@ export function DescriptionTab({
                     Type
                   </h3>
                   <span className="text-xs px-2 py-1 bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 rounded capitalize">
-                    {tool.type === 'web_automation' ? 'Web Automation' : tool.type}
+                    {tool.type === 'browser' ? 'Browser Automation' : 'Code'}
                   </span>
                 </div>
               )}
@@ -147,6 +147,19 @@ export function DescriptionTab({
             <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
               <p className="text-sm text-blue-800 dark:text-blue-200 whitespace-pre-wrap">
                 {tool.integrationInstructions}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {tool.metadata?.security && (
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+              Security Considerations
+            </h3>
+            <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
+              <p className="text-sm text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
+                {tool.metadata.security}
               </p>
             </div>
           </div>

@@ -49,6 +49,9 @@ export {
   ToolService
 } from './tools';
 
+// Standard tool definition interface
+export * from './tools/tool-definition';
+
 // Network types (only non-conflicting ones)
 export {
   RequestOptions

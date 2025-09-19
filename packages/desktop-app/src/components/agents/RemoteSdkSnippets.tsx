@@ -205,7 +205,7 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
             </span>
             <button
               onClick={() => handleCopy(current.install)}
-              className="px-2 py-1 text-xs bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded hover:bg-neutral-300 dark:hover:bg-neutral-700 transition-colors"
+              className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
             >
               Copy
             </button>
@@ -222,7 +222,7 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
             </span>
             <button
               onClick={() => handleCopy(current.code)}
-              className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+              className="px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200 transition-colors"
             >
               Copy
             </button>
