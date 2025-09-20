@@ -644,16 +644,35 @@ async function initializeServices() {
           const { agentId } = req.params;
           console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
 
-          const status = agentRemoteStatusService.getAgentStatus(agentId);
+          let status = agentRemoteStatusService.getAgentStatus(agentId);
 
           if (!status) {
-            // Return offline status for agents that aren't registered for remote access
-            console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
-            res.json({
-              isOnline: false,
-              lastHeartbeat: null
-            });
-            return;
+            // Check if agent has valid remote access mapping but isn't registered with status service
+            const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+
+            if (remoteAccessMapping && remoteAccessMapping.enabled) {
+              console.log(`🔄 [AGENT_STATUS] Agent ${agentId} has enabled mapping but not registered - auto-registering`);
+
+              // Auto-register the agent with status service
+              agentRemoteStatusService.registerAgent(agentId, {
+                subdomainHash: remoteAccessMapping.subdomainHash,
+                allowedPlatforms: ['desktop', 'web']
+              });
+
+              // Re-check status after registration
+              status = agentRemoteStatusService.getAgentStatus(agentId);
+              console.log(`📊 [AGENT_STATUS] Auto-registered ${agentId}, new status: ${status ? 'found' : 'still null'}`);
+            }
+
+            if (!status) {
+              // Return offline status for agents that aren't registered for remote access
+              console.log(`📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`);
+              res.json({
+                isOnline: false,
+                lastHeartbeat: null
+              });
+              return;
+            }
           }
 
           console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {

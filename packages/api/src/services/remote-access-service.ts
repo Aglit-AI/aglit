@@ -688,15 +688,29 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Load mappings from disk
+   * Load mappings from disk and register enabled agents with status service
    */
   private loadMappingsFromDisk(): void {
-    // This method is now obsolete since we read from storage directly
-    // Keeping for compatibility but no longer loads into memory
     try {
       const mappings = this.readMappings();
       if (mappings.length > 0) {
         console.log(`📖 [RemoteAccess] ${mappings.length} remote access mappings available in storage`);
+
+        // Register enabled agents with status service for recovery
+        const enabledMappings = mappings.filter(mapping => mapping.enabled);
+        if (enabledMappings.length > 0) {
+          console.log(`🔄 [RemoteAccess] Registering ${enabledMappings.length} enabled agents with status service`);
+
+          for (const mapping of enabledMappings) {
+            if (this.agentStatusService) {
+              this.agentStatusService.registerAgent(mapping.agentId, {
+                subdomainHash: mapping.subdomainHash,
+                allowedPlatforms: ['desktop', 'web']
+              });
+              console.log(`📊 [RemoteAccess] Registered agent ${mapping.agentId} with status service during recovery`);
+            }
+          }
+        }
       } else {
         console.log('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
       }
@@ -1064,6 +1078,18 @@ export class RemoteAccessService extends EventEmitter {
       if (mapping.enabled && !this.agentTunnels.has(mapping.agentId)) {
         console.log(`🔍 [Orphaned] Starting heartbeat for untracked agent: ${mapping.agentId}`);
 
+        // Register agent with status service if not already registered
+        if (this.agentStatusService) {
+          const existingStatus = this.agentStatusService.getAgentStatus(mapping.agentId);
+          if (!existingStatus) {
+            this.agentStatusService.registerAgent(mapping.agentId, {
+              subdomainHash: mapping.subdomainHash,
+              allowedPlatforms: ['desktop', 'web']
+            });
+            console.log(`📊 [Orphaned] Registered agent ${mapping.agentId} with status service during heartbeat recovery`);
+          }
+        }
+
         // Create a minimal tunnel entry for heartbeat monitoring
         const tunnelEntry = {
           process: { pid: 0 } as any, // Minimal process placeholder for orphaned tunnels
@@ -1094,8 +1120,21 @@ export class RemoteAccessService extends EventEmitter {
       const util = require('util');
       const execAsync = util.promisify(exec);
 
-      // Get all cloudflared processes
-      const { stdout } = await execAsync('ps aux | grep "cloudflared tunnel" | grep -v grep');
+      // Get all cloudflared processes - handle case where no processes exist
+      let stdout = '';
+      try {
+        const result = await execAsync('ps aux | grep "cloudflared tunnel" | grep -v grep');
+        stdout = result.stdout;
+      } catch (error: any) {
+        // If grep finds no matches, it returns exit code 1 - this is normal
+        if (error.code === 1 && error.stdout === '') {
+          console.log(`🧹 [Cleanup] No cloudflared processes found - cleanup complete`);
+          return;
+        }
+        // Re-throw if it's a different error
+        throw error;
+      }
+
       const processLines = stdout.trim().split('\n').filter((line: string) => line.length > 0);
 
       console.log(`🧹 [Cleanup] Found ${processLines.length} cloudflared processes running`);
