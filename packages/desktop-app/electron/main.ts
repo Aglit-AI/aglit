@@ -40,6 +40,9 @@ import {
   createSystemRouter,
   createTerminalProfileRouter,
   createUserRouter,
+  createVMRouter,
+  createVMProfileRouter,
+  createVMInstallationRouter,
   DynamicClientRegistry,
   // Services
   OAuthCredentialService,
@@ -54,6 +57,8 @@ import {
   StorageManager,
   TerminalProfileService,
   ToolRegistry,
+  VMService,
+  VMProfileService,
   // Middleware
   createSubdomainResolver,
   createAgentSubdomainUrl,
@@ -275,12 +280,16 @@ async function initializeServices() {
       const oauthManager = container.resolve(OAuthManager);
       const browserProfileService = container.resolve(BrowserProfileService);
       const terminalProfileService = container.resolve(TerminalProfileService);
+      const vmService = container.resolve(VMService);
+      const vmProfileService = container.resolve(VMProfileService);
 
       // Register core services in container first
       container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('BrowserProfileService', browserProfileService);
       container.registerInstance('TerminalProfileService', terminalProfileService);
+      container.registerInstance('VMService', vmService);
+      container.registerInstance('VMProfileService', vmProfileService);
 
       // Initialize ToolRegistry with dependencies (not injectable due to Object param)
       const toolRegistry = new ToolRegistry({ oauthManager, chatService });
@@ -373,50 +382,22 @@ async function initializeServices() {
 
       expressApp = express();
 
-      // Setup middleware with base CSP (will be enhanced per-request)
+      // CSP middleware - ensure all responses include aglit.ai wildcard
+      expressApp.use((req: any, res: any, next: any) => {
+        // Set CSP header with aglit.ai wildcard for ALL backend responses
+        res.setHeader('Content-Security-Policy',
+          `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' https://*.aglit.ai`
+        );
+        next();
+      });
+
+      // Setup other helmet middleware (without CSP since we handle it above)
       expressApp.use(
         helmet({
-          contentSecurityPolicy: {
-            directives: {
-              defaultSrc: ["'self'"],
-              scriptSrc: ["'self'", "'unsafe-inline'"], // Removed 'unsafe-eval' for security
-              styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-              fontSrc: ["'self'", "https://fonts.gstatic.com"],
-              imgSrc: ["'self'", "data:", "https:"],
-              connectSrc: ["'self'", "http://localhost:*", "https://api.anthropic.com", "https://*.googleapis.com", "https://accounts.google.com"],
-              frameSrc: ["'self'", "http://localhost:*", "https://drive.google.com", "https://*.googleapis.com", "https://accounts.google.com"],
-              formAction: ["'self'"], // Base form-action, will be enhanced per-request
-            },
-          },
+          contentSecurityPolicy: false, // Disable helmet CSP since we handle it dynamically
           frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
         })
       );
-
-      // Dynamic CSP middleware for agent-specific form-action
-      expressApp.use(async (req: any, res: any, next: any) => {
-        try {
-          // Check if this request is for a specific agent's OAuth flow
-          if (req.path.includes('/oauth/authorize')) {
-            const agentId = await getResolvedAgentId(req);
-            if (agentId) {
-              const agent = await agentManagementService.getAgent(agentId);
-              if (agent?.remoteAccessEnabled && agent.remoteAccessPublicKey) {
-                // Generate the agent's subdomain URL
-                const agentSubdomainUrl = createAgentSubdomainUrl(agent.remoteAccessPublicKey);
-
-                // Set enhanced CSP header with this specific agent domain
-                const enhancedCSP = `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' ${agentSubdomainUrl}`;
-
-                res.setHeader('Content-Security-Policy', enhancedCSP);
-                console.log(`🔒 [CSP] Enhanced form-action for agent ${agentId}: ${agentSubdomainUrl}`);
-              }
-            }
-          }
-        } catch (error) {
-          console.warn('⚠️ [CSP] Failed to enhance CSP for agent request:', error);
-        }
-        next();
-      });
       expressApp.use(
         cors({
           origin: ['http://localhost:5173', 'http://localhost:3000'],
@@ -490,6 +471,19 @@ async function initializeServices() {
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService
       });
+
+      // Create and mount the VM routers
+      const vmRouter = createVMRouter({
+        vmService,
+        vmProfileService
+      });
+
+      const vmProfileRouter = createVMProfileRouter({
+        vmService,
+        vmProfileService
+      });
+
+      const vmInstallationRouter = createVMInstallationRouter();
 
       // Domain router removed - functionality consolidated into RemoteAccessService
 
@@ -845,6 +839,9 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/vms', vmRouter, 'VM');
+      validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');
+      validateAndMountRouter('/vm-installation', vmInstallationRouter, 'VM Installation');
       // Domain router removed - functionality consolidated into RemoteAccessService
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       // OAuth Server router removed - OAuth discovery handled by MCP router

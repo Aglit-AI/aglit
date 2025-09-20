@@ -15,6 +15,7 @@ export { createSetupRouter } from './routers/setup-router';
 export { createSystemRouter } from './routers/system-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createUserRouter } from './routers/user-router';
+export { createVMRouter, createVMProfileRouter, createVMInstallationRouter } from './routers/vm-router';
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
@@ -28,6 +29,8 @@ export { ModelManagementService } from './services/legacy/model-management-servi
 export { ProxyService } from './services/legacy/proxy-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
+export { VMService } from './services/vm-service';
+export { VMProfileService } from './services/vm-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { UserToolsService } from './services/tool/user-tools-service';
 // RSA services are now exported from the crypto package

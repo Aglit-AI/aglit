@@ -13,6 +13,7 @@ import { HomePage } from './pages/HomePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TerminalPage } from './pages/TerminalPage';
 import { ToolsPage } from './pages/ToolsPage';
+import { VMPage } from './pages/VMPage';
 import api from './services/api';
 import { View, useChatStateStore } from './stores/chatStateStore';
 
@@ -185,6 +186,11 @@ export default function App() {
             {currentView === 'terminal' && (
               <div className="absolute inset-0 animate-page-transition">
                 <TerminalPage />
+              </div>
+            )}
+            {currentView === 'virtual-machine' && (
+              <div className="absolute inset-0 animate-page-transition">
+                <VMPage />
               </div>
             )}
             {currentView === 'settings' && (

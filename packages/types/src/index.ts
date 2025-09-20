@@ -76,3 +76,6 @@ export * from './tools/tools';
 
 // Path utilities
 export { PathManager } from './path-utils';
+
+// VM types
+export * from './vm-types';

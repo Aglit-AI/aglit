@@ -11,8 +11,10 @@
 
 const { spawn } = require('child_process');
 const path = require('path');
+const { createLogger } = require('./setup-logger');
 
 const ROOT_DIR = path.join(__dirname, '..');
+const logger = createLogger('dev-watch');
 
 // Color codes for console output
 const colors = {
@@ -28,7 +30,9 @@ const colors = {
 };
 
 function log(message, color = colors.reset) {
+  const plainMessage = message.replace(/\x1b\[[0-9;]*m/g, ''); // Strip colors for logger
   console.log(`${color}${message}${colors.reset}`);
+  logger.info(plainMessage);
 }
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
@@ -50,6 +54,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       // Only show non-verbose output
       if (!output.includes('Watching for file changes') && !output.includes('Compilation complete')) {
         console.log(`${colors.cyan}[${label}]${colors.reset} ${output.trim()}`);
+        logger.info(`[${label}] ${output.trim()}`);
       }
     });
 
@@ -57,6 +62,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       const output = data.toString();
       stderr += output;
       console.error(`${colors.red}[${label}]${colors.reset} ${output.trim()}`);
+      logger.error(`[${label}] ${output.trim()}`);
     });
 
     process.on('close', (code) => {
@@ -91,6 +97,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
       const trimmed = line.trimEnd();
       if (trimmed.length > 0) {
         console.log(`${colors.cyan}[${label}]${colors.reset} ${trimmed}`);
+        logger.info(`[${label}] ${trimmed}`);
       }
     });
   });
@@ -98,6 +105,7 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
   process.stderr.on('data', (data) => {
     const output = data.toString();
     console.error(`${colors.red}[${label}]${colors.reset} ${output.trim()}`);
+    logger.error(`[${label}] ${output.trim()}`);
   });
 
   process.on('close', (code) => {
