@@ -51,7 +51,7 @@ function getBinDirectory() {
 function installCLI() {
   try {
     const installPath = getInstallationPath();
-    const cliPath = path.join(installPath, 'cli', 'bin', 'aglit.js');
+    const cliPath = path.join(installPath, '../cli/bin/aglit.js');
     const binDir = getBinDirectory();
     const symlinkPath = path.join(binDir, 'aglit');
 

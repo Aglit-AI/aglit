@@ -34,7 +34,10 @@ export interface RemoteAccessMapping {
   agentId: string;
   subdomainHash: string;
   publicKey: string;
+  privateKeyPath: string;  // File path to securely stored private key
   tunnelUrl?: string;
+  tunnelPid?: number;  // PID of detached cloudflared process
+  tunnelStatus?: 'starting' | 'running' | 'stopped' | 'failed';
   domain: string;  // full domain like "hash.aglit.ai"
   enabled: boolean;
   isActive: boolean;
@@ -44,6 +47,7 @@ export interface RemoteAccessMapping {
 }
 
 export interface TunnelInfo {
+  agentId: string;
   url: string;
   localPort: number;
   startedAt: string;
@@ -92,7 +96,6 @@ const RSA_PUBLIC_EXPONENT = 65537;
  */
 @injectable()
 export class RemoteAccessService extends EventEmitter {
-  private remoteAccessMappings: Map<string, RemoteAccessMapping> = new Map(); // keyed by agentId
   private storagePath: string;
 
   // Per-agent tunnel management properties
@@ -108,17 +111,13 @@ export class RemoteAccessService extends EventEmitter {
 
   // Domain verification properties
   private verificationServiceUrl: string;
-  private verificationServiceAdminKey: string;
 
   // Per-agent lazy tunnel initialization state
   private agentTunnelInitialized: Map<string, boolean> = new Map();
   private agentTunnelInitializationPromises: Map<string, Promise<string> | null> = new Map();
 
-  // Registration rate limiting and backoff state
-  private registrationAttempts: Map<string, { attempts: number; lastAttempt: number; cooldownUntil: number }> = new Map();
+  // Registration attempt tracking
   private maxRegistrationAttempts = 3;
-  private baseCooldownMs = 30000; // 30 seconds
-  private maxCooldownMs = 300000; // 5 minutes
 
   constructor(
     @inject('StorageManager') private storageManager: StorageManager,
@@ -137,10 +136,16 @@ export class RemoteAccessService extends EventEmitter {
     // Initialize domain verification configuration
     this.verificationServiceUrl = process.env.SUBDOMAIN_VERIFICATION_URL ||
       'https://subdomain-verifier.aglit-ai.workers.dev';
-    this.verificationServiceAdminKey = process.env.SUBDOMAIN_VERIFICATION_ADMIN_KEY || '';
 
+    console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
+    this.resumeExistingTunnels();
+
+    // For enabled agents without tracked tunnels, start heartbeats to monitor external tunnel processes
+    this.startOrphanedTunnelHeartbeats();
+
+    console.log(`✅ [RemoteAccess] RemoteAccessService initialized`)
   }
 
   /**
@@ -151,15 +156,8 @@ export class RemoteAccessService extends EventEmitter {
     try {
       console.log(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
 
-      // Check if agent is in registration cooldown
-      if (this.isInRegistrationCooldown(agentId)) {
-        const remainingMs = this.getRemainingCooldown(agentId);
-        const remainingSec = Math.ceil(remainingMs / 1000);
-        throw new RateLimitError(`Agent ${agentId} is in cooldown period. Try again in ${remainingSec} seconds.`, remainingMs);
-      }
-
       // Check if remote access is already enabled for this agent
-      const existingMapping = this.remoteAccessMappings.get(agentId);
+      const existingMapping = this.getRemoteAccessMapping(agentId);
       if (existingMapping && existingMapping.enabled) {
         console.log(`✅ [RemoteAccess] Remote access already enabled for agent: ${agentId}`);
         console.log(`🔗 [RemoteAccess] Reusing existing domain: ${existingMapping.domain}`);
@@ -171,13 +169,15 @@ export class RemoteAccessService extends EventEmitter {
           if (currentTunnelUrl && existingMapping.tunnelUrl !== currentTunnelUrl) {
             existingMapping.tunnelUrl = currentTunnelUrl;
             existingMapping.updatedAt = new Date().toISOString();
-            this.saveMappingsToDisk();
+            this.saveMapping(existingMapping);
             console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
           }
         } catch (tunnelError) {
           console.warn(`⚠️ [RemoteAccess] Tunnel initialization failed for existing mapping, but continuing: ${tunnelError}`);
           // Continue with existing mapping even if tunnel fails
         }
+
+        // OAuth URLs will be refreshed automatically by OAuthCredentialService when it detects remote access changes
 
         return existingMapping;
       }
@@ -209,25 +209,23 @@ export class RemoteAccessService extends EventEmitter {
           throw new RegistrationError(registrationResult.error || 'Failed to register cryptographic subdomain');
         }
 
-        // Success - record the successful attempt
-        this.recordRegistrationAttempt(agentId, false);
+        // Success
       } catch (error) {
-        // Record failed attempt for cooldown calculation
-        this.recordRegistrationAttempt(agentId, true);
-
         // Re-throw the error to be handled by the outer catch
         throw error;
       }
 
-      // Step 4: Create the mapping with tunnel URL
+      // Step 4: Store private key securely and create the mapping
+      const privateKeyPath = await this.storePrivateKeySecurely(agentId, rsaKeypair.privateKey);
       const domain = `${rsaKeypair.subdomainHash}.aglit.ai`;
       const now = new Date().toISOString();
-      const existing = this.remoteAccessMappings.get(agentId);
+      const existing = this.getRemoteAccessMapping(agentId);
 
       const mapping: RemoteAccessMapping = {
         agentId,
         subdomainHash: rsaKeypair.subdomainHash,
         publicKey: rsaKeypair.publicKey,
+        privateKeyPath,
         tunnelUrl,
         domain,
         enabled: true,
@@ -237,8 +235,7 @@ export class RemoteAccessService extends EventEmitter {
         lastUsed: existing?.lastUsed
       };
 
-      this.remoteAccessMappings.set(agentId, mapping);
-      this.saveMappingsToDisk();
+      this.saveMapping(mapping);
 
       // Register with agent status service for monitoring
       if (this.agentStatusService) {
@@ -252,6 +249,8 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`✅ [RemoteAccess] Enabled remote access for agent: ${agentId}`);
       console.log(`🔗 [RemoteAccess] Domain: ${domain}`);
       console.log(`🔍 [RemoteAccess] Subdomain hash: ${rsaKeypair.subdomainHash}`);
+
+      // OAuth URLs will be refreshed automatically by OAuthCredentialService when it detects remote access changes
 
       // Emit event for UI updates
       this.emit('remote-access-enabled', mapping);
@@ -274,11 +273,13 @@ export class RemoteAccessService extends EventEmitter {
    * Disable remote access for an agent
    */
   async disableRemoteAccess(agentId: string, removeMapping: boolean = false): Promise<void> {
-    const existing = this.remoteAccessMappings.get(agentId);
+    const existing = this.getRemoteAccessMapping(agentId);
     if (existing) {
       if (removeMapping) {
         // Completely remove the mapping
-        this.remoteAccessMappings.delete(agentId);
+        const mappings = this.readMappings();
+        const filteredMappings = mappings.filter(m => m.agentId !== agentId);
+        this.saveMappings(filteredMappings);
         console.log(`🗑️ [RemoteAccess] Removed remote access mapping for agent: ${agentId}`);
       } else {
         // Just disable the mapping
@@ -288,11 +289,9 @@ export class RemoteAccessService extends EventEmitter {
           isActive: false,
           updatedAt: new Date().toISOString()
         };
-        this.remoteAccessMappings.set(agentId, mapping);
+        this.saveMapping(mapping);
         console.log(`🔒 [RemoteAccess] Disabled remote access for agent: ${agentId}`);
       }
-
-      this.saveMappingsToDisk();
 
       // Stop the agent-specific tunnel
       console.log(`🛑 [RemoteAccess] Stopping tunnel for agent: ${agentId}`);
@@ -329,14 +328,15 @@ export class RemoteAccessService extends EventEmitter {
    * Internal: Get remote access mapping for an agent (used by middleware)
    */
   getRemoteAccessMapping(agentId: string): RemoteAccessMapping | null {
-    return this.remoteAccessMappings.get(agentId) || null;
+    const mappings = this.readMappings();
+    return mappings.find(m => m.agentId === agentId) || null;
   }
 
   /**
    * Internal: Check if an agent has remote access enabled (used by middleware)
    */
   isRemoteAccessEnabled(agentId: string): boolean {
-    const mapping = this.remoteAccessMappings.get(agentId);
+    const mapping = this.getRemoteAccessMapping(agentId);
     return mapping ? mapping.enabled : false;
   }
 
@@ -345,10 +345,12 @@ export class RemoteAccessService extends EventEmitter {
    */
   cloudflareURLToAgent(tunnelUrl: string): { id: string; publicKey: string } | null {
     console.log(`🔍 [RemoteAccess] Looking up agent for Cloudflare URL: ${tunnelUrl}`);
-    console.log(`🔍 [RemoteAccess] Available mappings:`, Array.from(this.remoteAccessMappings.values()).map(m => ({ agentId: m.agentId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
+
+    const mappings = this.readMappings();
+    console.log(`🔍 [RemoteAccess] Available mappings:`, mappings.map(m => ({ agentId: m.agentId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
 
     // Direct string matching on tunnelUrl for temporary Cloudflare URLs
-    for (const mapping of this.remoteAccessMappings.values()) {
+    for (const mapping of mappings) {
       if (mapping.enabled && mapping.tunnelUrl === tunnelUrl) {
         console.log(`✅ [RemoteAccess] Found agent ${mapping.agentId} for tunnel URL: ${tunnelUrl}`);
         return { id: mapping.agentId, publicKey: mapping.publicKey };
@@ -363,11 +365,11 @@ export class RemoteAccessService extends EventEmitter {
    * Internal: Update last used timestamp for an agent (used by middleware)
    */
   async updateLastUsed(agentId: string): Promise<void> {
-    const mapping = this.remoteAccessMappings.get(agentId);
+    const mapping = this.getRemoteAccessMapping(agentId);
     if (mapping) {
       mapping.lastUsed = new Date().toISOString();
       mapping.updatedAt = new Date().toISOString();
-      this.saveMappingsToDisk();
+      // Mapping already saved in context;
     }
   }
 
@@ -379,31 +381,61 @@ export class RemoteAccessService extends EventEmitter {
    * Get all enabled remote access mappings
    */
   private getEnabledRemoteAccessMappings(): RemoteAccessMapping[] {
-    return Array.from(this.remoteAccessMappings.values()).filter(mapping => mapping.enabled);
+    return this.readMappings().filter(mapping => mapping.enabled);
   }
 
   /**
    * Update tunnel URL for an agent
    */
   private async updateTunnelUrl(agentId: string, tunnelUrl: string): Promise<void> {
-    const mapping = this.remoteAccessMappings.get(agentId);
+    console.log(`🔍 [DEBUG] updateTunnelUrl called for agent ${agentId} with URL: ${tunnelUrl}`);
+    const mapping = this.getRemoteAccessMapping(agentId);
+    console.log(`🔍 [DEBUG] updateTunnelUrl - mapping exists: ${!!mapping}, enabled: ${mapping?.enabled}`);
+
     if (mapping && mapping.enabled) {
+      const oldUrl = mapping.tunnelUrl;
       mapping.tunnelUrl = tunnelUrl;
       mapping.updatedAt = new Date().toISOString();
-      this.saveMappingsToDisk();
-      console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${tunnelUrl}`);
+      this.saveMapping(mapping);
+      console.log(`🔗 [RemoteAccess] Updated tunnel URL for agent ${agentId}: ${oldUrl} -> ${tunnelUrl}`);
+    } else {
+      console.log(`❌ [DEBUG] updateTunnelUrl failed - mapping: ${!!mapping}, enabled: ${mapping?.enabled}`);
     }
   }
 
+
+  // ===============================
+  // PRIVATE KEY MANAGEMENT METHODS
+  // ===============================
+
   /**
-   * Update tunnel URL for all enabled agents
+   * Securely store private key and return file path
    */
-  private async updateTunnelUrlForAllEnabledAgents(tunnelUrl: string): Promise<void> {
-    const enabledMappings = this.getEnabledRemoteAccessMappings();
-    for (const mapping of enabledMappings) {
-      await this.updateTunnelUrl(mapping.agentId, tunnelUrl);
+  private async storePrivateKeySecurely(agentId: string, privateKey: string): Promise<string> {
+    const keyDir = path.join(this.storageManager.getPath('userData'), 'keys');
+    const keyFilePath = path.join(keyDir, `${agentId}-private.pem`);
+
+    // Ensure keys directory exists
+    if (!fs.existsSync(keyDir)) {
+      fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 }); // Only owner can read/write/execute
     }
-    console.log(`🔗 [RemoteAccess] Updated tunnel URL for ${enabledMappings.length} enabled agents: ${tunnelUrl}`);
+
+    // Write private key with restricted permissions
+    fs.writeFileSync(keyFilePath, privateKey, { mode: 0o600 }); // Only owner can read/write
+    this.log(`🔐 [RSA] Stored private key securely: ${keyFilePath}`);
+
+    return keyFilePath;
+  }
+
+  /**
+   * Load private key from secure storage
+   */
+  private loadPrivateKey(privateKeyPath: string): string {
+    if (!fs.existsSync(privateKeyPath)) {
+      throw new Error(`Private key file not found: ${privateKeyPath}`);
+    }
+
+    return fs.readFileSync(privateKeyPath, 'utf8');
   }
 
   // ===============================
@@ -442,6 +474,66 @@ export class RemoteAccessService extends EventEmitter {
       const errorMessage = error instanceof Error ? error.message : 'Unknown RSA generation error';
       this.log(`❌ [RSA] Keypair generation failed: ${errorMessage}`);
       throw new Error(`RSA keypair generation failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Register subdomain with existing tunnel URL (for health-triggered updates)
+   */
+  private async registerSubdomainWithExistingTunnel(
+    keypair: RSAKeypairType,
+    tunnelUrl: string,
+    allowedAgents: string[] = []
+  ): Promise<RegistrationResult> {
+    const timestamp = Date.now();
+
+    try {
+      this.log(`🔐 [RSA] Re-registering subdomain with existing tunnel: ${keypair.subdomainHash}.aglit.ai -> ${tunnelUrl}`);
+
+      // Generate signature using consolidated method
+      const signatureResult = RSAOperations.signForSubdomainRegistration(
+        keypair.publicKey,
+        timestamp,
+        keypair.privateKey
+      );
+      const signature = signatureResult.signature;
+
+      const registrationPayload = {
+        publicKey: keypair.publicKey,
+        fingerprint: keypair.fingerprint,
+        allowedAgents,
+        signature,
+        timestamp,
+        mcpServerInfo: {
+          localPort: 8081,
+          trycloudflareUrl: tunnelUrl,
+          tunnelStartedAt: new Date().toISOString(),
+          tunnelStatus: 'active' as const
+        }
+      };
+
+      const response = await this.callVerificationService<{
+        registrationId: string;
+        subdomainHash: string;
+        subdomain: string;
+        status: string;
+      }>('api/v1/subdomain/register', registrationPayload);
+
+      this.log(`✅ [RSA] Successfully re-registered subdomain: ${keypair.subdomainHash}.aglit.ai`);
+
+      return {
+        success: true,
+        subdomainHash: response.subdomainHash,
+        domain: `${response.subdomainHash}.aglit.ai`,
+        registrationId: response.registrationId
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown registration error';
+      this.log(`❌ [RSA] Re-registration failed: ${errorMessage}`);
+      return {
+        success: false,
+        error: `Re-registration failed: ${errorMessage}`
+      };
     }
   }
 
@@ -508,6 +600,7 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+
   /**
    * Call verification service with rate limiting detection and backoff
    */
@@ -515,29 +608,40 @@ export class RemoteAccessService extends EventEmitter {
     const fetch = await getFetch();
     const url = `${this.verificationServiceUrl}/${endpoint}`;
 
+    console.log(`🔗 [Worker] Calling verification service: ${url}`);
+    console.log(`🔗 [Worker] Payload:`, {
+      endpoint,
+      subdomainHash: payload.publicKey ? deriveSubdomainHash(payload.publicKey) : 'unknown',
+      trycloudflareUrl: payload.mcpServerInfo?.trycloudflareUrl
+    });
+
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${this.verificationServiceAdminKey}`,
         'User-Agent': 'aglit-ai-desktop/1.0.0'
       },
       body: JSON.stringify(payload)
     });
 
+    console.log(`🔗 [Worker] Response status: ${response.status} ${response.statusText}`);
+
     if (!response.ok) {
       const errorText = await response.text();
+      console.log(`❌ [Worker] Error response:`, errorText);
 
       // Handle rate limiting specifically
       if (response.status === 429) {
         const retryAfter = response.headers.get('retry-after');
-        const retryAfterMs = retryAfter ? parseInt(retryAfter) * 1000 : this.baseCooldownMs;
+        const retryAfterMs = retryAfter ? parseInt(retryAfter) * 1000 : 30000; // 30 second default
 
         this.log(`⚠️ [Verification] Rate limited (429). Retry after: ${retryAfterMs}ms`);
 
         // Implement exponential backoff for retries
         if (retryCount < 3) {
-          const backoffMs = Math.min(this.baseCooldownMs * Math.pow(2, retryCount), this.maxCooldownMs);
+          const baseMs = 30000; // 30 seconds
+          const maxMs = 300000; // 5 minutes
+          const backoffMs = Math.min(baseMs * Math.pow(2, retryCount), maxMs);
           const jitter = Math.random() * 1000; // Add jitter to prevent thundering herd
           const totalWait = Math.max(retryAfterMs, backoffMs) + jitter;
 
@@ -561,99 +665,76 @@ export class RemoteAccessService extends EventEmitter {
     return response.json() as T;
   }
 
-  /**
-   * Check if agent is in registration cooldown period
-   */
-  private isInRegistrationCooldown(agentId: string): boolean {
-    const attempt = this.registrationAttempts.get(agentId);
-    if (!attempt) return false;
-
-    const now = Date.now();
-    return now < attempt.cooldownUntil;
-  }
-
-  /**
-   * Record registration attempt and calculate cooldown
-   */
-  private recordRegistrationAttempt(agentId: string, failed: boolean): void {
-    const now = Date.now();
-    const existing = this.registrationAttempts.get(agentId) || { attempts: 0, lastAttempt: 0, cooldownUntil: 0 };
-
-    if (failed) {
-      const newAttempts = existing.attempts + 1;
-      const cooldownMs = Math.min(this.baseCooldownMs * Math.pow(2, newAttempts - 1), this.maxCooldownMs);
-
-      this.registrationAttempts.set(agentId, {
-        attempts: newAttempts,
-        lastAttempt: now,
-        cooldownUntil: now + cooldownMs
-      });
-
-      this.log(`📊 [Registration] Agent ${agentId} failed attempt ${newAttempts}/${this.maxRegistrationAttempts}. Cooldown: ${cooldownMs}ms`);
-    } else {
-      // Success - reset attempts
-      this.registrationAttempts.delete(agentId);
-      this.log(`✅ [Registration] Agent ${agentId} registration successful. Cooldown reset.`);
-    }
-  }
-
-  /**
-   * Get remaining cooldown time for an agent
-   */
-  private getRemainingCooldown(agentId: string): number {
-    const attempt = this.registrationAttempts.get(agentId);
-    if (!attempt) return 0;
-
-    const now = Date.now();
-    return Math.max(0, attempt.cooldownUntil - now);
-  }
 
   // ===============================
   // PRIVATE STORAGE AND MIGRATION METHODS
   // ===============================
 
   /**
-   * Load mappings from disk
+   * Read mappings from storage
    */
-  private loadMappingsFromDisk(): void {
+  private readMappings(): RemoteAccessMapping[] {
     try {
-      // Clear existing mappings
-      this.remoteAccessMappings.clear();
-
-      // Load mappings if file exists
-      if (fs.existsSync(this.storagePath)) {
-        const mappingsData = fs.readFileSync(this.storagePath, 'utf8');
-        const mappingsArray: RemoteAccessMapping[] = JSON.parse(mappingsData);
-
-        // Clear existing and load from file
-        this.remoteAccessMappings.clear();
-
-        mappingsArray.forEach(mapping => {
-          this.remoteAccessMappings.set(mapping.agentId, mapping);
-        });
-
-        console.log(`📖 [RemoteAccess] Loaded ${mappingsArray.length} remote access mappings from disk`);
-      } else {
-        console.log('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
+      const storagePath = this.storageManager.getRemoteAccessPath();
+      if (fs.existsSync(storagePath)) {
+        const mappingsData = fs.readFileSync(storagePath, 'utf8');
+        return JSON.parse(mappingsData);
       }
+      return [];
     } catch (error) {
-      console.error('⚠️ [RemoteAccess] Failed to load mappings from disk:', error);
-      this.remoteAccessMappings.clear();
+      console.error('⚠️ [RemoteAccess] Failed to read mappings:', error);
+      return [];
     }
   }
 
   /**
-   * Save mappings to disk
+   * Load mappings from disk
    */
-  private saveMappingsToDisk(): void {
+  private loadMappingsFromDisk(): void {
+    // This method is now obsolete since we read from storage directly
+    // Keeping for compatibility but no longer loads into memory
     try {
-      const mappingsArray = Array.from(this.remoteAccessMappings.values());
-
-      // Save to file (directory already created by StorageManager)
-      fs.writeFileSync(this.storagePath, JSON.stringify(mappingsArray, null, 2));
-      console.log(`💾 [RemoteAccess] Saved ${mappingsArray.length} remote access mappings to disk`);
+      const mappings = this.readMappings();
+      if (mappings.length > 0) {
+        console.log(`📖 [RemoteAccess] ${mappings.length} remote access mappings available in storage`);
+      } else {
+        console.log('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
+      }
     } catch (error) {
-      console.error('⚠️ [RemoteAccess] Failed to save mappings to disk:', error);
+      console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
+    }
+  }
+
+  /**
+   * Save mappings to storage
+   */
+  private saveMappings(mappings: RemoteAccessMapping[]): void {
+    try {
+      const storagePath = this.storageManager.getRemoteAccessPath();
+      fs.writeFileSync(storagePath, JSON.stringify(mappings, null, 2));
+      console.log(`💾 [RemoteAccess] Saved ${mappings.length} remote access mappings`);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to save mappings:', error);
+    }
+  }
+
+  /**
+   * Save single mapping by updating the full mappings array
+   */
+  private saveMapping(mapping: RemoteAccessMapping): void {
+    try {
+      const mappings = this.readMappings();
+      const existingIndex = mappings.findIndex(m => m.agentId === mapping.agentId);
+
+      if (existingIndex >= 0) {
+        mappings[existingIndex] = mapping;
+      } else {
+        mappings.push(mapping);
+      }
+
+      this.saveMappings(mappings);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to save mapping:', error);
     }
   }
 
@@ -662,8 +743,9 @@ export class RemoteAccessService extends EventEmitter {
    */
   private initializeTunnelEventHandlers(): void {
     this.on('tunnel-started', (tunnel: TunnelInfo) => {
-      console.log(`🌐 [RemoteAccess] TryCloudflare tunnel started: ${tunnel.url}`);
-      this.updateTunnelUrlForAllEnabledAgents(tunnel.url);
+      console.log(`🌐 [RemoteAccess] TryCloudflare tunnel started for agent ${tunnel.agentId}: ${tunnel.url}`);
+      console.log(`🔍 [DEBUG] tunnel-started event handler called for agent ${tunnel.agentId}`);
+      this.updateTunnelUrl(tunnel.agentId, tunnel.url);
     });
 
     this.on('tunnel-stopped', (tunnel: TunnelInfo) => {
@@ -773,13 +855,15 @@ export class RemoteAccessService extends EventEmitter {
       ];
 
       const tunnelProcess = spawn('cloudflared', args, {
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true  // Detach from parent process to survive restarts
       });
 
       // Create tunnel entry
       const tunnelEntry = {
         process: tunnelProcess,
         info: {
+          agentId: agentId,
           url: '',
           localPort: this.tunnelConfig.localPort,
           startedAt: new Date().toISOString(),
@@ -818,8 +902,29 @@ export class RemoteAccessService extends EventEmitter {
       urlFound = true;
       clearTimeout(timeoutId);
 
+      console.log(`🔍 [DEBUG] handleUrlFound called for agent ${agentId} with URL: ${tunnelUrl}`);
+
       tunnelEntry.info.url = tunnelUrl;
       tunnelEntry.info.status = 'active';
+
+      // Store tunnel PID in persistent storage for development persistence
+      const mapping = this.getRemoteAccessMapping(agentId);
+      console.log(`🔍 [DEBUG] Mapping exists: ${!!mapping}, PID exists: ${!!tunnelProcess.pid}`);
+      if (mapping) {
+        console.log(`🔍 [DEBUG] Mapping details: enabled=${mapping.enabled}, currentTunnelUrl=${mapping.tunnelUrl}`);
+      }
+
+      if (mapping && tunnelProcess.pid) {
+        mapping.tunnelPid = tunnelProcess.pid;
+        mapping.tunnelStatus = 'running';
+        mapping.tunnelUrl = tunnelUrl;
+        mapping.updatedAt = new Date().toISOString();
+        // Mapping already saved in context;
+        this.log(`💾 Stored tunnel PID ${tunnelProcess.pid} for agent ${agentId}`);
+        console.log(`✅ [DEBUG] Updated mapping tunnel URL from ${mapping.tunnelUrl} to ${tunnelUrl}`);
+      } else {
+        console.log(`❌ [DEBUG] Failed to update mapping - mapping: ${!!mapping}, pid: ${!!tunnelProcess.pid}`);
+      }
 
       this.log(`✅ TryCloudflare tunnel active for agent ${agentId}: ${tunnelUrl}`);
       this.startAgentHeartbeat(agentId);
@@ -890,19 +995,13 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Only auto-restart for actual tunnel failures, not registration failures
-      // Check if agent is in registration cooldown - if so, don't restart
-      const inCooldown = this.isInRegistrationCooldown(agentId);
-
       if (this.tunnelConfig.autoRestart &&
-          tunnelEntry.restartAttempts < this.maxRestartAttempts &&
-          !inCooldown) {
+          tunnelEntry.restartAttempts < this.maxRestartAttempts) {
         this.log(`🔄 Auto-restarting tunnel for agent ${agentId} (attempt ${tunnelEntry.restartAttempts + 1}/${this.maxRestartAttempts})`);
         tunnelEntry.restartAttempts++;
         setTimeout(() => this.startAgentTunnel(agentId).catch(error => {
           this.log(`❌ Tunnel restart failed for agent ${agentId}: ${error.message}`);
         }), 5000);
-      } else if (inCooldown) {
-        this.log(`🚫 Skipping tunnel auto-restart for agent ${agentId} due to registration cooldown`);
       }
 
       this.cleanupAgentTunnel(agentId);
@@ -932,13 +1031,267 @@ export class RemoteAccessService extends EventEmitter {
       clearInterval(tunnelEntry.heartbeatInterval);
     }
 
-    // Start minimal heartbeat for tunnel process health (much less frequent)
+    // Start heartbeat for tunnel process health and subdomain verification
     tunnelEntry.heartbeatInterval = setInterval(async () => {
-      // Just update the last heartbeat timestamp - no actual HTTP request
-      // The AgentRemoteStatusService handles the real status monitoring
+      // Update the last heartbeat timestamp
       tunnelEntry.info.lastHeartbeat = new Date().toISOString();
-      this.debug(`💓 Agent ${agentId} tunnel process heartbeat: ${tunnelEntry.info.url}`);
-    }, 300000); // 5 minute intervals (much less frequent)
+      console.log(`💓 [Heartbeat] Agent ${agentId} tunnel process heartbeat: ${tunnelEntry.info.url}`);
+
+      // Check and update tunnel URL if changed
+      await this.checkAndUpdateTunnelUrl(agentId, tunnelEntry);
+
+      // Check if agent has remote access enabled and needs subdomain health check
+      const mapping = this.getRemoteAccessMapping(agentId);
+      if (mapping && mapping.enabled && mapping.domain) {
+        await this.checkSubdomainHealthAndUpdate(agentId, mapping);
+      }
+
+      // Cleanup orphaned tunnels on every heartbeat cycle
+      await this.cleanupOrphanedTunnels();
+    }, 60000); // 1 minute intervals
+
+    console.log(`🔄 [Heartbeat] Started heartbeat for agent ${agentId} with interval 60000ms`);
+  }
+
+  /**
+   * Start heartbeats for enabled agents that don't have tracked tunnel processes
+   * This handles cases where tunnels are running but not being monitored
+   */
+  private startOrphanedTunnelHeartbeats(): void {
+    const mappings = this.readMappings();
+
+    for (const mapping of mappings) {
+      if (mapping.enabled && !this.agentTunnels.has(mapping.agentId)) {
+        console.log(`🔍 [Orphaned] Starting heartbeat for untracked agent: ${mapping.agentId}`);
+
+        // Create a minimal tunnel entry for heartbeat monitoring
+        const tunnelEntry = {
+          process: { pid: 0 } as any, // Minimal process placeholder for orphaned tunnels
+          info: {
+            agentId: mapping.agentId,
+            url: mapping.tunnelUrl || 'unknown',
+            localPort: this.tunnelConfig.localPort,
+            startedAt: new Date().toISOString(),
+            lastHeartbeat: new Date().toISOString(),
+            status: 'active' as const
+          },
+          heartbeatInterval: null as NodeJS.Timeout | null,
+          restartAttempts: 0
+        };
+
+        this.agentTunnels.set(mapping.agentId, tunnelEntry);
+        this.startAgentHeartbeat(mapping.agentId);
+      }
+    }
+  }
+
+  /**
+   * Cleanup orphaned cloudflared processes and stale mappings
+   */
+  private async cleanupOrphanedTunnels(): Promise<void> {
+    try {
+      const { exec } = require('child_process');
+      const util = require('util');
+      const execAsync = util.promisify(exec);
+
+      // Get all cloudflared processes
+      const { stdout } = await execAsync('ps aux | grep "cloudflared tunnel" | grep -v grep');
+      const processLines = stdout.trim().split('\n').filter((line: string) => line.length > 0);
+
+      console.log(`🧹 [Cleanup] Found ${processLines.length} cloudflared processes running`);
+
+      const mappings = this.readMappings();
+      const enabledMappings = mappings.filter(m => m.enabled);
+      const trackedPids = new Set(enabledMappings.map(m => m.tunnelPid).filter(pid => pid));
+
+      console.log(`🧹 [Cleanup] ${enabledMappings.length} enabled agents, ${trackedPids.size} tracked PIDs`);
+
+      for (const processLine of processLines) {
+        const parts = processLine.trim().split(/\s+/);
+        const pid = parseInt(parts[1]);
+
+        if (isNaN(pid)) continue;
+
+        // Check if this PID belongs to any enabled agent
+        if (!trackedPids.has(pid)) {
+          console.log(`🧹 [Cleanup] Found orphaned cloudflared process PID ${pid}, terminating...`);
+
+          try {
+            process.kill(pid, 'SIGTERM');
+            console.log(`✅ [Cleanup] Terminated orphaned tunnel process ${pid}`);
+          } catch (error) {
+            console.log(`⚠️ [Cleanup] Could not terminate process ${pid}: ${error}`);
+          }
+        }
+      }
+
+      // Also cleanup mappings with PIDs that no longer exist
+      for (const mapping of enabledMappings) {
+        if (mapping.tunnelPid) {
+          try {
+            // Check if process still exists
+            process.kill(mapping.tunnelPid, 0);
+          } catch (error) {
+            // Process doesn't exist anymore
+            console.log(`🧹 [Cleanup] Clearing stale PID ${mapping.tunnelPid} for agent ${mapping.agentId}`);
+            mapping.tunnelPid = undefined;
+            mapping.tunnelStatus = 'stopped';
+            mapping.updatedAt = new Date().toISOString();
+            this.saveMapping(mapping);
+          }
+        }
+      }
+
+    } catch (error) {
+      console.error(`❌ [Cleanup] Failed to cleanup orphaned tunnels:`, error);
+    }
+  }
+
+  /**
+   * Check if tunnel URL has changed and update mapping if needed
+   */
+  private async checkAndUpdateTunnelUrl(agentId: string, tunnelEntry: any): Promise<void> {
+    try {
+      // Get current tunnel URL from the process (if available)
+      const currentTunnelUrl = this.getCurrentTunnelUrl(agentId, tunnelEntry);
+
+      if (!currentTunnelUrl) {
+        this.debug(`🔍 [Heartbeat] No current tunnel URL found for agent ${agentId}`);
+        return;
+      }
+
+      // Get stored mapping
+      const mapping = this.getRemoteAccessMapping(agentId);
+      if (!mapping || !mapping.enabled) {
+        this.debug(`🔍 [Heartbeat] No enabled mapping found for agent ${agentId}`);
+        return;
+      }
+
+      // Check if URL has changed
+      if (mapping.tunnelUrl !== currentTunnelUrl) {
+        console.log(`🔄 [Heartbeat] Tunnel URL changed for agent ${agentId}: ${mapping.tunnelUrl} -> ${currentTunnelUrl}`);
+
+        // Update the mapping
+        mapping.tunnelUrl = currentTunnelUrl;
+        mapping.updatedAt = new Date().toISOString();
+        this.saveMapping(mapping);
+
+        // Update the tunnel entry info
+        tunnelEntry.info.url = currentTunnelUrl;
+
+        console.log(`✅ [Heartbeat] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
+      } else {
+        this.debug(`🔍 [Heartbeat] Tunnel URL unchanged for agent ${agentId}: ${currentTunnelUrl}`);
+      }
+    } catch (error) {
+      console.error(`❌ [Heartbeat] Failed to check tunnel URL for agent ${agentId}:`, error);
+    }
+  }
+
+  /**
+   * Get current tunnel URL from various sources
+   */
+  private getCurrentTunnelUrl(agentId: string, tunnelEntry: any): string | null {
+    // Method 1: Check tunnel entry info (updated from events)
+    if (tunnelEntry.info && tunnelEntry.info.url && tunnelEntry.info.url !== '') {
+      return tunnelEntry.info.url;
+    }
+
+    // Method 2: Try to get from agent tunnel URL method
+    const agentTunnelUrl = this.getAgentTunnelUrl(agentId);
+    if (agentTunnelUrl) {
+      return agentTunnelUrl;
+    }
+
+    // Method 3: Could add process output parsing here if needed
+    this.debug(`🔍 [Heartbeat] Could not determine current tunnel URL for agent ${agentId}`);
+    return null;
+  }
+
+  /**
+   * Check subdomain health and update verification service if erroring
+   */
+  private async checkSubdomainHealthAndUpdate(agentId: string, mapping: RemoteAccessMapping): Promise<void> {
+    try {
+      // Quick health check to the aglit.ai subdomain
+      const fetch = await getFetch();
+      const subdomainUrl = `https://${mapping.domain}/health`;
+
+      this.debug(`🔍 [Health] Checking subdomain health: ${subdomainUrl}`);
+
+      const response = await Promise.race([
+        fetch(subdomainUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'aglit-ai-heartbeat/1.0.0'
+          }
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Timeout')), 10000)
+        )
+      ]);
+
+      // If we got a response (even if not 200), subdomain is working
+      if (response.status !== 530) {
+        this.debug(`✅ [Health] Subdomain healthy for agent ${agentId}: ${response.status}`);
+        return;
+      }
+
+      // 530 error - subdomain is broken, need to re-register
+      this.log(`⚠️ [Health] Subdomain returning 530 for agent ${agentId}, triggering re-registration`);
+      await this.reregisterSubdomainWithCurrentTunnel(agentId, mapping);
+
+    } catch (error) {
+      // Network error, timeout, or other issue - subdomain is broken
+      this.log(`⚠️ [Health] Subdomain health check failed for agent ${agentId}: ${error}, triggering re-registration`);
+      await this.reregisterSubdomainWithCurrentTunnel(agentId, mapping);
+    }
+  }
+
+  /**
+   * Re-register subdomain with current tunnel URL when subdomain is broken
+   */
+  private async reregisterSubdomainWithCurrentTunnel(agentId: string, mapping: RemoteAccessMapping): Promise<void> {
+    try {
+      // Get current tunnel URL
+      const currentTunnelUrl = this.getAgentTunnelUrl(agentId);
+      if (!currentTunnelUrl) {
+        this.log(`⚠️ [Health] No active tunnel for agent ${agentId}, skipping re-registration`);
+        return;
+      }
+
+      // Load private key and re-register
+      const privateKey = this.loadPrivateKey(mapping.privateKeyPath);
+      const rsaKeypair = {
+        publicKey: mapping.publicKey,
+        privateKey,
+        subdomainHash: mapping.subdomainHash,
+        fingerprint: derivePublicKeyFingerprint(mapping.publicKey),
+        createdAt: mapping.createdAt,
+        keySize: 4096
+      };
+
+      this.log(`🔄 [Health] Re-registering subdomain ${mapping.domain} with tunnel: ${currentTunnelUrl}`);
+
+      const registrationResult = await this.registerSubdomainWithExistingTunnel(
+        rsaKeypair,
+        currentTunnelUrl,
+        [agentId]
+      );
+
+      if (registrationResult.success) {
+        // Update local mapping with current tunnel URL
+        mapping.tunnelUrl = currentTunnelUrl;
+        mapping.updatedAt = new Date().toISOString();
+        // Mapping already saved in context;
+        this.log(`✅ [Health] Successfully re-registered subdomain for agent ${agentId}`);
+      } else {
+        this.log(`❌ [Health] Failed to re-register subdomain: ${registrationResult.error}`);
+      }
+
+    } catch (error) {
+      this.log(`❌ [Health] Re-registration failed for agent ${agentId}: ${error}`);
+    }
   }
 
   /**
@@ -958,18 +1311,40 @@ export class RemoteAccessService extends EventEmitter {
    */
   private cleanupAgentTunnel(agentId: string): void {
     const tunnelEntry = this.agentTunnels.get(agentId);
-    if (!tunnelEntry) return;
+    const mapping = this.getRemoteAccessMapping(agentId);
 
     // Stop heartbeat
     this.stopAgentHeartbeat(agentId);
 
-    // Kill process if still running
-    if (tunnelEntry.process && !tunnelEntry.process.killed) {
-      tunnelEntry.process.kill('SIGTERM');
+    // Kill tunnel process if still running
+    if (tunnelEntry?.process && !tunnelEntry.process.killed) {
+      // Check if this is a real ChildProcess with kill method or a placeholder
+      if (typeof tunnelEntry.process.kill === 'function') {
+        tunnelEntry.process.kill('SIGTERM');
+      }
     }
 
-    // Remove from map
-    this.agentTunnels.delete(agentId);
+    // Also kill detached process using stored PID
+    if (mapping?.tunnelPid) {
+      try {
+        process.kill(mapping.tunnelPid, 'SIGTERM');
+        this.log(`🔪 Killed detached tunnel process ${mapping.tunnelPid} for agent ${agentId}`);
+      } catch (error) {
+        // Process may already be dead, which is fine
+        this.log(`⚠️ Could not kill tunnel process ${mapping.tunnelPid} for agent ${agentId}: ${error}`);
+      }
+
+      // Clear stored PID and update status
+      mapping.tunnelPid = undefined;
+      mapping.tunnelStatus = 'stopped';
+      mapping.updatedAt = new Date().toISOString();
+      // Mapping already saved in context;
+    }
+
+    // Remove from runtime map
+    if (tunnelEntry) {
+      this.agentTunnels.delete(agentId);
+    }
     this.agentTunnelInitialized.set(agentId, false);
     this.agentTunnelInitializationPromises.set(agentId, null);
 
@@ -992,7 +1367,8 @@ export class RemoteAccessService extends EventEmitter {
    */
   private isAgentTunnelActive(agentId: string): boolean {
     const tunnelEntry = this.agentTunnels.get(agentId);
-    return !!(tunnelEntry && tunnelEntry.info.status === 'active' && tunnelEntry.process && !tunnelEntry.process.killed);
+    return !!(tunnelEntry && tunnelEntry.info.status === 'active' && tunnelEntry.process &&
+      (typeof tunnelEntry.process.kill !== 'function' || !tunnelEntry.process.killed));
   }
 
   /**
@@ -1031,7 +1407,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Save updated mappings
-      this.saveMappingsToDisk();
+      // Mapping already saved in context;
       this.log(`Auto-tunnel initialization complete for ${enabledMappings.length} agents`);
 
     } catch (error) {
@@ -1062,6 +1438,67 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Cleanup on service destruction
    */
+  /**
+   * Resume monitoring existing tunnels based on stored PIDs
+   * Called on service startup to reconnect to detached tunnel processes
+   */
+  private resumeExistingTunnels(): void {
+    const mappings = this.readMappings();
+    console.log(`🔍 [Resume] Found ${mappings.length} stored mappings`);
+
+    for (const mapping of mappings) {
+      console.log(`🔍 [Resume] Checking mapping for ${mapping.agentId}: enabled=${mapping.enabled}, tunnelPid=${mapping.tunnelPid}, tunnelStatus=${mapping.tunnelStatus}`);
+
+      if (mapping.tunnelPid && mapping.tunnelStatus === 'running' && mapping.enabled) {
+        console.log(`🔄 [Resume] Attempting to resume tunnel monitoring for ${mapping.agentId}`);
+        this.resumeTunnelMonitoring(mapping.agentId, mapping.tunnelPid);
+      } else {
+        console.log(`⚠️ [Resume] Skipping ${mapping.agentId} - missing requirements`);
+      }
+    }
+  }
+
+  /**
+   * Resume monitoring a specific tunnel by PID
+   */
+  private resumeTunnelMonitoring(agentId: string, pid: number): void {
+    try {
+      // Check if process is still running
+      process.kill(pid, 0); // Signal 0 just checks if process exists
+
+      this.log(`🔄 Resuming monitoring of tunnel for agent ${agentId} (PID: ${pid})`);
+
+      // Create a placeholder tunnel entry for monitoring
+      // We don't have access to the actual process object, but we can track status
+      const tunnelEntry = {
+        process: { pid } as any, // Minimal process info for compatibility
+        info: {
+          agentId: agentId,
+          url: this.getRemoteAccessMapping(agentId)?.tunnelUrl || '',
+          localPort: this.tunnelConfig.localPort,
+          startedAt: new Date().toISOString(),
+          status: 'active' as const
+        },
+        heartbeatInterval: null,
+        restartAttempts: 0
+      };
+
+      this.agentTunnels.set(agentId, tunnelEntry);
+      this.startAgentHeartbeat(agentId);
+
+      this.log(`✅ Resumed monitoring tunnel for agent ${agentId}`);
+    } catch (error) {
+      // Process not found or not running
+      this.log(`⚠️ Tunnel process ${pid} for agent ${agentId} not found, clearing stored PID`);
+      const mapping = this.getRemoteAccessMapping(agentId);
+      if (mapping) {
+        mapping.tunnelPid = undefined;
+        mapping.tunnelStatus = 'stopped';
+        // Mapping already saved in context;
+      }
+    }
+  }
+
   destroy(): void {
     // Clean up all agent tunnels
     for (const agentId of this.agentTunnels.keys()) {

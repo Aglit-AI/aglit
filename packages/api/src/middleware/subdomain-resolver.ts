@@ -35,11 +35,8 @@ export interface SubdomainResolutionOptions {
 function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}): string | null {
   if (!host) return null;
 
-  console.log(`🔍 [Subdomain] extractSubdomain called with host: ${host}`);
-
   // Remove port if present
   const hostWithoutPort = host.split(':')[0];
-  console.log(`🔍 [Subdomain] Host without port: ${hostWithoutPort}`);
 
   // Handle localhost development
   if (options.allowLocalhost && hostWithoutPort.endsWith('.localhost')) {
@@ -70,7 +67,10 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
     return hostWithoutPort;
   }
 
-  console.log(`🔍 [Subdomain] No subdomain pattern matched for: ${hostWithoutPort}`);
+  // Only log when it's not localhost (since localhost is expected to have no subdomain)
+  if (!hostWithoutPort.includes('localhost')) {
+    console.log(`🔍 [Subdomain] No subdomain pattern matched for: ${hostWithoutPort}`);
+  }
   return null;
 }
 
@@ -167,7 +167,10 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       const subdomain = extractSubdomain(host, options);
 
       if (!subdomain) {
-        console.log(`⚠️ [Subdomain] No subdomain extracted from host: ${host}`);
+        // Only log when it's not localhost (since localhost is expected to have no subdomain)
+        if (!host.includes('localhost')) {
+          console.log(`⚠️ [Subdomain] No subdomain extracted from host: ${host}`);
+        }
         return next();
       }
 

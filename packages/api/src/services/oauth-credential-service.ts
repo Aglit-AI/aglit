@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import { injectable, inject } from 'tsyringe';
 import { StorageManager } from './storage-manager';
+import { RemoteAccessService } from './remote-access-service';
 
 export interface OAuthCredentials {
   clientId: string;
@@ -31,7 +32,10 @@ export class OAuthCredentialService {
   private credentials: Map<string, AgentOAuthConfig> = new Map();
   private baseUrl: string;
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  constructor(
+    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('RemoteAccessService') private remoteAccessService: RemoteAccessService
+  ) {
     this.baseUrl = process.env.OAUTH_BASE_URL || 'https://localhost:8081';
     this.loadCredentials();
   }
@@ -52,11 +56,23 @@ export class OAuthCredentialService {
     const clientId = `agent-${agentId}-${randomId}`;
     const clientSecret = crypto.randomBytes(32).toString('hex');
 
+    // Check if agent has remote access enabled with subdomain
+    const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+    let baseUrl = this.baseUrl;
+
+    if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+      // Use the proper hashed subdomain URL instead of trycloudflare proxy
+      baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+      console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${baseUrl}`);
+    } else {
+      console.log(`🔧 [OAUTH-CREDS] Using default base URL for agent ${agentId}: ${baseUrl}`);
+    }
+
     const credentials: OAuthCredentials = {
       clientId,
       clientSecret,
-      authorizationUrl: `${this.baseUrl}/external/${agentId}/oauth/authorize`,
-      tokenUrl: `${this.baseUrl}/external/${agentId}/oauth/token`,
+      authorizationUrl: `${baseUrl}/oauth/authorize`,
+      tokenUrl: `${baseUrl}/oauth/token`,
       generatedAt: new Date()
     };
 
@@ -354,6 +370,34 @@ export class OAuthCredentialService {
   }
 
   /**
+   * Refresh OAuth URLs for an agent when remote access is enabled/updated
+   */
+  refreshAgentOAuthUrls(agentId: string): void {
+    const config = this.credentials.get(agentId);
+    if (config?.remoteAccess.oauthCredentials) {
+      // Check if agent has remote access enabled with subdomain
+      const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+      let effectiveBaseUrl = this.baseUrl;
+
+      if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+        // Use the proper hashed subdomain URL instead of the default base URL
+        effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        console.log(`🔗 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with subdomain: ${effectiveBaseUrl}`);
+      } else {
+        console.log(`🔧 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with default base: ${effectiveBaseUrl}`);
+      }
+
+      config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/oauth/authorize`;
+      config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/oauth/token`;
+
+      this.credentials.set(agentId, config);
+      this.saveCredentials();
+
+      console.log(`✅ [OAUTH-CREDS] Refreshed OAuth URLs for agent ${agentId}`);
+    }
+  }
+
+  /**
    * Set base URL for OAuth endpoints (for testing or domain changes)
    */
   setBaseUrl(baseUrl: string): void {
@@ -362,8 +406,18 @@ export class OAuthCredentialService {
     // Update all existing credentials with new URLs
     for (const [agentId, config] of this.credentials.entries()) {
       if (config.remoteAccess.oauthCredentials) {
-        config.remoteAccess.oauthCredentials.authorizationUrl = `${baseUrl}/external/${agentId}/oauth/authorize`;
-        config.remoteAccess.oauthCredentials.tokenUrl = `${baseUrl}/external/${agentId}/oauth/token`;
+        // Check if agent has remote access enabled with subdomain
+        const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+        let effectiveBaseUrl = baseUrl;
+
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          // Use the proper hashed subdomain URL instead of the provided base URL
+          effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+          console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${effectiveBaseUrl}`);
+        }
+
+        config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/oauth/authorize`;
+        config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/oauth/token`;
       }
     }
 

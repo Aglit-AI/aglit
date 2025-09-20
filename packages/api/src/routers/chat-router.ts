@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
+import { AgentChatService } from '../services/legacy/agent-chat-service';
+import { ChatService } from '../services/legacy/chat-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { ChatService } from '../services/chat-service';
-import { AgentChatService } from '../services/agent-chat-service';
 
 export interface ChatRouterDependencies {
   chatService: ChatService;
@@ -69,12 +69,12 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const userId = 'default-user';
       const chat = await deps.chatService.getChat(userId, chatId);
-      
+
       if (!chat) {
         res.status(404).json({ error: 'Chat not found' });
         return;
       }
-      
+
       res.json({ chat });
     } catch (error) {
       console.error('Get chat error:', error);
@@ -88,12 +88,12 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const userId = 'default-user';
       const chat = await deps.chatService.getChat(userId, chatId);
-      
+
       if (!chat) {
         res.status(404).json({ error: 'Chat not found' });
         return;
       }
-      
+
       console.log(`🔍 [DEBUG] Chat ${chatId} variables:`, {
         hasContextVariables: !!chat.contextVariables,
         variableCount: Object.keys(chat.contextVariables || {}).length,
@@ -101,8 +101,8 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
         hasContextVectorSets: !!chat.contextVectorSets,
         vectorSetCount: Object.keys(chat.contextVectorSets || {}).length
       });
-      
-      res.json({ 
+
+      res.json({
         chatId,
         hasContextVariables: !!chat.contextVariables,
         variableCount: Object.keys(chat.contextVariables || {}).length,
@@ -122,19 +122,19 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const { text } = req.body;
       const userId = 'default-user';
-      
+
       const chat = await deps.chatService.getChat(userId, chatId);
-      
+
       if (!chat) {
         res.status(404).json({ error: 'Chat not found' });
         return;
       }
-      
+
       if (!text) {
         res.status(400).json({ error: 'Text parameter required' });
         return;
       }
-      
+
       // Simple variable substitution
       let substitutedText = text;
       if (chat.contextVariables) {
@@ -143,16 +143,16 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
           substitutedText = substitutedText.replace(pattern, value);
         }
       }
-      
+
       console.log(`🧪 [TEST] Variable substitution for chat ${chatId}:`, {
         originalLength: text.length,
         substitutedLength: substitutedText.length,
         hasVariables: text.includes('${'),
-        variablesUsed: Object.keys(chat.contextVariables || {}).filter(varName => 
+        variablesUsed: Object.keys(chat.contextVariables || {}).filter(varName =>
           text.includes(`\${${varName}}`)).length
       });
-      
-      res.json({ 
+
+      res.json({
         original: text,
         substituted: substitutedText,
         variableCount: Object.keys(chat.contextVariables || {}).length,
@@ -169,7 +169,7 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
     try {
       const { title, initialMessage } = req.body;
       const userId = 'default-user';
-      
+
       const chat = await deps.chatService.createChat(userId, title, initialMessage);
       res.json({ chat });
     } catch (error) {
@@ -184,14 +184,14 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const updates = req.body;
       const userId = 'default-user';
-      
+
       const chat = await deps.chatService.updateChat(userId, chatId, updates);
-      
+
       if (!chat) {
         res.status(404).json({ error: 'Chat not found' });
         return;
       }
-      
+
       res.json({ chat });
     } catch (error) {
       console.error('Update chat error:', error);
@@ -240,7 +240,7 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
         rawContent,
         toolExecutions
       });
-      
+
       res.json({ message });
     } catch (error) {
       console.error('Add message error:', error);
@@ -254,14 +254,14 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId, messageIndex } = req.params;
       const updates = req.body;
       const userId = 'default-user';
-      
+
       const message = await deps.chatService.updateMessage(userId, chatId, parseInt(messageIndex), updates);
-      
+
       if (!message) {
         res.status(404).json({ error: 'Message not found' });
         return;
       }
-      
+
       res.json({ message });
     } catch (error) {
       console.error('Update message error:', error);
@@ -275,12 +275,12 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
       const { chatId } = req.params;
       const userId = 'default-user';
       const success = await deps.chatService.deleteChat(userId, chatId);
-      
+
       if (!success) {
         res.status(404).json({ error: 'Chat not found' });
         return;
       }
-      
+
       res.json({ success: true });
     } catch (error) {
       console.error('Delete chat error:', error);
@@ -308,9 +308,9 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
 
       // Validate required fields
       if (!chatHistory || !Array.isArray(chatHistory) || chatHistory.length === 0) {
-        res.status(400).json({ 
-          success: false, 
-          error: 'chatHistory is required and must be a non-empty array' 
+        res.status(400).json({
+          success: false,
+          error: 'chatHistory is required and must be a non-empty array'
         });
         return;
       }
@@ -328,9 +328,9 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
             console.warn(`⚠️ [CHAT_IMPORT_API] Invalid message at index ${index}: missing role or content`);
             return null;
           }
-          
+
           return {
-            from: historyItem.role === 'user' 
+            from: historyItem.role === 'user'
               ? { id: 'user', name: 'User' }
               : { id: 'assistant', name: 'Claude' },
             to: historyItem.role === 'user'
@@ -349,12 +349,12 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
 
       // Generate title from first user message if not provided
       const chatTitle = title || (() => {
-        const firstUserMessage = convertedMessages.find((msg: any) => 
+        const firstUserMessage = convertedMessages.find((msg: any) =>
           msg.from?.id === 'user' && msg.content && msg.content.trim().length > 0
         );
-        
+
         if (!firstUserMessage) return 'Imported Conversation';
-        
+
         const words = firstUserMessage.content.split(' ').slice(0, 6);
         const generatedTitle = words.join(' ');
         return generatedTitle.length > 50 ? generatedTitle.substring(0, 50) + '...' : generatedTitle;
@@ -404,9 +404,9 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
 
     } catch (error) {
       console.error('❌ [CHAT_IMPORT_API] Chat import failed:', error);
-      res.status(500).json({ 
-        success: false, 
-        error: `Failed to import chat: ${error instanceof Error ? error.message : 'Unknown error'}` 
+      res.status(500).json({
+        success: false,
+        error: `Failed to import chat: ${error instanceof Error ? error.message : 'Unknown error'}`
       });
     }
   };
@@ -415,7 +415,7 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
   const stopStreamHandler = async (req: Request, res: Response) => {
     try {
       const { chatId } = req.params;
-      
+
       if (deps.agentChatService) {
         const cancelled = deps.agentChatService.cancelStream(chatId);
         console.log(`🛑 Stream stop requested for chat ${chatId}, cancelled: ${cancelled}`);

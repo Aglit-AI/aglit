@@ -1,6 +1,8 @@
 {
   "name": "@aglit-ai/desktop-app",
   "version": "0.3.19",
+  "description": "Aglit AI Desktop - Intelligent Development Assistant",
+  "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
@@ -157,7 +159,7 @@
         "repo": "desktop-app-release"
       }
     ],
-    "afterPack": "scripts/install-cli.js",
+    "afterPack": "./scripts/after-pack.js",
     "mac": {
       "icon": "../../assets/icons/icon.icns",
       "target": "dmg",

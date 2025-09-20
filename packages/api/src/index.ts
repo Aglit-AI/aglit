@@ -20,21 +20,19 @@ export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createUserRouter } from './routers/user-router';
 
 // Export core services
-export { AgentChatService } from './services/agent-chat-service';
 export { AgentManagementService } from './services/agent-management-service';
 export { AutoUpdaterService } from './services/auto-updater-service';
 export { BrowserProfileService } from './services/browser-profile-service';
-export { ChatService } from './services/chat-service';
 export { ChatGPTDesktopManager } from './services/chatgpt-desktop-manager';
 export { ClaudeDesktopManager } from './services/claude-desktop-manager';
-export { MCPService } from './services/mcp-service';
-export { ModelManagementService } from './services/model-management-service';
+export { AgentChatService } from './services/legacy/agent-chat-service';
+export { ChatService } from './services/legacy/chat-service';
+export { ModelManagementService } from './services/legacy/model-management-service';
 export { OAuthCredentialService } from './services/oauth-credential-service';
 export { OAuthProxyService } from './services/oauth-proxy-service';
 export { ProxyService } from './services/proxy-service';
 export { StorageManager } from './services/storage-manager';
 export { TerminalProfileService } from './services/terminal-profile-service';
-export { UserAuthService } from './services/user-auth-service';
 export { UserToolsService } from './services/user-tools-service';
 // RSA services are now exported from the crypto package
 // export { RSAKeyManagerService } from '@aglit-ai/crypto';

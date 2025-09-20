@@ -376,7 +376,7 @@ export class DynamicClientRegistry {
    * Build registration client URI for management
    */
   private buildRegistrationClientUri(clientId: string): string {
-    const baseUrl = process.env.OAUTH_BASE_URL || 'http://localhost:8081';
+    const baseUrl = process.env.OAUTH_BASE_URL || 'https://localhost:8081';
     return `${baseUrl}/register/${clientId}`;
   }
 

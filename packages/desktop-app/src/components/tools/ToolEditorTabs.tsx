@@ -155,6 +155,92 @@ export function ToolEditorTabs({
           </div>
         )}
 
+        {activeTab === 'details' && (
+          <div className="p-8 space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Category
+                  </label>
+                  <input
+                    value={formState.category}
+                    onChange={event => onFieldChange('category', event.target.value)}
+                    className={inputClasses(Boolean(errors.category))}
+                    placeholder="automation"
+                  />
+                  {errors.category && <p className="text-xs text-red-500 mt-1">{errors.category}</p>}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Description
+                  </label>
+                  <textarea
+                    value={formState.description}
+                    onChange={event => onFieldChange('description', event.target.value)}
+                    className={textareaClasses(Boolean(errors.description))}
+                    placeholder="Explain what the tool does, usage expectations, and helpful notes"
+                    rows={6}
+                  />
+                  {errors.description && <p className="text-xs text-red-500 mt-1">{errors.description}</p>}
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Tool Type
+                  </label>
+                  <select
+                    value={formState.type}
+                    onChange={event => onFieldChange('type', event.target.value as CustomToolType)}
+                    className={inputClasses(false)}
+                  >
+                    <option value="code">Code Tool</option>
+                    <option value="browser">Browser Tool</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+                    Setup Instructions
+                  </label>
+                  <textarea
+                    value={formState.setup}
+                    onChange={event => onFieldChange('setup', event.target.value)}
+                    className={textareaClasses(Boolean(errors.setup))}
+                    placeholder="Document any prerequisites, configuration steps, or usage guidance"
+                    rows={6}
+                  />
+                  {errors.setup && <p className="text-xs text-red-500 mt-1">{errors.setup}</p>}
+                </div>
+
+                {(createdAtFormatted || updatedAtFormatted) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+                    {createdAtFormatted && (
+                      <div>
+                        <span className="font-semibold block text-neutral-600 dark:text-neutral-300">
+                          Created
+                        </span>
+                        <span>{createdAtFormatted}</span>
+                      </div>
+                    )}
+                    {updatedAtFormatted && (
+                      <div>
+                        <span className="font-semibold block text-neutral-600 dark:text-neutral-300">
+                          Updated
+                        </span>
+                        <span>{updatedAtFormatted}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'implementation' && (
           <div className="p-8 space-y-6">
             {isCodeTool ? (
@@ -213,19 +299,6 @@ export function ToolEditorTabs({
                   {errors.code && <p className="text-xs text-red-500 mt-1">{errors.code}</p>}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Setup Instructions
-                  </label>
-                  <textarea
-                    value={formState.setup}
-                    onChange={event => onFieldChange('setup', event.target.value)}
-                    className={textareaClasses(Boolean(errors.setup))}
-                    placeholder="Document how to configure and use this tool"
-                    rows={6}
-                  />
-                  {errors.setup && <p className="text-xs text-red-500 mt-1">{errors.setup}</p>}
-                </div>
               </>
             ) : (
               <>
@@ -259,20 +332,6 @@ export function ToolEditorTabs({
                   {errors.browserWorkflow && (
                     <p className="text-xs text-red-500 mt-1">{errors.browserWorkflow}</p>
                   )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
-                    Setup Instructions
-                  </label>
-                  <textarea
-                    value={formState.setup}
-                    onChange={event => onFieldChange('setup', event.target.value)}
-                    className={textareaClasses(Boolean(errors.setup))}
-                    placeholder="Document how to configure and use this tool"
-                    rows={6}
-                  />
-                  {errors.setup && <p className="text-xs text-red-500 mt-1">{errors.setup}</p>}
                 </div>
               </>
             )}

@@ -1,9 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { injectable, inject } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 
-import { Message, Chat } from '@aglit-ai/types';
-import { StorageManager } from './storage-manager';
+import { Chat, Message } from '@aglit-ai/types';
+import { StorageManager } from '../storage-manager';
 
 @injectable()
 export class ChatService {
@@ -38,10 +38,10 @@ export class ChatService {
             // Parse filename: userId_chatId.json
             const parts = file.replace('.json', '').split('_');
             if (parts.length < 2) continue; // Skip malformed filenames
-            
+
             const userId = parts[0];
             const chatId = parts.slice(1).join('_'); // Handle chat IDs with underscores
-            
+
             const filePath = path.join(this.dataDir, file);
             const data = fs.readFileSync(filePath, 'utf8');
             const chat: Chat = JSON.parse(data);
@@ -49,16 +49,16 @@ export class ChatService {
             // Convert date strings back to Date objects
             chat.createdAt = new Date(chat.createdAt);
             chat.updatedAt = new Date(chat.updatedAt);
-            
+
             const key = `${userId}:${chat.id}`;
-            
+
             // Check if this is an orphaned delegated chat
             if (this.isDelegatedChat(chat) && chat.parentChatId) {
               const parentKey = `${chat.userId}:${chat.parentChatId}`;
               // We need to defer this check until after all chats are loaded
               // For now, load it and we'll clean up orphaned ones later
             }
-            
+
             this.chats.set(key, chat);
           } catch (error) {
             console.warn(`Failed to load chat file ${file}:`, error);
@@ -66,19 +66,19 @@ export class ChatService {
         }
       }
       console.log(`📚 Loaded ${this.chats.size} chats from disk`);
-      
+
       // Clean up any orphaned delegated chats
       this.cleanupOrphanedDelegatedChats();
     } catch (error) {
       console.error('Failed to load chats:', error);
     }
   }
-  
+
   private isDelegatedChat(chat: Chat): boolean {
-    return (chat.title?.startsWith('[DELEGATED]') || false) && 
+    return (chat.title?.startsWith('[DELEGATED]') || false) &&
            (chat.delegationLevel || 0) > 0;
   }
-  
+
   private cleanupOrphanedDelegatedChats(): void {
     console.log(`🗃️ [CLEANUP] Starting orphaned delegated chat scan (retaining for debugging)...`);
     for (const [, chat] of this.chats.entries()) {
@@ -288,7 +288,7 @@ export class ChatService {
     if (exists) {
       this.chats.delete(key);
       this.deleteChatFile(userId, chatId);
-      
+
       // Emit chat deleted event
       this.emitChatUpdate(userId, 'chat_deleted', { chatId });
     }
@@ -312,7 +312,7 @@ export class ChatService {
       }
       this.chats.delete(key);
     }
-    
+
     // Emit event to notify all listeners that chats were cleared
     this.emitChatUpdate(userId, 'chats_cleared', { userId });
   }
@@ -380,7 +380,7 @@ export class ChatService {
       timestamp: new Date().toISOString(),
       data
     };
-    
+
     this.chatUpdateListeners.forEach(listener => {
       try {
         listener(eventData);
@@ -392,10 +392,10 @@ export class ChatService {
 
   // Delegation-specific methods
   async createDelegatedChat(
-    userId: string, 
-    parentChatId: string, 
-    agentName: string, 
-    request: string, 
+    userId: string,
+    parentChatId: string,
+    agentName: string,
+    request: string,
     agentId: string
   ): Promise<Chat> {
     console.log(`🔄 [DELEGATION-CREATE] Starting delegation process:`, {
@@ -459,18 +459,18 @@ export class ChatService {
 
   async getDelegatedChats(userId: string, parentChatId: string): Promise<Chat[]> {
     return Array.from(this.chats.values())
-      .filter(chat => 
-        chat.userId === userId && 
-        chat.parentChatId === parentChatId && 
+      .filter(chat =>
+        chat.userId === userId &&
+        chat.parentChatId === parentChatId &&
         (chat.delegationLevel || 0) > 0
       )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 
   async mergeDelegatedResult(
-    userId: string, 
-    parentChatId: string, 
-    delegatedChatId: string, 
+    userId: string,
+    parentChatId: string,
+    delegatedChatId: string,
     result: string
   ): Promise<void> {
     console.log(`🔄 [DELEGATION-MERGE] Starting merge process:`, {
@@ -502,7 +502,7 @@ export class ChatService {
     // Create a variable name for the delegation result
     const varName = `DELEGATION_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
     console.log(`📝 [DELEGATION-VAR] Creating context variable: ${varName}`);
-    
+
     // Add result to parent's context variables
     const updatedContextVariables = {
       ...parentChat.contextVariables,
@@ -533,7 +533,7 @@ export class ChatService {
     };
     console.log(`💬 [DELEGATION-RESULT] Adding result message to parent chat`);
     await this.addMessage(userId, parentChatId, resultMessage);
-    
+
     console.log(`📂 [DELEGATION-CONTEXT] Updating parent context with ${Object.keys(updatedContextVariables).length} variables`);
     await this.updateChat(userId, parentChatId, {
       contextVariables: updatedContextVariables
