@@ -8,10 +8,10 @@ interface FilterOption {
 }
 
 interface ProfileFilterProps {
-  availableTags: ProfileTag[];
-  selectedTags: string[];
-  statusFilters: FilterOption[];
-  selectedStatus: string;
+  availableTags?: ProfileTag[];
+  selectedTags?: string[];
+  statusFilters?: FilterOption[];
+  selectedStatus?: string;
   onTagToggle: (tagId: string) => void;
   onStatusChange: (statusId: string) => void;
   onClearFilters: () => void;
@@ -36,10 +36,10 @@ const getTagColorClasses = (color: ProfileTag['color']) => {
 };
 
 export function ProfileFilter({
-  availableTags,
-  selectedTags,
-  statusFilters,
-  selectedStatus,
+  availableTags = [],
+  selectedTags = [],
+  statusFilters = [],
+  selectedStatus = 'all',
   onTagToggle,
   onStatusChange,
   onClearFilters,
@@ -64,7 +64,7 @@ export function ProfileFilter({
 
       <div className="space-y-4">
         {/* Status Filters */}
-        {statusFilters.length > 0 && (
+        {statusFilters && statusFilters.length > 0 && (
           <div>
             <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-2">
               Status
@@ -94,7 +94,7 @@ export function ProfileFilter({
         )}
 
         {/* Tag Filters */}
-        {availableTags.length > 0 && (
+        {availableTags && availableTags.length > 0 && (
           <div>
             <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-2">
               Tags

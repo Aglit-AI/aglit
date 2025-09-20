@@ -241,6 +241,14 @@ export function Sidebar({
             <Terminal size={14} />
             {!collapsed && 'Terminals'}
           </button>
+          <button
+            onClick={() => onNavigate?.('virtual-machine')}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('virtual-machine') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
+            title={collapsed ? 'Virtual Machines' : undefined}
+          >
+            <Building size={14} />
+            {!collapsed && 'Virtual Machines'}
+          </button>
         </nav>
 
         {!collapsed && (

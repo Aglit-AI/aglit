@@ -139,9 +139,6 @@ export class RemoteAccessService extends EventEmitter {
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
 
-    // Start heartbeats for all enabled agents (heartbeats will create tunnels as needed)
-    void this.startEnabledAgentHeartbeats();
-
     console.log(`✅ [RemoteAccess] RemoteAccessService initialized`)
   }
 
@@ -589,6 +586,24 @@ export class RemoteAccessService extends EventEmitter {
               console.log(`📊 [RemoteAccess] Registered agent ${mapping.agentId} with status service during recovery`);
             }
 
+            // Restore tunnel entry to in-memory map if we have persisted info
+            if (mapping.tunnelPid && mapping.tunnelUrl) {
+              const tunnelEntry = {
+                process: { pid: mapping.tunnelPid } as any,
+                info: {
+                  agentId: mapping.agentId,
+                  url: mapping.tunnelUrl,
+                  localPort: this.tunnelConfig.localPort,
+                  startedAt: new Date().toISOString(),
+                  lastHeartbeat: new Date().toISOString(),
+                  status: 'active' as const
+                },
+                heartbeatInterval: null as NodeJS.Timeout | null
+              };
+              this.agentTunnels.set(mapping.agentId, tunnelEntry);
+              console.log(`🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.agentId}`);
+            }
+
             // Start heartbeat for enabled agent during recovery
             this.startAgentHeartbeat(mapping.agentId);
             console.log(`🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`);
@@ -981,9 +996,23 @@ export class RemoteAccessService extends EventEmitter {
       let needsNewTunnel = false;
       const tunnelEntry = this.agentTunnels.get(agentId);
 
-      if (!tunnelEntry || !tunnelEntry.process?.pid) {
-        console.log(`🔍 [Monitor] No active tunnel for agent ${agentId}, creating new one`);
+      if (!tunnelEntry) {
+        console.log(`🔍 [Monitor] No tunnel entry for agent ${agentId}, creating new one`);
         needsNewTunnel = true;
+      } else if (!tunnelEntry.process?.pid || tunnelEntry.process.pid === 0) {
+        // pid 0 means placeholder entry from heartbeat, check if actual tunnel exists
+        if (mapping.tunnelUrl) {
+          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl);
+          if (!isReachable) {
+            console.log(`🔍 [Monitor] Placeholder tunnel entry exists but tunnel ${mapping.tunnelUrl} unreachable, creating new one`);
+            needsNewTunnel = true;
+          } else {
+            console.log(`🔍 [Monitor] Placeholder tunnel entry exists and tunnel ${mapping.tunnelUrl} is reachable, skipping creation`);
+          }
+        } else {
+          console.log(`🔍 [Monitor] No tunnel URL for agent ${agentId}, creating new one`);
+          needsNewTunnel = true;
+        }
       } else {
         // Check if tunnel process is still alive
         try {
@@ -1018,6 +1047,13 @@ export class RemoteAccessService extends EventEmitter {
           mapping.tunnelUrl = newTunnelUrl;
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
+
+          // Store the tunnel PID for cleanup on restart
+          const tunnelEntry = this.agentTunnels.get(agentId);
+          if (tunnelEntry?.process?.pid && tunnelEntry.process.pid > 0) {
+            mapping.tunnelPid = tunnelEntry.process.pid;
+          }
+
           await this.saveMapping(mapping);
           console.log(`✅ [Monitor] Updated storage for agent ${agentId}`);
         } else {
@@ -1084,9 +1120,30 @@ export class RemoteAccessService extends EventEmitter {
 
         const mapping = await this.getRemoteAccessMapping(agentId);
         if (mapping) {
-          // Create a minimal tunnel entry for heartbeat monitoring
+          // Check if we have a persisted PID and validate the tunnel endpoint
+          let processInfo = { pid: 0 } as any;
+          if (mapping.tunnelPid && mapping.tunnelUrl) {
+            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl);
+            if (isReachable) {
+              // Tunnel endpoint is working, restore the PID
+              processInfo = { pid: mapping.tunnelPid };
+              console.log(`🔄 [Heartbeat] Restored working tunnel process ${mapping.tunnelPid} for agent ${agentId}`);
+            } else {
+              // Tunnel endpoint is dead, kill the process and clear PID
+              console.log(`💀 [Heartbeat] Tunnel ${mapping.tunnelUrl} unreachable, killing process ${mapping.tunnelPid}`);
+              try {
+                process.kill(mapping.tunnelPid, 'SIGTERM');
+              } catch (error) {
+                // Process was already dead, that's fine
+              }
+              mapping.tunnelPid = undefined;
+              await this.saveMapping(mapping);
+            }
+          }
+
+          // Create a tunnel entry for heartbeat monitoring
           const tunnelEntry = {
-            process: { pid: 0 } as any, // Minimal process placeholder
+            process: processInfo,
             info: {
               agentId: agentId,
               url: mapping.tunnelUrl || 'unknown',
@@ -1208,67 +1265,6 @@ export class RemoteAccessService extends EventEmitter {
   */
 
   /**
-   * Check if tunnel URL has changed and update mapping if needed
-   */
-  private async checkAndUpdateTunnelUrl(agentId: string, tunnelEntry: any): Promise<void> {
-    try {
-      // Get current tunnel URL from the process (if available)
-      const currentTunnelUrl = this.getCurrentTunnelUrl(agentId, tunnelEntry);
-
-      if (!currentTunnelUrl) {
-        this.debug(`🔍 [Heartbeat] No current tunnel URL found for agent ${agentId}`);
-        return;
-      }
-
-      // Get stored mapping
-      const mapping = await this.getRemoteAccessMapping(agentId);
-      if (!mapping || !mapping.enabled) {
-        this.debug(`🔍 [Heartbeat] No enabled mapping found for agent ${agentId}`);
-        return;
-      }
-
-      // Check if URL has changed
-      if (mapping.tunnelUrl !== currentTunnelUrl) {
-        console.log(`🔄 [Heartbeat] Tunnel URL changed for agent ${agentId}: ${mapping.tunnelUrl} -> ${currentTunnelUrl}`);
-
-        // Update the mapping
-        mapping.tunnelUrl = currentTunnelUrl;
-        mapping.updatedAt = new Date().toISOString();
-        await this.saveMapping(mapping);
-
-        // Update the tunnel entry info to match
-        tunnelEntry.info.url = currentTunnelUrl;
-
-        console.log(`✅ [Heartbeat] Updated tunnel URL for agent ${agentId}: ${currentTunnelUrl}`);
-      } else {
-        this.debug(`🔍 [Heartbeat] Tunnel URL unchanged for agent ${agentId}: ${currentTunnelUrl}`);
-      }
-    } catch (error) {
-      console.error(`❌ [Heartbeat] Failed to check tunnel URL for agent ${agentId}:`, error);
-    }
-  }
-
-  /**
-   * Get current tunnel URL from various sources
-   */
-  private getCurrentTunnelUrl(agentId: string, tunnelEntry: any): string | null {
-    // Method 1: Check tunnel entry info (updated from events)
-    if (tunnelEntry.info && tunnelEntry.info.url && tunnelEntry.info.url !== '') {
-      return tunnelEntry.info.url;
-    }
-
-    // Method 2: Try to get from agent tunnel URL method
-    const agentTunnelUrl = this.getAgentTunnelUrl(agentId);
-    if (agentTunnelUrl) {
-      return agentTunnelUrl;
-    }
-
-    // Method 3: Could add process output parsing here if needed
-    this.debug(`🔍 [Heartbeat] Could not determine current tunnel URL for agent ${agentId}`);
-    return null;
-  }
-
-  /**
    * Stop heartbeat monitoring for a specific agent
    */
   private stopAgentHeartbeat(agentId: string): void {
@@ -1324,71 +1320,6 @@ export class RemoteAccessService extends EventEmitter {
     this.log(`🧹 Cleaned up tunnel resources for agent ${agentId}`);
   }
 
-  /**
-   * Get tunnel URL for a specific agent
-   */
-  private getAgentTunnelUrl(agentId: string): string | null {
-    const tunnelEntry = this.agentTunnels.get(agentId);
-    if (!tunnelEntry || tunnelEntry.info.status !== 'active') {
-      return null;
-    }
-    return tunnelEntry.info.url;
-  }
-
-  /**
-   * Check if agent tunnel is active
-   */
-  private isAgentTunnelActive(agentId: string): boolean {
-    const tunnelEntry = this.agentTunnels.get(agentId);
-    return !!(tunnelEntry && tunnelEntry.info.status === 'active' && tunnelEntry.process &&
-      (typeof tunnelEntry.process.kill !== 'function' || !tunnelEntry.process.killed));
-  }
-
-  /**
-   * Initialize auto tunnel for existing published agents (legacy compatibility)
-   */
-  private async initializeAutoTunnel(): Promise<void> {
-    try {
-      // Check if we have any published agents that need tunnel access
-      const enabledMappings = await this.getEnabledRemoteAccessMappings();
-      if (enabledMappings.length === 0) {
-        this.log('No published agents found, skipping tunnel auto-start');
-        return;
-      }
-
-      this.log(`Found ${enabledMappings.length} published agents, starting individual tunnels...`);
-
-      // Start individual tunnels for each enabled agent
-      for (const mapping of enabledMappings) {
-        try {
-          const agentId = mapping.agentId;
-          this.log(`🚀 Initializing tunnel for agent: ${agentId}`);
-
-          // Start agent-specific tunnel
-          const tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
-
-          // Update mapping with agent-specific tunnel URL
-          if (mapping.tunnelUrl !== tunnelUrl) {
-            mapping.tunnelUrl = tunnelUrl;
-            mapping.updatedAt = new Date().toISOString();
-            this.log(`✅ Updated tunnel URL for agent ${agentId}: ${tunnelUrl}`);
-          }
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          this.log(`❌ Failed to initialize tunnel for agent ${mapping.agentId}: ${errorMessage}`);
-        }
-      }
-
-      // Save updated mappings
-      // Mapping already saved in context;
-      this.log(`Auto-tunnel initialization complete for ${enabledMappings.length} agents`);
-
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.log(`Auto-tunnel initialization failed: ${errorMessage}`);
-      // Don't throw - let the service start even if tunnel fails
-    }
-  }
 
   /**
    * Log message if debug mode is enabled

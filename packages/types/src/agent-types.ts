@@ -74,6 +74,7 @@ export type ToolName =
   | 'codex_config';
 
 import { ExtendedJSONSchema } from './api';
+import type { AgentSecurityConfig } from './vm-types';
 
 export interface AgentTool {
   id: string;
@@ -101,8 +102,8 @@ export interface AgentToolContext {
   autoExecute?: boolean;
 }
 
-// Security configuration for agents
-export interface AgentSecurityConfig {
+// Legacy security configuration for agents (deprecated - use AgentSecurityConfig from vm-types)
+export interface LegacyAgentSecurityConfig {
   browserProfileId?: string; // Optional - defaults to system default
   terminalProfileId?: string; // Optional - defaults to system default
 }
@@ -129,8 +130,11 @@ export interface AgentConfig {
   // Consolidated tool context structure
   agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
 
-  // Security configuration
-  securityConfig?: AgentSecurityConfig;
+  // Security configuration (import AgentSecurityConfig from vm-types for new VM-based security)
+  securityConfig?: LegacyAgentSecurityConfig;
+
+  // VM-based security configuration (new approach with real-machine vs virtual-machine modes)
+  vmSecurityConfig?: AgentSecurityConfig; // Imported from vm-types
 
   // Access control configuration
   accessControl?: AgentAccessControl;
