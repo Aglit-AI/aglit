@@ -1,0 +1,73 @@
+import { CallToolResult } from '@aglit-ai/types';
+
+/**
+ * Apple Script execution context
+ */
+export interface AppleScriptContext {
+  script: string;
+  timeout?: number;
+  returnType?: 'string' | 'json' | 'boolean' | 'number';
+}
+
+/**
+ * Apple Script execution result
+ */
+export interface AppleScriptResult {
+  success: boolean;
+  output?: string;
+  error?: string;
+  exitCode?: number;
+  executionTime?: number;
+}
+
+/**
+ * Message sending options
+ */
+export interface MessageOptions {
+  recipient: string; // Phone number or contact name
+  message: string;
+  service?: 'iMessage' | 'SMS'; // Default: auto-detect
+}
+
+/**
+ * Call options
+ */
+export interface CallOptions {
+  recipient: string; // Phone number or contact name
+  type?: 'phone' | 'facetime-audio' | 'facetime-video'; // Default: phone
+}
+
+/**
+ * Contact lookup result
+ */
+export interface ContactInfo {
+  name?: string;
+  phoneNumbers: string[];
+  emails: string[];
+}
+
+/**
+ * Apple Script tool execution context
+ */
+export interface AppleToolContext {
+  userId: string;
+  chatId?: string;
+  agentId?: string;
+}
+
+/**
+ * Base interface for Apple tools
+ */
+export interface AppleTool {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: {
+    type: 'object';
+    properties: Record<string, any>;
+    required?: string[];
+  };
+
+  execute(args: any): Promise<CallToolResult>;
+  validateArgs?(args: any): void;
+}
