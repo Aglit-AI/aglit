@@ -107,11 +107,9 @@ export class MockCloudflareWorkersService extends EventEmitter {
         return this.createErrorResponse('Invalid subdomain format', 400);
       }
 
-      // Check if subdomain already exists
+      // Check if subdomain already exists - allow updates (matching production worker behavior)
       const existing = this.registrations.get(data.subdomain);
-      if (existing && existing.status === 'active') {
-        return this.createErrorResponse('Subdomain already registered', 409);
-      }
+      const isUpdate = existing && existing.status === 'active';
 
       // Validate public key format
       if (!data.publicKey.includes('-----BEGIN PUBLIC KEY-----')) {
@@ -124,15 +122,15 @@ export class MockCloudflareWorkersService extends EventEmitter {
         return this.createErrorResponse('Subdomain hash does not match public key', 400);
       }
 
-      // Create registration record
+      // Create or update registration record
       const registration: MockSubdomainRegistration = {
         subdomainHash: data.subdomain,
         publicKey: data.publicKey,
         publicKeyFingerprint: data.fingerprint,
         userId: data.userId,
         allowedAgents: data.allowedAgents || [],
-        registeredAt: new Date().toISOString(),
-        accessCount: 0,
+        registeredAt: existing?.registeredAt || new Date().toISOString(),
+        accessCount: existing?.accessCount || 0,
         status: 'active',
         verificationMethod: 'rsa-sha256'
       };
@@ -141,12 +139,12 @@ export class MockCloudflareWorkersService extends EventEmitter {
       this.registrations.set(data.subdomain, registration);
 
       this.emit('subdomain-registered', registration);
-      console.log(`✅ [MOCK-CF-WORKERS] Registered: ${data.subdomain}.aglit.ai`);
+      console.log(`✅ [MOCK-CF-WORKERS] ${isUpdate ? 'Updated' : 'Registered'}: ${data.subdomain}.aglit.ai`);
 
       return this.createSuccessResponse({
         registrationId: data.subdomain,
         subdomain: `${data.subdomain}.aglit.ai`,
-        status: 'registered',
+        status: isUpdate ? 'updated' : 'registered',
         allowedAgents: registration.allowedAgents
       });
 
@@ -531,4 +529,19 @@ export class MockCloudflareWorkersService extends EventEmitter {
     this.challenges.clear();
     this.rateLimits.clear();
   }
+
+  /**
+   * Get all registrations (for testing)
+   */
+  getRegistrations(): MockSubdomainRegistration[] {
+    return Array.from(this.registrations.values());
+  }
+
+  /**
+   * Add registration manually (for testing stale scenarios)
+   */
+  addRegistration(registration: MockSubdomainRegistration): void {
+    this.registrations.set(registration.subdomainHash, registration);
+  }
+
 }
