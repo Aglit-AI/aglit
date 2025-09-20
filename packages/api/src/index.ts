@@ -7,7 +7,7 @@
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createChatRouter } from './routers/chat-router';
-export { createDomainRouter } from './routers/domain-router';
+// createDomainRouter removed - functionality consolidated into RemoteAccessService
 export { createGeminiRouter } from './routers/gemini-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
 export { createModelRouter } from './routers/model-router';

@@ -3,7 +3,8 @@
  * Handles image and video compression for GitHub uploads
  */
 
-import sharp from 'sharp';
+// Import sharp dynamically to avoid bundling issues
+let sharp: any;
 import { promises as fs } from 'fs';
 import { spawn } from 'child_process';
 import path from 'path';
@@ -104,6 +105,20 @@ export class MediaCompressor {
    * Compress an image using Sharp
    */
   private async compressImage(imagePath: string, originalSize: number): Promise<CompressedMedia> {
+    // Load sharp dynamically to avoid bundling issues
+    if (!sharp) {
+      try {
+        sharp = require('sharp');
+      } catch (error) {
+        console.warn('⚠️ Sharp not available, skipping image compression');
+        return {
+          originalPath: imagePath,
+          embedMarkdown: `![${path.basename(imagePath, path.extname(imagePath))}]({{UPLOAD_URL}})`,
+          finalSize: originalSize,
+          error: 'Sharp module not available for image compression'
+        };
+      }
+    }
     const ext = path.extname(imagePath).toLowerCase();
     const baseName = path.basename(imagePath, ext);
     const outputPath = path.join(this.tempDir, `${baseName}_compressed.${this.options.images.format}`);

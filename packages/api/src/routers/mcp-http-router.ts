@@ -440,7 +440,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   router.use(async (req: any, res: any, next: any) => {
     try {
       // Try to use subdomain-resolved agent (will throw error if not resolved)
-      const resolvedAgentId = getResolvedAgentId(req as SubdomainRequest);
+      const resolvedAgentId = await getResolvedAgentId(req as SubdomainRequest);
 
       if (resolvedAgentId) {
         req.agentId = resolvedAgentId;
@@ -1068,13 +1068,13 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * OAuth Discovery Metadata Endpoint (RFC 8414)
    * This is what OpenAI checks to see if OAuth is supported
    */
-  router.get('/.well-known/oauth-authorization-server', (req: SubdomainRequest, res: Response) => {
+  router.get('/.well-known/oauth-authorization-server', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
 
       // Get the proper subdomain hash from remote access service
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const remoteMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
 
       let baseUrl = process.env.OAUTH_BASE_URL;
       if (!baseUrl) {
@@ -1138,7 +1138,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    */
   router.get('/oauth/authorize', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -1184,7 +1184,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       }
 
       // Check if remote access is enabled
-      const remoteConfig = oauthCredService.getRemoteAccessConfig(agentId);
+      const remoteConfig = await oauthCredService.getRemoteAccessConfig(agentId);
       if (!remoteConfig.enabled) {
         return res.status(403).json({
           error: 'access_denied',
@@ -1224,7 +1224,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    */
   router.post('/oauth/authorize', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -1300,7 +1300,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    */
   router.post('/oauth/token', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         grant_type,
         code,
@@ -1445,7 +1445,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    */
   router.post('/register', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const registrationRequest: ClientRegistrationRequest = req.body;
 
       console.log(`🔐 [DCR] Registration request for agent ${agentId}:`, {

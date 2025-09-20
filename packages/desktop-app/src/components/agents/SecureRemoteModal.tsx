@@ -56,7 +56,6 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           setRemoteAccessResult({
             domain: agent.remoteAccessDomain,
             subdomain: agent.remoteAccessDomain.split('.')[0],
-            tunnelId: '', // We don't store tunnel ID, but it's not needed for display
             publicKey: '', // We don't store public key, but it's not needed for display
           });
         }

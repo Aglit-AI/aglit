@@ -106,8 +106,8 @@ async function resolveAgentFromSubdomain(
       console.log(`🔍 [Subdomain] Attempting Cloudflare URL resolution for: ${subdomain}`);
 
       // Use the new cloudflareURLToAgent method for direct tunnel URL lookup
-      const agent = remoteAccessService.cloudflareURLToAgent(subdomain);
-      console.log(`🔍 [Subdomain] Cloudflare URL service returned:`, agent);
+      const agent = await remoteAccessService.cloudflareURLToAgent(subdomain);
+      console.log(`🔍 [Subdomain] Cloudflare URL service returned: ${agent ? agent.id : 'null'}`);
 
       if (agent) {
         console.log(`✅ [Subdomain] Found Cloudflare URL mapping: ${subdomain} -> ${agent.id}`);
@@ -194,7 +194,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 /**
  * Get resolved agent ID from request - throws error if not resolved
  */
-export function getResolvedAgentId(req: SubdomainRequest): string {
+export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
   // First try to use already resolved agent
   console.log(req)
   if (req.resolvedAgent?.agentId) {
@@ -224,7 +224,7 @@ export function getResolvedAgentId(req: SubdomainRequest): string {
 
     // Look up agent in RemoteAccessService using Cloudflare URL method
     const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-    const agent = remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
+    const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
       console.log(`❌ [getResolvedAgentId] No agent mapping found for Cloudflare URL: ${hostWithoutPort}`);
@@ -251,7 +251,9 @@ export function hasVerifiedAgent(req: SubdomainRequest): boolean {
  * Generate subdomain hash for an agent's public key
  */
 export function generateSubdomainForAgent(publicKey: string): string {
-  return CryptoUtils.deriveSubdomainHash(publicKey);
+  // Note: This function is deprecated in the new architecture
+  // For backwards compatibility, use a default agentId
+  return CryptoUtils.deriveSubdomainHash(publicKey, 'legacy-subdomain');
 }
 
 /**

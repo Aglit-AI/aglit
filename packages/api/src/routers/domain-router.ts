@@ -25,36 +25,35 @@ export function createDomainRouter(deps: DomainRouterDependencies, config?: Base
       const keypair = await deps.rsaKeyManager.generateKeypair();
 
       console.log('✅ [DOMAIN_API] Generated RSA keypair:', {
-        subdomainHash: keypair.subdomainHash,
         fingerprint: keypair.fingerprint,
         keySize: 4096
       });
 
-      // Register with domain verification service
       // Domain verification functionality consolidated into RemoteAccessService
       throw new Error('Domain verification functionality has been consolidated into RemoteAccessService');
 
-      console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.aglit.ai`);
+      // DEPRECATED: The following code is no longer used due to architecture change
+      // console.log('🌐 [DOMAIN_API] Registered subdomain:', `${keypair.subdomainHash}.aglit.ai`);
+      //
+      // const result = {
+      //   success: true,
+      //   subdomain: `${keypair.subdomainHash}.aglit.ai`,
+      //   subdomainHash: keypair.subdomainHash,
+      //   publicKeyFingerprint: keypair.fingerprint,
+      //   keySize: 4096,
+      //   allowedAgents: allowedAgents || [],
+      //   registrationId: keypair.subdomainHash,
+      //   verificationService,
+      //   status: 'pending',
+      //   oauthUrls: {
+      //     authorizationUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/authorize`,
+      //     tokenUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/token`,
+      //     discoveryUrl: `https://${keypair.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
+      //   }
+      // };
 
-      const result = {
-        success: true,
-        subdomain: `${keypair.subdomainHash}.aglit.ai`,
-        subdomainHash: keypair.subdomainHash,
-        publicKeyFingerprint: keypair.fingerprint,
-        keySize: 4096,
-        allowedAgents: allowedAgents || [],
-        registrationId: keypair.subdomainHash,
-        verificationService,
-        status: 'pending',
-        oauthUrls: {
-          authorizationUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/authorize`,
-          tokenUrl: `https://${keypair.subdomainHash}.aglit.ai/oauth/token`,
-          discoveryUrl: `https://${keypair.subdomainHash}.aglit.ai/.well-known/oauth-authorization-server`
-        }
-      };
-
-      console.log('🎉 [DOMAIN_API] Subdomain registration completed:', result);
-      res.json(result);
+      // DEPRECATED: result variable removed due to architecture change
+      res.status(501).json({ error: 'Domain verification functionality has been consolidated into RemoteAccessService' });
 
     } catch (error) {
       console.error('❌ [DOMAIN_API] Subdomain registration failed:', error);

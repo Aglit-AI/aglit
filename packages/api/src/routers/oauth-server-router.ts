@@ -78,7 +78,7 @@ export function createOAuthServerRouter(): Router {
   // Client Registration Endpoint (RFC 7591 Section 2)
   router.post('/register', async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const registrationRequest: ClientRegistrationRequest = req.body;
 
       console.log(`🔐 [DCR] Registration request for agent ${agentId}:`, {
@@ -184,12 +184,12 @@ export function createOAuthServerRouter(): Router {
   });
 
   // OAuth Discovery Metadata Endpoint (supports both :agentId and subdomain routing)
-  router.get(['/.well-known/oauth-authorization-server', '/:agentId/.well-known/oauth-authorization-server'], (req: OAuthRequest, res: Response) => {
-    const agentId = getResolvedAgentId(req);
+  router.get(['/.well-known/oauth-authorization-server', '/:agentId/.well-known/oauth-authorization-server'], async (req: OAuthRequest, res: Response) => {
+    const agentId = await getResolvedAgentId(req);
 
     // Get the proper subdomain hash from remote access service
     const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-    const remoteMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+    const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
 
     let baseUrl = process.env.OAUTH_BASE_URL;
     if (!baseUrl) {
@@ -246,7 +246,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Authorization Endpoint (supports both :agentId and subdomain routing)
   router.get(['/oauth/authorize', '/:agentId/oauth/authorize'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -310,7 +310,7 @@ export function createOAuthServerRouter(): Router {
       }
 
       // Check if remote access is enabled
-      const remoteConfig = oauthCredService.getRemoteAccessConfig(agentId!);
+      const remoteConfig = await oauthCredService.getRemoteAccessConfig(agentId!);
       if (!remoteConfig.enabled) {
         return res.status(403).json({
           error: 'access_denied',
@@ -347,7 +347,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Authorization Decision Endpoint (POST from authorization page)
   router.post(['/oauth/authorize', '/:agentId/oauth/authorize'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         client_id,
         redirect_uri,
@@ -419,7 +419,7 @@ export function createOAuthServerRouter(): Router {
   // OAuth Token Endpoint (supports both :agentId and subdomain routing)
   router.post(['/oauth/token', '/:agentId/oauth/token'], async (req: OAuthRequest, res: Response) => {
     try {
-      const agentId = getResolvedAgentId(req);
+      const agentId = await getResolvedAgentId(req);
       const {
         grant_type,
         code,
@@ -555,7 +555,7 @@ export function createOAuthServerRouter(): Router {
   });
 
   // Token validation middleware for MCP routes (supports both routing methods)
-  router.use(['/mcp/*', '/:agentId/mcp/*'], (req: OAuthRequest, res: Response, next: any) => {
+  router.use(['/mcp/*', '/:agentId/mcp/*'], async (req: OAuthRequest, res: Response, next: any) => {
     const authHeader = req.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({
@@ -576,7 +576,7 @@ export function createOAuthServerRouter(): Router {
     }
 
     // Get agent ID from subdomain resolution or URL parameter
-    const agentId = getResolvedAgentId(req);
+    const agentId = await getResolvedAgentId(req);
 
     if (tokenData.agentId !== agentId) {
       return res.status(403).json({
@@ -625,72 +625,174 @@ function generateAuthorizationPage(params: {
 }): string {
   return `
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Authorize Access to ${params.agentId}</title>
+    <title>Authorize Access - Aglit AI</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'sans': ['Manrope', 'ui-sans-serif', 'system-ui'],
+                        'heading': ['Sora', 'ui-sans-serif', 'system-ui']
+                    },
+                    colors: {
+                        primary: '#2563eb',
+                        'primary-foreground': '#ffffff',
+                        accent: '#f1f5f9',
+                        'accent-foreground': '#0f172a',
+                        muted: '#f8fafc',
+                        'muted-foreground': '#64748b',
+                        border: '#e2e8f0',
+                        destructive: '#dc2626'
+                    }
+                }
+            }
+        }
+    </script>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
-        .container { max-width: 500px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        h1 { color: #333; margin-bottom: 20px; }
-        .agent-info { background: #f8f9fa; padding: 15px; border-radius: 4px; margin-bottom: 20px; }
-        .scope-list { list-style: none; padding: 0; }
-        .scope-list li { padding: 5px 0; }
-        .scope-list li:before { content: "✓ "; color: #28a745; font-weight: bold; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; font-weight: 500; }
-        input[type="email"] { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
-        .button-group { display: flex; gap: 10px; margin-top: 20px; }
-        .btn { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
-        .btn-primary { background: #007bff; color: white; }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn:hover { opacity: 0.9; }
-        .warning { color: #dc3545; font-size: 12px; margin-top: 5px; }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            box-shadow: 0 35px 60px -25px rgba(15, 23, 42, 0.35);
+        }
+        .accent-button {
+            background: linear-gradient(135deg, #0ea5e9 0%, #3b82f6 35%, #8b5cf6 100%);
+            color: white;
+            border: none;
+            box-shadow: 0 4px 14px 0 rgba(59, 130, 246, 0.39);
+            transition: all 0.3s ease;
+            background-size: 200% 200%;
+            animation: gradient-shift 8s ease-in-out infinite;
+        }
+        .accent-button:hover {
+            box-shadow: 0 6px 20px rgba(59, 130, 246, 0.6);
+            transform: translateY(-1px);
+        }
+        .accent-gradient-text {
+            background: linear-gradient(135deg, #0369a1 0%, #1e40af 35%, #7c3aed 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-size: 200% 200%;
+            animation: gradient-shift 8s ease-in-out infinite;
+        }
+        @keyframes gradient-shift {
+            0%, 100% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+        }
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
     </style>
 </head>
-<body>
-    <div class="container">
-        <h1>🔐 Authorization Request</h1>
+<body class="font-sans antialiased">
+    <div class="min-h-screen flex items-center justify-center p-4">
+        <div class="w-full max-w-md">
+            <!-- Main Card -->
+            <div class="glass-card rounded-3xl p-8 space-y-6">
+                <!-- Header -->
+                <div class="text-center space-y-2">
+                    <div class="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-blue-500 to-purple-600 rounded-2xl shadow-lg mb-4">
+                        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                        </svg>
+                    </div>
+                    <h1 class="text-2xl font-heading font-bold text-slate-800">Authorization Request</h1>
+                    <p class="text-slate-600">Connect to your Aglit AI agent</p>
+                </div>
 
-        <div class="agent-info">
-            <strong>Agent:</strong> ${params.agentId}<br>
-            <strong>Client:</strong> ${params.clientId}<br>
-            <strong>Redirect:</strong> ${params.redirectUri}
+                <!-- Agent Info -->
+                <div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-100">
+                    <div class="space-y-2 text-sm">
+                        <div class="flex justify-between">
+                            <span class="text-slate-500 font-medium">Agent:</span>
+                            <span class="text-slate-700 font-semibold">${params.agentId}</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500 font-medium">Client:</span>
+                            <span class="text-slate-700 font-mono text-xs">${params.clientId}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Permissions -->
+                <div class="space-y-3">
+                    <p class="text-slate-700 font-medium">This application is requesting access to:</p>
+                    <div class="space-y-2">
+                        <div class="flex items-center space-x-3">
+                            <div class="w-2 h-2 bg-emerald-500 rounded-full"></div>
+                            <span class="text-slate-600 text-sm">Read available tools and resources</span>
+                        </div>
+                        <div class="flex items-center space-x-3">
+                            <div class="w-2 h-2 bg-emerald-500 rounded-full"></div>
+                            <span class="text-slate-600 text-sm">Execute tools on your behalf</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Form -->
+                <form method="POST" action="/oauth/authorize" class="space-y-4">
+                    <input type="hidden" name="client_id" value="${params.clientId}">
+                    <input type="hidden" name="redirect_uri" value="${params.redirectUri}">
+                    <input type="hidden" name="scope" value="${params.scope}">
+                    <input type="hidden" name="state" value="${params.state}">
+                    <input type="hidden" name="code_challenge" value="${params.codeChallenge}">
+                    <input type="hidden" name="code_challenge_method" value="${params.codeChallengeMethod}">
+                    ${params.resource ? `<input type="hidden" name="resource" value="${params.resource}">` : ''}
+
+                    <div class="space-y-2">
+                        <label for="user_email" class="block text-sm font-semibold text-slate-700">
+                            Email Address
+                        </label>
+                        <input
+                            type="email"
+                            id="user_email"
+                            name="user_email"
+                            required
+                            placeholder="Enter your email address"
+                            class="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200 placeholder-slate-400 text-slate-700"
+                        >
+                        <p class="text-xs text-amber-600 bg-amber-50 px-3 py-2 rounded-lg border border-amber-200">
+                            ⚠️ Only authorized email addresses can access this agent
+                        </p>
+                    </div>
+
+                    <!-- Buttons -->
+                    <div class="flex space-x-3 pt-2">
+                        <button
+                            type="submit"
+                            name="decision"
+                            value="allow"
+                            class="accent-button flex-1 py-3 px-6 rounded-xl font-semibold text-white text-sm"
+                        >
+                            ✅ Allow Access
+                        </button>
+                        <button
+                            type="submit"
+                            name="decision"
+                            value="deny"
+                            class="flex-1 py-3 px-6 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-semibold text-sm transition-colors duration-200"
+                        >
+                            ❌ Deny
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Footer -->
+                <div class="text-center pt-4 border-t border-slate-200">
+                    <p class="text-xs text-slate-500">
+                        Powered by <span class="accent-gradient-text font-semibold">Aglit AI</span>
+                    </p>
+                </div>
+            </div>
         </div>
-
-        <p>This application is requesting access to your <strong>${params.agentId}</strong> agent with the following permissions:</p>
-
-        <ul class="scope-list">
-            <li>Read available tools and resources</li>
-            <li>Execute tools on your behalf</li>
-        </ul>
-
-        <form method="POST" action="/oauth/authorize">
-            <input type="hidden" name="client_id" value="${params.clientId}">
-            <input type="hidden" name="redirect_uri" value="${params.redirectUri}">
-            <input type="hidden" name="scope" value="${params.scope}">
-            <input type="hidden" name="state" value="${params.state}">
-            <input type="hidden" name="code_challenge" value="${params.codeChallenge}">
-            <input type="hidden" name="code_challenge_method" value="${params.codeChallengeMethod}">
-            ${params.resource ? `<input type="hidden" name="resource" value="${params.resource}">` : ''}
-
-            <div class="form-group">
-                <label for="user_email">Your Email Address:</label>
-                <input type="email" id="user_email" name="user_email" required
-                       placeholder="Enter your email to verify access">
-                <div class="warning">Only authorized email addresses can access this agent.</div>
-            </div>
-
-            <div class="button-group">
-                <button type="submit" name="decision" value="allow" class="btn btn-primary">
-                    ✅ Allow Access
-                </button>
-                <button type="submit" name="decision" value="deny" class="btn btn-secondary">
-                    ❌ Deny Access
-                </button>
-            </div>
-        </form>
     </div>
 </body>
 </html>

@@ -17,14 +17,16 @@ export interface AgentRouterDependencies {
   toolRegistry: ToolRegistry;
   chatService: ChatService;
   agentManagementService?: AgentManagementService; // Optional - will create new if not provided
+  remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies) {
   const router = Router();
 
-  // Initialize services - use provided AgentManagementService or resolve from container
+  // Initialize services - use provided services or resolve from container
   const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
   const agentChatService = container.resolve(AgentChatService);
+  const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
 
   // Get all agents
   router.get('/', async (req, res) => {
@@ -32,16 +34,15 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       const agents = await agentManagementService.getAllAgents();
 
       // Enhance agents with remote access status from RemoteAccessService
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const enhancedAgents = agents.map(agent => {
-        const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
+      const enhancedAgents = await Promise.all(agents.map(async (agent) => {
+        const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
         return {
           ...agent,
           remoteAccessEnabled: remoteMapping?.enabled || false,
           remoteAccessDomain: remoteMapping?.domain || undefined,
-          remoteAccessPublicKey: remoteMapping?.publicKey || undefined,
+          remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
         };
-      });
+      }));
 
       res.json({ agents: enhancedAgents });
     } catch (error) {
@@ -101,8 +102,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       });
 
       // Enhance agent with remote access status from RemoteAccessService
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
 
       // Return agent with embedded tools data and remote access status
       const agentWithTools = {
@@ -111,7 +111,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         agentSpecificToolContext,
         remoteAccessEnabled: remoteMapping?.enabled || false,
         remoteAccessDomain: remoteMapping?.domain || undefined,
-        remoteAccessPublicKey: remoteMapping?.publicKey || undefined,
+        remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
       };
 
       res.json(agentWithTools);
