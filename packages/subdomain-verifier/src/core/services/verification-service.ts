@@ -85,10 +85,12 @@ export class VerificationService {
       // Derive subdomain hash from public key
       const subdomainHash = await this.generateSubdomainHash(request.publicKey);
 
-      // Check if subdomain already exists
+      // Check if subdomain already exists - if so, we'll update it instead of creating new
       const existing = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
-      if (existing && existing.status === 'active') {
-        return this.createErrorResponse('Subdomain already registered', 409);
+      const isUpdate = existing && existing.status === 'active';
+
+      if (isUpdate) {
+        this.log(`Updating existing registration for subdomain: ${subdomainHash}`);
       }
 
       // Verify signature of (publicKey + timestamp)
@@ -102,15 +104,15 @@ export class VerificationService {
         return this.createErrorResponse('Invalid signature - ownership verification failed', 401);
       }
 
-      // Create registration record
+      // Create or update registration record
       const registration: SubdomainRegistration = {
         subdomainHash,
         publicKey: request.publicKey,
         publicKeyFingerprint: request.fingerprint,
         allowedAgents: request.allowedAgents || [],
-        registeredAt: new Date().toISOString(),
+        registeredAt: existing?.registeredAt || new Date().toISOString(),
         lastVerified: new Date().toISOString(), // Mark as verified immediately
-        accessCount: 0,
+        accessCount: existing?.accessCount || 0,
         status: 'active',
         verificationMethod: 'rsa-sha256',
         mcpServerInfo: {
@@ -125,13 +127,13 @@ export class VerificationService {
       // Store registration
       await this.storage.put(`subdomain:${subdomainHash}`, registration);
 
-      this.log(`✅ Registered and verified: ${subdomainHash}.aglit.ai`);
+      this.log(`✅ ${isUpdate ? 'Updated' : 'Registered'} and verified: ${subdomainHash}.aglit.ai`);
 
       return this.createSuccessResponse({
         registrationId: subdomainHash,
         subdomainHash,
         subdomain: `${subdomainHash}.aglit.ai`,
-        status: 'verified',
+        status: isUpdate ? 'updated' : 'verified',
         method: 'rsa-sha256'
       });
 
