@@ -1,0 +1,214 @@
+import React from 'react';
+import { Search, Plus } from 'lucide-react';
+import { ListSidebarProps, BaseListItem, DefaultListItemProps } from './types';
+import { FilterPills } from './FilterPills';
+import { GradientButton } from '../universal/GradientButton';
+
+/**
+ * Default list item renderer for basic items
+ */
+function DefaultListItem<T extends BaseListItem>({
+  item,
+  isSelected,
+  onClick,
+  icon,
+  showStatus = true,
+  showTags = true
+}: DefaultListItemProps<T>) {
+  return (
+    <div
+      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+        isSelected
+          ? 'sidebar-selected text-white shadow-lg'
+          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+      }`}
+      onClick={onClick}
+    >
+      <div className="flex items-start gap-3">
+        {icon && (
+          <div
+            className={`p-2 rounded-lg ${
+              isSelected
+                ? 'bg-white/15 text-white'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            {icon}
+          </div>
+        )}
+        <div className="flex-1 min-w-0">
+          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+            {item.name}
+          </div>
+          <div
+            className={`text-xs leading-relaxed line-clamp-2 ${
+              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            {item.description || 'No description available'}
+          </div>
+          {showStatus && item.isActive && (
+            <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
+              Active
+            </div>
+          )}
+          {showTags && item.tags && item.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-2">
+              {item.tags.slice(0, 2).map(tag => (
+                <span
+                  key={tag.id}
+                  className={`text-xs px-2 py-0.5 rounded-full ${
+                    isSelected
+                      ? 'bg-white/20 text-white'
+                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {tag.name}
+                </span>
+              ))}
+              {item.tags.length > 2 && (
+                <span
+                  className={`text-xs px-2 py-0.5 rounded-full ${
+                    isSelected
+                      ? 'bg-white/20 text-white'
+                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  +{item.tags.length - 2}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Standardized list sidebar component with search, filters, and item list
+ */
+export function ListSidebar<T extends BaseListItem>({
+  title,
+  items,
+  selectedId,
+  onSelect,
+  loading = false,
+  error = null,
+
+  searchQuery,
+  onSearchChange,
+  searchPlaceholder = 'Search...',
+
+  filters,
+  activeFilter,
+  onFilterChange,
+
+  onCreateAction,
+  createButtonText = 'Create',
+
+  renderItem,
+
+  emptyStateTitle = 'No items yet',
+  emptyStateDescription = 'Create your first item to get started',
+  noResultsTitle = 'No items match your search',
+  noResultsDescription = 'Try adjusting your search or filters'
+}: ListSidebarProps<T>) {
+
+  const defaultRenderItem = (item: T, isSelected: boolean, onClick: () => void) => (
+    <DefaultListItem
+      key={item.id}
+      item={item}
+      isSelected={isSelected}
+      onClick={onClick}
+    />
+  );
+
+  const itemRenderer = renderItem || defaultRenderItem;
+
+  return (
+    <>
+      {/* Header */}
+      <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+            {title}
+          </div>
+          {onCreateAction && (
+            <GradientButton onClick={onCreateAction} variant="subtle">
+              <Plus size={16} /> {createButtonText}
+            </GradientButton>
+          )}
+        </div>
+      </div>
+
+      {/* Search */}
+      <div className="px-4 pt-3 pb-2">
+        <div className="relative">
+          <Search
+            size={16}
+            className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
+          />
+          <input
+            type="text"
+            placeholder={searchPlaceholder}
+            value={searchQuery}
+            onChange={event => onSearchChange(event.target.value)}
+            className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+          />
+        </div>
+      </div>
+
+      {/* Filters */}
+      {filters.length > 0 && (
+        <div className="px-4 pb-4">
+          <FilterPills
+            filters={filters}
+            activeFilter={activeFilter}
+            onFilterChange={onFilterChange}
+          />
+        </div>
+      )}
+
+      {/* Error Banner */}
+      {error && (
+        <div className="mx-4 my-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+          <p className="text-red-800 dark:text-red-200 text-xs">{error}</p>
+        </div>
+      )}
+
+      {/* List */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        {loading ? (
+          <div className="flex-1 flex items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+            <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+            Loading...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-center px-6">
+            <div>
+              <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
+                {searchQuery.trim() ? noResultsTitle : emptyStateTitle}
+              </div>
+              <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
+                {searchQuery.trim() ? noResultsDescription : emptyStateDescription}
+              </div>
+              {onCreateAction && !searchQuery.trim() && (
+                <GradientButton onClick={onCreateAction} variant="subtle" size="sm">
+                  <Plus size={14} /> {createButtonText}
+                </GradientButton>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
+            {items.map(item => {
+              const isSelected = selectedId === item.id;
+              return itemRenderer(item, isSelected, () => onSelect(item.id));
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

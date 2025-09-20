@@ -35,7 +35,12 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const vms = await vmService.listVMs(running);
           res.json({ success: true, data: vms });
         } catch (error: any) {
-          res.status(500).json({ success: false, error: error.message });
+          // If UTM is not installed, return empty list instead of error
+          if (error.message?.includes('utmctl') || error.message?.includes('UTM.app')) {
+            res.json({ success: true, data: [] });
+          } else {
+            res.status(500).json({ success: false, error: error.message });
+          }
         }
       },
       ipcChannel: 'listVMs'
@@ -49,6 +54,33 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
           if (!profileId) {
             return res.status(400).json({ success: false, error: 'Profile ID is required' });
+          }
+
+          // Check if UTM is installed, auto-install if needed
+          const installStatus = await VirtualBoxInstaller.checkInstallationStatus();
+          if (!installStatus.isInstalled && installStatus.canAutoInstall) {
+            console.log('🔄 UTM not found, installing automatically during VM creation...');
+
+            const installResult = await VirtualBoxInstaller.installVirtualBox((progress) => {
+              console.log(`[UTM Install] ${progress.stage}: ${progress.message}`);
+            });
+
+            if (!installResult.success) {
+              return res.status(500).json({
+                success: false,
+                error: `Failed to install VM runtime: ${installResult.error}`,
+                installationRequired: true
+              });
+            }
+
+            console.log('✅ UTM installed successfully, proceeding with VM creation');
+          } else if (!installStatus.isInstalled && !installStatus.canAutoInstall) {
+            return res.status(500).json({
+              success: false,
+              error: 'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
+              installationRequired: true,
+              downloadUrl: installStatus.downloadUrl
+            });
           }
 
           const profile = await vmProfileService.getProfile(profileId);
@@ -99,6 +131,34 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
         try {
           const { vmId } = req.params;
           const { type = 'headless' } = req.body;
+
+          // Check if UTM is installed, auto-install if needed
+          const installStatus = await VirtualBoxInstaller.checkInstallationStatus();
+          if (!installStatus.isInstalled && installStatus.canAutoInstall) {
+            console.log('🔄 UTM not found, installing automatically during VM start...');
+
+            const installResult = await VirtualBoxInstaller.installVirtualBox((progress) => {
+              console.log(`[UTM Install] ${progress.stage}: ${progress.message}`);
+            });
+
+            if (!installResult.success) {
+              return res.status(500).json({
+                success: false,
+                error: `Failed to install VM runtime: ${installResult.error}`,
+                installationRequired: true
+              });
+            }
+
+            console.log('✅ UTM installed successfully, proceeding with VM start');
+          } else if (!installStatus.isInstalled && !installStatus.canAutoInstall) {
+            return res.status(500).json({
+              success: false,
+              error: 'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
+              installationRequired: true,
+              downloadUrl: installStatus.downloadUrl
+            });
+          }
+
           await vmService.startVM(vmId, type);
           res.json({ success: true, message: 'VM started successfully' });
         } catch (error: any) {

@@ -27,7 +27,7 @@ function findLogFiles() {
   packages.forEach(pkg => {
     const pkgDir = path.join(LOGS_DIR, pkg);
     const files = fs.readdirSync(pkgDir)
-      .filter(file => file.endsWith('.log'))
+      .filter(file => file.endsWith('.log') || file.match(/\.log\.\d+$/))
       .map(file => ({
         package: pkg,
         file: path.join(pkgDir, file),
@@ -66,8 +66,9 @@ function searchLogs(packageName, searchTerm, lines = 50) {
           try {
             const entry = JSON.parse(line);
             const time = new Date(entry.time).toLocaleTimeString();
-            const level = entry.level.toUpperCase().padEnd(5);
-            console.log(`  ${time} ${level} ${entry.msg}`);
+            const levelMap = { 10: 'TRACE', 20: 'DEBUG', 30: 'INFO', 40: 'WARN', 50: 'ERROR', 60: 'FATAL' };
+            const level = levelMap[entry.level] || entry.level.toString();
+            console.log(`  ${time} ${level.padEnd(5)} ${entry.msg}`);
           } catch {
             console.log(`  ${line}`);
           }
@@ -101,8 +102,9 @@ function tailLogs(packageName) {
       try {
         const entry = JSON.parse(line);
         const time = new Date(entry.time).toLocaleTimeString();
-        const level = entry.level.toUpperCase();
-        console.log(`${time} [${entry.name.toUpperCase()}] ${level} ${entry.msg}`);
+        const levelMap = { 10: 'TRACE', 20: 'DEBUG', 30: 'INFO', 40: 'WARN', 50: 'ERROR', 60: 'FATAL' };
+        const level = levelMap[entry.level] || entry.level.toString();
+        console.log(`${time} [${entry.name.toUpperCase()}] ${level.padEnd(5)} ${entry.msg}`);
       } catch {
         console.log(line);
       }

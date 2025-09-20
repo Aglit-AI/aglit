@@ -382,12 +382,11 @@ async function initializeServices() {
 
       expressApp = express();
 
-      // CSP middleware - ensure all responses include aglit.ai wildcard
+      // CSP middleware - temporarily disable CSP to test browser cache issue
       expressApp.use((req: any, res: any, next: any) => {
-        // Set CSP header with aglit.ai wildcard for ALL backend responses
-        res.setHeader('Content-Security-Policy',
-          `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' https://*.aglit.ai`
-        );
+        // Temporarily remove CSP to verify browser cache issue
+        res.removeHeader('Content-Security-Policy');
+        console.log('🚫 [CSP] Temporarily disabled CSP for debugging');
         next();
       });
 
