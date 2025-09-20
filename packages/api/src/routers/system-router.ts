@@ -259,10 +259,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
       console.log(`🔄 [System] Tunnel health monitoring will verify tunnel status automatically`);
 
+      const appPublicKey = await remoteAccessService.getAppPublicKey();
+
       res.json({
         success: true,
         subdomain: remoteAccessConfig.subdomainHash,
-        publicKey: remoteAccessConfig.publicKey,
+        publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
         message: 'Agent published successfully. Tunnel health monitoring active.'
       });
@@ -328,18 +330,20 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
       // Step 1: Get current subdomain hash for the agent
-      const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+      const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
-      // Step 2: Disable remote access using the dedicated service (completely remove mapping)
-      await remoteAccessService.disableRemoteAccess(agentId, true);
-      console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping removed`);
+      // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
+      await remoteAccessService.disableRemoteAccess(agentId, false);
+      console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping preserved`);
 
       // Step 3: Revoke subdomain from production API
       if (subdomainHash) {
         try {
           const verificationServiceUrl = process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev';
           const revokeUrl = `${verificationServiceUrl}/api/v1/subdomain/revoke`;
+
+          console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
 
           const response = await fetch(revokeUrl, {
             method: 'POST',
@@ -352,19 +356,29 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
           });
 
           if (response.ok) {
-            console.log(`✅ [System] Subdomain ${subdomainHash} revoked from production`);
+            const responseData = await response.json();
+            console.log(`✅ [System] Subdomain ${subdomainHash} successfully revoked from Cloudflare`);
+            console.log(`📊 [System] Revocation response:`, responseData);
+
+            // Domain fields already cleared by disableRemoteAccess() call above
+            console.log(`🧹 [System] Subdomain successfully revoked and mapping updated`);
           } else {
             const errorText = await response.text();
-            console.warn(`⚠️ [System] Subdomain revocation failed: ${response.status} ${errorText}`);
+            console.error(`❌ [System] Subdomain revocation failed: ${response.status} ${response.statusText}`);
+            console.error(`❌ [System] Error details: ${errorText}`);
+
+            // Don't fail the entire unpublish process, but log the issue
+            console.warn(`⚠️ [System] Continuing with unpublish despite revocation failure`);
           }
         } catch (revokeError) {
-          console.warn(`⚠️ [System] Subdomain revocation error:`, revokeError);
+          console.error(`❌ [System] Subdomain revocation network error:`, revokeError);
+          console.warn(`⚠️ [System] Continuing with unpublish despite revocation error`);
         }
 
-        // Step 5: Clean up local subdomain mapping
+        // Step 5: Local subdomain mapping preserved for republish
         try {
-          // This is handled by the remoteAccessService.disableRemoteAccess() call above
-          console.log(`✅ [System] Local subdomain mapping cleaned up for: ${agentId}`);
+          // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
+          console.log(`✅ [System] Local subdomain mapping preserved for republish: ${agentId}`);
         } catch (mappingError) {
           console.warn(`⚠️ [System] Mapping cleanup failed:`, mappingError);
         }

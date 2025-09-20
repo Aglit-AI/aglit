@@ -32,11 +32,11 @@ import {
   createAgentRouter,
   createBrowserProfileRouter,
   createChatRouter,
-  createDomainRouter,
   createGeminiRouter,
   createMCPHttpRouter,
   createModelRouter,
   createOAuthRouter,
+  createOAuthServerRouter,
   createProxyRouter,
   createSetupRouter,
   createSystemRouter,
@@ -468,12 +468,7 @@ async function initializeServices() {
         terminalProfileService
       });
 
-      // Create and mount the domain router for RSA subdomain verification
-      console.log('🔧 Creating domain router...');
-      const domainRouter = createDomainRouter({
-        rsaKeyManager
-      });
-      console.log('✅ Domain router created');
+      // Domain router removed - functionality consolidated into RemoteAccessService
 
 
       console.log('🔧 Creating Gemini router...');
@@ -483,8 +478,7 @@ async function initializeServices() {
 
       console.log('🔧 Creating OAuth server router...');
       // Temporarily disabled to isolate path-to-regexp issue
-      // const oauthServerRouter = createOAuthServerRouter();
-      const oauthServerRouter = null; // Placeholder
+      const oauthServerRouter = createOAuthServerRouter();
       console.log('⚠️ OAuth server router temporarily disabled');
 
       // Remote MCP state management (security-first: disabled by default)
@@ -639,7 +633,7 @@ async function initializeServices() {
 
 
       // Add batch agent status endpoint for efficient polling
-      expressApp.post('/api/agent-status/batch', (req: any, res: any) => {
+      expressApp.post('/api/agent-status/batch', async (req: any, res: any) => {
         try {
           const { agentIds } = req.body;
           if (!Array.isArray(agentIds)) {
@@ -648,12 +642,12 @@ async function initializeServices() {
 
           const statusMap: Record<string, any> = {};
 
-          agentIds.forEach((agentId: string) => {
+          for (const agentId of agentIds) {
             let status = agentRemoteStatusService.getAgentStatus(agentId);
 
             if (!status) {
               // Check if agent has valid remote access mapping but isn't registered with status service
-              const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+              const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
 
               if (remoteAccessMapping && remoteAccessMapping.enabled) {
                 // Auto-register the agent with status service
@@ -679,7 +673,7 @@ async function initializeServices() {
               agentId,
               subdomainHash: null
             };
-          });
+          }
 
           res.json(statusMap);
         } catch (error: any) {
@@ -689,7 +683,7 @@ async function initializeServices() {
       });
 
       // Add agent status endpoint for OnlineStatusIndicator (legacy single agent)
-      expressApp.get('/api/agent-status/:agentId', (req: any, res: any) => {
+      expressApp.get('/api/agent-status/:agentId', async (req: any, res: any) => {
         try {
           const { agentId } = req.params;
           // Reduced log verbosity - only log for single agent requests
@@ -699,7 +693,7 @@ async function initializeServices() {
 
           if (!status) {
             // Check if agent has valid remote access mapping but isn't registered with status service
-            const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+            const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
 
             if (remoteAccessMapping && remoteAccessMapping.enabled) {
               console.log(`🔄 [AGENT_STATUS] Agent ${agentId} has enabled mapping but not registered - auto-registering`);
@@ -860,9 +854,9 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
-      validateAndMountRouter('/domains', domainRouter, 'Domain Verification');
+      // Domain router removed - functionality consolidated into RemoteAccessService
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
-      // OAuth Server router temporarily disabled
+      // OAuth Server router removed - OAuth discovery handled by MCP router
 
       console.log('✅ All routers mounted successfully');
 
