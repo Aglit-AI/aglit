@@ -12,16 +12,20 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import * as crypto from 'crypto';
 import { Request, Response, Router } from 'express';
+import React from 'react';
 import { container } from 'tsyringe';
 
+import { OAuthAuthorizationPage } from '../components/OAuthAuthorizationPage';
+import { renderToHtml } from '../utils/ssr';
+
 import { getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
-import { AgentManagementService } from '../services/agent-management-service';
-import { ClientRegistrationRequest, DynamicClientRegistry } from '../services/dynamic-client-registry';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { StorageManager } from '../services/core/storage-manager';
 import { ChatService } from '../services/legacy/chat-service';
-import { OAuthCredentialService } from '../services/oauth-credential-service';
-import { RemoteAccessService } from '../services/remote-access-service';
-import { StorageManager } from '../services/storage-manager';
-import { UserToolsService } from '../services/user-tools-service';
+import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
+import { ClientRegistrationRequest, DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { UserToolsService } from '../services/tool/user-tools-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
@@ -225,7 +229,7 @@ interface AuthorizationCode {
   code: string;
   agentId: string;
   clientId: string;
-  userEmail?: string; // Store user email for access token
+  apiKey?: string; // Store API key for access token
   redirectUri?: string;
   codeChallenge?: string;
   codeChallengeMethod?: string;
@@ -238,7 +242,7 @@ interface AccessToken {
   token: string;
   agentId: string;
   clientId: string;
-  userEmail?: string;
+  apiKey?: string;
   resource?: string; // RFC 8707 Resource Indicators
   scope?: string;
   audience?: string[]; // Token audience for validation
@@ -250,7 +254,21 @@ const authorizationCodes = new Map<string, AuthorizationCode>();
 const accessTokens = new Map<string, AccessToken>();
 
 /**
- * Generate HTML for the OAuth authorization page
+ * Check if an API key is valid for the given agent
+ */
+async function isValidApiKey(agentId: string, apiKey: string): Promise<boolean> {
+  try {
+    const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
+    const agent = await agentManagementService.getAgent(agentId);
+    return agent?.apiKeys?.some((key: any) => key.key === apiKey) || false;
+  } catch (error) {
+    console.error('Error validating API key:', error);
+    return false;
+  }
+}
+
+/**
+ * Generate HTML for the OAuth authorization page using React
  */
 function generateAuthorizationPage(params: {
   agentId: string;
@@ -262,78 +280,19 @@ function generateAuthorizationPage(params: {
   codeChallengeMethod: string;
   resource?: string; // RFC 8707 Resource Indicators
 }): string {
-  return `
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Authorize Access to ${params.agentId}</title>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
-        .container { max-width: 500px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        h1 { color: #333; margin-bottom: 20px; }
-        .agent-info { background: #f8f9fa; padding: 15px; border-radius: 4px; margin-bottom: 20px; }
-        .scope-list { list-style: none; padding: 0; }
-        .scope-list li { padding: 5px 0; }
-        .scope-list li:before { content: "✓ "; color: #28a745; font-weight: bold; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; font-weight: 500; }
-        input[type="email"] { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
-        .button-group { display: flex; gap: 10px; margin-top: 20px; }
-        .btn { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
-        .btn-primary { background: #007bff; color: white; }
-        .btn-secondary { background: #6c757d; color: white; }
-        .btn:hover { opacity: 0.9; }
-        .warning { color: #dc3545; font-size: 12px; margin-top: 5px; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h1>🔐 Authorization Request</h1>
+  const props = {
+    agentId: params.agentId,
+    clientId: params.clientId,
+    redirectUri: params.redirectUri,
+    scope: params.scope,
+    state: params.state,
+    codeChallenge: params.codeChallenge,
+    codeChallengeMethod: params.codeChallengeMethod,
+    resource: params.resource,
+    formAction: '/oauth/authorize'
+  };
 
-        <div class="agent-info">
-            <strong>Agent:</strong> ${params.agentId}<br>
-            <strong>Client:</strong> ${params.clientId}<br>
-            <strong>Redirect:</strong> ${params.redirectUri}
-        </div>
-
-        <p>This application is requesting access to your <strong>${params.agentId}</strong> agent with the following permissions:</p>
-
-        <ul class="scope-list">
-            <li>Read available tools and resources</li>
-            <li>Execute tools on your behalf</li>
-        </ul>
-
-        <form method="POST" action="/oauth/authorize">
-            <input type="hidden" name="client_id" value="${params.clientId}">
-            <input type="hidden" name="redirect_uri" value="${params.redirectUri}">
-            <input type="hidden" name="scope" value="${params.scope}">
-            <input type="hidden" name="state" value="${params.state}">
-            <input type="hidden" name="code_challenge" value="${params.codeChallenge}">
-            <input type="hidden" name="code_challenge_method" value="${params.codeChallengeMethod}">
-            ${params.resource ? `<input type="hidden" name="resource" value="${params.resource}">` : ''}
-
-            <div class="form-group">
-                <label for="user_email">Your Email Address:</label>
-                <input type="email" id="user_email" name="user_email" required
-                       placeholder="Enter your email to verify access">
-                <div class="warning">Only authorized email addresses can access this agent.</div>
-            </div>
-
-            <div class="button-group">
-                <button type="submit" name="decision" value="allow" class="btn btn-primary">
-                    ✅ Allow Access
-                </button>
-                <button type="submit" name="decision" value="deny" class="btn btn-secondary">
-                    ❌ Deny Access
-                </button>
-            </div>
-        </form>
-    </div>
-</body>
-</html>
-  `;
+  return renderToHtml(React.createElement(OAuthAuthorizationPage, props));
 }
 
 /**
@@ -1233,7 +1192,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         code_challenge,
         code_challenge_method,
         resource, // RFC 8707 Resource Indicators
-        user_email,
+        api_key,
         decision
       } = req.body;
 
@@ -1246,11 +1205,11 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         return res.redirect(errorUrl.toString());
       }
 
-      // Validate user is allowed
-      if (!user_email || !oauthCredService.isUserAllowed(agentId, user_email)) {
+      // Validate API key
+      if (!api_key || !(await isValidApiKey(agentId, api_key))) {
         const errorUrl = new URL(redirect_uri);
         errorUrl.searchParams.set('error', 'access_denied');
-        errorUrl.searchParams.set('error_description', 'User not authorized for this agent');
+        errorUrl.searchParams.set('error_description', 'Invalid API key for this agent');
         if (state) errorUrl.searchParams.set('state', state);
 
         return res.redirect(errorUrl.toString());
@@ -1262,7 +1221,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         code: authCode,
         agentId: agentId,
         clientId: client_id,
-        userEmail: user_email, // Store user email for access token generation
+        apiKey: api_key, // Store API key for access token generation
         redirectUri: redirect_uri,
         codeChallenge: code_challenge,
         codeChallengeMethod: code_challenge_method,
@@ -1276,7 +1235,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       // Clean up expired codes
       cleanupExpiredCodes();
 
-      console.log(`✅ [OAUTH-SERVER] Generated authorization code for ${user_email} -> agent ${agentId}`);
+      console.log(`✅ [OAUTH-SERVER] Generated authorization code for API key -> agent ${agentId}`);
 
       // Redirect back to client with authorization code
       const successUrl = new URL(redirect_uri);
@@ -1395,7 +1354,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         token: accessToken,
         agentId: agentId,
         clientId: client_id,
-        userEmail: codeData.userEmail, // Include user email for validation
+        apiKey: codeData.apiKey, // Include API key for validation
         resource: finalResource,
         scope: codeData.scope || 'mcp:read mcp:execute',
         audience: audience,
@@ -1632,7 +1591,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
 
   // Main tools endpoint with version support: /agent-id/mcp/tools or /agent-id/versions/version/mcp/tools
-  router.get('/tools', async (req: Request, res: Response) => {
+  router.get('/tools', validateMCPToken, async (req: Request, res: Response) => {
     try {
       console.log('🎯 [MCP Debug] MAIN /tools route hit - URL:', req.url, 'originalUrl:', req.originalUrl);
       // AgentId and version come from router middleware that parses the URL
@@ -1673,7 +1632,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
 
   // Version listing endpoint: /agent-id/versions
-  router.get('/versions', async (req: Request, res: Response) => {
+  router.get('/versions', validateMCPToken, async (req: Request, res: Response) => {
     try {
       const agentId = (req as any).agentId || req.params.agentId;
 
@@ -1712,7 +1671,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
 
   // Health and diagnostics
-  router.get('/health', async (req: Request, res: Response) => {
+  router.get('/health', validateMCPToken, async (req: Request, res: Response) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 

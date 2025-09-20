@@ -1,11 +1,11 @@
-import { exec, spawn, ChildProcess } from 'child_process';
-import { promisify } from 'util';
-import { platform } from 'os';
-import * as path from 'path';
+import { PathManager } from '@aglit-ai/types';
+import { ChildProcess, exec } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';
+import { platform } from 'os';
+import * as path from 'path';
+import { promisify } from 'util';
 import { AgentManagementService } from './agent-management-service';
-import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -23,7 +23,7 @@ interface MCPServerProcess {
   name: string;
 }
 
-export class ChatGPTDesktopManager {
+export class ChatGPTDesktopAgentManager {
   private mcpServers: Map<string, MCPServerProcess> = new Map();
   private basePort = 8081;
   private projectRoot: string;

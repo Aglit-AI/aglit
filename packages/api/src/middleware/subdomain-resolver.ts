@@ -1,8 +1,7 @@
 import { CryptoUtils } from '@aglit-ai/crypto';
 import { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
-// DomainVerificationService functionality now consolidated into RemoteAccessService
-import { RemoteAccessService } from '../services/remote-access-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
 
 /**
  * Subdomain Resolution Middleware
@@ -99,8 +98,6 @@ async function resolveAgentFromSubdomain(
       return null;
     }
 
-    // DomainVerificationService functionality is now consolidated into RemoteAccessService
-
     // Only support temporary Cloudflare URLs (*.trycloudflare.com)
     if (subdomain.includes('.')) {
       console.log(`🔍 [Subdomain] Attempting Cloudflare URL resolution for: ${subdomain}`);
@@ -196,7 +193,6 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
  */
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
   // First try to use already resolved agent
-  console.log(req)
   if (req.resolvedAgent?.agentId) {
     console.log(`✅ [getResolvedAgentId] Using pre-resolved agent: ${req.resolvedAgent.agentId}`);
     return req.resolvedAgent.agentId;
@@ -215,7 +211,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     const hostWithoutPort = host.split(':')[0];
 
     // Only handle Cloudflare tunnel URLs (*.trycloudflare.com)
-    if (!hostWithoutPort.includes('.')) {
+    if (!hostWithoutPort.endsWith('.trycloudflare.com')) {
       console.log(`❌ [getResolvedAgentId] Host is not a Cloudflare URL: ${host}`);
       throw new Error('Only Cloudflare tunnel URLs are supported. Subdomain resolution is required for external requests.');
     }

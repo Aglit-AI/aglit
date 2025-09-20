@@ -12,6 +12,9 @@
     "sourceMap": true,
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
+    "jsx": "react",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["node", "react", "react-dom"],
     "paths": {
       "@aglit-ai/shared-ui": ["../shared-ui/src"],
       "@aglit-ai/types": ["../types/src"],

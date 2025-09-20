@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
-import { injectable, inject } from 'tsyringe';
-import { StorageManager } from './storage-manager';
+import { inject, injectable } from 'tsyringe';
+import { StorageManager } from '../core/storage-manager';
 import { RemoteAccessService } from './remote-access-service';
 
 export interface OAuthCredentials {

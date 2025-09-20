@@ -3,12 +3,12 @@
  * Tests tunnel reuse, subdomain registration, and cleanup behavior
  */
 
-import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
-import { RemoteAccessService } from '../remote-access-service';
-import { AgentRemoteStatusService } from '../agent-remote-status-service';
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
+import { AgentRemoteStatusService } from '../agent/agent-remote-status-service';
+import { RemoteAccessService } from './remote-access-service';
 
 // Simple mock for StorageManager
 const createMockStorageManager = (tempDir: string) => ({

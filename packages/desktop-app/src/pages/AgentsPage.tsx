@@ -205,7 +205,7 @@ export function AgentsPage() {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDevMode, setIsDevMode] = useState(false); // TODO: Connect to actual settings store
   const [activeTab, setActiveTab] = useState<
-    'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'access-control'
+    'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'api-keys'
   >('details');
   const { getUserTools } = useGetUserTools();
   const { executeAgentTool } = useExecuteAgentTool();

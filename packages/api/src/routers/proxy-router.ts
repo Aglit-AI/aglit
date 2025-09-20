@@ -1,5 +1,5 @@
-import { Router, Request, Response } from 'express';
-import { ProxyService } from '../services/proxy-service';
+import { Request, Response, Router } from 'express';
+import { ProxyService } from '../services/legacy/proxy-service';
 
 export interface ProxyRouterDependencies {
   proxyService: ProxyService;
@@ -33,8 +33,8 @@ export function createProxyRouter(deps: ProxyRouterDependencies) {
       );
 
       if (!proxyResult.success) {
-        return res.status(proxyResult.statusCode || 500).json({ 
-          error: proxyResult.error || 'Proxy failed' 
+        return res.status(proxyResult.statusCode || 500).json({
+          error: proxyResult.error || 'Proxy failed'
         });
       }
 
@@ -83,8 +83,8 @@ export function createProxyRouter(deps: ProxyRouterDependencies) {
       );
 
       if (!contentResult.success) {
-        return res.status(contentResult.statusCode || 500).json({ 
-          error: contentResult.error || 'Content fetch failed' 
+        return res.status(contentResult.statusCode || 500).json({
+          error: contentResult.error || 'Content fetch failed'
         });
       }
 
@@ -94,7 +94,7 @@ export function createProxyRouter(deps: ProxyRouterDependencies) {
       });
 
       res.setHeader('Content-Type', contentResult.contentType || 'application/octet-stream');
-      
+
       // Handle different content types
       if (contentResult.isBuffer) {
         res.send(Buffer.from(contentResult.content));

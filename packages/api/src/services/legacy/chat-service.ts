@@ -3,7 +3,7 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { Chat, Message } from '@aglit-ai/types';
-import { StorageManager } from '../storage-manager';
+import { StorageManager } from '../core/storage-manager';
 
 @injectable()
 export class ChatService {

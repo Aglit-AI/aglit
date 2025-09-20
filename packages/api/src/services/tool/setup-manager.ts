@@ -3,19 +3,19 @@
  * Central coordination service for standardized tool provider setup
  */
 
-import { injectable, inject } from 'tsyringe';
-import { ToolRegistry } from '../tools/tool-registry';
 import {
-  SetupConfig,
-  SetupStatus,
-  SetupResult,
-  SetupContext,
-  SetupWizardStep,
-  SetupValidationResult,
-  CLISetupConfig,
   APIKeySetupConfig,
-  ManualSetupConfig
+  CLISetupConfig,
+  ManualSetupConfig,
+  SetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+  SetupValidationResult,
+  SetupWizardStep
 } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+import { ToolRegistry } from '../../tools/tool-registry';
 
 export interface ProviderSetupInfo {
   providerId: string;

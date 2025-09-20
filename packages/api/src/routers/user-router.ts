@@ -1,8 +1,8 @@
 import { container } from 'tsyringe';
+import { UserToolsService } from '../services/tool/user-tools-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { UserToolsService } from '../services/user-tools-service';
 
 export interface UserRouterDependencies {
   oauthManager: OAuthManager;
@@ -35,16 +35,16 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     try {
       const userId = 'default-user'; // TODO: Extract from auth
       const createToolResult = req.body;
-      
+
       if (!createToolResult) {
         return res.status(400).json({ error: 'create_tool result data is required' });
       }
 
       const customTool = await userToolsService.saveCustomTool(userId, createToolResult);
-      res.json({ 
-        success: true, 
+      res.json({
+        success: true,
         tool: customTool,
-        message: `Custom tool '${customTool.tool.name}' saved successfully` 
+        message: `Custom tool '${customTool.tool.name}' saved successfully`
       });
     } catch (error) {
       console.error('Save custom tool error:', error);
@@ -56,9 +56,9 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     try {
       const userId = 'default-user'; // TODO: Extract from auth
       const customTools = await userToolsService.getCustomTools(userId);
-      res.json({ 
+      res.json({
         tools: customTools,
-        count: customTools.length 
+        count: customTools.length
       });
     } catch (error) {
       console.error('Get custom tools error:', error);
@@ -70,12 +70,12 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     try {
       const userId = 'default-user'; // TODO: Extract from auth
       const { toolId } = req.params;
-      
+
       const customTool = await userToolsService.getCustomTool(userId, toolId);
       if (!customTool) {
         return res.status(404).json({ error: 'Custom tool not found' });
       }
-      
+
       res.json({ tool: customTool });
     } catch (error) {
       console.error('Get custom tool error:', error);
@@ -87,15 +87,15 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     try {
       const userId = 'default-user'; // TODO: Extract from auth
       const { toolId } = req.params;
-      
+
       const deleted = await userToolsService.deleteCustomTool(userId, toolId);
       if (!deleted) {
         return res.status(404).json({ error: 'Custom tool not found' });
       }
-      
-      res.json({ 
+
+      res.json({
         success: true,
-        message: 'Custom tool deleted successfully' 
+        message: 'Custom tool deleted successfully'
       });
     } catch (error) {
       console.error('Delete custom tool error:', error);
@@ -133,7 +133,7 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
       const userId = 'default-user'; // TODO: Extract from auth
       const { toolId } = req.params;
       const testParams = req.body || {};
-      
+
       const testResult = await userToolsService.testCustomTool(userId, toolId, testParams);
       res.json(testResult);
     } catch (error) {

@@ -113,6 +113,15 @@ export interface AgentAccessControl {
   allowedDomains: string[];
 }
 
+// API key for agent access
+export interface ApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
 export interface AgentConfig {
   id: string;
   toolIds: ToolName[];
@@ -125,6 +134,9 @@ export interface AgentConfig {
 
   // Access control configuration
   accessControl?: AgentAccessControl;
+
+  // API keys for secure access
+  apiKeys?: ApiKey[];
 
   // Remote access configuration
   remoteAccessEnabled?: boolean;

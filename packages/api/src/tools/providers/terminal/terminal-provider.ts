@@ -3,14 +3,12 @@
  * Main provider class for terminal operations including command execution and file operations
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
-import { CallToolResult } from '@aglit-ai/types';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '@aglit-ai/types';
-import { ToolExecutionOptions } from '@aglit-ai/types';
+import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ExecuteCommandTool } from './tools/execute-command';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
+import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 import { extractBackgroundOptions } from '../../utils/background-schema-utils';
+import { ExecuteCommandTool } from './tools/execute-command';
 
 @injectable()
 export class TerminalProvider implements ToolProvider {

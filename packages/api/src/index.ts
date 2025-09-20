@@ -6,13 +6,10 @@
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
-export { createChatRouter } from './routers/chat-router';
-// createDomainRouter removed - functionality consolidated into RemoteAccessService
+export { createChatRouter } from './routers/legacy/chat-router';
 export { createGeminiRouter } from './routers/gemini-router';
+export { createModelRouter } from './routers/legacy/model-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
-export { createModelRouter } from './routers/model-router';
-export { createOAuthRouter } from './routers/oauth-router';
-export { createOAuthServerRouter } from './routers/oauth-server-router';
 export { createProxyRouter } from './routers/proxy-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSystemRouter } from './routers/system-router';
@@ -20,26 +17,24 @@ export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createUserRouter } from './routers/user-router';
 
 // Export core services
-export { AgentManagementService } from './services/agent-management-service';
-export { AutoUpdaterService } from './services/auto-updater-service';
-export { BrowserProfileService } from './services/browser-profile-service';
-export { ChatGPTDesktopManager } from './services/chatgpt-desktop-manager';
-export { ClaudeDesktopManager } from './services/claude-desktop-manager';
+export { AgentManagementService } from './services/agent/agent-management-service';
+export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
+export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
+export { AutoUpdaterService } from './services/core/auto-updater-service';
+export { StorageManager } from './services/core/storage-manager';
 export { AgentChatService } from './services/legacy/agent-chat-service';
 export { ChatService } from './services/legacy/chat-service';
 export { ModelManagementService } from './services/legacy/model-management-service';
-export { OAuthCredentialService } from './services/oauth-credential-service';
-export { OAuthProxyService } from './services/oauth-proxy-service';
-export { ProxyService } from './services/proxy-service';
-export { StorageManager } from './services/storage-manager';
-export { TerminalProfileService } from './services/terminal-profile-service';
-export { UserToolsService } from './services/user-tools-service';
+export { ProxyService } from './services/legacy/proxy-service';
+export { BrowserProfileService } from './services/profile/browser-profile-service';
+export { TerminalProfileService } from './services/profile/terminal-profile-service';
+export { OAuthCredentialService } from './services/remote/oauth-credential-service';
+export { UserToolsService } from './services/tool/user-tools-service';
 // RSA services are now exported from the crypto package
 // export { RSAKeyManagerService } from '@aglit-ai/crypto';
-export { AgentRemoteStatusService } from './services/agent-remote-status-service';
-export { DynamicClientRegistry } from './services/dynamic-client-registry';
-export { RemoteAccessService } from './services/remote-access-service';
-export { RemoteMCPService } from './services/remote-mcp-service';
+export { AgentRemoteStatusService } from './services/agent/agent-remote-status-service';
+export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
+export { RemoteAccessService } from './services/remote/remote-access-service';
 
 // Export tools and utilities
 export { OAuthManager } from './tools/auth/oauth-manager';

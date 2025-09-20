@@ -5,8 +5,8 @@ import EventEmitter from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import { getFetch } from '../utils/fetch';
-import { StorageManager } from './storage-manager';
+import { getFetch } from '../../utils/fetch';
+import { StorageManager } from '../core/storage-manager';
 
 // Custom error types for better error handling
 export class RateLimitError extends Error {
@@ -154,7 +154,7 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
 
       // Check if remote access mapping exists (enabled or disabled)
-      const existingMapping = await await this.getRemoteAccessMapping(agentId);
+      const existingMapping = await this.getRemoteAccessMapping(agentId);
       if (existingMapping && existingMapping.enabled) {
         console.log(`✅ [RemoteAccess] Remote access already enabled for agent: ${agentId}`);
         return existingMapping;
@@ -184,7 +184,7 @@ export class RemoteAccessService extends EventEmitter {
       this.enabledAgents.add(agentId);
 
       // Step 5: Store mapping and register with status service
-      await await this.saveMapping(mapping);
+      await this.saveMapping(mapping);
       console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain}`);
 
       // Register agent with status service for heartbeat monitoring
@@ -212,7 +212,7 @@ export class RemoteAccessService extends EventEmitter {
    * Disable remote access for an agent
    */
   async disableRemoteAccess(agentId: string, removeMapping: boolean = false): Promise<void> {
-    const existing = await await this.getRemoteAccessMapping(agentId);
+    const existing = await this.getRemoteAccessMapping(agentId);
     if (existing) {
       if (removeMapping) {
         // Completely remove the mapping
@@ -228,7 +228,7 @@ export class RemoteAccessService extends EventEmitter {
           isActive: false,
           updatedAt: new Date().toISOString()
         };
-        await await this.saveMapping(mapping);
+        await this.saveMapping(mapping);
         console.log(`🔒 [RemoteAccess] Disabled remote access for agent: ${agentId}`);
       }
 
@@ -279,7 +279,7 @@ export class RemoteAccessService extends EventEmitter {
    * Internal: Check if an agent has remote access enabled (used by middleware) - async
    */
   async isRemoteAccessEnabled(agentId: string): Promise<boolean> {
-    const mapping = await await this.getRemoteAccessMapping(agentId);
+    const mapping = await this.getRemoteAccessMapping(agentId);
     return mapping ? mapping.enabled : false;
   }
 
@@ -465,8 +465,8 @@ export class RemoteAccessService extends EventEmitter {
 
       return {
         success: true,
-        subdomainHash: response.subdomainHash,
-        domain: `${response.subdomainHash}.aglit.ai`,
+        subdomainHash: subdomainHash,
+        domain: `${subdomainHash}.aglit.ai`,
         registrationId: response.registrationId
       };
     } catch (error) {
@@ -588,6 +588,10 @@ export class RemoteAccessService extends EventEmitter {
               });
               console.log(`📊 [RemoteAccess] Registered agent ${mapping.agentId} with status service during recovery`);
             }
+
+            // Start heartbeat for enabled agent during recovery
+            this.startAgentHeartbeat(mapping.agentId);
+            console.log(`🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`);
           }
 
           console.log(`📝 [RemoteAccess] Loaded enabled agents: ${Array.from(this.enabledAgents).join(', ')}`);
@@ -968,7 +972,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async monitorAgentTunnel(agentId: string): Promise<void> {
     try {
-      const mapping = await await this.getRemoteAccessMapping(agentId);
+      const mapping = await this.getRemoteAccessMapping(agentId);
       if (!mapping || !mapping.enabled) {
         return;
       }
@@ -1014,7 +1018,7 @@ export class RemoteAccessService extends EventEmitter {
           mapping.tunnelUrl = newTunnelUrl;
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
-          await await this.saveMapping(mapping);
+          await this.saveMapping(mapping);
           console.log(`✅ [Monitor] Updated storage for agent ${agentId}`);
         } else {
           console.error(`❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`);

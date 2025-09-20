@@ -8,7 +8,7 @@ import * as crypto from 'crypto';
 import { performance } from 'perf_hooks';
 import { deriveSubdomainHash } from '@aglit-ai/crypto';
 import { RSAKeyManagerService } from '@aglit-ai/crypto';
-import { MockCloudflareWorkersService } from './tests/security/domain-verification/mock-cloudflare-workers-service';
+import { MockCloudflareWorkersService } from './mock-cloudflare-workers-service';
 
 export interface SecurityTestResult {
   testName: string;

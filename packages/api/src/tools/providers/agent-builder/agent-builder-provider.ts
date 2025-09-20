@@ -3,20 +3,20 @@
  * Provides specialized tools for agent builders to discover, analyze, and create tools and agents
  */
 
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
-import { UserToolsService } from '../../../services/user-tools-service';
+import { UserToolsService } from '../../../services/tool/user-tools-service';
+import { Tool, ToolExecutionContext, ToolProvider, ToolRegistry } from '../../tool-registry';
 import { AgentBuilderTool } from './agent-builder-tool.interface';
 
 // Import individual tool classes
-import { ListToolNamesTool } from './tools/list-tool-names';
-import { GetToolDetailsTool } from './tools/get-tool-details';
-import { ExecuteToolTool } from './tools/execute-tool';
 import { CreateAgentTool } from './tools/create-agent';
-import { UpdateAgentTool } from './tools/update-agent';
-import { ListAgentsTool } from './tools/list-agents';
-import { GetAgentTool } from './tools/get-agent';
 import { CreateToolTool } from './tools/create-tool';
+import { ExecuteToolTool } from './tools/execute-tool';
+import { GetAgentTool } from './tools/get-agent';
+import { GetToolDetailsTool } from './tools/get-tool-details';
+import { ListAgentsTool } from './tools/list-agents';
+import { ListToolNamesTool } from './tools/list-tool-names';
+import { UpdateAgentTool } from './tools/update-agent';
 
 export class AgentBuilderProvider implements ToolProvider {
   name = 'AgentBuilder';

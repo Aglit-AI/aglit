@@ -7,7 +7,7 @@ import { describe, beforeEach, afterEach, it, expect, jest } from '@jest/globals
 import { container } from 'tsyringe';
 import { BrowserProvider } from './browser-provider';
 import { BrowserSessionManager } from './session-manager';
-import { BrowserProfileService } from '../../../services/browser-profile-service';
+import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';

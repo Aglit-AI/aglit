@@ -30,6 +30,14 @@ export const getToolContext = (
 
 export type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 
+export interface ApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -49,6 +57,7 @@ export interface Agent {
   remoteAccessEnabled?: boolean; // Whether remote access is enabled for this agent
   remoteAccessDomain?: string; // The public domain for remote access
   remoteAccessPublicKey?: string; // The RSA public key for this agent's remote access
+  apiKeys?: ApiKey[]; // API keys for secure access to this agent
 }
 
 interface AgentState {

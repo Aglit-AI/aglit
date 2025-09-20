@@ -6,7 +6,7 @@
 import { injectable, inject } from 'tsyringe';
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
 import { CallToolResult, SetupConfig, SetupStatus, SetupResult, SetupContext, CLISetupConfig } from '@aglit-ai/types';
-import { AgentManagementService } from '../../../services/agent-management-service';
+import { AgentManagementService } from '../../../services/agent/agent-management-service';
 
 @injectable()
 export class ClaudeCodeToolProvider implements ToolProvider {

@@ -1,20 +1,17 @@
-import { CallToolResult } from '@aglit-ai/types';
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
-import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig } from '@aglit-ai/types';
-import { injectable, inject } from 'tsyringe';
-import { BrowserSessionManager } from './session-manager';
-import { BrowserSession } from './types';
+import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+import { AgentManagementService } from '../../../services/agent/agent-management-service';
+import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
+import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 import { BrowserTool } from './base-browser-tool';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
-import { BrowserProfileService } from '../../../services/browser-profile-service';
-import { AgentManagementService } from '../../../services/agent-management-service';
-import { ToolExecutionOptions } from '@aglit-ai/types';
+import { BrowserSessionManager } from './session-manager';
 import { BrowseWebsiteTool } from './tools/browse-website';
 import { BrowserAnalysisTool } from './tools/browser-analysis';
-import { SearchNetworkLogsTool } from './tools/search-network-logs';
-import { ExtractPageContentTool } from './tools/extract-page-content';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
+import { ExtractPageContentTool } from './tools/extract-page-content';
 import { GetConsoleLogsTool } from './tools/get-console-logs';
+import { SearchNetworkLogsTool } from './tools/search-network-logs';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {

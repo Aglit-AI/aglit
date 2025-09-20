@@ -1,12 +1,12 @@
-import { chromium, Browser, BrowserContext, Page } from 'playwright';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import { exec } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
-import { BrowserSession, NetworkLogEntry, ConsoleLogEntry } from './types';
-import { BrowserProfileService, BrowserProfile } from '../../../services/browser-profile-service';
-import { StorageManager } from '../../../services/storage-manager';
+import { BrowserProfile, BrowserProfileService } from '../../../services/profile/browser-profile-service';
+import { StorageManager } from '../../../services/core/storage-manager';
+import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
 const execAsync = promisify(exec);
 

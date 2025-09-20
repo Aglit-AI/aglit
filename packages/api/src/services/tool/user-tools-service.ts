@@ -5,9 +5,9 @@ import { inject, injectable } from 'tsyringe';
 
 import { ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
 
-import { OAuthManager } from '../tools/auth/oauth-manager';
-import { ToolRegistry } from '../tools/tool-registry';
-import { StorageManager } from './storage-manager';
+import { OAuthManager } from '../../tools/auth/oauth-manager';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { StorageManager } from '../core/storage-manager';
 
 interface StoredCustomToolRecord {
   id: string;

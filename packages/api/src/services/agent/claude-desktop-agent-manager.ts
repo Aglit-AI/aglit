@@ -1,11 +1,11 @@
-import { exec, spawn, ChildProcess } from 'child_process';
-import { promisify } from 'util';
-import { platform } from 'os';
-import * as path from 'path';
+import { PathManager } from '@aglit-ai/types';
+import { ChildProcess, exec } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';
+import { platform } from 'os';
+import * as path from 'path';
+import { promisify } from 'util';
 import { AgentManagementService } from './agent-management-service';
-import { PathManager } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -23,7 +23,7 @@ interface MCPServerProcess {
   name: string;
 }
 
-export class ClaudeDesktopManager {
+export class ClaudeDesktopAgentManager {
   private readonly CLAUDE_APP_PATH = '/Applications/Claude.app';
   private readonly CLAUDE_BUNDLE_ID = 'com.anthropic.Claude';
   private mcpServers: Map<string, MCPServerProcess> = new Map();
@@ -55,7 +55,7 @@ export class ClaudeDesktopManager {
 
     console.log('🔧 [Claude Manager] Total servers registered:', this.mcpServers.size);
   }
-  
+
   /**
    * Attempts to restart Claude Desktop using multiple fallback methods
    */
@@ -118,7 +118,7 @@ export class ClaudeDesktopManager {
         // Gracefully quit Claude Desktop
         console.log('🔄 [Claude Manager] Gracefully quitting Claude Desktop...');
         await execAsync(`osascript -e 'tell application "Claude" to quit'`);
-        
+
         // Wait a moment for the app to fully quit
         await this.sleep(1000);
       }
@@ -126,7 +126,7 @@ export class ClaudeDesktopManager {
       // Start Claude Desktop
       console.log('🔄 [Claude Manager] Starting Claude Desktop...');
       await execAsync(`open -a "Claude"`);
-      
+
       // Wait a moment and verify it started
       await this.sleep(2000);
       const { stdout: startCheck } = await execAsync(`osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`);
@@ -147,7 +147,7 @@ export class ClaudeDesktopManager {
     try {
       // Find Claude Desktop processes
       const { stdout } = await execAsync(`ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`);
-      
+
       if (stdout.trim()) {
         // Extract PIDs
         const lines = stdout.trim().split('\n');
@@ -158,7 +158,7 @@ export class ClaudeDesktopManager {
 
         if (pids.length > 0) {
           console.log(`🔄 [Claude Manager] Found Claude processes: ${pids.join(', ')}`);
-          
+
           // Gracefully terminate main processes first (SIGTERM)
           for (const pid of pids) {
             try {
@@ -208,7 +208,7 @@ export class ClaudeDesktopManager {
       // Kill all Claude processes
       console.log('🔄 [Claude Manager] Force killing all Claude processes...');
       await execAsync(`killall Claude 2>/dev/null || true`);
-      
+
       // Wait for processes to die
       await this.sleep(2000);
 
@@ -290,17 +290,17 @@ export class ClaudeDesktopManager {
   async writeClaudeDesktopConfig(): Promise<string> {
     const config = await this.generateClaudeDesktopConfig();
     const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
-    
+
     try {
       // Ensure directory exists
       await fs.mkdir(path.dirname(configPath), { recursive: true });
-      
+
       // Write config
       await fs.writeFile(configPath, JSON.stringify(config, null, 2));
-      
+
       console.log('✅ Claude Desktop configuration written to:', configPath);
       return configPath;
-      
+
     } catch (error) {
       console.error('Failed to write Claude Desktop config:', error);
       throw error;

@@ -10,7 +10,7 @@ import { TerminalSecurity } from '../utils/security';
 import { TerminalUtils, ProcessInfo } from '../utils/common';
 import { addBackgroundOptions } from '../../../utils/background-schema-utils';
 import { container } from 'tsyringe';
-import { TerminalProfileService } from '../../../../services/terminal-profile-service';
+import { TerminalProfileService } from '../../../../services/profile/terminal-profile-service';
 
 export class ExecuteCommandTool {
   private runningProcesses: Map<number, ProcessInfo> = new Map();

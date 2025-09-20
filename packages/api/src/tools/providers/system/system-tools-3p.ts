@@ -5,7 +5,7 @@
 
 import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
-import { AgentManagementService } from '../../../services/agent-management-service';
+import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { BrowserProvider } from '../browser/browser-provider';
 
 export class SystemToolsProvider3P implements ToolProvider {

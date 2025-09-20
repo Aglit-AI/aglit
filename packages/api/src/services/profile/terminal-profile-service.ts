@@ -1,9 +1,9 @@
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { injectable, inject } from 'tsyringe';
-import { randomUUID } from 'crypto';
+import { inject, injectable } from 'tsyringe';
 
-import { StorageManager } from './storage-manager';
+import { StorageManager } from '../core/storage-manager';
 
 export interface TerminalSecuritySettings {
   shell?: string; // Shell to use (bash, rbash, zsh, etc.)

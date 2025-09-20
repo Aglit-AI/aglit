@@ -18,6 +18,7 @@ interface OAuthAuthorizationPageProps {
   codeChallenge: string;
   codeChallengeMethod: string;
   resource?: string;
+  formAction?: string; // Allow custom form action
 }
 
 export function OAuthAuthorizationPage(props: OAuthAuthorizationPageProps): React.ReactElement {
@@ -311,7 +312,7 @@ export function OAuthAuthorizationPage(props: OAuthAuthorizationPageProps): Reac
             </ul>
           </div>
 
-          <form method="POST" action="/oauth/authorize">
+          <form method="POST" action={props.formAction || '/oauth/authorize'}>
             <input type="hidden" name="client_id" value={props.clientId} />
             <input type="hidden" name="redirect_uri" value={props.redirectUri} />
             <input type="hidden" name="scope" value={props.scope} />
