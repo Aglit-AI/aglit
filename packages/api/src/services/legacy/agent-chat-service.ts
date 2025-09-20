@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
-import { injectable, inject } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 
-import { AgentManagementService } from './agent-management-service';
-import { ModelManagementService } from './model-management-service';
-import { ToolRegistry } from '../tools/tool-registry';
+import { AgentConfig, Chat, Message } from '@aglit-ai/types';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { AgentManagementService } from '../agent-management-service';
 import { ChatService } from './chat-service';
-import { Message, Chat, AgentConfig } from '@aglit-ai/types';
+import { ModelManagementService } from './model-management-service';
 
 // Types for model request building
 interface OllamaMessage {
@@ -107,7 +107,7 @@ export class AgentChatService {
         });
       }
 
-      // Simplified: Just pass the pre-built model request to streaming  
+      // Simplified: Just pass the pre-built model request to streaming
       console.log('🔄 [BACKEND] Processing model request for chat:', chatId);
       return await this.handleStreamingResponse(req, res, modelRequest, chatId);
     } catch (error) {

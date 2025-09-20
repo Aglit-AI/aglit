@@ -4,6 +4,7 @@ import { container } from 'tsyringe';
 import { createSubdomainResolver, getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
 import { ClientRegistrationRequest, DynamicClientRegistry } from '../services/dynamic-client-registry';
 import { OAuthCredentialService } from '../services/oauth-credential-service';
+import { RemoteAccessService } from '../services/remote-access-service';
 
 interface OAuthRequest extends SubdomainRequest {
   agentId?: string;
@@ -185,7 +186,23 @@ export function createOAuthServerRouter(): Router {
   // OAuth Discovery Metadata Endpoint (supports both :agentId and subdomain routing)
   router.get(['/.well-known/oauth-authorization-server', '/:agentId/.well-known/oauth-authorization-server'], (req: OAuthRequest, res: Response) => {
     const agentId = getResolvedAgentId(req);
-    const baseUrl = process.env.OAUTH_BASE_URL || `${req.protocol}://${req.get('host')}`;
+
+    // Get the proper subdomain hash from remote access service
+    const remoteAccessService = container.resolve(RemoteAccessService);
+    const remoteMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+
+    let baseUrl = process.env.OAUTH_BASE_URL;
+    if (!baseUrl) {
+      if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+        // Use the proper hashed subdomain URL
+        baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+      } else {
+        // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
+        const host = req.get('host') || 'localhost:8081';
+        const protocol = host.includes('.aglit.ai') ? 'https' : req.protocol;
+        baseUrl = `${protocol}://${host}`;
+      }
+    }
 
     // For subdomain routing, use root paths; for :agentId routing, use /external paths
     const isSubdomainRouting = req.resolvedAgent && req.resolvedAgent.isVerified;

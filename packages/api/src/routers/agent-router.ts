@@ -1,17 +1,16 @@
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
 import { container } from 'tsyringe';
 
+import { AgentToolContext, CompareVersionsResponse, PathManager, ToolName } from '@aglit-ai/types';
+import { AgentManagementService } from '../services/agent-management-service';
+import { AgentChatService } from '../services/legacy/agent-chat-service';
+import { ChatService } from '../services/legacy/chat-service';
+import { RemoteAccessService } from '../services/remote-access-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
-import { AgentChatService } from '../services/agent-chat-service';
-import { AgentManagementService } from '../services/agent-management-service';
-import { ClaudeDesktopManager } from '../services/claude-desktop-manager';
-import { RemoteAccessService } from '../services/remote-access-service';
-import { AgentToolContext, CompareVersionsResponse, ToolName, PathManager } from '@aglit-ai/types';
-import { ChatService } from '../services/chat-service';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;

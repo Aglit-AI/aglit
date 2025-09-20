@@ -31,6 +31,8 @@ export interface CustomToolApiModel {
   testCases: any[];
 }
 
+const HIDDEN_TOOLS = new Set(['get_system_prompt', 'conversation_complete']);
+
 @injectable()
 export class UserToolsService {
   private customToolsFilePath: string;
@@ -58,7 +60,13 @@ export class UserToolsService {
     const availableTools: any[] = [];
     const unavailableTools: Array<any & { reason: string }> = [];
 
+    let visibleCount = 0;
+
     for (const tool of allTools) {
+      if (HIDDEN_TOOLS.has(tool.id)) {
+        continue;
+      }
+
       const serializableTool = {
         id: tool.id,
         name: tool.name,
@@ -80,12 +88,14 @@ export class UserToolsService {
       } else {
         availableTools.push(serializableTool);
       }
+
+      visibleCount++;
     }
 
     return {
       tools: availableTools,
       unavailableTools,
-      total: allTools.length,
+      total: visibleCount,
       available: availableTools.length,
       unavailable: unavailableTools.length,
     };
@@ -100,6 +110,10 @@ export class UserToolsService {
       const allTools = this.toolRegistry.getAllTools();
 
       for (const tool of allTools) {
+        if (HIDDEN_TOOLS.has(tool.id)) {
+          continue;
+        }
+
         if (tool.requiresAuth) {
           const connection = this.oauthManager.getConnection(userId, tool.providerId || '');
           if (connection) {

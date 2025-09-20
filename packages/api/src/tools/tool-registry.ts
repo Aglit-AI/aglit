@@ -1,7 +1,7 @@
 // Removed injectable import - ToolRegistry is manually managed
+import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus, ToolName } from '@aglit-ai/types';
+import { ChatService } from '../services/legacy/chat-service';
 import { OAuthManager } from './auth/oauth-manager';
-import { ChatService } from '../services/chat-service';
-import { ExtendedJSONSchema, AgentToolContext, ToolName, SetupConfig, SetupStatus, SetupResult, SetupContext } from '@aglit-ai/types';
 
 export interface Tool {
   id: string;

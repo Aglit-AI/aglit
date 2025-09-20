@@ -34,6 +34,7 @@ import {
   createChatRouter,
   createDomainRouter,
   createGeminiRouter,
+  createMCPHttpRouter,
   createModelRouter,
   createOAuthRouter,
   createProxyRouter,
@@ -43,7 +44,6 @@ import {
   createUserRouter,
   DynamicClientRegistry,
   // Services
-  MCPService,
   OAuthCredentialService,
   // Tools
   OAuthManager,
@@ -57,7 +57,8 @@ import {
   StorageManager,
   TerminalProfileService,
   ToolRegistry,
-  UserAuthService
+  // Middleware
+  createSubdomainResolver
 } from '@aglit-ai/api';
 
 // Crypto services
@@ -251,6 +252,7 @@ protectConsoleFromEPIPE();
 // mainWindow variable now declared at top of file
 let mcpRouter: any = null;
 let expressApp: any = null;
+let httpServer: any = null;
 
 async function initializeServices() {
   // Initialize services
@@ -281,10 +283,6 @@ async function initializeServices() {
       container.registerInstance('BrowserProfileService', browserProfileService);
       container.registerInstance('TerminalProfileService', terminalProfileService);
 
-      // Register OAuth credential service
-      const oauthCredentialService = container.resolve(OAuthCredentialService);
-      container.registerInstance('OAuthCredentialService', oauthCredentialService);
-
       // Initialize ToolRegistry with dependencies (not injectable due to Object param)
       const toolRegistry = new ToolRegistry({ oauthManager, chatService });
       container.registerInstance('ToolRegistry', toolRegistry);
@@ -295,9 +293,7 @@ async function initializeServices() {
 
       // Initialize OAuth and Remote MCP services
       const oauthProxyService = new OAuthProxyService();
-      const userAuthService = new UserAuthService();
       container.registerInstance('OAuthProxyService', oauthProxyService);
-      container.registerInstance('UserAuthService', userAuthService);
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -317,6 +313,10 @@ async function initializeServices() {
       // Now resolve RemoteAccessService (which depends on AgentRemoteStatusService)
       const remoteAccessService = container.resolve(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
+
+      // Register OAuth credential service (depends on RemoteAccessService)
+      const oauthCredentialService = container.resolve(OAuthCredentialService);
+      container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
@@ -339,22 +339,18 @@ async function initializeServices() {
 
       console.log('✅ RSA, domain and agent status services initialized');
 
-      // Create MCPService config
-      const mcpConfig = { chatService, enableStdio: true };
-      container.registerInstance('MCPServiceConfig', mcpConfig);
+      // Create MCP HTTP router directly
+      const mcpRouterInstance = await createMCPHttpRouter({
+        chatService,
+        enableToolExecution: true,
+        google: process.env.GOOGLE_CLIENT_ID ? {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/auth/google/callback'
+        } : undefined
+      });
 
-      // Create and initialize MCP service using DI
-      const mcpService = container.resolve(MCPService);
-      const mcpResult = await mcpService.initialize();
-
-      // Extract components from result and store service for later use
-      mcpRouter = mcpService; // Store the service itself for getter methods
-      const { router: mcpRouterInstance } = mcpResult;
-
-      // Debug: Verify the router instance
-      console.log('🔍 [DEBUG] mcpRouterInstance type:', typeof mcpRouterInstance);
-      console.log('🔍 [DEBUG] mcpRouterInstance constructor:', mcpRouterInstance?.constructor?.name);
-      console.log('🔍 [DEBUG] mcpRouterInstance is Router:', mcpRouterInstance instanceof require('express').Router);
+      mcpRouter = mcpRouterInstance; // Store the router instance
 
       console.log('✅ MCP Server started successfully');
 
@@ -407,22 +403,30 @@ async function initializeServices() {
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+      // Mount subdomain resolver middleware at app level BEFORE all routes
+      console.log('🔧 Mounting subdomain resolver middleware...');
+      const subdomainResolver = createSubdomainResolver({
+        allowLocalhost: true
+      });
+      expressApp.use(subdomainResolver);
+      console.log('✅ Subdomain resolver middleware mounted at app level');
+
       // chatService already created above
 
       // Create agent and user routers first (needed by chat router)
       console.log('🔧 Creating agent router...');
       const agentRouter = createAgentRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry(),
+        oauthManager,
+        toolRegistry,
         chatService,
-        agentManagementService: mcpRouter.getAgentManagementService(), // Share the same instance
+        agentManagementService, // Share the same instance
       }) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
       console.log('🔧 Creating user router...');
       const userRouter = createUserRouter({
-        oauthManager: mcpRouter.getOAuthManager(),
-        toolRegistry: mcpRouter.getToolRegistry(),
+        oauthManager,
+        toolRegistry,
       });
       console.log('✅ User router created');
 
@@ -676,7 +680,7 @@ async function initializeServices() {
         try {
           const { ClaudeDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
-          const claudeDesktopManager = new ClaudeDesktopManager(mcpRouter.getAgentManagementService());
+          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
 
           const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
 
@@ -701,7 +705,7 @@ async function initializeServices() {
         try {
           const { ChatGPTDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
-          const chatgptDesktopManager = new ChatGPTDesktopManager(mcpRouter.getAgentManagementService());
+          const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
 
           const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
 
@@ -757,22 +761,6 @@ async function initializeServices() {
         next();
       }, mcpRouterInstance);
 
-      // Mount MCP router with URL structure: /agent-id/mcp/* (backwards compatibility)
-      expressApp.use('/:agentId/mcp', (req: any, res: any, next: any) => {
-        // Skip if agentId matches reserved static route names
-        const agentId = req.params.agentId;
-        const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
-
-        if (reservedNames.includes(agentId)) {
-          return next('route'); // Skip this handler and try the next route
-        }
-
-        // Use current version for legacy routes and set agentId
-        req.agentId = agentId;
-        req.agentVersion = 'current';
-        console.log(`🔍 [MCP Route] Matched legacy agent route with agentId: ${agentId} (using current version)`);
-        next();
-      }, mcpRouterInstance);
 
       // Mount static routes AFTER parameterized routes
       console.log('🔧 Mounting routers...');
@@ -792,7 +780,7 @@ async function initializeServices() {
         }
       };
 
-      validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP');
+      // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Removed direct MCP path exposure
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/chats', chatRouter, 'Chat');
@@ -855,10 +843,10 @@ async function initializeServices() {
       const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility
 
       await new Promise<void>((resolve, reject) => {
-        const server = expressApp.listen(port, host, () => {
+        httpServer = expressApp.listen(port, host, () => {
           console.log(`🚀 Express Server running on http://${host}:${port}`);
           console.log(`📊 Health check: http://${host}:${port}/health`);
-          console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`);
+          // console.log(`🔧 MCP endpoints: http://${host}:${port}/mcp/*`); // Direct MCP path no longer exposed
           console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
           console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
           console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
@@ -953,7 +941,7 @@ async function initializeServices() {
           resolve();
         });
 
-        server.on('error', (error: Error) => {
+        httpServer.on('error', (error: Error) => {
           console.error('❌ Failed to start Express server:', error);
           reject(error);
         });
@@ -1214,12 +1202,15 @@ if (isElectronContext) {
   app.on('before-quit', async () => {
     try {
       if (mcpRouter) {
-        await mcpRouter.stopMCPServer();
+        // MCP HTTP router doesn't need explicit stopping
         mcpRouter = null;
       }
+      if (httpServer) {
+        // Close the HTTP server
+        httpServer.close();
+        httpServer = null;
+      }
       if (expressApp) {
-        // Close the Express server
-        expressApp.close();
         expressApp = null;
       }
     } catch (error) {

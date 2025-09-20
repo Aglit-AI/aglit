@@ -1,23 +1,27 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   CallToolRequestSchema,
+  LATEST_PROTOCOL_VERSION,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-  LATEST_PROTOCOL_VERSION,
-  ServerCapabilities,
-  isInitializeRequest,
+  ServerCapabilities
 } from '@modelcontextprotocol/sdk/types.js';
-import { Request, Response, Router } from 'express';
-import { randomUUID } from 'node:crypto';
-import { container } from 'tsyringe';
 import * as crypto from 'crypto';
+import { Request, Response, Router } from 'express';
+import { container } from 'tsyringe';
 
-import { ChatService } from '../services/chat-service';
+import { getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
+import { AgentManagementService } from '../services/agent-management-service';
+import { ClientRegistrationRequest, DynamicClientRegistry } from '../services/dynamic-client-registry';
+import { ChatService } from '../services/legacy/chat-service';
+import { OAuthCredentialService } from '../services/oauth-credential-service';
+import { RemoteAccessService } from '../services/remote-access-service';
 import { StorageManager } from '../services/storage-manager';
+import { UserToolsService } from '../services/user-tools-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
 import { ClaudeCodeToolProvider } from '../tools/providers/anthropic/claude-code-tool';
@@ -31,12 +35,6 @@ import { gmailSendTool } from '../tools/providers/google/google-gmail-send';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
 import { ToolRegistry } from '../tools/tool-registry';
-import { AgentManagementService } from '../services/agent-management-service';
-import { UserToolsService } from '../services/user-tools-service';
-import { createSubdomainResolver, getResolvedAgentId, SubdomainRequest } from '../middleware/subdomain-resolver';
-import { DynamicClientRegistry, ClientRegistrationRequest } from '../services/dynamic-client-registry';
-import { RemoteAccessService } from '../services/remote-access-service';
-import { OAuthCredentialService } from '../services/oauth-credential-service';
 
 // Generate OAuth completion page with app-consistent styling
 function generateOAuthCompletePage(provider: string, success: boolean, error?: string): string {
@@ -360,11 +358,7 @@ function cleanupExpiredCodes(): void {
 export async function createMCPHttpRouter(config: MCPRouterConfig) {
   const router = Router({ mergeParams: true });
 
-  // Add subdomain resolution middleware for multi-tenant routing
-  router.use(createSubdomainResolver({
-    allowLocalhost: true
-    // No fallback - force proper subdomain resolution
-  }));
+  // Subdomain resolution middleware is now mounted at Express app level
 
   // Note: JSON body parsing is handled by the main Express app
 
@@ -1077,7 +1071,23 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   router.get('/.well-known/oauth-authorization-server', (req: SubdomainRequest, res: Response) => {
     try {
       const agentId = getResolvedAgentId(req);
-      const baseUrl = process.env.OAUTH_BASE_URL || `${req.protocol}://${req.get('host')}`;
+
+      // Get the proper subdomain hash from remote access service
+      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+
+      let baseUrl = process.env.OAUTH_BASE_URL;
+      if (!baseUrl) {
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          // Use the proper hashed subdomain URL
+          baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        } else {
+          // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
+          const host = req.get('host') || 'localhost:8081';
+          const protocol = host.includes('.aglit.ai') ? 'https' : req.protocol;
+          baseUrl = `${protocol}://${host}`;
+        }
+      }
 
       // For subdomain routing, use root paths since we're on the agent subdomain
       const metadata = {
@@ -1115,31 +1125,10 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       console.log(`🔍 [OAuth Discovery] Returning metadata for agent ${agentId}`);
       res.json(metadata);
     } catch (error) {
-      // If no agent can be resolved, still return OAuth metadata but without agent-specific info
-      console.log(`⚠️ [OAuth Discovery] No agent resolved, returning generic OAuth metadata`);
-
-      const baseUrl = process.env.OAUTH_BASE_URL || `${req.protocol}://${req.get('host')}`;
-      const metadata = {
-        issuer: baseUrl,
-        authorization_endpoint: `${baseUrl}/oauth/authorize`,
-        token_endpoint: `${baseUrl}/oauth/token`,
-        registration_endpoint: `${baseUrl}/register`,
-        registration_endpoint_auth_methods_supported: ['none'],
-        response_types_supported: ['code'],
-        grant_types_supported: ['authorization_code', 'refresh_token'],
-        code_challenge_methods_supported: ['S256', 'plain'],
-        token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none'],
-        scopes_supported: ['mcp:read', 'mcp:execute', 'openid', 'profile', 'email'],
-        claims_supported: ['sub', 'email', 'agent_id', 'aud', 'resource'],
-        resource_indicators_supported: true,
-        request_parameter_supported: false,
-        request_uri_parameter_supported: false,
-        require_request_uri_registration: false,
-        service_documentation: 'https://modelcontextprotocol.io/specification/basic/authorization',
-        ui_locales_supported: ['en-US']
-      };
-
-      res.json(metadata);
+      // If no agent can be resolved, we cannot provide OAuth metadata since it's agent-specific
+      console.log(`❌ [OAuth Discovery] No agent resolved, cannot provide OAuth metadata`);
+      res.status(404).json({ error: 'Agent not found' });
+      return;
     }
   });
 
