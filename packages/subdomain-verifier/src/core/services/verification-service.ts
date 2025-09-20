@@ -61,8 +61,8 @@ export class VerificationService {
       this.log(`Registering subdomain for public key fingerprint: ${request.fingerprint}`);
 
       // Validate required fields
-      if (!request.publicKey || !request.fingerprint || !request.signature || !request.timestamp) {
-        return this.createErrorResponse('Missing required fields', 400);
+      if (!request.publicKey || !request.fingerprint || !request.signature || !request.timestamp || !request.agentId) {
+        return this.createErrorResponse('Missing required fields (publicKey, fingerprint, agentId, signature, timestamp)', 400);
       }
 
       // Validate public key format
@@ -83,7 +83,7 @@ export class VerificationService {
       }
 
       // Derive subdomain hash from public key
-      const subdomainHash = await this.generateSubdomainHash(request.publicKey);
+      const subdomainHash = await this.generateSubdomainHash(request.publicKey, request.agentId);
 
       // Check if subdomain already exists - if so, we'll update it instead of creating new
       const existing = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
@@ -321,13 +321,16 @@ export class VerificationService {
   /**
    * Generate subdomain hash from public key (consistent with crypto package)
    */
-  private async generateSubdomainHash(publicKey: string): Promise<string> {
+  private async generateSubdomainHash(publicKey: string, agentId: string): Promise<string> {
     const crypto = await import('node:crypto');
 
-    // Use consistent algorithm with crypto package
+    // Use consistent algorithm with crypto package - include agentId for unique per-agent subdomains
     const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
+
+    // Combine public key and agent ID for unique hash (same as backend)
+    const combinedData = `${keyBody}:${agentId}`;
     const hash = crypto.createHash('sha256');
-    hash.update(keyBody, 'utf8');
+    hash.update(combinedData, 'utf8');
     return hash.digest('hex').substring(0, 40);
   }
 

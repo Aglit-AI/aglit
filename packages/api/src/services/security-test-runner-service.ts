@@ -536,10 +536,11 @@ export class SecurityTestRunnerService extends EventEmitter {
         // const keypair = await this.domainService.generateSecureRSAKeypair();
         const keypair: any = { subdomainHash: 'test', publicKey: 'test', fingerprint: 'test', privateKey: 'test' };
 
-        // Generate hash multiple times
-        const hash1 = deriveSubdomainHash(keypair.publicKey);
-        const hash2 = deriveSubdomainHash(keypair.publicKey);
-        const hash3 = deriveSubdomainHash(keypair.publicKey);
+        // Generate hash multiple times with test agentId
+        const testAgentId = 'test-agent';
+        const hash1 = deriveSubdomainHash(keypair.publicKey, testAgentId);
+        const hash2 = deriveSubdomainHash(keypair.publicKey, testAgentId);
+        const hash3 = deriveSubdomainHash(keypair.publicKey, testAgentId);
 
         const consistent = hash1 === hash2 && hash2 === hash3 && hash1 === keypair.subdomainHash;
 

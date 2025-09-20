@@ -58,6 +58,9 @@ export interface SubdomainRegistrationRequest {
   /** Public key fingerprint */
   fingerprint: string;
 
+  /** Agent ID for unique subdomain generation */
+  agentId: string;
+
   /** Optional list of allowed agents */
   allowedAgents?: string[];
 

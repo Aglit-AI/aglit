@@ -1,7 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BrowserSession } from '../types';
 import { BaseBrowserTool } from '../base-browser-tool';
-import sharp from 'sharp';
+// Import sharp dynamically to avoid bundling issues
+let sharp: any;
 
 export class ExtractPageContentTool extends BaseBrowserTool {
   get id(): string {
@@ -79,7 +80,16 @@ export class ExtractPageContentTool extends BaseBrowserTool {
           type: 'png',
           fullPage: false
         });
-        const compressedBuffer = await sharp(screenshotBuffer).jpeg({ quality: 70 }).toBuffer();
+        // Load sharp dynamically and compress if available
+        let compressedBuffer = screenshotBuffer;
+        try {
+          if (!sharp) {
+            sharp = require('sharp');
+          }
+          compressedBuffer = await sharp(screenshotBuffer).jpeg({ quality: 70 }).toBuffer();
+        } catch (error) {
+          console.warn('⚠️ Sharp not available, using uncompressed screenshot');
+        }
         screenshot = compressedBuffer.toString('base64');
       }
 
@@ -120,7 +130,16 @@ export class ExtractPageContentTool extends BaseBrowserTool {
       let screenshot = null;
       try {
         const screenshotBuffer = await session.page.screenshot({ type: 'png', fullPage: false });
-        const compressedBuffer = await sharp(screenshotBuffer).jpeg({ quality: 70 }).toBuffer();
+        // Load sharp dynamically and compress if available
+        let compressedBuffer = screenshotBuffer;
+        try {
+          if (!sharp) {
+            sharp = require('sharp');
+          }
+          compressedBuffer = await sharp(screenshotBuffer).jpeg({ quality: 70 }).toBuffer();
+        } catch (error) {
+          console.warn('⚠️ Sharp not available, using uncompressed screenshot');
+        }
         screenshot = compressedBuffer.toString('base64');
       } catch (screenshotError) {
         console.error('Failed to capture error screenshot:', screenshotError);

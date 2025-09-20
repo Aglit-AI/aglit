@@ -12,7 +12,6 @@ const SIGNATURE_ALGORITHM = 'RSA-SHA256';
 export interface RSAKeypair {
   publicKey: string;
   privateKey: string;
-  subdomainHash: string;
   fingerprint: string;
   createdAt: string;
   keySize: number;
@@ -20,7 +19,6 @@ export interface RSAKeypair {
 
 interface StoredKeyInfo {
   fingerprint: string;
-  subdomainHash: string;
   createdAt: string;
   keySize: number;
   encryptionMethod: 'none' | 'aes-256-gcm';
@@ -97,13 +95,11 @@ export class RSAKeyManagerService {
         publicExponent: RSA_PUBLIC_EXPONENT
       });
 
-      const subdomainHash = deriveSubdomainHash(publicKey);
       const fingerprint = derivePublicKeyFingerprint(publicKey);
 
       const keypair: RSAKeypair = {
         publicKey,
         privateKey,
-        subdomainHash,
         fingerprint,
         createdAt: new Date().toISOString(),
         keySize: RSA_KEY_SIZE
@@ -111,7 +107,7 @@ export class RSAKeyManagerService {
 
       this.currentKeypair = keypair;
 
-      console.log(`✅ [RSA-KEY-MANAGER] Generated keypair with subdomain: ${subdomainHash}.aglit.ai`);
+      console.log(`✅ [RSA-KEY-MANAGER] Generated app-level RSA keypair with fingerprint: ${fingerprint.substring(0, 16)}...`);
       console.log(`🔑 [RSA-KEY-MANAGER] Key fingerprint: ${fingerprint}`);
 
       return keypair;
@@ -127,7 +123,7 @@ export class RSAKeyManagerService {
    */
   async secureStorePrivateKey(keypair: RSAKeypair, masterPassword?: string): Promise<SecureStoreResult> {
     try {
-      console.log(`🔐 [RSA-KEY-MANAGER] Storing private key securely for subdomain: ${keypair.subdomainHash}`);
+      console.log(`🔐 [RSA-KEY-MANAGER] Storing private key securely for fingerprint: ${keypair.fingerprint.substring(0, 16)}...`);
 
       const keyId = `rsa_${keypair.fingerprint.substring(0, 16)}`;
 
@@ -142,7 +138,6 @@ export class RSAKeyManagerService {
 
       const keyInfo: StoredKeyInfo = {
         fingerprint: keypair.fingerprint,
-        subdomainHash: keypair.subdomainHash,
         createdAt: keypair.createdAt,
         keySize: keypair.keySize,
         encryptionMethod,
@@ -342,8 +337,9 @@ export class RSAKeyManagerService {
    * Locate key metadata by subdomain hash.
    */
   private async findKeyBySubdomain(subdomainHash: string): Promise<StoredKeyInfo | null> {
-    const keys = await this.listStoredKeys();
-    return keys.find(key => key.subdomainHash === subdomainHash) ?? null;
+    // Note: This method is deprecated in the new app-level RSA key architecture
+    // For now, return null as we no longer store per-subdomain keys
+    return null;
   }
 
   /**

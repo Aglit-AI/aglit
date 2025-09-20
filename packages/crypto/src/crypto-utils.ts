@@ -5,18 +5,16 @@ import * as crypto from 'crypto';
  */
 export class CryptoUtils {
   /**
-   * Generate subdomain hash from public key (consistent with existing implementation)
+   * Generate subdomain hash from public key + agent ID for unique per-agent subdomains
    */
-  static deriveSubdomainHash(publicKey: string): string {
+  static deriveSubdomainHash(publicKey: string, agentId: string): string {
     // Remove PEM headers and whitespace for consistent hashing
-    const keyData = publicKey
-      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-      .replace(/-----END PUBLIC KEY-----/g, '')
-      .replace(/\s+/g, '');
-
     const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
+
+    // Combine public key and agent ID for unique hash
+    const combinedData = `${keyBody}:${agentId}`;
     const hash = crypto.createHash('sha256');
-    hash.update(keyBody, 'utf8');
+    hash.update(combinedData, 'utf8');
     return hash.digest('hex').substring(0, 40);
   }
 

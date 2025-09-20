@@ -330,21 +330,7 @@ export const useAgentStore = create<AgentState>()(
             }
           }
 
-          // Attempt to reconnect agents with remote access enabled
-          try {
-            const reconnectionResult = await RemoteAccessService.reconnectAllAgents(state.agents);
-
-            if (reconnectionResult.reconnected.length > 0) {
-              console.log(`🔄 [AgentStore] Successfully reconnected ${reconnectionResult.reconnected.length} agents`);
-            }
-
-            if (reconnectionResult.failed.length > 0) {
-              console.warn(`⚠️ [AgentStore] Failed to reconnect ${reconnectionResult.failed.length} agents:`,
-                reconnectionResult.failed.map(f => `${f.agent.name}: ${f.error}`).join(', '));
-            }
-          } catch (error) {
-            console.error('❌ [AgentStore] Error during agent reconnection:', error);
-          }
+          // Note: Removed auto-reconnection logic - agents should only be published when user explicitly requests it
         }
       },
     }
