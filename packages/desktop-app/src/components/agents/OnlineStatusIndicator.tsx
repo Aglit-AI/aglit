@@ -1,4 +1,5 @@
 import React from 'react';
+import { agentStatusManager } from '../../services/agentStatusManager';
 
 export interface OnlineStatusIndicatorProps {
   isOnline: boolean;
@@ -107,26 +108,20 @@ export function AgentStatusIndicator({
       return;
     }
 
-    // Check agent status via API
-    const checkAgentStatus = async () => {
-      try {
-        const response = await fetch(`/api/agent-status/${agentId}`);
-        if (response.ok) {
-          const status = await response.json();
-          setIsOnline(status.isOnline);
-          setLastSeen(status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined);
-        }
-      } catch (error) {
-        // Silently handle errors, keep offline status
-        setIsOnline(false);
-      }
-    };
+    // Subscribe to centralized status manager
+    const unsubscribe = agentStatusManager.subscribe(agentId, (status) => {
+      setIsOnline(status.isOnline);
+      setLastSeen(status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined);
+    });
 
-    // Check status immediately and then every 30 seconds
-    checkAgentStatus();
-    const interval = setInterval(checkAgentStatus, 30000);
+    // Get initial cached status
+    const initialStatus = agentStatusManager.getCurrentStatus(agentId);
+    if (initialStatus) {
+      setIsOnline(initialStatus.isOnline);
+      setLastSeen(initialStatus.lastHeartbeat ? new Date(initialStatus.lastHeartbeat) : undefined);
+    }
 
-    return () => clearInterval(interval);
+    return unsubscribe;
   }, [agentId, agent?.remoteAccessEnabled]);
 
   // Always show indicator for published agents, but only for published agents

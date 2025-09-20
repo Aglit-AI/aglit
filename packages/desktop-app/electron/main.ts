@@ -638,11 +638,62 @@ async function initializeServices() {
       });
 
 
-      // Add agent status endpoint for OnlineStatusIndicator
+      // Add batch agent status endpoint for efficient polling
+      expressApp.post('/api/agent-status/batch', (req: any, res: any) => {
+        try {
+          const { agentIds } = req.body;
+          if (!Array.isArray(agentIds)) {
+            return res.status(400).json({ error: 'agentIds must be an array' });
+          }
+
+          const statusMap: Record<string, any> = {};
+
+          agentIds.forEach((agentId: string) => {
+            let status = agentRemoteStatusService.getAgentStatus(agentId);
+
+            if (!status) {
+              // Check if agent has valid remote access mapping but isn't registered with status service
+              const remoteAccessMapping = remoteAccessService.getRemoteAccessMapping(agentId);
+
+              if (remoteAccessMapping && remoteAccessMapping.enabled) {
+                // Auto-register the agent with status service
+                agentRemoteStatusService.registerAgent(agentId, {
+                  subdomainHash: remoteAccessMapping.subdomainHash,
+                  allowedPlatforms: ['desktop', 'web']
+                });
+
+                // Re-check status after registration
+                status = agentRemoteStatusService.getAgentStatus(agentId);
+              }
+            }
+
+            // Add to response map
+            statusMap[agentId] = status ? {
+              isOnline: status.isOnline,
+              lastHeartbeat: status.lastHeartbeat,
+              agentId: status.agentId,
+              subdomainHash: status.subdomainHash
+            } : {
+              isOnline: false,
+              lastHeartbeat: null,
+              agentId,
+              subdomainHash: null
+            };
+          });
+
+          res.json(statusMap);
+        } catch (error: any) {
+          console.error('❌ [AGENT_STATUS_BATCH] Error:', error);
+          res.status(500).json({ error: 'Internal server error' });
+        }
+      });
+
+      // Add agent status endpoint for OnlineStatusIndicator (legacy single agent)
       expressApp.get('/api/agent-status/:agentId', (req: any, res: any) => {
         try {
           const { agentId } = req.params;
-          console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
+          // Reduced log verbosity - only log for single agent requests
+          // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
 
           let status = agentRemoteStatusService.getAgentStatus(agentId);
 
