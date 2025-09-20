@@ -88,6 +88,34 @@ export class VMProfileService {
         updatedAt: new Date().toISOString()
       },
       {
+        id: 'macos-dev',
+        name: 'macOS Development',
+        description: 'macOS Ventura for iOS/macOS development',
+        ostype: 'MacOS_64',
+        resources: {
+          cpu: 4,
+          memory: 8192, // 8GB (macOS needs more RAM)
+          vram: 512,
+          disk: 80 * 1024 // 80GB in MB (macOS needs more space)
+        },
+        network: {
+          type: 'nat',
+          natRules: [
+            { name: 'ssh', protocol: 'tcp', hostPort: 2224, guestPort: 22 },
+            { name: 'vnc', protocol: 'tcp', hostPort: 5900, guestPort: 5900 },
+            { name: 'xcode-server', protocol: 'tcp', hostPort: 20300, guestPort: 20300 }
+          ]
+        },
+        boot: {
+          order: ['disk', 'dvd', 'none', 'none'],
+          acpi: true,
+          ioapic: true,
+          pae: true
+        },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
         id: 'windows-dev',
         name: 'Windows Development',
         description: 'Windows 10 with development tools',

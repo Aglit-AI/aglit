@@ -1,45 +1,41 @@
 import { injectable } from 'tsyringe';
 import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot } from '@aglit-ai/types';
-import { UTMBackend } from './utm-backend';
+import { execAsync } from './utils/exec-async';
+import * as fs from 'fs';
+import * as path from 'path';
 
 @injectable()
 export class VMService {
-  private utmBackend = new UTMBackend();
-  private parseVBoxOutput(output: string): Record<string, string> {
-    const result: Record<string, string> = {};
-    const lines = output.split('\n');
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed && trimmed.includes('=')) {
-        const [key, ...valueParts] = trimmed.split('=');
-        const value = valueParts.join('=').replace(/^"(.*)"$/, '$1'); // Remove quotes
-        result[key] = value;
-      }
+  private utmPath = '/Applications/UTM.app/Contents/MacOS/utmctl';
+  private utmDataDir = path.join(process.env.HOME || '', 'Library/Containers/com.utmapp.UTM/Data/Documents');
+  /**
+   * Check if UTM is available on the system
+   */
+  async isUTMAvailable(): Promise<boolean> {
+    try {
+      const result = await execAsync(`"${this.utmPath}" list`);
+      return result.stderr === '';
+    } catch (error) {
+      return false;
     }
-
-    return result;
   }
 
-  private async execVBoxManage(command: string): Promise<VBoxCommandResult> {
+  /**
+   * Execute UTM CLI command
+   */
+  private async execUTMCommand(command: string): Promise<VBoxCommandResult> {
     try {
-      const { stdout, stderr } = await execAsync(`VBoxManage ${command}`);
+      const fullCommand = `"${this.utmPath}" ${command}`;
+      console.log(`[UTM] Executing: ${fullCommand}`);
+
+      const { stdout, stderr } = await execAsync(fullCommand);
       return {
         success: true,
         output: stdout,
         error: stderr || undefined
       };
     } catch (error: any) {
-      // Provide more helpful error messages for common issues
-      if (error.message?.includes('VBoxManage: command not found') ||
-          error.message?.includes('No such file or directory')) {
-        return {
-          success: false,
-          output: '',
-          error: 'VirtualBox is not installed or not in PATH. Please install VirtualBox to manage virtual machines.'
-        };
-      }
-
+      console.error(`[UTM] Command failed: ${error.message}`);
       return {
         success: false,
         output: '',
@@ -48,85 +44,113 @@ export class VMService {
     }
   }
 
-  private mapProfileToVBoxVM(profile: VMProfile): Partial<VBoxVM> {
-    return {
-      name: profile.name,
-      ostype: profile.ostype,
-      memory: profile.resources.memory,
-      cpus: profile.resources.cpu,
-      vram: profile.resources.vram,
-      BootOrder1: profile.boot.order[0],
-      acpi: profile.boot.acpi ? 'on' : 'off',
-      ioapic: profile.boot.ioapic ? 'on' : 'off',
-      pae: profile.boot.pae ? 'on' : 'off',
-      nic1: profile.network.type,
-      bridgeadapter1: profile.network.bridgeAdapter
-    };
+  /**
+   * Execute AppleScript command for more advanced operations
+   */
+  private async execAppleScript(script: string): Promise<VBoxCommandResult> {
+    try {
+      const command = `osascript -e '${script.replace(/'/g, "\\'")}'`;
+      console.log(`[UTM] Executing AppleScript: ${script.substring(0, 100)}...`);
+
+      const { stdout, stderr } = await execAsync(command);
+      return {
+        success: true,
+        output: stdout,
+        error: stderr || undefined
+      };
+    } catch (error: any) {
+      console.error(`[UTM] AppleScript failed: ${error.message}`);
+      return {
+        success: false,
+        output: '',
+        error: error.message
+      };
+    }
   }
 
-  private parseVMInfo(output: string): VBoxVM {
-    const parsed = this.parseVBoxOutput(output);
-
-    return {
-      name: parsed.name || '',
-      UUID: parsed.UUID || '',
-      groups: parsed.groups || '/',
-      ostype: parsed.ostype || '',
-      memory: parseInt(parsed.memory) || 0,
-      cpus: parseInt(parsed.cpus) || 1,
-      vram: parseInt(parsed.vram) || 0,
-      VMState: parsed.VMState as VBoxVM['VMState'] || 'poweroff',
-      SessionName: parsed.SessionName || '',
-      SessionType: parsed.SessionType || '',
-      CfgFile: parsed.CfgFile || '',
-      BootOrder1: parsed.boot1 as VBoxVM['BootOrder1'],
-      acpi: parsed.acpi as 'on' | 'off',
-      ioapic: parsed.ioapic as 'on' | 'off',
-      pae: parsed.pae as 'on' | 'off',
-      accelerate3d: parsed.accelerate3d as 'on' | 'off',
-      nic1: parsed.nic1 as VBoxVM['nic1'],
-      bridgeadapter1: parsed.bridgeadapter1
-    };
+  /**
+   * Generate a consistent VM ID from name
+   */
+  private generateVMId(name: string): string {
+    return `utm-${name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
   }
+
+  /**
+   * Extract VM name from ID
+   */
+  private getVMNameFromId(vmId: string): string {
+    return vmId.replace('utm-', '').replace(/-/g, ' ');
+  }
+
+  /**
+   * Map UTM status to VM status
+   */
+  private mapUTMStatusToVMStatus(utmStatus: string): 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' {
+    switch (utmStatus.toLowerCase()) {
+      case 'started':
+      case 'running':
+        return 'running';
+      case 'stopped':
+      case 'shutdown':
+        return 'poweroff';
+      case 'paused':
+      case 'suspended':
+        return 'paused';
+      case 'saved':
+        return 'saved';
+      case 'aborted':
+        return 'aborted';
+      default:
+        return 'poweroff';
+    }
+  }
+
+  /**
+   * Map VirtualBox OS types to UTM architectures
+   */
+  private mapOSTypeToArch(ostype: string): string {
+    if (ostype.includes('64')) {
+      return 'x86_64';
+    }
+    if (ostype.includes('ARM') || ostype.includes('arm')) {
+      return 'aarch64';
+    }
+    return 'x86_64';
+  }
+
 
   // VM Lifecycle Management
   async createVM(profile: VMProfile): Promise<VMInstance> {
     console.log(`[VMService] Creating VM from profile: ${profile.name}`);
-    return await this.utmBackend.createVM(profile);
 
-    // Apply NAT port forwarding rules if specified
-    if (profile.network.natRules && profile.network.type === 'nat') {
-      for (const rule of profile.network.natRules) {
-        configCommands.push(
-          `--natpf1 "${rule.name},${rule.protocol},,${rule.hostPort},,${rule.guestPort}"`
-        );
-      }
+    const vmName = `${profile.name}-${Date.now()}`;
+
+    const createScript = `
+      tell application "UTM"
+        set newVM to make new virtual machine with properties {
+          backend: qemu,
+          configuration: {
+            name: "${vmName}",
+            architecture: "${this.mapOSTypeToArch(profile.ostype)}",
+            memory: ${profile.resources.memory},
+            cpu: ${profile.resources.cpu}
+          }
+        }
+        return name of newVM
+      end tell
+    `;
+
+    const result = await this.execAppleScript(createScript);
+    if (!result.success) {
+      throw new Error(`Failed to create VM: ${result.error}`);
     }
-
-    const modifyResult = await this.execVBoxManage(
-      `modifyvm "${profile.name}" ${configCommands.join(' ')}`
-    );
-
-    if (!modifyResult.success) {
-      // Clean up if configuration failed
-      await this.execVBoxManage(`unregistervm "${profile.name}" --delete`);
-      throw new Error(`Failed to configure VM: ${modifyResult.error}`);
-    }
-
-    // Create and attach disk
-    if (profile.resources.disk > 0) {
-      await this.createAndAttachDisk(profile.name, profile.resources.disk);
-    }
-
-    // Get VM info to return complete instance
-    const vmInfo = await this.showVMInfo(profile.name);
 
     return {
-      id: vmInfo.UUID,
-      name: vmInfo.name,
+      id: this.generateVMId(vmName),
+      name: vmName,
       profileId: profile.id,
-      status: vmInfo.VMState,
-      configFile: vmInfo.CfgFile,
+      status: 'poweroff',
+      configFile: '',
       assignedAgents: [],
       createdAt: new Date().toISOString()
     };
@@ -134,107 +158,197 @@ export class VMService {
 
   async startVM(vmId: string, type: 'gui' | 'headless' | 'sdl' = 'headless'): Promise<void> {
     console.log(`[VMService] Starting VM: ${vmId}`);
-    return await this.utmBackend.startVM(vmId, type);
+    const vmName = this.getVMNameFromId(vmId);
+
+    const startScript = `
+      tell application "UTM"
+        set vm to virtual machine named "${vmName}"
+        start vm
+      end tell
+    `;
+
+    const result = await this.execAppleScript(startScript);
+    if (!result.success) {
+      throw new Error(`Failed to start VM: ${result.error}`);
+    }
   }
 
   async stopVM(vmId: string, method: 'poweroff' | 'savestate' | 'acpipowerbutton' = 'acpipowerbutton'): Promise<void> {
     console.log(`[VMService] Stopping VM: ${vmId}`);
-    return await this.utmBackend.stopVM(vmId, method);
+    const vmName = this.getVMNameFromId(vmId);
+
+    const stopScript = `
+      tell application "UTM"
+        set vm to virtual machine named "${vmName}"
+        stop vm
+      end tell
+    `;
+
+    const result = await this.execAppleScript(stopScript);
+    if (!result.success) {
+      throw new Error(`Failed to stop VM: ${result.error}`);
+    }
   }
 
   async pauseVM(vmId: string): Promise<void> {
     console.log(`[VMService] Pausing VM: ${vmId}`);
-    return await this.utmBackend.pauseVM(vmId);
+    const vmName = this.getVMNameFromId(vmId);
+
+    const pauseScript = `
+      tell application "UTM"
+        set vm to virtual machine named "${vmName}"
+        suspend vm
+      end tell
+    `;
+
+    const result = await this.execAppleScript(pauseScript);
+    if (!result.success) {
+      throw new Error(`Failed to pause VM: ${result.error}`);
+    }
   }
 
   async resumeVM(vmId: string): Promise<void> {
     console.log(`[VMService] Resuming VM: ${vmId}`);
-    return await this.utmBackend.resumeVM(vmId);
+    const vmName = this.getVMNameFromId(vmId);
+
+    const resumeScript = `
+      tell application "UTM"
+        set vm to virtual machine named "${vmName}"
+        start vm
+      end tell
+    `;
+
+    const result = await this.execAppleScript(resumeScript);
+    if (!result.success) {
+      throw new Error(`Failed to resume VM: ${result.error}`);
+    }
   }
 
   async resetVM(vmId: string): Promise<void> {
     console.log(`[VMService] Resetting VM: ${vmId}`);
     // UTM doesn't have direct reset, stop and start instead
-    await this.utmBackend.stopVM(vmId);
-    await this.utmBackend.startVM(vmId);
+    await this.stopVM(vmId);
+    await this.startVM(vmId);
   }
 
   async deleteVM(vmId: string, deleteFiles: boolean = true): Promise<void> {
     console.log(`[VMService] Deleting VM: ${vmId}`);
-    return await this.utmBackend.deleteVM(vmId, deleteFiles);
+    const vmName = this.getVMNameFromId(vmId);
+
+    const deleteScript = `
+      tell application "UTM"
+        delete virtual machine named "${vmName}"
+      end tell
+    `;
+
+    const result = await this.execAppleScript(deleteScript);
+    if (!result.success) {
+      throw new Error(`Failed to delete VM: ${result.error}`);
+    }
   }
 
   // VM Information
   async listVMs(running: boolean = false): Promise<VMInstance[]> {
     console.log(`[VMService] Listing VMs (running: ${running})`);
-    return await this.utmBackend.listVMs(running);
+    const result = await this.execUTMCommand('list');
+    if (!result.success) {
+      throw new Error(`Failed to list VMs: ${result.error}`);
+    }
+
+    const vms: VMInstance[] = [];
+    const lines = result.output.split('\n').filter(line => line.trim());
+
+    for (const line of lines) {
+      // UTM list output format: "VM Name" (Status)
+      const match = line.match(/^"?([^"]+)"?\s*\(([^)]+)\)/);
+      if (match) {
+        const [, name, status] = match;
+        const vmStatus = this.mapUTMStatusToVMStatus(status);
+
+        // Filter by running status if requested
+        if (running && vmStatus !== 'running') {
+          continue;
+        }
+
+        vms.push({
+          id: this.generateVMId(name),
+          name: name,
+          profileId: '',
+          status: vmStatus,
+          configFile: '',
+          assignedAgents: [],
+          createdAt: new Date().toISOString(),
+          lastStarted: vmStatus === 'running' ? new Date().toISOString() : undefined
+        });
+      }
+    }
+
+    return vms;
   }
 
   async showVMInfo(vmId: string): Promise<any> {
     console.log(`[VMService] Getting VM info: ${vmId}`);
-    return await this.utmBackend.showVMInfo(vmId);
+    const vmName = this.getVMNameFromId(vmId);
+
+    // UTM doesn't have a direct equivalent to showvminfo
+    // We'll return basic information from the list command
+    const vms = await this.listVMs();
+    const vm = vms.find(v => v.id === vmId);
+
+    if (!vm) {
+      throw new Error(`VM not found: ${vmId}`);
+    }
+
+    return {
+      name: vm.name,
+      status: vm.status,
+      id: vm.id,
+      createdAt: vm.createdAt,
+      lastStarted: vm.lastStarted
+    };
   }
 
   async getVMStatus(vmId: string): Promise<VMStatus> {
     console.log(`[VMService] Getting VM status: ${vmId}`);
-    return await this.utmBackend.getVMStatus(vmId);
+    const vms = await this.listVMs();
+    const vm = vms.find(v => v.id === vmId);
+
+    if (!vm) {
+      throw new Error(`VM not found: ${vmId}`);
+    }
+
+    return {
+      status: vm.status,
+      cpuUsage: undefined,
+      memoryUsage: undefined,
+      uptime: undefined
+    };
   }
 
-  // Storage Management
-  private async createAndAttachDisk(vmName: string, sizeGB: number): Promise<void> {
-    const diskPath = `"${vmName}_disk.vdi"`;
-    const sizeMB = sizeGB * 1024;
 
-    // Create disk
-    const createDiskResult = await this.execVBoxManage(
-      `createmedium disk --filename ${diskPath} --size ${sizeMB} --format VDI`
-    );
-
-    if (!createDiskResult.success) {
-      throw new Error(`Failed to create disk: ${createDiskResult.error}`);
-    }
-
-    // Add SATA controller
-    const addControllerResult = await this.execVBoxManage(
-      `storagectl "${vmName}" --name "SATA Controller" --add sata --controller IntelAHCI`
-    );
-
-    if (!addControllerResult.success) {
-      throw new Error(`Failed to add storage controller: ${addControllerResult.error}`);
-    }
-
-    // Attach disk
-    const attachDiskResult = await this.execVBoxManage(
-      `storageattach "${vmName}" --storagectl "SATA Controller" --port 0 --device 0 --type hdd --medium ${diskPath}`
-    );
-
-    if (!attachDiskResult.success) {
-      throw new Error(`Failed to attach disk: ${attachDiskResult.error}`);
-    }
-  }
-
-  // Snapshot Management (delegated to UTM backend)
+  // Snapshot Management
   async takeSnapshot(vmId: string, snapshotName: string, description?: string): Promise<void> {
     console.log(`[VMService] Taking snapshot: ${vmId} -> ${snapshotName}`);
-    return await this.utmBackend.takeSnapshot(vmId, snapshotName, description);
+    throw new Error('Snapshots not supported in UTM backend');
   }
 
   async restoreSnapshot(vmId: string, snapshotName: string): Promise<void> {
     console.log(`[VMService] Restoring snapshot: ${vmId} -> ${snapshotName}`);
-    return await this.utmBackend.restoreSnapshot(vmId, snapshotName);
+    throw new Error('Snapshots not supported in UTM backend');
   }
 
   async deleteSnapshot(vmId: string, snapshotName: string): Promise<void> {
     console.log(`[VMService] Deleting snapshot: ${vmId} -> ${snapshotName}`);
-    return await this.utmBackend.deleteSnapshot(vmId, snapshotName);
+    throw new Error('Snapshots not supported in UTM backend');
   }
 
   async listSnapshots(vmId: string): Promise<VBoxSnapshot[]> {
     console.log(`[VMService] Listing snapshots: ${vmId}`);
-    return await this.utmBackend.listSnapshots(vmId);
+    // UTM doesn't have traditional snapshots like VirtualBox
+    return [];
   }
 
-  // Guest Control (delegated to UTM backend)
+  // Guest Control
   async executeInGuest(
     vmId: string,
     username: string,
@@ -243,7 +357,7 @@ export class VMService {
     args: string[] = []
   ): Promise<string> {
     console.log(`[VMService] Executing in guest: ${vmId} -> ${command}`);
-    return await this.utmBackend.executeInGuest(vmId, username, password, command, args);
+    throw new Error('Guest control not supported in UTM backend');
   }
 
   async copyToGuest(
@@ -254,7 +368,7 @@ export class VMService {
     guestPath: string
   ): Promise<void> {
     console.log(`[VMService] Copying to guest: ${vmId} -> ${hostPath} to ${guestPath}`);
-    return await this.utmBackend.copyToGuest(vmId, username, password, hostPath, guestPath);
+    throw new Error('Guest file operations not supported in UTM backend');
   }
 
   async copyFromGuest(
@@ -265,12 +379,12 @@ export class VMService {
     hostPath: string
   ): Promise<void> {
     console.log(`[VMService] Copying from guest: ${vmId} -> ${guestPath} to ${hostPath}`);
-    return await this.utmBackend.copyFromGuest(vmId, username, password, guestPath, hostPath);
+    throw new Error('Guest file operations not supported in UTM backend');
   }
 
-  // Agent Deployment (delegated to UTM backend)
+  // Agent Deployment
   async deployAgentToVM(agentId: string, vmId: string, username: string, password: string): Promise<void> {
     console.log(`[VMService] Deploying agent to VM: ${agentId} -> ${vmId}`);
-    return await this.utmBackend.deployAgentToVM(agentId, vmId, username, password);
+    throw new Error('Agent deployment not supported in UTM backend');
   }
 }

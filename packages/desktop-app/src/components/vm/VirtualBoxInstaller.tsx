@@ -42,11 +42,11 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
       if (data.success) {
         setStatus(data.data);
       } else {
-        setError(data.error || 'Failed to check VirtualBox status');
+        setError(data.error || 'Failed to check VM runtime status');
       }
     } catch (error: any) {
-      console.error('Failed to check VirtualBox status:', error);
-      setError(error.message || 'Failed to check VirtualBox status');
+      console.error('Failed to check VM runtime status:', error);
+      setError(error.message || 'Failed to check VM runtime status');
     } finally {
       setLoading(false);
     }
@@ -122,7 +122,7 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
         <div className="flex items-center gap-3">
           <Loader className="w-5 h-5 animate-spin" />
           <span className="text-neutral-600 dark:text-neutral-400">
-            Checking VirtualBox installation...
+            Checking VM runtime installation...
           </span>
         </div>
       </div>
@@ -136,7 +136,7 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
           <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5" />
           <div>
             <h3 className="font-medium text-red-800 dark:text-red-200">
-              Unable to Check VirtualBox Status
+              Unable to Check VM Runtime Status
             </h3>
             <p className="mt-1 text-sm text-red-700 dark:text-red-300">{error}</p>
             <button
@@ -158,10 +158,10 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
           <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400 mt-0.5" />
           <div>
             <h3 className="font-medium text-green-800 dark:text-green-200">
-              VirtualBox Installed
+              VM Runtime Installed
             </h3>
             <p className="mt-1 text-sm text-green-700 dark:text-green-300">
-              Version {status.version} is installed and ready to use.
+              UTM version {status.version} is installed and ready to use.
             </p>
             {status.installationPath && (
               <p className="mt-1 text-xs text-green-600 dark:text-green-400">
@@ -180,10 +180,10 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
         <AlertCircle className="w-5 h-5 text-yellow-600 dark:text-yellow-400 mt-0.5" />
         <div className="flex-1">
           <h3 className="font-medium text-yellow-800 dark:text-yellow-200">
-            VirtualBox Required
+            VM Runtime Required
           </h3>
           <p className="mt-1 text-sm text-yellow-700 dark:text-yellow-300">
-            VirtualBox is required to create and manage virtual machines for secure agent execution.
+            A VM runtime (UTM) is required to create and manage virtual machines for secure agent execution.
           </p>
 
           {installing && progress && (
@@ -192,8 +192,8 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
                 <Loader className="w-4 h-4 animate-spin text-yellow-600" />
                 <span className="text-sm font-medium text-yellow-800 dark:text-yellow-200">
                   {progress.stage === 'checking' && 'Checking system requirements...'}
-                  {progress.stage === 'downloading' && 'Downloading VirtualBox...'}
-                  {progress.stage === 'installing' && 'Installing VirtualBox...'}
+                  {progress.stage === 'downloading' && 'Preparing installation...'}
+                  {progress.stage === 'installing' && 'Installing VM runtime...'}
                   {progress.stage === 'verifying' && 'Verifying installation...'}
                   {progress.stage === 'complete' && 'Installation complete!'}
                   {progress.stage === 'error' && 'Installation failed'}
@@ -232,19 +232,19 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
                 ) : (
                   <>
                     <Download className="w-4 h-4" />
-                    Install VirtualBox
+                    Install VM Runtime
                   </>
                 )}
               </button>
             ) : (
               <a
-                href={status?.downloadUrl || 'https://www.virtualbox.org/wiki/Downloads'}
+                href={status?.downloadUrl || 'https://mac.getutm.app/download'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-md transition-colors"
               >
                 <ExternalLink className="w-4 h-4" />
-                Download VirtualBox
+                Download UTM
               </a>
             )}
 

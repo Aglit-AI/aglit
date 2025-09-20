@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Server, Plus, Play, Pause, Power, Cpu, Monitor } from 'lucide-react';
+import { Server, Plus, Play, Pause, Power, Cpu, Monitor, Search } from 'lucide-react';
 import { ProfileCard, ProfileTag } from '../components/common/ProfileCard';
 import { ProfileFilter } from '../components/common/ProfileFilter';
-import { VirtualBoxInstaller } from '../components/vm/VirtualBoxInstaller';
+import { GradientButton } from '../components/universal/GradientButton';
 import { VMProfile, VMInstance, VMStatus } from '@aglit-ai/types';
 import { getApiUrl } from '../config/api';
 
@@ -26,29 +26,22 @@ interface VMCardData {
 export function VMPage() {
   const [vmData, setVmData] = useState<VMCardData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedVMId, setSelectedVMId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'profiles' | 'instances' | 'running' | 'stopped'>('all');
   const [error, setError] = useState<string | null>(null);
   const [launchingVMs, setLaunchingVMs] = useState<Set<string>>(new Set());
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [selectedStatus, setSelectedStatus] = useState('all');
-  const [virtualBoxInstalled, setVirtualBoxInstalled] = useState<boolean | null>(null);
 
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      // First check VirtualBox installation status
-      const [profilesResponse, instancesResponse, vboxStatusResponse] = await Promise.all([
+      // Load VM profiles and instances
+      const [profilesResponse, instancesResponse] = await Promise.all([
         fetch(getApiUrl('/vm-profiles')),
-        fetch(getApiUrl('/vms')),
-        fetch(getApiUrl('/vm-installation/status'))
+        fetch(getApiUrl('/vms'))
       ]);
-
-      // Check VirtualBox status
-      const vboxStatusData = await vboxStatusResponse.json();
-      if (vboxStatusData.success) {
-        setVirtualBoxInstalled(vboxStatusData.data.isInstalled);
-      }
 
       const profilesData = await profilesResponse.json();
       const instancesData = await instancesResponse.json();
@@ -107,14 +100,22 @@ export function VMPage() {
       }
       if (!instancesData.success) {
         console.error('Failed to load instances:', instancesData.error);
-        // Don't set error if it's just VirtualBox not being installed
-        // The installer component will handle that
-        if (!instancesData.error?.includes('VirtualBox') && !instancesData.error?.includes('VBoxManage')) {
+        // Ignore VM runtime installation issues - we'll handle that during operations
+        if (!instancesData.needsInstallation) {
           setError(instancesData.error);
         }
       }
 
       setVmData(cards);
+
+      // Set initial selection
+      setSelectedVMId(prev => {
+        if (prev && cards.some(vm => vm.id === prev)) {
+          return prev;
+        }
+        return cards.length > 0 ? cards[0].id : null;
+      });
+
       setLoading(false);
 
     } catch (error: any) {
@@ -203,11 +204,6 @@ export function VMPage() {
     }
   };
 
-  const handleVirtualBoxInstalled = () => {
-    // Reload data after VirtualBox is installed
-    setVirtualBoxInstalled(true);
-    loadData();
-  };
 
   useEffect(() => {
     loadData();
@@ -220,198 +216,370 @@ export function VMPage() {
     return `${mb}MB`;
   };
 
+  // Get selected VM
+  const selectedVM = vmData.find(vm => vm.id === selectedVMId) || null;
+
   // Filter VMs based on selected filters
   const filteredVMs = vmData.filter(vm => {
-    // Tag filter
-    if (selectedTags.length > 0) {
-      const vmTagIds = vm.tags?.map(tag => tag.id) || [];
-      if (!selectedTags.some(tag => vmTagIds.includes(tag))) {
-        return false;
-      }
-    }
-
     // Status filter
-    if (selectedStatus !== 'all') {
-      if (selectedStatus === 'profiles' && !vm.isProfile) return false;
-      if (selectedStatus === 'instances' && vm.isProfile) return false;
-      if (selectedStatus === 'running' && (!vm.isActive || vm.isProfile)) return false;
-      if (selectedStatus === 'stopped' && (vm.isActive || vm.isProfile)) return false;
+    if (filter === 'profiles' && !vm.isProfile) return false;
+    if (filter === 'instances' && vm.isProfile) return false;
+    if (filter === 'running' && (!vm.isActive || vm.isProfile)) return false;
+    if (filter === 'stopped' && (vm.isActive || vm.isProfile)) return false;
+
+    // Search filter
+    const query = searchQuery.trim().toLowerCase();
+    if (query) {
+      const searchableText = [
+        vm.name,
+        vm.description,
+        ...(vm.tags?.map(tag => tag.name) || [])
+      ].join(' ').toLowerCase();
+
+      if (!searchableText.includes(query)) return false;
     }
 
     return true;
   });
 
-  // Get all unique tags for filter
-  const allTags: ProfileTag[] = [];
-  const seenTags = new Set();
-  vmData.forEach(vm => {
-    vm.tags?.forEach(tag => {
-      if (!seenTags.has(tag.id)) {
-        seenTags.add(tag.id);
-        allTags.push(tag);
-      }
-    });
-  });
+  // Count for filter pills
+  const counts = {
+    all: vmData.length,
+    profiles: vmData.filter(vm => vm.isProfile).length,
+    instances: vmData.filter(vm => !vm.isProfile).length,
+    running: vmData.filter(vm => vm.isActive && !vm.isProfile).length,
+    stopped: vmData.filter(vm => !vm.isActive && !vm.isProfile).length,
+  };
 
   return (
-    <div className="h-full flex flex-col bg-neutral-50 dark:bg-dark-surface-100">
-      {/* Header */}
-      <div className="px-6 py-6 border-b border-neutral-200 dark:border-neutral-700">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Server className="w-8 h-8 text-blue-600" />
-            <div>
-              <h1 className="text-2xl font-bold text-neutral-900 dark:text-white">
-                Virtual Machines
-              </h1>
-              <p className="text-neutral-600 dark:text-neutral-400">
-                Manage VM profiles and instances for secure agent execution
-              </p>
+    <div className="h-full flex min-h-0">
+      {/* Left sidebar - VM list */}
+      <div className="w-80 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0">
+        <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+              Virtual Machines
             </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={loadData}
-              disabled={loading}
-              className="px-4 py-2 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-700 dark:text-neutral-200 rounded-lg transition-colors"
-            >
-              Refresh
-            </button>
+            <GradientButton onClick={loadData} variant="subtle" disabled={loading}>
+              <Power size={16} /> Refresh
+            </GradientButton>
           </div>
         </div>
-      </div>
 
-      {/* Error Banner */}
-      {error && (
-        <div className="mx-6 mt-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-          <p className="text-red-800 dark:text-red-200 text-sm">{error}</p>
+
+        {/* Error Banner */}
+        {error && (
+          <div className="mx-4 my-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+            <p className="text-red-800 dark:text-red-200 text-xs">{error}</p>
+          </div>
+        )}
+
+        <div className="px-4 pt-3 pb-2">
+          <div className="relative">
+            <Search
+              size={16}
+              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
+            />
+            <input
+              type="text"
+              placeholder="Search VMs..."
+              value={searchQuery}
+              onChange={event => setSearchQuery(event.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+            />
+          </div>
         </div>
-      )}
 
-      {/* VirtualBox Installation Check */}
-      {virtualBoxInstalled === false && (
-        <div className="px-6 py-4">
-          <VirtualBoxInstaller onInstallationComplete={handleVirtualBoxInstalled} />
-        </div>
-      )}
-
-      {/* Filters */}
-      {virtualBoxInstalled !== false && (
-        <div className="px-6 py-4">
-          <ProfileFilter
-            selectedTags={selectedTags}
-            selectedStatus={selectedStatus}
-            onTagToggle={(tagId) => {
-              if (selectedTags.includes(tagId)) {
-                setSelectedTags(selectedTags.filter(t => t !== tagId));
-              } else {
-                setSelectedTags([...selectedTags, tagId]);
-              }
-            }}
-            onStatusChange={setSelectedStatus}
-            onClearFilters={() => {
-              setSelectedTags([]);
-              setSelectedStatus('all');
-            }}
-            availableTags={allTags}
-            statusFilters={[
-              { id: 'all', name: 'All VMs' },
-              { id: 'profiles', name: 'Profiles' },
-              { id: 'instances', name: 'Instances' },
-              { id: 'running', name: 'Running' },
-              { id: 'stopped', name: 'Stopped' }
-            ]}
-          />
-        </div>
-      )}
-
-      {/* VM Cards Grid */}
-      <div className="flex-1 overflow-y-auto px-6 pb-6">
-        {virtualBoxInstalled === false ? (
-          <div className="flex items-center justify-center h-64">
-            <div className="text-center">
-              <Server className="w-12 h-12 text-neutral-400 mx-auto mb-4" />
-              <div className="text-neutral-500">VirtualBox Required</div>
-              <div className="text-sm text-neutral-400 mt-1">
-                Install VirtualBox above to manage virtual machines
+            <div className="px-4 pb-4">
+              <div className="overflow-x-auto">
+                <div className="flex items-center gap-2 min-w-max">
+                  {[
+                    { id: 'all', label: 'All VMs', count: counts.all },
+                    { id: 'profiles', label: 'Profiles', count: counts.profiles },
+                    { id: 'instances', label: 'Instances', count: counts.instances },
+                    { id: 'running', label: 'Running', count: counts.running },
+                    { id: 'stopped', label: 'Stopped', count: counts.stopped },
+                  ].map(pill => {
+                    const isActive = filter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        onClick={() => setFilter(pill.id as typeof filter)}
+                        className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
+                          isActive
+                            ? 'sidebar-selected text-white shadow-sm'
+                            : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">{pill.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        ) : loading ? (
-          <div className="flex items-center justify-center h-64">
-            <div className="text-neutral-500">Loading virtual machines...</div>
-          </div>
-        ) : filteredVMs.length === 0 ? (
-          <div className="flex items-center justify-center h-64">
-            <div className="text-center">
-              <Server className="w-12 h-12 text-neutral-400 mx-auto mb-4" />
-              <div className="text-neutral-500">No virtual machines found</div>
-              <div className="text-sm text-neutral-400 mt-1">
-                {vmData.length === 0 ? 'Create your first VM from a profile' : 'Try adjusting your filters'}
+
+            <div className="flex-1 min-h-0 flex flex-col">
+              {loading ? (
+                <div className="flex-1 flex items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+                  <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                  Loading VMs...
+                </div>
+              ) : filteredVMs.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center text-center px-6">
+                  <div>
+                    <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
+                      {vmData.length === 0 ? 'No virtual machines yet' : 'No VMs match your search'}
+                    </div>
+                    <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
+                      {vmData.length === 0 ? 'Create your first VM from a profile' : 'Try adjusting your search or filters'}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
+                  {filteredVMs.map(vm => {
+                    const isSelected = selectedVMId === vm.id;
+                    return (
+                      <div
+                        key={vm.id}
+                        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+                          isSelected
+                            ? 'sidebar-selected text-white shadow-lg'
+                            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+                        }`}
+                        onClick={() => setSelectedVMId(vm.id)}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div
+                            className={`p-2 rounded-lg ${
+                              isSelected
+                                ? 'bg-white/15 text-white'
+                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                            }`}
+                          >
+                            <Server className="w-5 h-5" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+                              {vm.name}
+                            </div>
+                            <div
+                              className={`text-xs leading-relaxed line-clamp-2 ${
+                                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+                              }`}
+                            >
+                              {vm.description || 'No description available'}
+                            </div>
+                            {vm.resources && (
+                              <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
+                                {vm.resources.cpu} cores, {formatMemory(vm.resources.memory)}
+                              </div>
+                            )}
+                            {vm.isActive && (
+                              <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
+                                {vm.isProfile ? 'Template' : vm.status === 'running' ? 'Running' : 'Active'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+      </div>
+
+      {/* Right side - VM details */}
+      <div className="flex-1 flex flex-col min-h-0">
+        {selectedVM ? (
+          <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-dark-surface-100">
+            <div className="px-6 pt-6 pb-4 border-b border-neutral-200/60 dark:border-neutral-800/60">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                    {selectedVM.name}
+                  </h1>
+                  <p className="text-neutral-600 dark:text-neutral-400">
+                    {selectedVM.description || (selectedVM.isProfile ? 'VM template' : 'VM instance')}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <GradientButton
+                    onClick={() => {
+                      if (selectedVM.isProfile) {
+                        createVMFromProfile(selectedVM.id);
+                      } else if (selectedVM.status === 'running') {
+                        controlVM(selectedVM.id, 'pause');
+                      } else {
+                        controlVM(selectedVM.id, selectedVM.status === 'paused' ? 'resume' : 'start');
+                      }
+                    }}
+                    disabled={launchingVMs.has(selectedVM.id)}
+                    variant="light"
+                  >
+                    {launchingVMs.has(selectedVM.id)
+                      ? (selectedVM.isProfile ? 'Creating...' : 'Starting...')
+                      : selectedVM.isProfile
+                      ? 'Create VM'
+                      : selectedVM.status === 'running'
+                      ? 'Pause'
+                      : 'Start'
+                    }
+                  </GradientButton>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 p-6 overflow-y-auto">
+              <div className="space-y-6">
+                {/* VM Info */}
+                <div>
+                  <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+                    {selectedVM.isProfile ? 'Profile' : 'Instance'} Information
+                  </h3>
+                  <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <span className="text-neutral-600 dark:text-neutral-400">Created:</span>
+                      <div className="text-neutral-900 dark:text-neutral-100 mt-1">
+                        {new Date(selectedVM.createdAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-neutral-600 dark:text-neutral-400">Last Used:</span>
+                      <div className="text-neutral-900 dark:text-neutral-100 mt-1">
+                        {selectedVM.lastUsed ? new Date(selectedVM.lastUsed).toLocaleDateString() : 'Never'}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-neutral-600 dark:text-neutral-400">Type:</span>
+                      <div className="text-neutral-900 dark:text-neutral-100 mt-1">
+                        {selectedVM.isProfile ? 'Profile Template' : 'VM Instance'}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-neutral-600 dark:text-neutral-400">Status:</span>
+                      <div className="text-neutral-900 dark:text-neutral-100 mt-1">
+                        {selectedVM.isProfile ? (
+                          <span className="text-blue-600 dark:text-blue-400">Template</span>
+                        ) : selectedVM.status === 'running' ? (
+                          <span className="text-green-600 dark:text-green-400">Running</span>
+                        ) : selectedVM.status === 'paused' ? (
+                          <span className="text-yellow-600 dark:text-yellow-400">Paused</span>
+                        ) : (
+                          <span className="text-neutral-500">Stopped</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Resources */}
+                {selectedVM.resources && (
+                  <div>
+                    <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4 flex items-center gap-2">
+                      <Cpu size={20} className="text-purple-500" />
+                      Resource Configuration
+                    </h3>
+                    <div className="bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
+                      <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <span className="font-medium text-neutral-600 dark:text-neutral-400">CPU Cores:</span>
+                          <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                            {selectedVM.resources.cpu}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="font-medium text-neutral-600 dark:text-neutral-400">Memory:</span>
+                          <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                            {formatMemory(selectedVM.resources.memory)}
+                          </span>
+                        </div>
+                        {selectedVM.resources.vram && (
+                          <div>
+                            <span className="font-medium text-neutral-600 dark:text-neutral-400">Video Memory:</span>
+                            <span className="ml-2 text-neutral-800 dark:text-neutral-200">
+                              {formatMemory(selectedVM.resources.vram)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tags */}
+                {selectedVM.tags && selectedVM.tags.length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">Tags</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedVM.tags.map(tag => (
+                        <span
+                          key={tag.id}
+                          className={`px-3 py-1 rounded-full text-xs font-medium ${
+                            tag.color === 'blue' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200' :
+                            tag.color === 'green' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' :
+                            tag.color === 'yellow' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200' :
+                            tag.color === 'purple' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200' :
+                            'bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200'
+                          }`}
+                        >
+                          {tag.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Actions */}
+                <div>
+                  <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">Actions</h3>
+                  <div className="flex gap-3">
+                    {!selectedVM.isProfile && (
+                      <>
+                        <button
+                          onClick={() => controlVM(selectedVM.id, selectedVM.status === 'running' ? 'stop' : 'start')}
+                          disabled={launchingVMs.has(selectedVM.id)}
+                          className={`px-4 py-2 rounded-lg transition-colors ${
+                            selectedVM.status === 'running'
+                              ? 'bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400'
+                              : 'bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/30 text-green-600 dark:text-green-400'
+                          }`}
+                        >
+                          {selectedVM.status === 'running' ? 'Stop' : 'Start'}
+                        </button>
+                        <button
+                          onClick={() => controlVM(selectedVM.id, selectedVM.status === 'paused' ? 'resume' : 'pause')}
+                          disabled={launchingVMs.has(selectedVM.id) || selectedVM.status === 'stopped'}
+                          className="px-4 py-2 bg-yellow-100 dark:bg-yellow-900/20 hover:bg-yellow-200 dark:hover:bg-yellow-900/30 text-yellow-600 dark:text-yellow-400 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {selectedVM.status === 'paused' ? 'Resume' : 'Pause'}
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => deleteVM(selectedVM.id)}
+                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-colors"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredVMs.map((vm) => (
-              <ProfileCard
-                key={vm.id}
-                id={vm.id}
-                name={vm.name}
-                description={vm.description}
-                icon={<Server className="w-6 h-6 text-blue-600" />}
-                isActive={vm.isActive}
-                metadata={{
-                  createdAt: vm.createdAt,
-                  lastUsed: vm.lastUsed,
-                  additionalInfo: vm.resources ? {
-                    icon: <div className="flex items-center gap-2">
-                      <Cpu className="w-3 h-3" />
-                      <Monitor className="w-3 h-3" />
-                    </div>,
-                    text: `${vm.resources.cpu} cores, ${formatMemory(vm.resources.memory)}`
-                  } : undefined
-                }}
-                actions={{
-                  launch: {
-                    label: vm.isProfile ? 'Create VM' : (vm.status === 'running' ? 'Running' : 'Start'),
-                    icon: vm.isProfile ? <Plus className="w-4 h-4" /> :
-                          vm.status === 'running' ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />,
-                    onClick: () => {
-                      if (vm.isProfile) {
-                        createVMFromProfile(vm.id);
-                      } else if (vm.status === 'running') {
-                        controlVM(vm.id, 'pause');
-                      } else {
-                        controlVM(vm.id, vm.status === 'paused' ? 'resume' : 'start');
-                      }
-                    },
-                    isLoading: launchingVMs.has(vm.id),
-                    loadingText: vm.isProfile ? 'Creating...' : 'Starting...'
-                  },
-                  settings: {
-                    onClick: () => {
-                      // TODO: Open VM settings modal
-                      console.log('Open settings for', vm.id);
-                    }
-                  },
-                  delete: {
-                    onClick: () => deleteVM(vm.id)
-                  }
-                }}
-                tags={vm.tags}
-                onTagClick={(tag) => {
-                  if (!selectedTags.includes(tag.id)) {
-                    setSelectedTags([...selectedTags, tag.id]);
-                  }
-                }}
-                securityIndicator={vm.isProfile ? {
-                  show: true,
-                  icon: <Server className="w-4 h-4" />,
-                  title: 'VM Template'
-                } : undefined}
-              />
-            ))}
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="text-neutral-500 dark:text-neutral-400 mb-2">
+                Select a virtual machine to view details
+              </div>
+              <div className="text-sm text-neutral-400 dark:text-neutral-500">
+                Choose a VM or template from the list
+              </div>
+            </div>
           </div>
         )}
       </div>

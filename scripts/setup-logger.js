@@ -47,8 +47,8 @@ function createLogger(packageName) {
         level: 'debug',
         options: {
           file: path.join(logDir, 'app.log'),
-          frequency: '1d',      // Rotate daily
-          size: '10MB',         // Rotate at 10MB
+          frequency: 'daily',   // Rotate daily
+          size: '10m',          // Rotate at 10MB
           mkdir: true,          // Create directory if missing
         }
       }

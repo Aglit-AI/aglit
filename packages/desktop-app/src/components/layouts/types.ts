@@ -1,0 +1,111 @@
+import React from 'react';
+
+// Base interfaces for list items
+export interface BaseListItem {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+  lastUsed?: string;
+  isActive?: boolean;
+  tags?: Array<{
+    id: string;
+    name: string;
+    color?: string;
+  }>;
+}
+
+// Filter configuration
+export interface FilterPill {
+  id: string;
+  label: string;
+  count: number;
+}
+
+// Tab configuration for detail panels
+export interface TabConfig {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+  component: React.ComponentType<{ item: any }>;
+  badge?: string | number;
+}
+
+// Action configuration for detail panels
+export interface ActionConfig {
+  id: string;
+  label: string;
+  icon?: React.ReactNode;
+  variant?: 'primary' | 'secondary' | 'danger';
+  disabled?: boolean;
+  loading?: boolean;
+  onClick: () => void;
+}
+
+// List sidebar props
+export interface ListSidebarProps<T extends BaseListItem> {
+  title: string;
+  items: T[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  loading?: boolean;
+  error?: string | null;
+
+  // Search functionality
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
+  searchPlaceholder?: string;
+
+  // Filter functionality
+  filters: FilterPill[];
+  activeFilter: string;
+  onFilterChange: (filterId: string) => void;
+
+  // Create action
+  onCreateAction?: () => void;
+  createButtonText?: string;
+
+  // Custom list item renderer
+  renderItem?: (item: T, isSelected: boolean, onClick: () => void) => React.ReactNode;
+
+  // Empty states
+  emptyStateTitle?: string;
+  emptyStateDescription?: string;
+  noResultsTitle?: string;
+  noResultsDescription?: string;
+}
+
+// Detail panel props
+export interface DetailPanelProps<T> {
+  item: T | null;
+  tabs: TabConfig[];
+  actions: ActionConfig[];
+  loading?: boolean;
+
+  // Header customization
+  title?: string;
+  subtitle?: string;
+  renderHeader?: (item: T) => React.ReactNode;
+
+  // Empty state
+  emptyStateTitle?: string;
+  emptyStateDescription?: string;
+  emptyStateIcon?: React.ReactNode;
+}
+
+// Two pane layout props
+export interface TwoPaneLayoutProps {
+  children: [React.ReactNode, React.ReactNode]; // [sidebar, detail panel]
+  sidebarWidth?: number;
+  className?: string;
+}
+
+// Default list item renderer props
+export interface DefaultListItemProps<T extends BaseListItem> {
+  item: T;
+  isSelected: boolean;
+  onClick: () => void;
+  icon?: React.ReactNode;
+  showStatus?: boolean;
+  showTags?: boolean;
+}

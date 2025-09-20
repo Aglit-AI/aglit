@@ -17,6 +17,7 @@
     "dev:web": "npm run dev --workspace=@aglit-ai/web-app",
     "dev:cli": "npm run dev --workspace=@aglit-ai/cli",
     "build": "npm run build --workspaces",
+    "build:logged": "node scripts/build-with-logs.js",
     "build:desktop": "npm run build --workspace=@aglit-ai/desktop-app",
     "build:web": "npm run build --workspace=@aglit-ai/web-app",
     "build:shared": "npm run build --workspace=@aglit-ai/types && npm run build --workspace=@aglit-ai/crypto && npm run build --workspace=@aglit-ai/shared-ui",

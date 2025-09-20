@@ -21,12 +21,6 @@ export interface InstallationProgress {
 }
 
 export class VirtualBoxInstaller {
-  private static readonly VIRTUALBOX_DOWNLOAD_URLS = {
-    'darwin-x64': 'https://download.virtualbox.org/virtualbox/7.1.4/VirtualBox-7.1.4-165100-OSX.dmg',
-    'darwin-arm64': 'https://download.virtualbox.org/virtualbox/7.1.4/VirtualBox-7.1.4-165100-OSX.dmg',
-    'win32-x64': 'https://download.virtualbox.org/virtualbox/7.1.4/VirtualBox-7.1.4-165100-Win.exe',
-    'linux-x64': 'https://download.virtualbox.org/virtualbox/7.1.4/virtualbox-7.1_7.1.4-165100~Ubuntu~jammy_amd64.deb'
-  };
 
   /**
    * Check if UTM is installed and get installation status
@@ -97,6 +91,63 @@ export class VirtualBoxInstaller {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Install Homebrew on macOS
+   */
+  static async installHomebrew(
+    reportProgress: (progress: InstallationProgress) => void
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'darwin') {
+      return {
+        success: false,
+        error: 'Homebrew installation only supported on macOS'
+      };
+    }
+
+    try {
+      reportProgress({
+        stage: 'installing',
+        message: 'Installing package manager (Homebrew)...',
+        progress: 10
+      });
+
+      // Download and install Homebrew
+      // The official install script handles everything including sudo prompts
+      const installCommand = `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`;
+
+      reportProgress({
+        stage: 'installing',
+        message: 'Running Homebrew installer (may prompt for password)...',
+        progress: 30
+      });
+
+      await execAsync(installCommand, { timeout: 600000 }); // 10 minute timeout
+
+      reportProgress({
+        stage: 'verifying',
+        message: 'Verifying Homebrew installation...',
+        progress: 80
+      });
+
+      // Verify installation
+      if (await this.isHomebrewAvailable()) {
+        reportProgress({
+          stage: 'complete',
+          message: 'Homebrew installed successfully',
+          progress: 100
+        });
+        return { success: true };
+      } else {
+        throw new Error('Homebrew installation completed but brew command not found');
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        error: `Failed to install Homebrew: ${error.message}`
+      };
     }
   }
 
@@ -185,197 +236,77 @@ export class VirtualBoxInstaller {
   }
 
   /**
-   * Install UTM on macOS using Homebrew or direct download
+   * Install UTM on macOS using Homebrew (auto-installs Homebrew if needed)
    */
   private static async installUTMOnMacOS(
     reportProgress: (progress: InstallationProgress) => void
   ): Promise<{ success: boolean; error?: string }> {
-    // Try Homebrew first
-    if (await this.isHomebrewAvailable()) {
+    // Check if Homebrew is available, install if needed
+    if (!(await this.isHomebrewAvailable())) {
       reportProgress({
         stage: 'downloading',
-        message: 'Installing UTM via Homebrew...'
+        message: 'Package manager not found, installing Homebrew first...',
+        progress: 5
       });
 
-      try {
-        await execAsync('brew install --cask utm', { timeout: 300000 }); // 5 minute timeout
-
-        reportProgress({
-          stage: 'verifying',
-          message: 'Verifying installation...'
-        });
-
-        // Verify installation
-        const status = await this.checkInstallationStatus();
-        if (status.isInstalled) {
-          reportProgress({
-            stage: 'complete',
-            message: `UTM ${status.version} installed successfully`
-          });
-          return { success: true };
-        } else {
-          throw new Error('Installation completed but UTM not found');
-        }
-      } catch (error: any) {
-        console.warn('Homebrew installation failed:', error.message);
-
-        // Fall back to manual instructions
+      const homebrewResult = await this.installHomebrew(reportProgress);
+      if (!homebrewResult.success) {
         reportProgress({
           stage: 'error',
-          message: 'Homebrew installation failed. Please install UTM manually.',
-          error: 'Please download UTM from: https://mac.getutm.app/download'
+          message: 'Failed to install package manager. Please install UTM manually.',
+          error: `Homebrew installation failed: ${homebrewResult.error}. Download UTM from: https://mac.getutm.app/download`
         });
         return {
           success: false,
-          error: 'Homebrew installation failed. Please download UTM from: https://mac.getutm.app/download'
+          error: `Failed to install Homebrew: ${homebrewResult.error}. Please install UTM manually from: https://mac.getutm.app/download`
         };
       }
-    } else {
-      // No Homebrew, provide manual instructions
-      return await this.installManually(reportProgress);
     }
-  }
 
-  /**
-   * Install VirtualBox on macOS using Homebrew or direct download
-   */
-  private static async installOnMacOS(
-    reportProgress: (progress: InstallationProgress) => void
-  ): Promise<{ success: boolean; error?: string }> {
-    // Try Homebrew first
-    if (await this.isHomebrewAvailable()) {
-      reportProgress({
-        stage: 'downloading',
-        message: 'Installing VirtualBox via Homebrew...'
-      });
-
-      try {
-        await execAsync('brew install --cask virtualbox', { timeout: 300000 }); // 5 minute timeout
-
-        reportProgress({
-          stage: 'verifying',
-          message: 'Verifying installation...'
-        });
-
-        // Verify installation
-        const status = await this.checkInstallationStatus();
-        if (status.isInstalled) {
-          reportProgress({
-            stage: 'complete',
-            message: `VirtualBox ${status.version} installed successfully`
-          });
-          return { success: true };
-        } else {
-          throw new Error('Installation completed but VirtualBox not found');
-        }
-      } catch (error: any) {
-        console.warn('Homebrew installation failed:', error.message);
-
-        // Fall back to direct download
-        reportProgress({
-          stage: 'downloading',
-          message: 'Homebrew failed, trying direct download...'
-        });
-        return await this.downloadAndInstallDMG(reportProgress);
-      }
-    } else {
-      // No Homebrew, use direct download
-      return await this.downloadAndInstallDMG(reportProgress);
-    }
-  }
-
-  /**
-   * Download and install VirtualBox DMG on macOS
-   */
-  private static async downloadAndInstallDMG(
-    reportProgress: (progress: InstallationProgress) => void
-  ): Promise<{ success: boolean; error?: string }> {
-    const downloadUrl = this.VIRTUALBOX_DOWNLOAD_URLS['darwin-x64'];
-    const tempDir = os.tmpdir();
-    const dmgPath = path.join(tempDir, 'VirtualBox.dmg');
+    // Now install UTM via Homebrew
+    reportProgress({
+      stage: 'installing',
+      message: 'Installing UTM via package manager...',
+      progress: 50
+    });
 
     try {
-      reportProgress({
-        stage: 'downloading',
-        message: 'Downloading VirtualBox installer...'
-      });
-
-      // Download DMG
-      await execAsync(`curl -L "${downloadUrl}" -o "${dmgPath}"`, { timeout: 600000 }); // 10 minute timeout
+      await execAsync('brew install --cask utm', { timeout: 300000 }); // 5 minute timeout
 
       reportProgress({
-        stage: 'installing',
-        message: 'Mounting installer and installing VirtualBox...'
+        stage: 'verifying',
+        message: 'Verifying UTM installation...',
+        progress: 90
       });
 
-      // Mount DMG
-      const { stdout: mountOutput } = await execAsync(`hdiutil attach "${dmgPath}"`);
-      const mountPoint = mountOutput.split('\t').pop()?.trim();
-
-      if (!mountPoint) {
-        throw new Error('Failed to mount DMG');
-      }
-
-      try {
-        // Find the installer package
-        const installerPath = path.join(mountPoint, 'VirtualBox.pkg');
-
-        if (!fs.existsSync(installerPath)) {
-          throw new Error('VirtualBox.pkg not found in mounted DMG');
-        }
-
-        // Install the package (requires admin privileges)
+      // Verify installation
+      const status = await this.checkInstallationStatus();
+      if (status.isInstalled) {
         reportProgress({
-          stage: 'installing',
-          message: 'Installing VirtualBox (admin privileges required)...'
+          stage: 'complete',
+          message: `UTM ${status.version} installed successfully`,
+          progress: 100
         });
-
-        await execAsync(`sudo installer -pkg "${installerPath}" -target /`, { timeout: 300000 });
-
-        reportProgress({
-          stage: 'verifying',
-          message: 'Verifying installation...'
-        });
-
-        // Verify installation
-        const status = await this.checkInstallationStatus();
-        if (status.isInstalled) {
-          reportProgress({
-            stage: 'complete',
-            message: `VirtualBox ${status.version} installed successfully`
-          });
-          return { success: true };
-        } else {
-          throw new Error('Installation completed but VirtualBox not found');
-        }
-      } finally {
-        // Unmount DMG
-        try {
-          await execAsync(`hdiutil detach "${mountPoint}"`);
-        } catch {
-          console.warn('Failed to unmount DMG, but installation may have succeeded');
-        }
-
-        // Clean up downloaded DMG
-        try {
-          fs.unlinkSync(dmgPath);
-        } catch {
-          console.warn('Failed to clean up downloaded DMG');
-        }
+        return { success: true };
+      } else {
+        throw new Error('Installation completed but UTM not found');
       }
     } catch (error: any) {
-      // Clean up on error
-      try {
-        if (fs.existsSync(dmgPath)) {
-          fs.unlinkSync(dmgPath);
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
+      console.warn('UTM installation via Homebrew failed:', error.message);
 
-      return { success: false, error: error.message };
+      // Fall back to manual instructions
+      reportProgress({
+        stage: 'error',
+        message: 'UTM installation failed. Please install manually.',
+        error: 'Please download UTM from: https://mac.getutm.app/download'
+      });
+      return {
+        success: false,
+        error: `UTM installation failed: ${error.message}. Please download from: https://mac.getutm.app/download`
+      };
     }
   }
+
 
   /**
    * Provide manual installation instructions for unsupported platforms
@@ -383,20 +314,15 @@ export class VirtualBoxInstaller {
   private static async installManually(
     reportProgress: (progress: InstallationProgress) => void
   ): Promise<{ success: boolean; error?: string }> {
-    const platform = process.platform;
-    const arch = process.arch;
-    const platformKey = `${platform}-${arch}` as keyof typeof this.VIRTUALBOX_DOWNLOAD_URLS;
-    const downloadUrl = this.VIRTUALBOX_DOWNLOAD_URLS[platformKey];
-
     reportProgress({
       stage: 'error',
-      message: `Automatic installation not supported on ${platform}. Please install manually.`,
-      error: `Please download VirtualBox from: ${downloadUrl || 'https://www.virtualbox.org/wiki/Downloads'}`
+      message: 'Automatic installation not supported. Please install UTM manually.',
+      error: 'Please download UTM from: https://mac.getutm.app/download'
     });
 
     return {
       success: false,
-      error: `Manual installation required. Download from: ${downloadUrl || 'https://www.virtualbox.org/wiki/Downloads'}`
+      error: 'Manual installation required. Download from: https://mac.getutm.app/download'
     };
   }
 }
