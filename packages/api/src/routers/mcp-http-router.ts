@@ -468,7 +468,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
           }
 
           try {
-            const remoteAccessService = container.resolve(RemoteAccessService);
+            const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
             if (!remoteAccessService.isRemoteAccessEnabled(resolvedAgentId)) {
               console.log(`❌ [MCP Middleware] Agent ${resolvedAgentId} not published for external access`);
@@ -1073,7 +1073,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       const agentId = getResolvedAgentId(req);
 
       // Get the proper subdomain hash from remote access service
-      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const remoteMapping = remoteAccessService.getRemoteAccessMapping(agentId);
 
       let baseUrl = process.env.OAUTH_BASE_URL;

@@ -32,7 +32,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       const agents = await agentManagementService.getAllAgents();
 
       // Enhance agents with remote access status from RemoteAccessService
-      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const enhancedAgents = agents.map(agent => {
         const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
         return {
@@ -101,7 +101,7 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       });
 
       // Enhance agent with remote access status from RemoteAccessService
-      const remoteAccessService = container.resolve(RemoteAccessService);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const remoteMapping = remoteAccessService.getRemoteAccessMapping(agent.id);
 
       // Return agent with embedded tools data and remote access status

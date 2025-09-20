@@ -112,9 +112,9 @@ export class RemoteAccessService extends EventEmitter {
   // Domain verification properties
   private verificationServiceUrl: string;
 
-  // Per-agent lazy tunnel initialization state
-  private agentTunnelInitialized: Map<string, boolean> = new Map();
-  private agentTunnelInitializationPromises: Map<string, Promise<string> | null> = new Map();
+  // Simplified tunnel tracking - no complex state management
+  // Track recently created tunnels to prevent premature cleanup
+  private recentlyCreatedTunnels = new Map<number, { agentId: string; createdAt: number }>();
 
   // Registration attempt tracking
   private maxRegistrationAttempts = 3;
@@ -182,16 +182,10 @@ export class RemoteAccessService extends EventEmitter {
         return existingMapping;
       }
 
-      let tunnelUrl: string | undefined;
-
-      // Step 1: Try to initialize tunnel (separate from registration)
-      try {
-        tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
-        console.log(`✅ [RemoteAccess] Tunnel initialized for agent ${agentId}: ${tunnelUrl}`);
-      } catch (tunnelError) {
-        console.warn(`⚠️ [RemoteAccess] Tunnel initialization failed, but continuing with registration: ${tunnelError}`);
-        // Continue without tunnel - it can be started later
-      }
+      // Step 1: Start tunnel and wait for URL (sequential approach)
+      console.log(`🚀 [RemoteAccess] Starting tunnel for agent: ${agentId}`);
+      const tunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
+      console.log(`✅ [RemoteAccess] Tunnel ready with URL: ${tunnelUrl}`);
 
       // Step 2: Generate RSA keypair for cryptographic verification
       const rsaKeypair = await this.generateSecureRSAKeypair();
@@ -235,22 +229,18 @@ export class RemoteAccessService extends EventEmitter {
         lastUsed: existing?.lastUsed
       };
 
+      // Step 5: Store mapping and register with status service
       this.saveMapping(mapping);
+      console.log(`✅ [RemoteAccess] Sequential flow complete for ${agentId}: ${domain}`);
 
-      // Register with agent status service for monitoring
-      if (this.agentStatusService) {
-        this.agentStatusService.registerAgent(agentId, {
-          subdomainHash: rsaKeypair.subdomainHash,
-          allowedPlatforms: ['desktop', 'web']
-        });
-        console.log(`📊 [RemoteAccess] Registered agent ${agentId} with status service`);
-      }
+      // Step 6: Register agent with status service for heartbeat monitoring
+      this.agentStatusService.registerAgent(agentId, {
+        subdomainHash: rsaKeypair.subdomainHash,
+        allowedPlatforms: ['desktop', 'web']
+      });
 
-      console.log(`✅ [RemoteAccess] Enabled remote access for agent: ${agentId}`);
-      console.log(`🔗 [RemoteAccess] Domain: ${domain}`);
-      console.log(`🔍 [RemoteAccess] Subdomain hash: ${rsaKeypair.subdomainHash}`);
-
-      // OAuth URLs will be refreshed automatically by OAuthCredentialService when it detects remote access changes
+      // Step 7: Start heartbeat for tunnel monitoring (simple maintenance only)
+      this.startAgentHeartbeat(agentId);
 
       // Emit event for UI updates
       this.emit('remote-access-enabled', mapping);
@@ -796,28 +786,27 @@ export class RemoteAccessService extends EventEmitter {
 
 
   /**
-   * Ensure tunnel is initialized for a specific agent (lazy initialization with singleton pattern)
+   * Start tunnel and wait for URL - simple sequential approach
    */
   private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
-    if (this.agentTunnelInitialized.get(agentId)) {
-      const tunnel = this.agentTunnels.get(agentId);
-      if (tunnel) {
-        return tunnel.info.url;
+    // Check if existing tunnel is still alive
+    const existing = this.agentTunnels.get(agentId);
+    if (existing?.process?.pid && existing.info?.url) {
+      try {
+        // Test if PID still exists (throws if dead)
+        process.kill(existing.process.pid, 0);
+        console.log(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
+        return existing.info.url;
+      } catch (error) {
+        console.log(`🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`);
+        // Clean up dead tunnel entry
+        this.cleanupAgentTunnel(agentId);
       }
     }
 
-    const existingPromise = this.agentTunnelInitializationPromises.get(agentId);
-    if (existingPromise) {
-      return existingPromise;
-    }
-
-    const initPromise = this.initializeAgentTunnel(agentId);
-    this.agentTunnelInitializationPromises.set(agentId, initPromise);
-
-    const tunnelUrl = await initPromise;
-    this.agentTunnelInitialized.set(agentId, true);
-
-    return tunnelUrl;
+    // Start new tunnel and wait for URL
+    console.log(`🚀 [Tunnel] Starting new tunnel for ${agentId}`);
+    return await this.initializeAgentTunnel(agentId);
   }
 
   /**
@@ -872,6 +861,15 @@ export class RemoteAccessService extends EventEmitter {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true  // Detach from parent process to survive restarts
       });
+
+      // Track newly created tunnel to prevent premature cleanup
+      if (tunnelProcess.pid) {
+        this.recentlyCreatedTunnels.set(tunnelProcess.pid, {
+          agentId,
+          createdAt: Date.now()
+        });
+        console.log(`🛡️ [Protection] Protecting tunnel PID ${tunnelProcess.pid} for ${agentId} from cleanup for 60 seconds`);
+      }
 
       // Create tunnel entry
       const tunnelEntry = {
@@ -936,6 +934,10 @@ export class RemoteAccessService extends EventEmitter {
         // Mapping already saved in context;
         this.log(`💾 Stored tunnel PID ${tunnelProcess.pid} for agent ${agentId}`);
         console.log(`✅ [DEBUG] Updated mapping tunnel URL from ${mapping.tunnelUrl} to ${tunnelUrl}`);
+
+        // Remove from recently created protection since it's now properly tracked
+        this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        console.log(`🛡️ [Protection] Tunnel PID ${tunnelProcess.pid} now tracked in mapping, removing protection`);
       } else {
         console.log(`❌ [DEBUG] Failed to update mapping - mapping: ${!!mapping}, pid: ${!!tunnelProcess.pid}`);
       }
@@ -1145,19 +1147,38 @@ export class RemoteAccessService extends EventEmitter {
 
       console.log(`🧹 [Cleanup] ${enabledMappings.length} enabled agents, ${trackedPids.size} tracked PIDs`);
 
+      // Clean up old entries from recently created tunnels map (over 5 minutes old)
+      const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+      for (const [pid, info] of this.recentlyCreatedTunnels.entries()) {
+        if (info.createdAt < fiveMinutesAgo) {
+          this.recentlyCreatedTunnels.delete(pid);
+          console.log(`🧹 [Cleanup] Removed stale protection for PID ${pid} (${Math.floor((Date.now() - info.createdAt) / 1000)}s old)`);
+        }
+      }
+
       for (const processLine of processLines) {
         const parts = processLine.trim().split(/\s+/);
         const pid = parseInt(parts[1]);
 
         if (isNaN(pid)) continue;
 
-        // Check if this PID belongs to any enabled agent
+        // Check if this PID belongs to any enabled agent or is recently created
+        const recentTunnel = this.recentlyCreatedTunnels.get(pid);
+        const isRecentlyCreated = recentTunnel && (Date.now() - recentTunnel.createdAt) < 60000; // 60 seconds
+
         if (!trackedPids.has(pid)) {
+          if (isRecentlyCreated) {
+            console.log(`🛡️ [Cleanup] Skipping recently created tunnel PID ${pid} for agent ${recentTunnel?.agentId} (${Math.floor((Date.now() - recentTunnel!.createdAt) / 1000)}s old)`);
+            continue;
+          }
+
           console.log(`🧹 [Cleanup] Found orphaned cloudflared process PID ${pid}, terminating...`);
 
           try {
             process.kill(pid, 'SIGTERM');
             console.log(`✅ [Cleanup] Terminated orphaned tunnel process ${pid}`);
+            // Remove from recently created if it was there
+            this.recentlyCreatedTunnels.delete(pid);
           } catch (error) {
             console.log(`⚠️ [Cleanup] Could not terminate process ${pid}: ${error}`);
           }
@@ -1384,8 +1405,7 @@ export class RemoteAccessService extends EventEmitter {
     if (tunnelEntry) {
       this.agentTunnels.delete(agentId);
     }
-    this.agentTunnelInitialized.set(agentId, false);
-    this.agentTunnelInitializationPromises.set(agentId, null);
+    // State management simplified - no complex tracking needed
 
     this.log(`🧹 Cleaned up tunnel resources for agent ${agentId}`);
   }

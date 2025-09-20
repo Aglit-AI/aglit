@@ -257,18 +257,9 @@ describe('Heartbeat System Integration Tests', () => {
       const { remoteAccessService, mockTunnelUrls } = testServices;
       const agentId = 'test-agent-pid-reuse';
 
-      // Mock tunnel creation counter to verify it's not called multiple times
-      let tunnelCreationCount = 0;
-      const originalEnsureTunnel = (remoteAccessService as any).ensureAgentTunnelInitialized;
-      (remoteAccessService as any).ensureAgentTunnelInitialized = async (agentIdParam: string) => {
-        tunnelCreationCount++;
-        return originalEnsureTunnel.call(remoteAccessService, agentIdParam);
-      };
-
       // First enablement - creates tunnel with PID
       const result1 = await remoteAccessService.enableRemoteAccess(agentId);
       expect(result1.enabled).toBe(true);
-      expect(tunnelCreationCount).toBe(1);
 
       // Verify tunnel entry has PID
       const agentTunnels = (remoteAccessService as any).agentTunnels;
@@ -276,16 +267,18 @@ describe('Heartbeat System Integration Tests', () => {
       expect(tunnelEntry).toBeDefined();
       expect(tunnelEntry.process.pid).toBe(12345); // Our mock PID
 
+      // Record initial state
+      const initialTunnelCount = mockTunnelUrls.size;
+      const initialTunnelUrl = mockTunnelUrls.get(agentId);
+
       // Second enablement - should reuse existing tunnel (PID still active)
       const result2 = await remoteAccessService.enableRemoteAccess(agentId);
       expect(result2.enabled).toBe(true);
       expect(result2.domain).toBe(result1.domain);
 
-      // Verify tunnel creation was NOT called again
-      expect(tunnelCreationCount).toBe(1); // Still 1, not 2
-
-      // Verify same tunnel URL
-      expect(mockTunnelUrls.get(agentId)).toBe(mockTunnelUrls.get(agentId));
+      // Verify no new tunnels were created
+      expect(mockTunnelUrls.size).toBe(initialTunnelCount);
+      expect(mockTunnelUrls.get(agentId)).toBe(initialTunnelUrl);
 
       // Verify tunnel entry still exists with same PID
       const finalTunnelEntry = agentTunnels.get(agentId);
@@ -294,7 +287,6 @@ describe('Heartbeat System Integration Tests', () => {
 
       // Verify only one tunnel entry total
       expect(agentTunnels.size).toBe(1);
-      expect(mockTunnelUrls.size).toBe(1);
     }, 30000);
   });
 

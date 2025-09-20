@@ -91,7 +91,7 @@ async function resolveAgentFromSubdomain(
         remoteAccessService = container.resolve('RemoteAccessService') as RemoteAccessService;
         console.log(`✅ [Subdomain] RemoteAccessService resolved from registered instance`);
       } else {
-        remoteAccessService = container.resolve(RemoteAccessService);
+        remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         console.log(`✅ [Subdomain] RemoteAccessService resolved from class`);
       }
     } catch (error) {
@@ -223,7 +223,7 @@ export function getResolvedAgentId(req: SubdomainRequest): string {
     console.log(`🔍 [getResolvedAgentId] Looking up Cloudflare URL: ${hostWithoutPort}`);
 
     // Look up agent in RemoteAccessService using Cloudflare URL method
-    const remoteAccessService = container.resolve(RemoteAccessService);
+    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
     const agent = remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
