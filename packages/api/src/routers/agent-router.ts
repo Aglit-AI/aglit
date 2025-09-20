@@ -1,14 +1,15 @@
 import { Request, Response, Router } from 'express';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentToolContext, CompareVersionsResponse, PathManager, ToolName } from '@aglit-ai/types';
-import { AgentManagementService } from '../services/agent-management-service';
+import { AgentToolContext, ApiKey, CompareVersionsResponse, PathManager, ToolName } from '@aglit-ai/types';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
 import { ChatService } from '../services/legacy/chat-service';
-import { RemoteAccessService } from '../services/remote-access-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
 
@@ -258,8 +259,8 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       if (autoRestart) {
         console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
         try {
-          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager');
-          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
+          const { ClaudeDesktopAgentManager } = await import('../services/agent/claude-desktop-agent-manager');
+          const claudeDesktopManager = new ClaudeDesktopAgentManager(agentManagementService);
           restartResult = await claudeDesktopManager.restartClaudeDesktop();
 
           if (restartResult.success) {
@@ -377,8 +378,8 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       // Restart Claude Desktop if requested
       if (autoRestart) {
         try {
-          const { ClaudeDesktopManager } = await import('../services/claude-desktop-manager');
-          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
+          const { ClaudeDesktopAgentManager } = await import('../services/agent/claude-desktop-agent-manager');
+          const claudeDesktopManager = new ClaudeDesktopAgentManager(agentManagementService);
           restartResult = await claudeDesktopManager.restartClaudeDesktop();
           if (restartResult.success) {
             message += ` Claude Desktop restarted successfully.`;
@@ -723,6 +724,139 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
     } catch (error) {
       console.error('Update access control error:', error);
       res.status(500).json({ error: 'Failed to update access control configuration' });
+    }
+  });
+
+  // Helper function to truncate API keys for security
+  const truncateApiKey = (key: string): string => {
+    if (key.length <= 8) return '••••••••';
+    return key.substring(0, 3) + '••••••••' + key.substring(key.length - 3);
+  };
+
+  // Cryptographically secure API key generation
+  const generateSecureApiKey = (): { keyId: string; keyValue: string } => {
+    // Generate cryptographically secure random bytes
+    const randomBytes = crypto.randomBytes(32);
+    const timestamp = Date.now();
+
+    // Create a secure key ID with timestamp and random component
+    const keyIdRandom = crypto.randomBytes(8).toString('hex');
+    const keyId = `ak_${timestamp}_${keyIdRandom}`;
+
+    // Create a secure API key value (64 characters of base64url-safe characters)
+    const keyValue = `sk_${randomBytes.toString('base64url')}`;
+
+    return { keyId, keyValue };
+  };
+
+  // API Keys management endpoints
+  router.get('/:agentId/api-keys', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+
+      // Get agent to verify it exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Get API keys for this agent
+      const apiKeys = agent.apiKeys || [];
+
+      // Return truncated keys for security - keys should only be shown in full once when created
+      const safeApiKeys = apiKeys.map((key: ApiKey) => ({
+        id: key.id,
+        name: key.name,
+        createdAt: key.createdAt,
+        lastUsed: key.lastUsed,
+        key: truncateApiKey(key.key) // Return truncated version for security
+      }));
+
+      res.json({ keys: safeApiKeys });
+    } catch (error) {
+      console.error('Get API keys error:', error);
+      res.status(500).json({ error: 'Failed to get API keys' });
+    }
+  });
+
+  router.post('/:agentId/api-keys', async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const { name } = req.body;
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ error: 'API key name is required' });
+      }
+
+      // Get agent to verify it exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Generate a cryptographically secure API key
+      const { keyId, keyValue } = generateSecureApiKey();
+
+      const newApiKey: ApiKey = {
+        id: keyId,
+        name: name.trim(),
+        key: keyValue,
+        createdAt: new Date().toISOString(),
+        lastUsed: undefined
+      };
+
+      // Add the new API key to the agent
+      const currentApiKeys = agent.apiKeys || [];
+      const updatedAgent = await agentManagementService.updateAgent(agentId, {
+        apiKeys: [...currentApiKeys, newApiKey]
+      });
+
+      if (!updatedAgent) {
+        return res.status(500).json({ error: 'Failed to update agent with new API key' });
+      }
+
+      // Return the full key (this is the only time it will be returned)
+      res.status(201).json(newApiKey);
+    } catch (error) {
+      console.error('Create API key error:', error);
+      res.status(500).json({ error: 'Failed to create API key' });
+    }
+  });
+
+  router.delete('/:agentId/api-keys/:keyId', async (req, res) => {
+    try {
+      const { agentId, keyId } = req.params;
+
+      // Get agent to verify it exists
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      const currentApiKeys = agent.apiKeys || [];
+      const keyExists = currentApiKeys.find((key: ApiKey) => key.id === keyId);
+
+      if (!keyExists) {
+        return res.status(404).json({ error: 'API key not found' });
+      }
+
+      // Remove the API key
+      const updatedApiKeys = currentApiKeys.filter((key: ApiKey) => key.id !== keyId);
+      const updatedAgent = await agentManagementService.updateAgent(agentId, {
+        apiKeys: updatedApiKeys
+      });
+
+      if (!updatedAgent) {
+        return res.status(500).json({ error: 'Failed to update agent' });
+      }
+
+      res.json({
+        success: true,
+        message: 'API key deleted successfully'
+      });
+    } catch (error) {
+      console.error('Delete API key error:', error);
+      res.status(500).json({ error: 'Failed to delete API key' });
     }
   });
 

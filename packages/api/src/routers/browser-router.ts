@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { BrowserProfileService } from '../services/browser-profile-service';
+import { BrowserProfileService } from '../services/profile/browser-profile-service';
 
 export interface BrowserRouterDependencies {
   browserProfileService: BrowserProfileService;

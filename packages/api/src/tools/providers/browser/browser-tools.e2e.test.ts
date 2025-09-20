@@ -6,8 +6,8 @@
 import { describe, beforeEach, afterEach, it, expect, jest } from '@jest/globals';
 import { BrowserProvider } from './browser-provider';
 import { BrowserSessionManager } from './session-manager';
-import { BrowserProfileService } from '../../../services/browser-profile-service';
-import { StorageManager } from '../../../services/storage-manager';
+import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
+import { StorageManager } from '../../../services/core/storage-manager';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';

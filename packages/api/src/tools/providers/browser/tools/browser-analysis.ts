@@ -1,9 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BrowserSession } from '../types';
-import { BaseBrowserTool } from '../base-browser-tool';
-import * as path from 'path';
 import * as fs from 'fs';
-import { StorageManager } from '../../../../services/storage-manager';
+import * as path from 'path';
+import { StorageManager } from '../../../../services/core/storage-manager';
+import { BaseBrowserTool } from '../base-browser-tool';
+import { BrowserSession } from '../types';
 
 /**
  * Browser analysis tool that runs Claude Code analysis on captured browser session data

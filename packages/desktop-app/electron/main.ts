@@ -35,8 +35,6 @@ import {
   createGeminiRouter,
   createMCPHttpRouter,
   createModelRouter,
-  createOAuthRouter,
-  createOAuthServerRouter,
   createProxyRouter,
   createSetupRouter,
   createSystemRouter,
@@ -47,7 +45,6 @@ import {
   OAuthCredentialService,
   // Tools
   OAuthManager,
-  OAuthProxyService,
   // LLM
   OllamaInstaller,
   // Utils
@@ -58,7 +55,9 @@ import {
   TerminalProfileService,
   ToolRegistry,
   // Middleware
-  createSubdomainResolver
+  createSubdomainResolver,
+  createAgentSubdomainUrl,
+  getResolvedAgentId
 } from '@aglit-ai/api';
 
 // Crypto services
@@ -291,9 +290,6 @@ async function initializeServices() {
       const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
       container.registerInstance('AgentManagementService', agentManagementService);
 
-      // Initialize OAuth and Remote MCP services
-      const oauthProxyService = new OAuthProxyService();
-      container.registerInstance('OAuthProxyService', oauthProxyService);
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -377,7 +373,7 @@ async function initializeServices() {
 
       expressApp = express();
 
-      // Setup middleware
+      // Setup middleware with base CSP (will be enhanced per-request)
       expressApp.use(
         helmet({
           contentSecurityPolicy: {
@@ -389,11 +385,38 @@ async function initializeServices() {
               imgSrc: ["'self'", "data:", "https:"],
               connectSrc: ["'self'", "http://localhost:*", "https://api.anthropic.com", "https://*.googleapis.com", "https://accounts.google.com"],
               frameSrc: ["'self'", "http://localhost:*", "https://drive.google.com", "https://*.googleapis.com", "https://accounts.google.com"],
+              formAction: ["'self'"], // Base form-action, will be enhanced per-request
             },
           },
           frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
         })
       );
+
+      // Dynamic CSP middleware for agent-specific form-action
+      expressApp.use(async (req: any, res: any, next: any) => {
+        try {
+          // Check if this request is for a specific agent's OAuth flow
+          if (req.path.includes('/oauth/authorize')) {
+            const agentId = await getResolvedAgentId(req);
+            if (agentId) {
+              const agent = await agentManagementService.getAgent(agentId);
+              if (agent?.remoteAccessEnabled && agent.remoteAccessPublicKey) {
+                // Generate the agent's subdomain URL
+                const agentSubdomainUrl = createAgentSubdomainUrl(agent.remoteAccessPublicKey);
+
+                // Set enhanced CSP header with this specific agent domain
+                const enhancedCSP = `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' ${agentSubdomainUrl}`;
+
+                res.setHeader('Content-Security-Policy', enhancedCSP);
+                console.log(`🔒 [CSP] Enhanced form-action for agent ${agentId}: ${agentSubdomainUrl}`);
+              }
+            }
+          }
+        } catch (error) {
+          console.warn('⚠️ [CSP] Failed to enhance CSP for agent request:', error);
+        }
+        next();
+      });
       expressApp.use(
         cors({
           origin: ['http://localhost:5173', 'http://localhost:3000'],
@@ -476,25 +499,11 @@ async function initializeServices() {
       console.log('✅ Gemini router created');
 
 
-      console.log('🔧 Creating OAuth server router...');
-      // Temporarily disabled to isolate path-to-regexp issue
-      const oauthServerRouter = createOAuthServerRouter();
-      console.log('⚠️ OAuth server router temporarily disabled');
 
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
-      let oauthRouter: any = null;
-      let remoteMCPService: any = null;
       let activeRouterPaths: string[] = [];
 
-      // Lazy-initialize RemoteMCPService only when needed
-      const getRemoteMCPService = () => {
-        if (!remoteMCPService) {
-          const { RemoteMCPService } = require('@aglit-ai/api');
-          remoteMCPService = new RemoteMCPService(agentManagementService);
-        }
-        return remoteMCPService;
-      };
 
       // Security-first: only enable remote MCP when explicitly requested
       const enableRemoteMCP = async () => {
@@ -506,16 +515,9 @@ async function initializeServices() {
         try {
           console.log('🔐 Enabling remote MCP access...');
 
-          // Initialize RemoteMCPService if needed
-          remoteMCPService = getRemoteMCPService();
 
-          // Create routers
-          oauthRouter = createOAuthRouter(oauthProxyService);
-
-          // Mount routers
-          validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
-
-          activeRouterPaths = ['/oauth'];
+          // No OAuth routers needed - all OAuth functionality is in mcp-http-router
+          activeRouterPaths = [];
           remoteMCPEnabled = true;
 
           console.log('✅ Remote MCP access enabled');
@@ -541,18 +543,8 @@ async function initializeServices() {
         try {
           console.log('🛑 Disabling remote MCP access...');
 
-          // Close all active tunnels and sessions
-          if (remoteMCPService) {
-            await remoteMCPService.closeAllServers();
-          }
 
-          // Revoke all OAuth tokens
-          if (oauthProxyService) {
-            const userIds = ['default-user']; // In real implementation, get all active users
-            for (const userId of userIds) {
-              await oauthProxyService.revokeAllTokensForUser(userId);
-            }
-          }
+          // OAuth tokens are managed by mcp-http-router - no cleanup needed
 
           // Remove routers from Express app (note: this is a simplified approach)
           // In production, you'd want a more sophisticated router management system
@@ -571,7 +563,6 @@ async function initializeServices() {
 
           // Reset state
           remoteMCPEnabled = false;
-          oauthRouter = null;
           activeRouterPaths = [];
 
           console.log('✅ Remote MCP access disabled');

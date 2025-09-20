@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
-import { AgentChatService } from '../services/legacy/agent-chat-service';
-import { ChatService } from '../services/legacy/chat-service';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { AgentChatService } from '../../services/legacy/agent-chat-service';
+import { ChatService } from '../../services/legacy/chat-service';
+import { BaseRouter, BaseRouterConfig } from '../../utils/base-router';
 
 export interface ChatRouterDependencies {
   chatService: ChatService;

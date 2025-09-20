@@ -5,6 +5,9 @@
     "outDir": "dist-electron",
     "moduleResolution": "Node",
     "useDefineForClassFields": false,
+    "jsx": "react",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["node", "react", "react-dom"],
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/api": ["../api/src"],

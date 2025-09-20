@@ -5,9 +5,9 @@
  * extending the existing Bash monitoring pattern (BashOutput, KillShell) to all tool types.
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
-import { BackgroundExecutionManager } from '../../../services/background-execution-manager';
+import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 
 export class BackgroundMonitoringProvider implements ToolProvider {
   name = 'background-monitoring';

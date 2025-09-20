@@ -14,9 +14,9 @@ import {
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
-import { ToolRegistry } from '../tools/tool-registry';
-import { BackgroundExecutionManager } from './background-execution-manager';
-import { StorageManager } from './storage-manager';
+import { ToolRegistry } from '../../tools/tool-registry';
+import { BackgroundExecutionManager } from '../core/background-execution-manager';
+import { StorageManager } from '../core/storage-manager';
 import { PathManager } from '@aglit-ai/types';
 
 // System tools that should be automatically available to every agent
@@ -973,7 +973,7 @@ export class AgentManagementService {
     // Prevent editing of default agents, except for remote access configuration
     if (existingAgent.isDefault) {
       // Allow only remote access and publication-related updates for default agents
-      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
+      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus', 'apiKeys'];
       const updateKeys = Object.keys(updates);
       const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
 
@@ -999,7 +999,7 @@ export class AgentManagementService {
 
     // Skip validation for remote access only updates on default agents
     const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
-      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
+      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus', 'apiKeys'].includes(key));
 
     if (!isRemoteAccessOnlyUpdate) {
       // Validate the updated configuration
@@ -1011,9 +1011,17 @@ export class AgentManagementService {
 
     // Save to user-created agents map - includes both user-created agents and default agents with custom updates
     const isUserCreatedAgent = this.userCreatedAgents.has(agentId);
-    const isDefaultAgentWithRemoteAccess = existingAgent.isDefault && isRemoteAccessOnlyUpdate;
+    const isDefaultAgentWithAllowedUpdates = existingAgent.isDefault && isRemoteAccessOnlyUpdate;
 
-    if (isUserCreatedAgent || isDefaultAgentWithRemoteAccess) {
+    console.log(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
+      isUserCreatedAgent,
+      isDefaultAgent: existingAgent.isDefault,
+      isRemoteAccessOnlyUpdate,
+      isDefaultAgentWithAllowedUpdates,
+      updateKeys: Object.keys(updates)
+    });
+
+    if (isUserCreatedAgent || isDefaultAgentWithAllowedUpdates) {
       this.userCreatedAgents.set(agentId, updatedAgent);
 
       // Create a new version
@@ -1024,8 +1032,8 @@ export class AgentManagementService {
       // Persist to disk
       this.saveAgentsToDisk();
 
-      if (isDefaultAgentWithRemoteAccess) {
-        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with remote access configuration and persisted to disk`);
+      if (isDefaultAgentWithAllowedUpdates) {
+        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with allowed configuration changes and persisted to disk`);
       }
     }
     console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', { agentId, updates: Object.keys(updates), newVersion });

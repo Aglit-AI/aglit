@@ -1,10 +1,10 @@
-import { AuthProvider, AuthState, UserConnection, TokenData } from '@aglit-ai/types';
-import { StorageManager } from '../../services/storage-manager';
+import { AuthProvider, AuthState, UserConnection } from '@aglit-ai/types';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
-import { injectable, inject } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
+import { StorageManager } from '../../services/core/storage-manager';
 
 @injectable()
 export class OAuthManager extends EventEmitter {
@@ -81,7 +81,7 @@ export class OAuthManager extends EventEmitter {
 
     try {
       const tokens = await provider.exchangeCodeForToken(code);
-      
+
       const connection: UserConnection = {
         id: crypto.randomUUID(),
         userId: authState.userId || 'anonymous',
@@ -99,7 +99,7 @@ export class OAuthManager extends EventEmitter {
       const filteredConnections = userConnections.filter(c => c.providerId !== authState.providerId);
       filteredConnections.push(connection);
       this.userConnections.set(connection.userId, filteredConnections);
-      
+
       // Persist to disk
       this.saveConnections();
 
@@ -108,7 +108,7 @@ export class OAuthManager extends EventEmitter {
 
       this.emit('connection:created', connection);
       console.log(`Created connection for user ${connection.userId} with provider ${provider.name}`);
-      
+
       return connection;
     } catch (error) {
       this.authStates.delete(state);
@@ -119,7 +119,7 @@ export class OAuthManager extends EventEmitter {
   getConnection(userId: string, providerId: string): UserConnection | undefined {
     const userConnections = this.userConnections.get(userId);
     if (!userConnections) return undefined;
-    
+
     return userConnections.find(c => c.providerId === providerId);
   }
 
@@ -130,26 +130,26 @@ export class OAuthManager extends EventEmitter {
   async revokeConnection(userId: string, providerId: string): Promise<boolean> {
     const userConnections = this.userConnections.get(userId);
     if (!userConnections) return false;
-    
+
     const connection = userConnections.find(c => c.providerId === providerId);
     if (!connection) return false;
-    
+
     try {
       const provider = this.providers.get(providerId);
       if (provider && provider.revokeToken && connection.tokens.refreshToken) {
         await provider.revokeToken(connection.tokens.refreshToken);
       }
-      
+
       // Remove the connection
       const filteredConnections = userConnections.filter(c => c.providerId !== providerId);
       this.userConnections.set(userId, filteredConnections);
-      
+
       // Persist to disk
       this.saveConnections();
-      
+
       this.emit('connection:revoked', connection);
       console.log(`Revoked connection for user ${userId} with provider ${providerId}`);
-      
+
       return true;
     } catch (error) {
       console.error(`Failed to revoke connection: ${error}`);
@@ -183,21 +183,21 @@ export class OAuthManager extends EventEmitter {
   private loadConnections(): void {
     try {
       const filePath = this.getCredentialsFilePath();
-      
+
       if (fs.existsSync(filePath)) {
         const data = fs.readFileSync(filePath, 'utf8');
         const allConnections: { [userId: string]: UserConnection[] } = JSON.parse(data);
-        
+
         // Convert date strings back to Date objects and load into memory
         for (const [userId, connections] of Object.entries(allConnections)) {
           connections.forEach(conn => {
             conn.createdAt = new Date(conn.createdAt);
             conn.updatedAt = new Date(conn.updatedAt);
           });
-          
+
           this.userConnections.set(userId, connections);
         }
-        
+
         const totalConnections = Object.values(allConnections).reduce((sum, conns) => sum + conns.length, 0);
         console.log(`Loaded ${totalConnections} OAuth connections from credentials.json`);
       }
@@ -209,13 +209,13 @@ export class OAuthManager extends EventEmitter {
   private saveConnections(): void {
     try {
       const filePath = this.getCredentialsFilePath();
-      
+
       // Convert Map to plain object for JSON serialization
       const allConnections: { [userId: string]: UserConnection[] } = {};
       for (const [userId, connections] of this.userConnections.entries()) {
         allConnections[userId] = connections;
       }
-      
+
       fs.writeFileSync(filePath, JSON.stringify(allConnections, null, 2));
       console.log('OAuth connections saved to credentials.json');
     } catch (error) {

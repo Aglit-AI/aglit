@@ -8,7 +8,7 @@ import React from 'react';
 
 import { BarChart3, Clock, Save, Settings, Shield, Users, Wrench } from 'lucide-react';
 
-import { AccessControlPanel } from './AccessControlPanel';
+import { ApiKeysPanel } from './ApiKeysPanel';
 import { AgentEvaluation } from './AgentEvaluation';
 import { AgentSecurity } from './AgentSecurity';
 import { AgentToolSelection } from './AgentToolSelection';
@@ -16,8 +16,8 @@ import { AgentVersions } from './AgentVersions';
 
 interface AgentTabsProps {
   agent: Agent;
-  activeTab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'access-control';
-  setActiveTab: (tab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'access-control') => void;
+  activeTab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'api-keys';
+  setActiveTab: (tab: 'details' | 'tools' | 'security' | 'versions' | 'evaluation' | 'api-keys') => void;
 
   // Tools tab props
   allTools: MCPTool[];
@@ -89,7 +89,7 @@ export function AgentTabs({
     { id: 'details', name: 'Details', icon: <Settings size={14} /> },
     { id: 'tools', name: 'Tools', icon: <Wrench size={14} /> },
     { id: 'security', name: 'Security', icon: <Shield size={14} /> },
-    { id: 'access-control', name: 'Access', icon: <Users size={14} /> },
+    { id: 'api-keys', name: 'API Keys', icon: <Users size={14} /> },
     { id: 'versions', name: 'Versions', icon: <Clock size={14} /> },
     { id: 'evaluation', name: 'Evaluation', icon: <BarChart3 size={14} /> },
   ];
@@ -341,7 +341,7 @@ export function AgentTabs({
 
         {activeTab === 'versions' && <AgentVersions agent={agent} />}
 
-        {activeTab === 'access-control' && <AccessControlPanel agent={agent} />}
+        {activeTab === 'api-keys' && <ApiKeysPanel agent={agent} />}
 
         {activeTab === 'evaluation' && <AgentEvaluation agent={agent} />}
 

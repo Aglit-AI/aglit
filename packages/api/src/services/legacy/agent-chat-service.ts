@@ -3,7 +3,7 @@ import { inject, injectable } from 'tsyringe';
 
 import { AgentConfig, Chat, Message } from '@aglit-ai/types';
 import { ToolRegistry } from '../../tools/tool-registry';
-import { AgentManagementService } from '../agent-management-service';
+import { AgentManagementService } from '../agent/agent-management-service';
 import { ChatService } from './chat-service';
 import { ModelManagementService } from './model-management-service';
 

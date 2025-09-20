@@ -2,7 +2,7 @@ import { PathManager } from '@aglit-ai/types';
 import { BrowserWindow } from 'electron';
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessService, RateLimitError, TunnelError, RegistrationError } from '../services/remote-access-service';
+import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here

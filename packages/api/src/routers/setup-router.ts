@@ -3,11 +3,11 @@
  * API endpoints for standardized tool provider setup management
  */
 
-import { Router, Request, Response } from 'express';
-import { container } from 'tsyringe';
-import { SetupManager } from '../services/setup-manager';
-import { ToolRegistry } from '../tools/tool-registry';
 import { SetupContext } from '@aglit-ai/types';
+import { Request, Response, Router } from 'express';
+import { container } from 'tsyringe';
+import { SetupManager } from '../services/tool/setup-manager';
+import { ToolRegistry } from '../tools/tool-registry';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;

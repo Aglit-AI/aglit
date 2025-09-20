@@ -1,9 +1,9 @@
+import { derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { injectable, inject } from 'tsyringe';
-import { StorageManager } from './storage-manager';
-import { deriveSubdomainHash, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
+import { inject, injectable } from 'tsyringe';
+import { StorageManager } from '../core/storage-manager';
 
 const RSA_KEY_SIZE = 4096;
 const RSA_PUBLIC_EXPONENT = 65537;
