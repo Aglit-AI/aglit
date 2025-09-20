@@ -43,7 +43,7 @@ export class OAuthCredentialService {
   /**
    * Generate OAuth credentials for an agent (or return existing ones if they exist)
    */
-  generateCredentials(agentId: string): OAuthCredentials {
+  async generateCredentials(agentId: string): Promise<OAuthCredentials> {
     // Check if credentials already exist for this agent
     const existing = this.credentials.get(agentId);
     if (existing?.remoteAccess.oauthCredentials) {
@@ -57,7 +57,7 @@ export class OAuthCredentialService {
     const clientSecret = crypto.randomBytes(32).toString('hex');
 
     // Check if agent has remote access enabled with subdomain
-    const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+    const remoteMapping = await this.remoteAccessService.getRemoteAccessMapping(agentId);
     let baseUrl = this.baseUrl;
 
     if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
@@ -96,7 +96,7 @@ export class OAuthCredentialService {
   /**
    * Enable remote access for an agent (generates credentials if not exist)
    */
-  enableRemoteAccess(agentId: string): OAuthCredentials {
+  async enableRemoteAccess(agentId: string): Promise<OAuthCredentials> {
     let config = this.credentials.get(agentId);
 
     if (!config) {
@@ -114,7 +114,7 @@ export class OAuthCredentialService {
     // Use existing credentials or generate new ones if they don't exist
     if (!config.remoteAccess.oauthCredentials) {
       console.log(`🔐 [OAUTH-CREDS] No existing credentials found for agent ${agentId}, generating new ones`);
-      config.remoteAccess.oauthCredentials = this.generateCredentials(agentId);
+      config.remoteAccess.oauthCredentials = await this.generateCredentials(agentId);
     } else {
       console.log(`✅ [OAUTH-CREDS] Reusing existing credentials for agent ${agentId}`);
     }
@@ -143,14 +143,14 @@ export class OAuthCredentialService {
   /**
    * Regenerate OAuth credentials for an agent
    */
-  regenerateCredentials(agentId: string): OAuthCredentials {
+  async regenerateCredentials(agentId: string): Promise<OAuthCredentials> {
     const config = this.credentials.get(agentId);
     if (!config || !config.remoteAccess.enabled) {
       throw new Error(`Remote access not enabled for agent ${agentId}`);
     }
 
     // Generate new credentials
-    const newCredentials = this.generateCredentials(agentId);
+    const newCredentials = await this.generateCredentials(agentId);
 
     console.log(`🔄 [OAUTH-CREDS] Regenerated credentials for agent ${agentId}`);
     return newCredentials;
@@ -180,11 +180,16 @@ export class OAuthCredentialService {
   /**
    * Get remote access configuration for an agent
    */
-  getRemoteAccessConfig(agentId: string): AgentRemoteAccess {
+  async getRemoteAccessConfig(agentId: string): Promise<AgentRemoteAccess> {
+    // Check the actual remote access service for enabled status
+    const remoteMapping = await this.remoteAccessService.getRemoteAccessMapping(agentId);
+    const enabled = remoteMapping?.enabled || false;
+
     const config = this.credentials.get(agentId);
-    return config?.remoteAccess || {
-      enabled: false,
-      allowedUsers: []
+    return {
+      enabled: enabled, // Use the actual remote access status
+      oauthCredentials: config?.remoteAccess.oauthCredentials,
+      allowedUsers: config?.remoteAccess.allowedUsers || []
     };
   }
 
@@ -334,7 +339,7 @@ export class OAuthCredentialService {
   /**
    * Auto-generate OAuth credentials for all agents during app installation
    */
-  autoGenerateCredentialsForAllAgents(agentIds: string[]): Record<string, OAuthCredentials> {
+  async autoGenerateCredentialsForAllAgents(agentIds: string[]): Promise<Record<string, OAuthCredentials>> {
     const generatedCredentials: Record<string, OAuthCredentials> = {};
 
     for (const agentId of agentIds) {
@@ -347,7 +352,7 @@ export class OAuthCredentialService {
       }
 
       // Generate new credentials for this agent
-      const credentials = this.generateCredentials(agentId);
+      const credentials = await this.generateCredentials(agentId);
       generatedCredentials[agentId] = credentials;
     }
 
@@ -358,7 +363,7 @@ export class OAuthCredentialService {
   /**
    * Initialize default agents with OAuth credentials
    */
-  initializeDefaultAgents(): Record<string, OAuthCredentials> {
+  async initializeDefaultAgents(): Promise<Record<string, OAuthCredentials>> {
     const defaultAgentIds = [
       'executive-assistant-default',
       'browser-explorer',
@@ -366,17 +371,17 @@ export class OAuthCredentialService {
       'agent-builder'
     ];
 
-    return this.autoGenerateCredentialsForAllAgents(defaultAgentIds);
+    return await this.autoGenerateCredentialsForAllAgents(defaultAgentIds);
   }
 
   /**
    * Refresh OAuth URLs for an agent when remote access is enabled/updated
    */
-  refreshAgentOAuthUrls(agentId: string): void {
+  async refreshAgentOAuthUrls(agentId: string): Promise<void> {
     const config = this.credentials.get(agentId);
     if (config?.remoteAccess.oauthCredentials) {
       // Check if agent has remote access enabled with subdomain
-      const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+      const remoteMapping = await this.remoteAccessService.getRemoteAccessMapping(agentId);
       let effectiveBaseUrl = this.baseUrl;
 
       if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
@@ -400,14 +405,14 @@ export class OAuthCredentialService {
   /**
    * Set base URL for OAuth endpoints (for testing or domain changes)
    */
-  setBaseUrl(baseUrl: string): void {
+  async setBaseUrl(baseUrl: string): Promise<void> {
     this.baseUrl = baseUrl;
 
     // Update all existing credentials with new URLs
     for (const [agentId, config] of this.credentials.entries()) {
       if (config.remoteAccess.oauthCredentials) {
         // Check if agent has remote access enabled with subdomain
-        const remoteMapping = this.remoteAccessService.getRemoteAccessMapping(agentId);
+        const remoteMapping = await this.remoteAccessService.getRemoteAccessMapping(agentId);
         let effectiveBaseUrl = baseUrl;
 
         if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {

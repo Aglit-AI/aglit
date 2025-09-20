@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { injectable } from 'tsyringe';
@@ -609,5 +610,86 @@ export class StorageManager {
     }
 
     return result;
+  }
+
+  // ===============================
+  // DATABASE-STYLE ASYNC STORAGE METHODS
+  // ===============================
+
+  /**
+   * Get value from database by key
+   * @param database Database name (becomes filename: {database}.json)
+   * @param key Key within the database
+   * @returns Promise resolving to value or null if not found
+   */
+  async get<T>(database: string, key: string): Promise<T | null> {
+    try {
+      const dbPath = path.join(this.paths.userData, `${database}.json`);
+
+      // Return null if database file doesn't exist
+      if (!await this.fileExists(dbPath)) {
+        return null;
+      }
+
+      // Read and parse database file
+      const data = await fsPromises.readFile(dbPath, 'utf8');
+      const dbContent = JSON.parse(data);
+
+      // Return value for key, or null if key doesn't exist
+      return dbContent[key] || null;
+    } catch (error) {
+      console.error(`🗄️ [StorageManager] Failed to get ${database}.${key}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Put value into database by key
+   * @param database Database name (becomes filename: {database}.json)
+   * @param key Key within the database
+   * @param value Value to store
+   * @returns Promise resolving when complete
+   */
+  async put<T>(database: string, key: string, value: T): Promise<void> {
+    try {
+      const dbPath = path.join(this.paths.userData, `${database}.json`);
+      const tempPath = `${dbPath}.tmp`;
+
+      // Read existing database content or create empty object
+      let dbContent: Record<string, any> = {};
+      if (await this.fileExists(dbPath)) {
+        try {
+          const data = await fsPromises.readFile(dbPath, 'utf8');
+          dbContent = JSON.parse(data);
+        } catch (parseError) {
+          console.warn(`🗄️ [StorageManager] Failed to parse ${database}.json, creating new:`, parseError);
+          dbContent = {};
+        }
+      }
+
+      // Update the key
+      dbContent[key] = value;
+
+      // Atomic write: write to temp file, then rename
+      await fsPromises.writeFile(tempPath, JSON.stringify(dbContent, null, 2), 'utf8');
+      await fsPromises.rename(tempPath, dbPath);
+
+      console.log(`🗄️ [StorageManager] Saved ${database}.${key}`);
+    } catch (error) {
+      console.error(`🗄️ [StorageManager] Failed to put ${database}.${key}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Check if file exists (async helper)
+   */
+  private async fileExists(filePath: string): Promise<boolean> {
+    try {
+      await fsPromises.access(filePath);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
