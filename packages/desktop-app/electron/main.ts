@@ -25,6 +25,7 @@ try {
 import {
   AgentManagementService,
   AgentRemoteStatusService,
+  ApiKeyService,
   AutoUpdaterService,
   BrowserProfileService,
   ChatService,
@@ -51,6 +52,7 @@ import {
   // LLM
   OllamaInstaller,
   // Utils
+  BaseRouter,
   PathManager,
   ProxyService,
   RemoteAccessService,
@@ -275,6 +277,10 @@ async function initializeServices() {
       const storageManager = new StorageManager();
       container.registerInstance('StorageManager', storageManager);
 
+      // Initialize and register ApiKeyService (depends on StorageManager)
+      const apiKeyService = container.resolve(ApiKeyService);
+      container.registerInstance('ApiKeyService', apiKeyService);
+
       // Register and resolve core services using dependency injection
       const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
@@ -382,11 +388,11 @@ async function initializeServices() {
 
       expressApp = express();
 
-      // CSP middleware - temporarily disable CSP to test browser cache issue
+      // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
-        // Temporarily remove CSP to verify browser cache issue
-        res.removeHeader('Content-Security-Policy');
-        console.log('🚫 [CSP] Temporarily disabled CSP for debugging');
+        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://chatgpt.com;";
+        res.setHeader('Content-Security-Policy', csp);
+        console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
         next();
       });
 
@@ -406,6 +412,11 @@ async function initializeServices() {
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+      // Setup CSRF middleware for external routers that need REST access
+      const { setupCSRFMiddleware } = await import('@aglit-ai/api');
+      setupCSRFMiddleware(expressApp);
+      console.log('✅ CSRF middleware setup for external REST access');
+
       // Mount subdomain resolver middleware at app level BEFORE all routes
       console.log('🔧 Mounting subdomain resolver middleware...');
       const subdomainResolver = createSubdomainResolver({
@@ -423,6 +434,8 @@ async function initializeServices() {
         toolRegistry,
         chatService,
         agentManagementService, // Share the same instance
+      }, {
+        prefix: 'agents'
       }) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
@@ -430,6 +443,8 @@ async function initializeServices() {
       const userRouter = createUserRouter({
         oauthManager,
         toolRegistry,
+      }, {
+        prefix: 'user'
       });
       console.log('✅ User router created');
 
@@ -438,7 +453,7 @@ async function initializeServices() {
       const chatRouter = createChatRouter({
         chatService,
         agentChatService: (agentRouter as any).agentChatService,
-      });
+      }); // Uses default IPC-only mode
       console.log('✅ Chat router created');
 
       // Create and mount the model router
@@ -847,6 +862,9 @@ async function initializeServices() {
 
       console.log('✅ All routers mounted successfully');
 
+      // Register global IPC handler for all routers
+      BaseRouter.registerGlobalIPCHandler();
+
       // Add installation info endpoint directly
       expressApp.get('/installation-info', (req: any, res: any) => {
         try {
@@ -1147,8 +1165,18 @@ async function createWindow() {
     await waitForFrontend(devURL);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    const indexPath = url.pathToFileURL(path.join(__dirname, '../dist/index.html')).toString();
+    // Load built files from correct path
+    // __dirname is dist-electron/desktop-app/electron, built files are in packages/desktop-app/dist
+    console.log(`🔍 [DEBUG] __dirname: ${__dirname}`);
+    console.log(`🔍 [DEBUG] path.join(__dirname, '../../../dist/index.html'): ${path.join(__dirname, '../../../dist/index.html')}`);
+    const indexPath = url.pathToFileURL(path.join(__dirname, '../../../dist/index.html')).toString();
+    console.log(`📁 Loading built frontend from: ${indexPath}`);
     await mainWindow.loadURL(indexPath);
+
+    // Always open dev tools in development, even when loading built files
+    if (isDev) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   }
 
   // Services are now initialized before window creation
@@ -1205,6 +1233,88 @@ if (isElectronContext) {
   app.whenReady().then(async () => {
     try {
       await initializeServices();
+
+      // Configure Cloudflare Analytics header fix for Electron
+      const { session } = require('electron');
+
+      // Spoof origin as aglit.ai for Cloudflare Analytics
+      session.defaultSession.webRequest.onBeforeSendHeaders((details: any, callback: any) => {
+        if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
+          console.log('📊 Spoofing origin as aglit.ai for Cloudflare Analytics');
+          details.requestHeaders['Content-Type'] = 'application/json';
+          // Spoof origin as aglit.ai so Cloudflare accepts it naturally
+          details.requestHeaders['Origin'] = 'https://aglit.ai';
+          details.requestHeaders['Referer'] = 'https://aglit.ai/';
+          if (!details.requestHeaders['Accept']) {
+            details.requestHeaders['Accept'] = 'application/json, */*';
+          }
+        }
+        callback({ requestHeaders: details.requestHeaders });
+      });
+
+      // Intercept and modify payload to replace localhost URLs with aglit.ai URLs
+      session.defaultSession.webRequest.onBeforeRequest((details: any, callback: any) => {
+        if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum') && details.uploadData) {
+          try {
+            console.log('📊 Modifying Cloudflare RUM payload to use aglit.ai URLs');
+
+            // Get the payload from uploadData
+            const uploadData = details.uploadData[0];
+            if (uploadData && uploadData.bytes) {
+              let payloadStr = uploadData.bytes.toString('utf8');
+
+              // Replace localhost URLs with aglit.ai URLs, preserving the path structure
+              // Replace http://localhost:5173/ with https://aglit.ai/
+              payloadStr = payloadStr.replace(/http:\/\/localhost:5173\//g, 'https://aglit.ai/');
+              // Also handle any remaining localhost references
+              payloadStr = payloadStr.replace(/http:\/\/localhost:5173/g, 'https://aglit.ai');
+              payloadStr = payloadStr.replace(/localhost:5173/g, 'aglit.ai');
+
+              console.log('📊 Modified payload URLs to use aglit.ai domain');
+
+              // Convert back to buffer
+              const modifiedBuffer = Buffer.from(payloadStr, 'utf8');
+
+              // Update the upload data
+              callback({
+                uploadData: [{
+                  ...uploadData,
+                  bytes: modifiedBuffer
+                }]
+              });
+              return;
+            }
+          } catch (error) {
+            console.warn('📊 Failed to modify RUM payload:', error);
+          }
+        }
+
+        // If no modification needed or failed, pass through unchanged
+        callback({});
+      });
+
+      // Fix CORS response to match our local origin
+      session.defaultSession.webRequest.onHeadersReceived((details: any, callback: any) => {
+        if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
+          console.log('📊 Fixing Cloudflare CORS response to allow localhost origin');
+          const responseHeaders = { ...(details.responseHeaders || {}) };
+          // Completely remove any existing CORS headers to avoid multiple values
+          delete responseHeaders['Access-Control-Allow-Origin'];
+          delete responseHeaders['access-control-allow-origin'];
+          delete responseHeaders['Access-Control-Allow-Methods'];
+          delete responseHeaders['Access-Control-Allow-Headers'];
+          delete responseHeaders['Access-Control-Allow-Credentials'];
+
+          // Set fresh CORS headers that match our actual browser origin
+          responseHeaders['Access-Control-Allow-Origin'] = ['http://localhost:5173'];
+          responseHeaders['Access-Control-Allow-Methods'] = ['POST, OPTIONS'];
+          responseHeaders['Access-Control-Allow-Headers'] = ['Content-Type, Accept, Origin'];
+          responseHeaders['Access-Control-Allow-Credentials'] = ['true'];
+          callback({ responseHeaders });
+        } else {
+          callback({});
+        }
+      });
 
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
