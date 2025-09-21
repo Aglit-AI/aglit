@@ -73,10 +73,155 @@ npm run test:all            # All tests
 All packages use types from `packages/types` for consistency and type safety across the application.
 
 ### API Communication
-The unified API system in `packages/web-app/src/services/api.ts` provides environment-agnostic communication between frontend and backend.
+The unified API system in `packages/desktop-app/src/services/api.ts` provides environment-agnostic communication between frontend and backend.
 
 ### Development Environment
 The application uses persistent development processes to avoid startup overhead and maintain consistent state across development sessions.
+
+## Unified API Architecture
+
+### Overview
+The application implements a **unified API system** that provides a single, consistent interface for communication between frontend and backend, automatically adapting to the environment (Electron IPC vs. REST).
+
+### Core Principles
+- **Single Method Pattern**: All API calls use `api.call({ method, path, body })`
+- **Environment Agnostic**: Automatically chooses IPC (Electron) or REST (web)
+- **Type Safe**: Full TypeScript support with generic return types
+- **Security First**: IPC-only communication in Electron prevents URL exposure
+- **Zero Duplication**: One route definition creates both REST and IPC endpoints
+
+### API Service (`packages/desktop-app/src/services/api.ts`)
+
+#### Usage Pattern
+```typescript
+// All API calls use the same pattern
+const result = await api.call<ResponseType>({
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: '/endpoint/path',
+  body?: any,           // For POST/PUT requests
+  params?: { id: '123' } // For parameterized routes
+});
+```
+
+#### Environment Detection
+- **Electron**: Uses IPC channels automatically (`window.electronAPI.invoke('api', request)`)
+- **Web**: Falls back to REST endpoints (`fetch()` with proper headers)
+- **Security**: No fallback behavior - strict environment separation
+
+#### Examples
+```typescript
+// Get all agents
+const agents = await api.call<{ agents: Agent[] }>({
+  method: 'GET',
+  path: '/agents'
+});
+
+// Update specific agent
+const updatedAgent = await api.call<{ agent: Agent }>({
+  method: 'PUT',
+  path: '/agents/:agentId',
+  params: { agentId: 'agent-builder' },
+  body: { name: 'Updated Name' }
+});
+
+// Execute agent tool
+const result = await api.call<ToolResult>({
+  method: 'POST',
+  path: '/agents/:agentId/tools/execute',
+  params: { agentId: 'browser-explorer' },
+  body: { tool: 'browse_website', args: { url: 'https://example.com' } }
+});
+```
+
+### BaseRouter System (`packages/api/src/utils/base-router.ts`)
+
+#### Unified Route Registration
+Routes are defined once and automatically create both REST endpoints and IPC handlers:
+
+```typescript
+const baseRouter = new BaseRouter({ prefix: 'agents' });
+
+baseRouter.registerRoutes([
+  {
+    path: '/:agentId/status',
+    method: 'GET',
+    handler: getAgentStatusHandler
+  },
+  {
+    path: '/status/batch',
+    method: 'POST',
+    handler: batchStatusHandler
+  }
+]);
+```
+
+#### Parameter Matching
+Uses **path-to-regexp v6.x** for robust parameter extraction:
+- Route: `/agents/:agentId/tools/:toolName`
+- Request: `/agents/browser-explorer/tools/browse_website`
+- Extracted: `{ agentId: 'browser-explorer', toolName: 'browse_website' }`
+
+#### RouteRegistry (`packages/api/src/utils/route-registry.ts`)
+Centralized route management with parameter extraction:
+- **Global Route Discovery**: All routes registered in central registry
+- **Parameter Matching**: Automatic extraction using path-to-regexp patterns
+- **Type Safety**: Full TypeScript support for route parameters
+- **Debugging**: Clear route resolution logging
+
+### Convenience Hooks (`packages/desktop-app/src/hooks/useApi.ts`)
+
+Domain-specific hooks provide convenient wrappers while maintaining the unified system:
+
+```typescript
+const {
+  // Chat operations
+  listChats, createChat, updateChat, deleteChat,
+
+  // Agent operations
+  getAllAgents, getAgent, updateAgent, deleteAgent,
+
+  // Tool execution
+  executeTool, executeAgentTool,
+
+  // System operations
+  showNotification, openExternal,
+
+  // Direct access to unified API
+  call: api.call.bind(api)
+} = useApi();
+```
+
+### Migration Benefits
+
+#### Before (Multiple Patterns)
+```typescript
+// Inconsistent patterns across codebase
+const data1 = await api.getAgents();           // Wrapper method
+const data2 = await fetch('/api/agents');      // Direct fetch
+const data3 = await api.call({...});          // New pattern
+const url = api.resolveUrl('/path');          // URL exposure
+```
+
+#### After (Unified Pattern)
+```typescript
+// Single consistent pattern everywhere
+const agents = await api.call({ method: 'GET', path: '/agents' });
+const agent = await api.call({ method: 'GET', path: '/agents/:id', params: { id } });
+const updated = await api.call({ method: 'PUT', path: '/agents/:id', params: { id }, body });
+// No URL exposure - security by design
+```
+
+### Architecture Benefits
+
+1. **Security**: IPC-only communication in Electron prevents URL injection attacks
+2. **Maintainability**: Single pattern reduces cognitive load and bugs
+3. **Type Safety**: Full TypeScript coverage with generic return types
+4. **Developer Experience**: Unified error handling and debugging
+5. **Performance**: Automatic environment optimization (IPC vs REST)
+6. **Consistency**: Same patterns across all 25+ components
+7. **Extensibility**: Easy to add new endpoints and maintain backward compatibility
+
+This unified architecture ensures robust, secure, and maintainable API communication across the entire application ecosystem.
 
 ## Package-Specific Documentation
 
