@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Key, Copy, Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import api from '@/hooks/api';
 import { Agent } from '@/stores/agentStore';
-import { GradientButton } from '../universal/GradientButton';
-import api from '@/services/api';
+import { AlertTriangle, Copy, Eye, EyeOff, Key, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 interface ApiKey {
   id: string;
@@ -38,9 +37,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       try {
         setLoading(true);
         const response = await api.call({ method: 'GET', path: `/agents/${agent.id}/api-keys` });
-        if (response.data) {
-          setConfig(response.data);
-        }
+        setConfig(response);
       } catch (err) {
         console.warn('API keys config not found, using defaults');
       } finally {
