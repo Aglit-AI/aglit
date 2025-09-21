@@ -5,6 +5,9 @@ export { DetailPanel } from './DetailPanel';
 export { DetailHeader } from './DetailHeader';
 export { FilterPills } from './FilterPills';
 
+// Typography utilities
+export { typography, cn } from './typography';
+
 // Types
 export type {
   BaseListItem,

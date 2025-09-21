@@ -7,6 +7,8 @@
  * - Reducing polling frequency with smart updates
  */
 
+import { api } from './api';
+
 export interface AgentStatus {
   isOnline: boolean;
   lastHeartbeat?: string;
@@ -91,24 +93,20 @@ class AgentStatusManager {
     if (agentIds.length === 0) return;
 
     try {
-      // Make single API call for all agent statuses
-      const response = await fetch('/api/agent-status/batch', {
+      // Make single API call for all agent statuses using unified API
+      const statusMap = await api.call<Record<string, AgentStatus>>({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentIds })
+        path: '/agents/status/batch',
+        body: { agentIds }
       });
 
-      if (response.ok) {
-        const statusMap: Record<string, AgentStatus> = await response.json();
+      // Update cache and notify subscribers
+      for (const [agentId, status] of Object.entries(statusMap)) {
+        this.statusCache.set(agentId, status);
 
-        // Update cache and notify subscribers
-        for (const [agentId, status] of Object.entries(statusMap)) {
-          this.statusCache.set(agentId, status);
-
-          const callbacks = this.subscribers.get(agentId);
-          if (callbacks) {
-            callbacks.forEach(callback => callback(status));
-          }
+        const callbacks = this.subscribers.get(agentId);
+        if (callbacks) {
+          callbacks.forEach(callback => callback(status));
         }
       }
     } catch (error) {
@@ -121,15 +119,15 @@ class AgentStatusManager {
    */
   async refreshAgent(agentId: string): Promise<void> {
     try {
-      const response = await fetch(`/api/agent-status/${agentId}`);
-      if (response.ok) {
-        const status: AgentStatus = await response.json();
-        this.statusCache.set(agentId, status);
+      const status = await api.call<AgentStatus>({
+        method: 'GET',
+        path: `/agents/${agentId}/status`
+      });
+      this.statusCache.set(agentId, status);
 
-        const callbacks = this.subscribers.get(agentId);
-        if (callbacks) {
-          callbacks.forEach(callback => callback(status));
-        }
+      const callbacks = this.subscribers.get(agentId);
+      if (callbacks) {
+        callbacks.forEach(callback => callback(status));
       }
     } catch (error) {
       // Silently handle errors

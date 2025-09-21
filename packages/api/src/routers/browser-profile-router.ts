@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface BrowserProfileRouterDependencies {
   browserProfileService: BrowserProfileService;
@@ -143,46 +143,42 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
     }
   };
 
-  // Register routes
+  // Register standard CRUD routes
   baseRouter.registerRoutes([
     {
       path: '/',
       method: 'GET',
-      handler: listProfilesHandler,
-      ipcChannel: 'listBrowserProfiles'
+      handler: listProfilesHandler
     },
     {
-      path: '/stream',
+      path: '/:profileId',
       method: 'GET',
-      handler: streamProfilesHandler,
-      streaming: true,
-      ipcChannel: 'streamBrowserProfiles'
+      handler: getProfileHandler
     },
     {
       path: '/',
       method: 'POST',
-      handler: createProfileHandler,
-      ipcChannel: 'createBrowserProfile'
-    },
-    {
-      path: '/:profileId',
-      method: 'GET',
-      handler: getProfileHandler,
-      ipcChannel: 'getBrowserProfile'
+      handler: createProfileHandler
     },
     {
       path: '/:profileId',
       method: 'PUT',
-      handler: updateProfileHandler,
-      ipcChannel: 'updateBrowserProfile'
+      handler: updateProfileHandler
     },
     {
       path: '/:profileId',
       method: 'DELETE',
-      handler: deleteProfileHandler,
-      ipcChannel: 'deleteBrowserProfile'
-    },
+      handler: deleteProfileHandler
+    }
   ]);
+
+  // Register custom streaming route separately
+  baseRouter.registerRoutes([{
+    path: '/stream',
+    method: 'GET',
+    handler: streamProfilesHandler,
+    streaming: true
+  }]);
 
   return baseRouter.getRouter();
 }

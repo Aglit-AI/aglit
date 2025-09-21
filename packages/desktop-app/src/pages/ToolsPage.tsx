@@ -12,7 +12,7 @@ import {
   ToolMetaInfo,
 } from '../components/tools/types';
 import { GradientButton } from '../components/universal/GradientButton';
-import { getApiUrl } from '../config/api';
+import api from '../services/api';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -120,20 +120,10 @@ export function ToolsPage() {
       setLoading(true);
       setError(null);
 
-      const [builtinResponse, customResponse] = await Promise.all([
-        fetch(getApiUrl('/user/tools')),
-        fetch(getApiUrl('/user/tools/custom')),
+      const [builtinData, customData] = await Promise.all([
+        api.call({ method: 'GET', path: '/user/tools' }),
+        api.call({ method: 'GET', path: '/user/tools/custom' }),
       ]);
-
-      if (!builtinResponse.ok) {
-        throw new Error(`Builtin tools request failed (${builtinResponse.status})`);
-      }
-      if (!customResponse.ok) {
-        throw new Error(`Custom tools request failed (${customResponse.status})`);
-      }
-
-      const builtinData = await builtinResponse.json();
-      const customData = await customResponse.json();
 
       const builtinTools: ToolListItem[] = (builtinData.tools || []).map(mapBuiltinTool);
       const customTools: ToolListItem[] = (customData.tools || []).map((entry: CustomToolApiModel) =>
@@ -320,22 +310,16 @@ export function ToolsPage() {
 
     try {
       const isDraft = Boolean(selectedTool.isDraft);
-      const endpoint = isDraft
-        ? getApiUrl('/user/tools/custom')
-        : getApiUrl(`/user/tools/custom/${selectedTool.id}`);
+      const path = isDraft
+        ? '/user/tools/custom'
+        : `/user/tools/custom/${selectedTool.id}`;
       const method = isDraft ? 'POST' : 'PUT';
 
-      const response = await fetch(endpoint, {
+      const data = await api.call({
         method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        path,
+        body: payload,
       });
-
-      if (!response.ok) {
-        throw new Error(`Save failed with status ${response.status}`);
-      }
-
-      const data = await response.json();
       const savedTool = mapCustomTool(data.tool as CustomToolApiModel);
 
       setTools(prev => prev.map(tool => (tool.id === selectedTool.id ? savedTool : tool)).sort(sortTools));
@@ -379,13 +363,10 @@ export function ToolsPage() {
     if (!confirmed) return;
 
     try {
-      const response = await fetch(getApiUrl(`/user/tools/custom/${selectedTool.id}`), {
+      await api.call({
         method: 'DELETE',
+        path: `/user/tools/custom/${selectedTool.id}`,
       });
-
-      if (!response.ok) {
-        throw new Error(`Delete failed with status ${response.status}`);
-      }
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
       setTools(remaining);
@@ -412,17 +393,11 @@ export function ToolsPage() {
 
     try {
       const payload = extractTestPayload(formState);
-      const response = await fetch(getApiUrl(`/user/tools/custom/${selectedTool.id}/test`), {
+      const data = await api.call({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        path: `/user/tools/custom/${selectedTool.id}/test`,
+        body: payload,
       });
-
-      if (!response.ok) {
-        throw new Error(`Test failed with status ${response.status}`);
-      }
-
-      const data = await response.json();
       setTestResult(JSON.stringify(data, null, 2));
       setIsTesting(false);
     } catch (testErr) {

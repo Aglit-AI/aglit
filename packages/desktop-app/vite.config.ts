@@ -16,6 +16,9 @@ export default defineConfig(({ mode }) => ({
       })
     ] : []),
   ],
+  esbuild: {
+    sourcemap: mode === 'development', // Enable sourcemaps in development
+  },
   server: {
     port: 5173,
     strictPort: true,
@@ -58,6 +61,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: 'dist',
+    sourcemap: mode === 'development', // Enable sourcemaps in development
   },
   base: './', // Use relative paths for Electron
   resolve: {

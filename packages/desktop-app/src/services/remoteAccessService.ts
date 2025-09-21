@@ -1,5 +1,5 @@
 import { Agent } from '../stores/agentStore';
-import { getApiUrl } from '../config/api';
+import api from './api';
 
 interface ReconnectionResult {
   success: boolean;
@@ -23,19 +23,23 @@ export class RemoteAccessService {
 
       // For now, use the existing configure endpoint but preserve the stored keys
       // TODO: Create a dedicated reconnection endpoint that accepts existing publicKey
-      const response = await fetch(getApiUrl('/system/configure-agent-remote'), {
+      const data = await api.call<{
+        success: boolean;
+        subdomain?: string;
+        domain?: string;
+        publicKey?: string;
+        error?: string;
+      }>({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        path: '/system/configure-agent-remote',
+        body: {
           agentId: agent.id,
           existingPublicKey: agent.remoteAccessPublicKey,
           existingDomain: agent.remoteAccessDomain
-        }),
+        }
       });
 
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
+      if (!data.success) {
         throw new Error(data.error || 'Failed to reconnect remote access');
       }
 

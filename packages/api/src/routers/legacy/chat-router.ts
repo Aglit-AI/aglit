@@ -436,79 +436,68 @@ export function createChatRouter(deps: ChatRouterDependencies, config?: BaseRout
     {
       path: '/',
       method: 'GET',
-      handler: getChatsHandler,
-      ipcChannel: 'getChats'
+      handler: getChatsHandler
     },
     // Stream chats (streaming SSE response)
     {
       path: '/stream',
       method: 'GET',
       handler: listChatsHandler,
-      streaming: true,
-      ipcChannel: 'listChats'
+      streaming: true
     },
     // Get specific chat
     {
       path: '/:chatId',
       method: 'GET',
-      handler: getChatHandler,
-      ipcChannel: 'getChat'
+      handler: getChatHandler
     },
     // Create new chat
     {
       path: '/',
       method: 'POST',
-      handler: createChatHandler,
-      ipcChannel: 'createChat'
+      handler: createChatHandler
     },
     // Update chat
     {
       path: '/:chatId',
       method: 'PUT',
-      handler: updateChatHandler,
-      ipcChannel: 'updateChat'
+      handler: updateChatHandler
     },
     // Delete chat
     {
       path: '/:chatId',
       method: 'DELETE',
-      handler: deleteChatHandler,
-      ipcChannel: 'deleteChat'
+      handler: deleteChatHandler
     },
     // Clear all chats
     {
       path: '/',
       method: 'DELETE',
-      handler: clearChatsHandler,
-      ipcChannel: 'clearChats'
+      handler: clearChatsHandler
     },
     // Import chat from Claude Desktop
     {
       path: '/import',
       method: 'POST',
-      handler: importChatHandler,
-      ipcChannel: 'importChat'
+      handler: importChatHandler
     },
     // Add message to chat
     {
       path: '/:chatId/messages',
       method: 'POST',
-      handler: addMessageHandler,
-      ipcChannel: 'addMessage'
+      handler: addMessageHandler
     },
     // Update message in chat
     {
       path: '/:chatId/messages/:messageIndex',
       method: 'PUT',
-      handler: updateMessageHandler,
-      ipcChannel: 'updateMessage'
+      handler: updateMessageHandler
     },
     // Stop stream for chat
     {
       path: '/:chatId/stop',
       method: 'POST',
-      handler: stopStreamHandler,
-      ipcChannel: 'stopStream'
+      handler: stopStreamHandler
     },
     // Debug endpoints
     {

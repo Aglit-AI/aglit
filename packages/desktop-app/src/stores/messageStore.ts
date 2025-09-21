@@ -37,7 +37,7 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
   // Get tool descriptions
   const getAgentToolDescriptions = async (agentId: string) => {
     try {
-      const toolsResponse = await api.getUserTools();
+      const toolsResponse = await api.call({ method: 'GET', path: '/user/tools' });
       if (!toolsResponse?.tools) return 'No tools available';
 
       const agent = agentStore.agents.find(a => a.id === agentId);

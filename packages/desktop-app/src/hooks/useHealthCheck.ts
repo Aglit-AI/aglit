@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { makeRequest } from '../utils/toolUtils';
+import api from '../services/api';
 
 // Hook for health checking
 export function useHealthCheck() {
@@ -18,13 +18,16 @@ export function useHealthCheck() {
     try {
       setLoading(true);
       setError(null);
-      const response = (await makeRequest('/health')) as {
+      const response = await api.call<{
         status: string;
         totalProviders: number;
         totalTools: number;
         activeConnections: number;
         recentExecutions: number;
-      };
+      }>({
+        method: 'GET',
+        path: '/health',
+      });
       setHealth(response);
       return response;
     } catch (err: unknown) {

@@ -14,6 +14,7 @@
     "dev:legacy": "concurrently -k \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\" \"npm run dev --workspace=@aglit-ai/cli\"",
     "dev:watch": "concurrently -k \"npm run watch --workspace=@aglit-ai/types\" \"npm run build:watch --workspace=@aglit-ai/api\" \"npm run dev --workspace=@aglit-ai/desktop-app\" \"npm run dev --workspace=@aglit-ai/web-app\"",
     "dev:desktop": "npm run dev --workspace=@aglit-ai/desktop-app",
+    "dev:desktop:vite": "npm run dev:with-vite --workspace=@aglit-ai/desktop-app",
     "dev:web": "npm run dev --workspace=@aglit-ai/web-app",
     "dev:cli": "npm run dev --workspace=@aglit-ai/cli",
     "build": "npm run build --workspaces",

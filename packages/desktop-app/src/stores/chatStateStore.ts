@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { AgentId, Chat, Message } from '../components/types';
-import { getApiUrl } from '../config/api';
 import api from '../services/api';
 
 // Default user ID for now - in a real app this would come from authentication
@@ -35,27 +34,25 @@ const saveChatToBackend = async (chat: Chat) => {
       }
     }
 
-    // Fallback to direct HTTP call
-    const response = await fetch(getApiUrl(`/chats/${chat.id}`), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(chat),
-    });
-
-    if (!response.ok && response.status === 404) {
-      // Try creating the chat via HTTP
-      await fetch(getApiUrl(`/chats`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          title: chat.title,
-          initialMessage: chat.messages[0]?.content,
-        }),
+    // Fallback to unified API call
+    try {
+      await api.call({
+        method: 'PUT',
+        path: `/chats/${chat.id}`,
+        body: chat
       });
+    } catch (error: any) {
+      // If chat doesn't exist, try creating it
+      if (error.message?.includes('404')) {
+        await api.call({
+          method: 'POST',
+          path: '/chats',
+          body: {
+            title: chat.title,
+            initialMessage: chat.messages[0]?.content,
+          }
+        });
+      }
     }
   } catch (error) {
     // Silently fail - don't spam console with backend sync errors
@@ -81,7 +78,7 @@ interface ChatState {
   currentChatId: string | null;
   currentView: View;
   isStreamingChats: boolean;
-  chatStreamEventSource: EventSource | null;
+  chatStreamActive: boolean;
   showHiddenMessages: boolean;
 
   // Essential actions only
@@ -125,7 +122,7 @@ export const useChatStateStore = create<ChatState>()(
       currentChatId: null,
       currentView: 'home',
       isStreamingChats: false,
-      chatStreamEventSource: null,
+      chatStreamActive: false,
       showHiddenMessages: false,
 
       // Essential actions only
@@ -133,7 +130,16 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // Use unified API service
           const title = initialMessage ? generateChatTitle(initialMessage) : undefined;
-          const result = await api.createChat(DEFAULT_USER_ID, title, initialMessage, agentId);
+          const result = await api.call<{ chat: Chat }>({
+            method: 'POST',
+            path: '/chats',
+            body: {
+              userId: DEFAULT_USER_ID,
+              title,
+              initialMessage,
+              agentId
+            }
+          });
 
           if (result?.chat) {
             const newChat: Chat = {
@@ -410,36 +416,21 @@ export const useChatStateStore = create<ChatState>()(
 
       listChats: async () => {
         try {
-          // Try IPC first
-          if (window.electronAPI && 'getChats' in window.electronAPI) {
-            const result = await (window.electronAPI as any).getChats(DEFAULT_USER_ID);
-            if (result?.chats) {
-              const chats = result.chats
-                .map((chat: any) => ({
-                  ...chat,
-                  createdAt: new Date(chat.createdAt),
-                  updatedAt: new Date(chat.updatedAt),
-                }))
-                .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
-              set({ chats });
-              return;
-            }
-          }
-
-          // Fallback to direct HTTP call
-          const response = await fetch(getApiUrl('/chats'));
-          if (response.ok) {
-            const result = await response.json();
-            if (result?.chats) {
-              const chats = result.chats
-                .map((chat: any) => ({
-                  ...chat,
-                  createdAt: new Date(chat.createdAt),
-                  updatedAt: new Date(chat.updatedAt),
-                }))
-                .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
-              set({ chats });
-            }
+          // Use unified API service
+          const result = await api.call<{ chats: Chat[] }>({
+            method: 'GET',
+            path: '/chats'
+          });
+          if (result?.chats) {
+            const chats = result.chats
+              .map((chat: any) => ({
+                ...chat,
+                createdAt: new Date(chat.createdAt),
+                updatedAt: new Date(chat.updatedAt),
+              }))
+              .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
+            set({ chats });
+            console.log(`✅ [CHAT] Loaded ${chats.length} chats from backend`);
           }
         } catch (error) {
           console.error('Failed to load chats from backend:', error);
@@ -448,17 +439,23 @@ export const useChatStateStore = create<ChatState>()(
 
       startChatStream: () => {
         const state = get();
-        if (state.isStreamingChats || state.chatStreamEventSource) {
+        if (state.isStreamingChats) {
           return; // Already streaming
         }
 
         try {
-          const streamUrl = getApiUrl('/chats/stream');
-          const eventSource = new EventSource(streamUrl);
+          // Use API service for streaming
+          api.startChatStream().then(() => {
+            console.log('🔄 [CHAT STREAM] Started streaming via API service');
+          }).catch((error: any) => {
+            console.error('Failed to start chat stream:', error);
+          });
 
-          eventSource.onmessage = event => {
-            try {
-              const eventData = JSON.parse(event.data);
+          // Set up listener for streaming data (this needs to be exposed by the API service)
+          // For now, we'll handle this separately
+          if (window.electronAPI && window.electronAPI.onChatStreamData) {
+            window.electronAPI.onChatStreamData((eventData: any) => {
+              try {
 
               if (eventData.type === 'chats') {
                 // Initial chat list
@@ -584,57 +581,43 @@ export const useChatStateStore = create<ChatState>()(
 
                 console.log(`🔄 [CHAT STREAM] Deleted chat: ${chatId}`);
               }
-            } catch (error) {
-              console.error('Error parsing chat stream event:', error);
-            }
-          };
-
-          eventSource.onerror = error => {
-            console.error('Chat stream error:', error);
-            set({ isStreamingChats: false, chatStreamEventSource: null });
-            // Retry connection after 5 seconds
-            setTimeout(() => {
-              if (!get().isStreamingChats) {
-                get().startChatStream();
+              } catch (error) {
+                console.error('Error processing chat stream event:', error);
               }
-            }, 5000);
-          };
+            });
 
-          set({ isStreamingChats: true, chatStreamEventSource: eventSource });
-          console.log('🔄 [CHAT STREAM] Started streaming chat updates');
+            // Start the IPC streaming
+            api.startChatStream().then(() => {
+              set({ isStreamingChats: true });
+              console.log('🔄 [CHAT STREAM] Started IPC streaming chat updates');
+            }).catch((error: any) => {
+              console.error('Failed to start IPC chat stream:', error);
+              set({ isStreamingChats: false });
+            });
+          }
         } catch (error) {
           console.error('Failed to start chat stream:', error);
         }
       },
 
       stopChatStream: () => {
-        const state = get();
-        if (state.chatStreamEventSource) {
-          state.chatStreamEventSource.close();
+        // Remove IPC listener if available
+        if (window.electronAPI && window.electronAPI.removeChatStreamListener) {
+          window.electronAPI.removeChatStreamListener();
         }
-        set({ isStreamingChats: false, chatStreamEventSource: null });
-        console.log('🔄 [CHAT STREAM] Stopped streaming chat updates');
+        set({ isStreamingChats: false, chatStreamActive: false });
+        console.log('🔄 [CHAT STREAM] Stopped IPC streaming chat updates');
       },
 
       addMessageToChat: async (chatId: string, message: Message) => {
         try {
           // Save message to backend - try IPC first, fallback to HTTP
-          if (window.electronAPI && 'addMessage' in window.electronAPI) {
-            await (window.electronAPI as any).addMessage(DEFAULT_USER_ID, chatId, message);
-          } else {
-            // Fallback to direct HTTP call for web browsers
-            const response = await fetch(getApiUrl(`/chats/${chatId}/messages`), {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify(message),
-            });
-
-            if (!response.ok) {
-              throw new Error(`HTTP error! status: ${response.status}`);
-            }
-          }
+          // Use unified API (handles IPC/REST automatically)
+          await api.call({
+            method: 'POST',
+            path: `/chats/${chatId}/messages`,
+            body: message
+          });
         } catch (error) {
           console.error('Failed to save message to backend:', error);
         }
@@ -656,28 +639,12 @@ export const useChatStateStore = create<ChatState>()(
 
       syncMessageToBackend: async (chatId: string, messageIndex: number, message: Message) => {
         try {
-          // Sync message updates to backend - try IPC first, fallback to HTTP
-          if (window.electronAPI && 'updateMessage' in window.electronAPI) {
-            await (window.electronAPI as any).updateMessage(
-              DEFAULT_USER_ID,
-              chatId,
-              messageIndex,
-              message
-            );
-          } else {
-            // Fallback to direct HTTP call for web browsers
-            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify(message),
-            });
-
-            if (!response.ok) {
-              throw new Error(`HTTP error! status: ${response.status}`);
-            }
-          }
+          // Sync message updates to backend using unified API
+          await api.call({
+            method: 'PUT',
+            path: `/chats/${chatId}/messages/${messageIndex}`,
+            body: message
+          });
         } catch (error) {
           console.error('Failed to sync message to backend:', error);
         }
@@ -700,28 +667,12 @@ export const useChatStateStore = create<ChatState>()(
         const updatedMessage: Message = { ...currentMessage, ...updates };
 
         try {
-          // First, sync to backend - try IPC first, fallback to HTTP
-          if (window.electronAPI && 'updateMessage' in window.electronAPI) {
-            await (window.electronAPI as any).updateMessage(
-              DEFAULT_USER_ID,
-              chatId,
-              messageIndex,
-              updatedMessage
-            );
-          } else {
-            // Fallback to direct HTTP call for web browsers
-            const response = await fetch(getApiUrl(`/chats/${chatId}/messages/${messageIndex}`), {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify(updatedMessage),
-            });
-
-            if (!response.ok) {
-              throw new Error(`HTTP error! status: ${response.status}`);
-            }
-          }
+          // First, sync to backend using unified API
+          await api.call({
+            method: 'PUT',
+            path: `/chats/${chatId}/messages/${messageIndex}`,
+            body: updatedMessage
+          });
 
           // Only update local state after successful backend sync
           const updatedChat = {
@@ -777,17 +728,11 @@ export const useChatStateStore = create<ChatState>()(
               lastMessageIndex
             );
           } else {
-            // Fallback to HTTP for web browsers (if backend supports it)
-            const response = await fetch(
-              getApiUrl(`/chats/${chatId}/messages/${lastMessageIndex}`),
-              {
-                method: 'DELETE',
-              }
-            );
-
-            if (!response.ok) {
-              throw new Error(`HTTP error! status: ${response.status}`);
-            }
+            // Fallback to unified API for web browsers (if backend supports it)
+            await api.call({
+              method: 'DELETE',
+              path: `/chats/${chatId}/messages/${lastMessageIndex}`,
+            });
           }
 
           // Update local state after successful backend removal

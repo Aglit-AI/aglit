@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 
 import { Code, Download, Edit, Globe, Play, Plus, Settings, Trash2, Upload } from 'lucide-react';
 
-import { getApiUrl } from '../../config/api';
+import api from '../../services/api';
 import { ToolCard } from './ui';
 import type { ToolListItem } from './types';
 import type { CustomToolApiModel } from '../../pages/tools/utils';
@@ -26,11 +26,7 @@ export function CustomToolBuilder() {
       setLoading(true);
       setError(null);
       // Call the new custom tools API endpoint
-      const response = await fetch(getApiUrl('/user/tools/custom'));
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
+      const data = await api.call({ method: 'GET', path: '/user/tools/custom' });
       const mapped: ToolListItem[] = (data.tools || []).map((entry: CustomToolApiModel) =>
         mapCustomTool(entry),
       );
@@ -58,13 +54,7 @@ export function CustomToolBuilder() {
     }
 
     try {
-      const response = await fetch(getApiUrl(`/user/tools/custom/${toolId}`), {
-        method: 'DELETE'
-      });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
+      await api.call({ method: 'DELETE', path: `/user/tools/custom/${toolId}` });
       
       // Refresh the tools list
       await loadCustomTools();
@@ -77,17 +67,11 @@ export function CustomToolBuilder() {
 
   const handleTestTool = async (toolId: string) => {
     try {
-      const response = await fetch(getApiUrl(`/user/tools/custom/${toolId}/test`), {
+      const result = await api.call({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}) // Empty test params for now
+        path: `/user/tools/custom/${toolId}/test`,
+        body: {} // Empty test params for now
       });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const result = await response.json();
       console.log('🧪 [CUSTOM-TOOLS] Test result:', result);
       alert(`Test completed:\n${result.result}`);
     } catch (error) {

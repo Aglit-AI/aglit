@@ -353,7 +353,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
           let outputSchema: ExtendedJSONSchema | undefined;
           if (toolCall.name) {
             try {
-              const toolsResponse = await api.getUserTools();
+              const toolsResponse = await api.call({ method: 'GET', path: '/user/tools' });
               const tool = toolsResponse.tools?.find((t: any) => t.id === toolCall.name);
               outputSchema = tool?.outputSchema;
             } catch (error) {

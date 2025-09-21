@@ -54,7 +54,11 @@ export class ChatImportService {
         request.title || this.generateTitleFromMessages(convertedMessages) || 'Imported Chat';
 
       // Create chat using unified API
-      const createResponse = await api.createChat(chatTitle);
+      const createResponse = await api.call({
+        method: 'POST',
+        path: '/chats',
+        body: { title: chatTitle }
+      });
 
       if (!createResponse.chat) {
         throw new Error('Failed to create chat');
@@ -69,9 +73,13 @@ export class ChatImportService {
 
       // Add all converted messages to the chat
       for (const message of convertedMessages) {
-        await api.addMessage(chatId, {
-          ...message,
-          chatId,
+        await api.call({
+          method: 'POST',
+          path: `/chats/${chatId}/messages`,
+          body: {
+            ...message,
+            chatId,
+          }
         });
       }
 
@@ -87,7 +95,11 @@ export class ChatImportService {
           },
         };
 
-        await api.updateChat(chatId, metadataUpdate);
+        await api.call({
+          method: 'PUT',
+          path: `/chats/${chatId}`,
+          body: metadataUpdate
+        });
       }
 
       const result: ChatImportResult = {

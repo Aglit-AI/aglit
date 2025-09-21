@@ -21,14 +21,19 @@ export class VMService {
   }
 
   /**
-   * Execute UTM CLI command
+   * Execute UTM CLI command and ensure GUI stays hidden
    */
   private async execUTMCommand(command: string): Promise<VBoxCommandResult> {
     try {
       const fullCommand = `"${this.utmPath}" ${command}`;
       console.log(`[UTM] Executing: ${fullCommand}`);
 
+      // Execute the command
       const { stdout, stderr } = await execAsync(fullCommand);
+
+      // Hide UTM GUI if it launched
+      await this.hideUTMGUI();
+
       return {
         success: true,
         output: stdout,
@@ -36,11 +41,37 @@ export class VMService {
       };
     } catch (error: any) {
       console.error(`[UTM] Command failed: ${error.message}`);
+
+      // Still try to hide GUI even if command failed
+      await this.hideUTMGUI();
+
       return {
         success: false,
         output: '',
         error: error.message
       };
+    }
+  }
+
+  /**
+   * Hide UTM GUI using AppleScript
+   */
+  private async hideUTMGUI(): Promise<void> {
+    try {
+      const hideScript = `
+        tell application "System Events"
+          if exists (process "UTM") then
+            tell process "UTM"
+              set visible to false
+            end tell
+          end if
+        end tell
+      `;
+
+      await execAsync(`osascript -e '${hideScript.replace(/'/g, "\\'")}'`);
+    } catch (error) {
+      // Silently ignore errors - GUI hiding is best effort
+      console.log('[UTM] Note: Could not hide GUI (this is okay if UTM was not running)');
     }
   }
 
@@ -127,6 +158,7 @@ export class VMService {
 
     const createScript = `
       tell application "UTM"
+        set visible to false
         set newVM to make new virtual machine with properties {
           backend: qemu,
           configuration: {
@@ -136,7 +168,9 @@ export class VMService {
             cpu: ${profile.resources.cpu}
           }
         }
-        return name of newVM
+        set vmName to name of newVM
+        quit
+        return vmName
       end tell
     `;
 
@@ -157,34 +191,23 @@ export class VMService {
   }
 
   async startVM(vmId: string, type: 'gui' | 'headless' | 'sdl' = 'headless'): Promise<void> {
-    console.log(`[VMService] Starting VM: ${vmId}`);
+    console.log(`[VMService] Starting VM: ${vmId} (type: ${type})`);
     const vmName = this.getVMNameFromId(vmId);
 
-    const startScript = `
-      tell application "UTM"
-        set vm to virtual machine named "${vmName}"
-        start vm
-      end tell
-    `;
-
-    const result = await this.execAppleScript(startScript);
+    // Use CLI command to start VM without launching GUI
+    const result = await this.execUTMCommand(`start "${vmName}"`);
     if (!result.success) {
       throw new Error(`Failed to start VM: ${result.error}`);
     }
   }
 
   async stopVM(vmId: string, method: 'poweroff' | 'savestate' | 'acpipowerbutton' = 'acpipowerbutton'): Promise<void> {
-    console.log(`[VMService] Stopping VM: ${vmId}`);
+    console.log(`[VMService] Stopping VM: ${vmId} (method: ${method})`);
     const vmName = this.getVMNameFromId(vmId);
 
-    const stopScript = `
-      tell application "UTM"
-        set vm to virtual machine named "${vmName}"
-        stop vm
-      end tell
-    `;
-
-    const result = await this.execAppleScript(stopScript);
+    // Use CLI command to stop VM
+    const command = method === 'savestate' ? `suspend "${vmName}"` : `stop "${vmName}"`;
+    const result = await this.execUTMCommand(command);
     if (!result.success) {
       throw new Error(`Failed to stop VM: ${result.error}`);
     }
@@ -194,14 +217,8 @@ export class VMService {
     console.log(`[VMService] Pausing VM: ${vmId}`);
     const vmName = this.getVMNameFromId(vmId);
 
-    const pauseScript = `
-      tell application "UTM"
-        set vm to virtual machine named "${vmName}"
-        suspend vm
-      end tell
-    `;
-
-    const result = await this.execAppleScript(pauseScript);
+    // Use CLI command to suspend VM
+    const result = await this.execUTMCommand(`suspend "${vmName}"`);
     if (!result.success) {
       throw new Error(`Failed to pause VM: ${result.error}`);
     }
@@ -211,14 +228,8 @@ export class VMService {
     console.log(`[VMService] Resuming VM: ${vmId}`);
     const vmName = this.getVMNameFromId(vmId);
 
-    const resumeScript = `
-      tell application "UTM"
-        set vm to virtual machine named "${vmName}"
-        start vm
-      end tell
-    `;
-
-    const result = await this.execAppleScript(resumeScript);
+    // Use CLI command to start (resume) VM
+    const result = await this.execUTMCommand(`start "${vmName}"`);
     if (!result.success) {
       throw new Error(`Failed to resume VM: ${result.error}`);
     }
@@ -235,13 +246,8 @@ export class VMService {
     console.log(`[VMService] Deleting VM: ${vmId}`);
     const vmName = this.getVMNameFromId(vmId);
 
-    const deleteScript = `
-      tell application "UTM"
-        delete virtual machine named "${vmName}"
-      end tell
-    `;
-
-    const result = await this.execAppleScript(deleteScript);
+    // Use CLI command to delete VM
+    const result = await this.execUTMCommand(`delete "${vmName}"`);
     if (!result.success) {
       throw new Error(`Failed to delete VM: ${result.error}`);
     }

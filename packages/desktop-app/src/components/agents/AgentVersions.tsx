@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-import { getApiUrl } from '../../config/api';
+import api from '../../services/api';
 import { Agent } from '../../stores/agentStore';
 
 interface AgentVersionsProps {
@@ -41,9 +41,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       try {
         setVersionsLoading(true);
         setVersionsError(null);
-        const res = await fetch(getApiUrl(`/agents/${agent.id}/versions`));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await api.call({ method: 'GET', path: `/agents/${agent.id}/versions` });
         if (aborted) return;
         setVersionHistory(data);
 
@@ -92,11 +90,10 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       try {
         setDeltaLoading(true);
         setDeltaError(null);
-        const res = await fetch(
-          getApiUrl(`/agents/${agent.id}/compare/${fromVersion}/${toVersion}`)
-        );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await api.call<{ delta?: any }>({
+          method: 'GET',
+          path: `/agents/${agent.id}/compare/${fromVersion}/${toVersion}`,
+        });
         if (aborted) return;
         setDelta(data?.delta || null);
       } catch (e: any) {

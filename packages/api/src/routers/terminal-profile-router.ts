@@ -148,38 +148,32 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       path: '/',
       method: 'GET',
       handler: listProfilesHandler,
-      ipcChannel: 'listTerminalProfiles'
     },
     {
       path: '/stream',
       method: 'GET',
       handler: streamProfilesHandler,
-      streaming: true,
-      ipcChannel: 'streamTerminalProfiles'
+      streaming: true
     },
     {
       path: '/',
       method: 'POST',
       handler: createProfileHandler,
-      ipcChannel: 'createTerminalProfile'
     },
     {
       path: '/:profileId',
       method: 'GET',
       handler: getProfileHandler,
-      ipcChannel: 'getTerminalProfile'
     },
     {
       path: '/:profileId',
       method: 'PUT',
       handler: updateProfileHandler,
-      ipcChannel: 'updateTerminalProfile'
     },
     {
       path: '/:profileId',
       method: 'DELETE',
       handler: deleteProfileHandler,
-      ipcChannel: 'deleteTerminalProfile'
     },
   ]);
 

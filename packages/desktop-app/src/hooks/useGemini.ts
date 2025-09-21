@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 interface GeminiStatusResult {
   success: boolean;
@@ -66,14 +66,10 @@ export function useGemini() {
     setConfigStatus('configuring');
 
     try {
-      const response = await fetch(getApiUrl(`/gemini/start-gemini/${agentId}`), {
+      const result = await api.call<GeminiStartResult>({
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        path: `/gemini/start-gemini/${agentId}`,
       });
-
-      const result: GeminiStartResult = await response.json();
 
       if (result.success) {
         setConfigStatus('success');
@@ -141,15 +137,10 @@ export function useGemini() {
 
   const getGeminiInstructions = async (agentId: string): Promise<GeminiInstructionsResult> => {
     try {
-      const response = await fetch(getApiUrl(`/gemini/instructions/${agentId}`), {
+      return await api.call<GeminiInstructionsResult>({
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        path: `/gemini/instructions/${agentId}`,
       });
-
-      const result: GeminiInstructionsResult = await response.json();
-      return result;
     } catch (error) {
       console.error('Failed to get Gemini instructions:', error);
       return {
@@ -162,14 +153,10 @@ export function useGemini() {
 
   const checkMCPStatus = async (agentId: string): Promise<GeminiStatusResult> => {
     try {
-      const response = await fetch(getApiUrl(`/gemini/mcp-status/${agentId}`), {
+      const result = await api.call<GeminiStatusResult>({
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        path: `/gemini/mcp-status/${agentId}`,
       });
-
-      const result: GeminiStatusResult = await response.json();
       setMcpStatus(result);
       return result;
     } catch (error) {
@@ -203,15 +190,11 @@ export function useGemini() {
     setConfigStatus('configuring');
 
     try {
-      const response = await fetch(getApiUrl(`/gemini/mcp-configure/${agentId}`), {
+      const result = await api.call<GeminiConfigureResult>({
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ cleanupOthers }),
+        path: `/gemini/mcp-configure/${agentId}`,
+        body: { cleanupOthers },
       });
-
-      const result: GeminiConfigureResult = await response.json();
 
       if (result.success) {
         setConfigStatus('success');
@@ -254,14 +237,10 @@ export function useGemini() {
     setConfigStatus('configuring');
 
     try {
-      const response = await fetch(getApiUrl(`/gemini/mcp-configure/${agentId}`), {
+      const result = await api.call<GeminiConfigureResult>({
         method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        path: `/gemini/mcp-configure/${agentId}`,
       });
-
-      const result: GeminiConfigureResult = await response.json();
 
       if (result.success) {
         setConfigStatus('success');

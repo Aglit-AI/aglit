@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import api from '../services/api';
 
 interface AgentStatus {
   isOnline: boolean;
@@ -12,12 +13,12 @@ export function useAgentRemoteStatus(agentId: string) {
 
   const fetchStatus = useCallback(async () => {
     try {
-      const response = await fetch(`/api/agent-status/${agentId}`);
-      if (response.ok) {
-        const status: AgentStatus = await response.json();
-        setIsOnline(status.isOnline);
-        setLastHeartbeat(status.lastHeartbeat);
-      }
+      const status = await api.call<AgentStatus>({
+        method: 'GET',
+        path: `/agents/${agentId}/status`
+      });
+      setIsOnline(status.isOnline);
+      setLastHeartbeat(status.lastHeartbeat);
     } catch (error) {
       console.error('Failed to fetch agent status:', error);
       setIsOnline(false);

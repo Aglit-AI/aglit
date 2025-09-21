@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Download, CheckCircle, AlertCircle, ExternalLink, Loader } from 'lucide-react';
-import { getApiUrl } from '../../config/api';
+import api from '../../services/api';
 
 interface VirtualBoxInstallStatus {
   isInstalled: boolean;
@@ -36,8 +36,7 @@ export function VirtualBoxInstaller({ onInstallationComplete }: VirtualBoxInstal
       setLoading(true);
       setError(null);
 
-      const response = await fetch(getApiUrl('/vm-installation/status'));
-      const data = await response.json();
+      const data = await api.call({ method: 'GET', path: '/vm-installation/status' });
 
       if (data.success) {
         setStatus(data.data);

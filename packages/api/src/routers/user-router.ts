@@ -9,11 +9,8 @@ export interface UserRouterDependencies {
   toolRegistry: ToolRegistry;
 }
 
-export function createUserRouter(deps: UserRouterDependencies, config?: BaseRouterConfig) {
-  const baseRouter = new BaseRouter({
-    ...config,
-    prefix: 'user'
-  });
+export function createUserRouter(deps: UserRouterDependencies, config: BaseRouterConfig) {
+  const baseRouter = new BaseRouter(config);
 
   // Initialize services
   const userToolsService = container.resolve(UserToolsService);
@@ -147,45 +144,38 @@ export function createUserRouter(deps: UserRouterDependencies, config?: BaseRout
     {
       path: '/tools',
       method: 'GET',
-      handler: getUserToolsHandler,
-      ipcChannel: 'getUserTools'
+      handler: getUserToolsHandler
     },
     // Custom tool routes
     {
       path: '/tools/custom',
       method: 'POST',
-      handler: saveCustomToolHandler,
-      ipcChannel: 'saveCustomTool'
+      handler: saveCustomToolHandler
     },
     {
       path: '/tools/custom',
       method: 'GET',
-      handler: getCustomToolsHandler,
-      ipcChannel: 'getCustomTools'
+      handler: getCustomToolsHandler
     },
     {
       path: '/tools/custom/:toolId',
       method: 'GET',
-      handler: getCustomToolHandler,
-      ipcChannel: 'getCustomTool'
+      handler: getCustomToolHandler
     },
     {
       path: '/tools/custom/:toolId',
       method: 'DELETE',
-      handler: deleteCustomToolHandler,
-      ipcChannel: 'deleteCustomTool'
+      handler: deleteCustomToolHandler
     },
     {
       path: '/tools/custom/:toolId',
       method: 'PUT',
-      handler: updateCustomToolHandler,
-      ipcChannel: 'updateCustomTool'
+      handler: updateCustomToolHandler
     },
     {
       path: '/tools/custom/:toolId/test',
       method: 'POST',
-      handler: testCustomToolHandler,
-      ipcChannel: 'testCustomTool'
+      handler: testCustomToolHandler
     }
   ]);
 
