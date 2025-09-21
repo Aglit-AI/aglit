@@ -7,14 +7,15 @@ import { UpdateNotificationContainer } from './components/ui/UpdateNotification'
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
-import { BrowserPage } from './pages/BrowserPage';
+import { BrowserPage } from './pages/browser/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { SettingsPage } from './pages/SettingsPage';
-import { TerminalPage } from './pages/TerminalPage';
+import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/ToolsPage';
-import { VMPage } from './pages/VMPage';
+import { VMPage } from './pages/vm/VMPage';
 import api from './services/api';
+import { rumService } from './services/rumService';
 import { View, useChatStateStore } from './stores/chatStateStore';
 
 // Window typings are declared in src/electron.d.ts
@@ -49,6 +50,18 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
+  // Initialize RUM tracking and make globally available
+  useEffect(() => {
+    // Make rumService globally available for backend to call
+    (window as any).rumService = rumService;
+
+    // Track app initialization
+    rumService.trackCustomEvent('app_initialized', {
+      view: currentView,
+      timestamp: Date.now()
+    });
+  }, []);
+
   // Global keyboard shortcuts for input fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -73,11 +86,19 @@ export default function App() {
   // Handle traffic light hover
   useEffect(() => {
     const handleMouseEnter = () => {
-      api.sendTrafficLightHover(true);
+      api.call({
+        method: 'POST',
+        path: '/system/traffic-light-hover',
+        body: { isHovered: true }
+      });
     };
 
     const handleMouseLeave = () => {
-      api.sendTrafficLightHover(false);
+      api.call({
+        method: 'POST',
+        path: '/system/traffic-light-hover',
+        body: { isHovered: false }
+      });
     };
 
     const trafficLightElement = trafficLightRef.current;

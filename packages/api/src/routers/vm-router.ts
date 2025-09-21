@@ -43,7 +43,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           }
         }
       },
-      ipcChannel: 'listVMs'
     },
     {
       path: '/',
@@ -91,7 +90,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'createVM'
     },
     {
       path: '/:vmId',
@@ -105,7 +103,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'getVM'
     },
     {
       path: '/:vmId',
@@ -120,7 +117,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'deleteVM'
     },
 
     // VM Power Management
@@ -165,7 +161,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'startVM'
     },
     {
       path: '/:vmId/stop',
@@ -180,7 +175,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'stopVM'
     },
     {
       path: '/:vmId/pause',
@@ -194,7 +188,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'pauseVM'
     },
     {
       path: '/:vmId/resume',
@@ -208,7 +201,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'resumeVM'
     },
     {
       path: '/:vmId/reset',
@@ -222,7 +214,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'resetVM'
     },
     {
       path: '/:vmId/status',
@@ -236,7 +227,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'getVMStatus'
     },
 
     // Snapshot Management
@@ -252,7 +242,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'listSnapshots'
     },
     {
       path: '/:vmId/snapshots',
@@ -272,7 +261,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'takeSnapshot'
     },
     {
       path: '/:vmId/snapshots/:snapshotName/restore',
@@ -286,7 +274,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'restoreSnapshot'
     },
     {
       path: '/:vmId/snapshots/:snapshotName',
@@ -300,7 +287,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'deleteSnapshot'
     },
 
     // Agent Management
@@ -325,7 +311,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'deployAgentToVM'
     },
 
     // Guest Control
@@ -350,7 +335,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'executeInGuest'
     },
     {
       path: '/:vmId/copy-to-guest',
@@ -373,7 +357,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'copyToGuest'
     },
     {
       path: '/:vmId/copy-from-guest',
@@ -396,7 +379,6 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'copyFromGuest'
     }
   ]);
 
@@ -423,7 +405,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'listVMProfiles'
     },
     {
       path: '/',
@@ -450,7 +431,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'createVMProfile'
     },
     {
       path: '/:profileId',
@@ -464,7 +444,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'getVMProfile'
     },
     {
       path: '/:profileId',
@@ -482,7 +461,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'updateVMProfile'
     },
     {
       path: '/:profileId',
@@ -496,7 +474,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'deleteVMProfile'
     },
     {
       path: '/templates',
@@ -509,7 +486,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'getVMProfileTemplates'
     },
     {
       path: '/:profileId/clone',
@@ -531,7 +507,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'cloneVMProfile'
     },
     {
       path: '/search',
@@ -550,7 +525,6 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'searchVMProfiles'
     }
   ]);
 
@@ -576,7 +550,6 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'getVirtualBoxStatus'
     },
     {
       path: '/install',
@@ -630,7 +603,6 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
           res.status(500).json({ success: false, error: error.message });
         }
       },
-      ipcChannel: 'installVirtualBox'
     }
   ]);
 

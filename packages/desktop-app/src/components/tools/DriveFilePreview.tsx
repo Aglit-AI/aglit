@@ -5,7 +5,6 @@ import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'luc
 import { ToolCard } from './ui';
 import { DriveFileCard, DriveFileData } from './DriveFileCard';
 import api from '../../services/api';
-import { getApiUrl } from '../../config/api';
 
 interface DriveFilePreviewProps {
   result: {
@@ -54,10 +53,10 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const normalizeProxyUrl = (url?: string | null): string | undefined | null => {
     if (!url) return url;
     try {
-      if (url.startsWith('/proxy/')) return getApiUrl(url);
+      if (url.startsWith('/proxy/')) return api.resolveUrl(url);
       if (url.includes('/proxy/')) {
         const current = new URL(url);
-        const apiBase = new URL(getApiUrl(''));
+        const apiBase = new URL(api.resolveUrl(''));
         if (current.origin !== apiBase.origin) {
           current.host = apiBase.host;
           current.protocol = apiBase.protocol;

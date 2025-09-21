@@ -43,12 +43,14 @@ export { RemoteAccessService } from './services/remote/remote-access-service';
 export { OAuthManager } from './tools/auth/oauth-manager';
 export { ToolRegistry } from './tools/tool-registry';
 export { BaseRouter } from './utils/base-router';
+export { RouteRegistry } from './utils/route-registry';
 
 // Export middleware
 export {
   createAgentSubdomainUrl, createSubdomainResolver, generateSubdomainForAgent, getResolvedAgentId,
   hasVerifiedAgent
 } from './middleware/subdomain-resolver';
+export { setupCSRFMiddleware, csrfMiddleware } from './middleware/csrf-middleware';
 
 // Export LLM services
 export { OllamaInstaller } from './llm/ollama-installer';

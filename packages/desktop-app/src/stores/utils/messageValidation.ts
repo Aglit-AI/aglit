@@ -2,7 +2,6 @@ import { useChatStateStore } from '../chatStateStore';
 import { useToolStore } from '../toolStore';
 import { useAgentStore } from '../agentStore';
 import { useMessageStore } from '../messageStore';
-import { getApiUrl } from '../../config/api';
 import { StreamUtils } from './streamUtils';
 
 export class MessageValidation {

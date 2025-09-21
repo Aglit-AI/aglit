@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { AgentConfigHelpers, AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
-import { getApiUrl } from '../config/api';
 import api from '../services/api';
 import { RemoteAccessService } from '../services/remoteAccessService';
 
@@ -92,11 +91,8 @@ interface AgentState {
 const getDefaultAgentById = async (agentId: string = 'executive-assistant-default'): Promise<Agent | null> => {
   try {
     // Try to get from backend first
-    const response = await fetch(getApiUrl(`/agents/${agentId}`));
-    if (response.ok) {
-      const data = await response.json();
-      return data.agent;
-    }
+    const data = await api.call({ method: 'GET', path: `/agents/${agentId}` });
+    return data.agent;
   } catch (error) {
     console.warn('Backend not available, falling back to hardcoded default agent');
   }
@@ -169,14 +165,10 @@ const getDefaultAgentById = async (agentId: string = 'executive-assistant-defaul
   return null;
 };
 
-// Load agents from backend REST API with fallback
+// Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   try {
-    const response = await fetch(getApiUrl('/agents'));
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    const data = await response.json();
+    const data = await api.call({ method: 'GET', path: '/agents' });
     const agents: Agent[] = data.agents || [];
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
@@ -211,7 +203,11 @@ export const useAgentStore = create<AgentState>()(
       },
       deleteAgent: async (id: string) => {
         // Persist deletion to backend (IPC or REST depending on environment)
-        await api.deleteAgent(id);
+        await api.call({
+          method: 'DELETE',
+          path: '/agents/:agentId',
+          params: { agentId: id }
+        });
 
         // If backend deletion succeeded, update local state
         set(state => ({

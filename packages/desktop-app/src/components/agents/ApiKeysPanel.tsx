@@ -37,7 +37,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     const loadConfig = async () => {
       try {
         setLoading(true);
-        const response = await api.get(`/agents/${agent.id}/api-keys`);
+        const response = await api.call({ method: 'GET', path: `/agents/${agent.id}/api-keys` });
         if (response.data) {
           setConfig(response.data);
         }
@@ -60,8 +60,10 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     try {
       setGenerating(true);
       setError(null);
-      const response = await api.post(`/agents/${agent.id}/api-keys`, {
-        name: newKeyName.trim()
+      const response = await api.call({
+        method: 'POST',
+        path: `/agents/${agent.id}/api-keys`,
+        body: { name: newKeyName.trim() }
       });
 
       const newKey = response.data || response;
@@ -94,7 +96,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     try {
       setSaving(true);
       setError(null);
-      await api.delete(`/agents/${agent.id}/api-keys/${keyId}`);
+      await api.call({ method: 'DELETE', path: `/agents/${agent.id}/api-keys/${keyId}` });
 
       setConfig(prev => ({
         ...prev,

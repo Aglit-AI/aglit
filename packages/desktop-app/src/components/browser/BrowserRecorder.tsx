@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Play, Square, Save, Eye, Code, Trash2, Edit, Plus, ArrowRight, Globe, Mouse, Keyboard, Navigation, Clock, AlertCircle, ExternalLink } from 'lucide-react';
 import { PageLayout } from './PageLayout';
-import { getApiUrl } from '../../config/api';
+import api from '../../services/api';
 
 interface RecordedAction {
   id: string;
@@ -60,21 +60,17 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // Start Chrome recording session
   const startChromeRecording = async () => {
     try {
-      const response = await fetch(getApiUrl('/api/selenium/start-recording'), {
+      await api.call({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: currentUrl })
+        path: '/api/selenium/start-recording',
+        body: { url: currentUrl }
       });
 
-      if (response.ok) {
-        setChromeWindowOpen(true);
-        setIsRecording(true);
-        setRecordedActions([]);
-        setPreviewOutput('');
-        console.log('Chrome recording started');
-      } else {
-        alert('Failed to start Chrome recording. Make sure the server is running.');
-      }
+      setChromeWindowOpen(true);
+      setIsRecording(true);
+      setRecordedActions([]);
+      setPreviewOutput('');
+      console.log('Chrome recording started');
     } catch (error) {
       console.error('Failed to start Chrome recording:', error);
       alert('Failed to connect to recording server.');
@@ -84,17 +80,15 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // Stop Chrome recording session
   const stopChromeRecording = async () => {
     try {
-      const response = await fetch(getApiUrl('/api/selenium/stop-recording'), {
-        method: 'POST'
+      const result = await api.call<{ actions?: RecordedAction[] }>({
+        method: 'POST',
+        path: '/api/selenium/stop-recording'
       });
 
-      if (response.ok) {
-        const result = await response.json();
-        setRecordedActions(result.actions || []);
-        setChromeWindowOpen(false);
-        setIsRecording(false);
-        console.log('Chrome recording stopped, actions:', result.actions);
-      }
+      setRecordedActions(result.actions || []);
+      setChromeWindowOpen(false);
+      setIsRecording(false);
+      console.log('Chrome recording stopped, actions:', result.actions);
     } catch (error) {
       console.error('Failed to stop Chrome recording:', error);
     }
@@ -107,12 +101,12 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
     if (isRecording && chromeWindowOpen) {
       interval = setInterval(async () => {
         try {
-          const response = await fetch(getApiUrl('/api/selenium/captured-text'));
-          if (response.ok) {
-            const result = await response.json();
-            if (result.text && result.text !== previewOutput) {
-              setPreviewOutput(result.text);
-            }
+          const result = await api.call<{ text?: string }>({
+            method: 'GET',
+            path: '/api/selenium/captured-text',
+          });
+          if (result.text && result.text !== previewOutput) {
+            setPreviewOutput(result.text);
           }
         } catch (error) {
           // Silently fail - don't spam console during recording

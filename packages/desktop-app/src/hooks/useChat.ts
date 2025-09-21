@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useToolExecution, useTools as useToolsHook } from './useTools';
-import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -61,23 +61,15 @@ export function useSendChatMessage() {
     mutationFn: async (request: ChatRequest): Promise<ChatResponse> => {
       try {
         // Send request to backend agent chat service
-        const response = await fetch(getApiUrl(`/agents/${request.agentId || 'default'}/send`), {
+        const result = await api.call({
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
+          path: `/agents/${request.agentId || 'default'}/send`,
+          body: {
             messages: request.messages,
             userId: 'default-user', // TODO: Replace with actual user ID from auth context
             chatId: undefined, // TODO: Pass chatId when available from export context
-          }),
+          }
         });
-
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const result = await response.json();
         
         return {
           success: result.success,
@@ -150,11 +142,7 @@ export function useAvailableTools(agentId?: string) {
     queryFn: async (): Promise<Tool[]> => {
       try {
         // Fetch all available tools for the user
-        const response = await fetch(getApiUrl('/user/tools'));
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-        const data = await response.json();
+        const data = await api.call({ method: 'GET', path: '/user/tools' });
         return data.tools || [];
       } catch (error) {
         console.error('Failed to fetch tools:', error);

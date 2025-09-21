@@ -1,5 +1,5 @@
-import { Request, Response, Router } from 'express';
 import * as crypto from 'crypto';
+import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,6 +12,8 @@ import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
+import { Router } from 'express';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
@@ -21,16 +23,16 @@ export interface AgentRouterDependencies {
   remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
 }
 
-export function createAgentRouter(deps: AgentRouterDependencies) {
-  const router = Router();
+export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
+  const baseRouter = new BaseRouter(config);
 
   // Initialize services - use provided services or resolve from container
   const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
   const agentChatService = container.resolve(AgentChatService);
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
 
-  // Get all agents
-  router.get('/', async (req, res) => {
+  // Get all agents handler
+  const getAllAgentsHandler = async (req: any, res: any) => {
     try {
       const agents = await agentManagementService.getAllAgents();
 
@@ -50,12 +52,13 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       console.error('Get all agents error:', error);
       res.status(500).json({ error: 'Failed to get agents' });
     }
-  });
+  };
 
   // Get agent data with complete tool information
-  router.get('/:agentId', async (req, res) => {
+  const getAgentHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
+
       const agent = await agentManagementService.getAgent(agentId);
 
       if (!agent) {
@@ -120,10 +123,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       console.error('Get agent error:', error);
       res.status(500).json({ error: 'Failed to get agent' });
     }
-  });
+  };
 
   // Delete an agent (user-created only)
-  router.delete('/:agentId', async (req, res) => {
+  const deleteAgentHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const success = await agentManagementService.deleteAgent(agentId);
@@ -133,10 +136,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       console.error('Delete agent error:', message);
       return res.status(400).json({ success: false, error: message });
     }
-  });
+  };
 
   // Update agent data
-  router.put('/:agentId', async (req, res) => {
+  const updateAgentHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const updateData = req.body;
@@ -152,30 +155,30 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
       console.error('Update agent error:', error);
       res.status(500).json({ error: 'Failed to update agent' });
     }
-  });
+  };
 
 
   // MCP-compliant tools execution endpoint with optional streaming
-  router.post('/:agentId/tools/execute', (req, res) => agentManagementService.executeAgentTool(req, res));
+  const executeToolHandler = (req: any, res: any) => agentManagementService.executeAgentTool(req, res);
 
   // Versioned tool execution endpoints
-  router.post('/:agentId/v:version/tools/execute', (req, res) => {
+  const executeVersionedToolHandler = (req: any, res: any) => {
     // Add version to request for processing
     req.body._meta = { ...req.body._meta, agentVersion: req.params.version };
     return agentManagementService.executeAgentTool(req, res);
-  });
+  };
 
-  router.post('/:agentId/latest/tools/execute', (req, res) => {
+  const executeLatestToolHandler = (req: any, res: any) => {
     // Add 'latest' version to request for processing
     req.body._meta = { ...req.body._meta, agentVersion: 'latest' };
     return agentManagementService.executeAgentTool(req, res);
-  });
+  };
 
   // // Send message to agent
   // router.post('/:agentId/send', (req, res) => agentChatService.sendMessage(req, res));
 
   // Configure Claude Desktop with MCP server for this agent
-  router.post('/:agentId/configure-claude', async (req: Request, res: Response) => {
+  const configureClaudeHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const { autoRestart = false, version } = req.body;
@@ -300,10 +303,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         error: errorMessage
       });
     }
-  });
+  };
 
   // Disable Claude Desktop agent configuration
-  router.delete('/:agentId/configure-claude', async (req: Request, res: Response) => {
+  const disableClaudeHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const { autoRestart = false } = req.body;
@@ -411,10 +414,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         error: errorMessage
       });
     }
-  });
+  };
 
   // Check Claude Desktop configuration status for this agent
-  router.get('/:agentId/claude-status', async (req: Request, res: Response) => {
+  const claudeStatusHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
 
@@ -493,10 +496,10 @@ export function createAgentRouter(deps: AgentRouterDependencies) {
         error: errorMessage
       });
     }
-  });
+  };
 
   // Configure ChatGPT/OpenAI with custom action/instruction for this agent
-  router.post('/:agentId/configure-chatgpt', async (req: Request, res: Response) => {
+  const configureChatGPTHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const { type = 'instruction' } = req.body; // 'instruction' or 'action'
@@ -583,7 +586,7 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
         error: errorMessage
       });
     }
-  });
+  };
 
   // // Cancel stream for a specific chat
   // router.post('/:agentId/cancel-stream', (req, res) => {
@@ -671,7 +674,7 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
   // });
 
   // Access Control endpoints
-  router.get('/:agentId/access-control', async (req, res) => {
+  const getAccessControlHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
 
@@ -694,9 +697,9 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Get access control error:', error);
       res.status(500).json({ error: 'Failed to get access control configuration' });
     }
-  });
+  };
 
-  router.put('/:agentId/access-control', async (req, res) => {
+  const updateAccessControlHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const accessControlConfig = req.body;
@@ -725,7 +728,7 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Update access control error:', error);
       res.status(500).json({ error: 'Failed to update access control configuration' });
     }
-  });
+  };
 
   // Helper function to truncate API keys for security
   const truncateApiKey = (key: string): string => {
@@ -750,7 +753,7 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
   };
 
   // API Keys management endpoints
-  router.get('/:agentId/api-keys', async (req, res) => {
+  const getApiKeysHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
 
@@ -777,9 +780,9 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Get API keys error:', error);
       res.status(500).json({ error: 'Failed to get API keys' });
     }
-  });
+  };
 
-  router.post('/:agentId/api-keys', async (req, res) => {
+  const createApiKeyHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const { name } = req.body;
@@ -821,9 +824,9 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Create API key error:', error);
       res.status(500).json({ error: 'Failed to create API key' });
     }
-  });
+  };
 
-  router.delete('/:agentId/api-keys/:keyId', async (req, res) => {
+  const deleteApiKeyHandler = async (req: any, res: any) => {
     try {
       const { agentId, keyId } = req.params;
 
@@ -858,13 +861,13 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Delete API key error:', error);
       res.status(500).json({ error: 'Failed to delete API key' });
     }
-  });
+  };
 
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // Version management endpoints
 
   // Get agent version history
-  router.get('/:agentId/versions', async (req, res) => {
+  const getVersionHistoryHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
       const versionHistory = agentManagementService.getAgentVersionHistory(agentId);
@@ -878,10 +881,10 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Get agent version history error:', error);
       res.status(500).json({ error: 'Failed to get agent version history' });
     }
-  });
+  };
 
   // Get specific agent version
-  router.get('/:agentId/versions/:versionId', async (req, res) => {
+  const getVersionHandler = async (req: any, res: any) => {
     try {
       const { agentId, versionId } = req.params;
       const agentVersion = agentManagementService.getAgentVersion(agentId, parseInt(versionId, 10));
@@ -895,10 +898,10 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Get agent version error:', error);
       res.status(500).json({ error: 'Failed to get agent version' });
     }
-  });
+  };
 
   // Compare two agent versions
-  router.get('/:agentId/compare/:fromVersion/:toVersion', async (req, res) => {
+  const compareVersionsHandler = async (req: any, res: any) => {
     try {
       const { agentId, fromVersion, toVersion } = req.params;
       const delta = agentManagementService.compareAgentVersions(agentId, parseInt(fromVersion, 10), parseInt(toVersion, 10));
@@ -917,12 +920,165 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       console.error('Compare agent versions error:', error);
       res.status(500).json({ error: 'Failed to compare agent versions' });
     }
-  });
+  };
+
+  // Agent status handlers
+  const getAgentStatusHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+
+      // For now, return a basic status structure
+      // This should be connected to actual agent status monitoring
+      const status = {
+        isOnline: false, // TODO: Connect to real agent status service
+        lastHeartbeat: null
+      };
+
+      res.json(status);
+    } catch (error) {
+      console.error('Failed to get agent status:', error);
+      res.status(500).json({ error: 'Failed to get agent status' });
+    }
+  };
+
+  const batchAgentStatusHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentIds } = req.body;
+
+      if (!Array.isArray(agentIds)) {
+        return res.status(400).json({ error: 'agentIds must be an array' });
+      }
+
+      // For now, return basic status for all agents
+      // This should be connected to actual agent status monitoring
+      const statusMap: Record<string, any> = {};
+      for (const agentId of agentIds) {
+        statusMap[agentId] = {
+          isOnline: false, // TODO: Connect to real agent status service
+          lastHeartbeat: null
+        };
+      }
+
+      res.json(statusMap);
+    } catch (error) {
+      console.error('Failed to get batch agent status:', error);
+      res.status(500).json({ error: 'Failed to get batch agent status' });
+    }
+  };
 
   // No dynamic agent management needed
 
-  // Expose the agentChatService for external access
-  (router as any).agentChatService = agentChatService;
+  // Register all routes
+  baseRouter.registerRoutes([
+    {
+      path: '/',
+      method: 'GET',
+      handler: getAllAgentsHandler
+    },
+    {
+      path: '/:agentId',
+      method: 'GET',
+      handler: getAgentHandler
+    },
+    {
+      path: '/:agentId',
+      method: 'DELETE',
+      handler: deleteAgentHandler
+    },
+    {
+      path: '/:agentId',
+      method: 'PUT',
+      handler: updateAgentHandler
+    },
+    {
+      path: '/:agentId/tools/execute',
+      method: 'POST',
+      handler: executeToolHandler
+    },
+    {
+      path: '/:agentId/v:version/tools/execute',
+      method: 'POST',
+      handler: executeVersionedToolHandler
+    },
+    {
+      path: '/:agentId/latest/tools/execute',
+      method: 'POST',
+      handler: executeLatestToolHandler
+    },
+    {
+      path: '/:agentId/configure-claude',
+      method: 'POST',
+      handler: configureClaudeHandler
+    },
+    {
+      path: '/:agentId/configure-claude',
+      method: 'DELETE',
+      handler: disableClaudeHandler
+    },
+    {
+      path: '/:agentId/claude-status',
+      method: 'GET',
+      handler: claudeStatusHandler
+    },
+    {
+      path: '/:agentId/configure-chatgpt',
+      method: 'POST',
+      handler: configureChatGPTHandler
+    },
+    {
+      path: '/:agentId/access-control',
+      method: 'GET',
+      handler: getAccessControlHandler
+    },
+    {
+      path: '/:agentId/access-control',
+      method: 'PUT',
+      handler: updateAccessControlHandler
+    },
+    {
+      path: '/:agentId/api-keys',
+      method: 'GET',
+      handler: getApiKeysHandler
+    },
+    {
+      path: '/:agentId/api-keys',
+      method: 'POST',
+      handler: createApiKeyHandler
+    },
+    {
+      path: '/:agentId/api-keys/:keyId',
+      method: 'DELETE',
+      handler: deleteApiKeyHandler
+    },
+    {
+      path: '/:agentId/versions',
+      method: 'GET',
+      handler: getVersionHistoryHandler
+    },
+    {
+      path: '/:agentId/versions/:versionId',
+      method: 'GET',
+      handler: getVersionHandler
+    },
+    {
+      path: '/:agentId/compare/:fromVersion/:toVersion',
+      method: 'GET',
+      handler: compareVersionsHandler
+    },
+    {
+      path: '/:agentId/status',
+      method: 'GET',
+      handler: getAgentStatusHandler
+    },
+    {
+      path: '/status/batch',
+      method: 'POST',
+      handler: batchAgentStatusHandler
+    }
+  ]);
 
-  return router;
+  // Expose the agentChatService for external access
+  (baseRouter as any).agentChatService = agentChatService;
+
+  return baseRouter.getRouter();
 }

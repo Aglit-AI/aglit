@@ -1,18 +1,26 @@
 import { PathManager } from '@aglit-ai/types';
 import { BrowserWindow } from 'electron';
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { csrfMiddleware } from '../middleware/csrf-middleware';
+
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
 }
 
-export function createSystemRouter(deps?: SystemRouterDependencies) {
+export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig) {
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'system'
+  });
+
   const router = Router();
 
-  // Handle traffic light hover for macOS window controls
-  router.post('/traffic-light-hover', async (req, res) => {
+  // Traffic light hover handler
+  const trafficLightHoverHandler = async (req: Request, res: Response) => {
     try {
       const { isHovered } = req.body;
 
@@ -51,6 +59,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
         error: 'Failed to handle traffic light hover'
       });
     }
+  };
+
+  // Register with BaseRouter for both REST and IPC access
+  baseRouter.registerRoute({
+    path: '/traffic-light-hover',
+    method: 'POST',
+    handler: trafficLightHoverHandler
   });
 
   // Health check endpoint for system router
@@ -62,8 +77,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
     });
   });
 
-  // Global cleanup endpoint for background processes and browser sessions
-  router.post('/cleanup', async (req, res) => {
+  // Global cleanup endpoint for background processes and browser sessions (with CSRF protection)
+  router.post('/cleanup', csrfMiddleware, async (req, res) => {
     try {
       console.log('🧹 [System] Performing global cleanup...');
 
@@ -401,8 +416,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
     }
   });
 
-  // Get installation information for CLI configuration
-  router.get('/installation-info', (req, res) => {
+  // Convert /installation-info to BaseRouter
+  const installationInfoHandler = async (req: Request, res: Response) => {
     try {
       const installationInfo = {
         appInstallationPath: PathManager.getAppInstallationPath(),
@@ -429,7 +444,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies) {
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/installation-info',
+    method: 'GET',
+    handler: installationInfoHandler
   });
+
+  // Mount BaseRouter routes on the main router
+  router.use(baseRouter.getRouter());
 
   return router;
 }

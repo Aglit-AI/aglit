@@ -11,7 +11,9 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:8081 && npm run dev:web\"",
+    "dev": "npm run build:ui && npm run dev:electron",
+    "dev:with-vite": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:8081 && npm run dev:web\"",
+    "dev:electron-only": "npm run build:ui && npm run dev:electron",
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5173 && nodemon --watch dist-electron --exec electron dist-electron/desktop-app/electron/main.js\"",
     "dev:web": "vite",
     "dev:backend": "echo 'Backend now runs in Electron - use npm run dev instead'",

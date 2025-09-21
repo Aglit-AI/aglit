@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getApiUrl } from '../config/api';
+import api from '../services/api';
 
 interface ToolsStore {
   enabledTools: Set<string>;
@@ -33,13 +33,10 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
 
   initializeFromConfig: async () => {
     try {
-      const response = await fetch(getApiUrl('/tools/available'));
-      if (response.ok) {
-        const data = await response.json();
-        // Use all available tools as default enabled tools
-        const alltoolIds = data.tools?.map((tool: any) => tool.id) || [];
-        set({ enabledTools: new Set(alltoolIds) });
-      }
+      const data = await api.call({ method: 'GET', path: '/tools/available' });
+      // Use all available tools as default enabled tools
+      const alltoolIds = data.tools?.map((tool: any) => tool.id) || [];
+      set({ enabledTools: new Set(alltoolIds) });
     } catch (error) {
       console.warn('Failed to load tools config, using defaults:', error);
       // Keep current default if fetch fails

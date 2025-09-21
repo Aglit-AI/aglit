@@ -1,5 +1,4 @@
 import { AgentToolContext, ToolName } from '../../../shared/types/agent-types';
-import { getApiUrl } from '../../config/api';
 import api from '../../services/api';
 import { useAgentStore } from '../agentStore';
 import { useChatStateStore } from '../chatStateStore';
@@ -247,18 +246,19 @@ export class MessageStreamHandler {
               chatId: targetChatId,
               agentId,
             };
-            const res = await fetch(getApiUrl(`/agents/${agentId}/tools/execute`), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(body),
-            });
-            if (!res.ok) {
-              console.warn('Headless tool execution failed:', res.status, res.statusText);
+            let mcpResult;
+            try {
+              const data = await api.call({
+                method: 'POST',
+                path: `/agents/${agentId}/tools/execute`,
+                body
+              });
+              mcpResult = data?.result || data; // normalize
+            } catch (error) {
+              console.warn('Headless tool execution failed:', error);
               useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
               continue;
             }
-            const data = await res.json();
-            const mcpResult = data?.result || data; // normalize
 
             // Envelope the hidden tool message
             const hiddenEnvelope = JSON.stringify(

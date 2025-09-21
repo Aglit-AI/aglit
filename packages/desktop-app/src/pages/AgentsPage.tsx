@@ -512,7 +512,7 @@ export function AgentsPage() {
     const fetchInstallationInfo = async () => {
       try {
         setInstallationInfo({ loading: true });
-        const response = await api.get('/installation-info');
+        const response = await api.call({ method: 'GET', path: '/system/installation-info' });
 
         if (response.success && response.installation) {
           setInstallationInfo({

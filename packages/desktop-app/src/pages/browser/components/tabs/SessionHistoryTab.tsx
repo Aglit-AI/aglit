@@ -1,5 +1,6 @@
 import React from 'react';
 import { Clock, Globe } from 'lucide-react';
+import { typography } from '../../../../components/layouts';
 
 interface BrowserProfile {
   id: string;
@@ -47,21 +48,21 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   ];
 
   return (
-    <div className="p-6">
-      <div className="space-y-6">
+    <div className={typography.container}>
+      <div className={typography.section}>
         <div>
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4 flex items-center gap-2">
+          <h3 className={typography.sectionHeader}>
             <Clock size={20} className="text-purple-500" />
             Session History
           </h3>
 
           {sessions.length === 0 ? (
-            <div className="text-center py-12">
-              <Clock className="w-12 h-12 text-neutral-400 mx-auto mb-4" />
-              <h4 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+            <div className={typography.emptyState.container}>
+              <Clock className={typography.emptyState.icon} />
+              <h4 className={typography.emptyState.title}>
                 No Sessions Yet
               </h4>
-              <p className="text-neutral-600 dark:text-neutral-400">
+              <p className={typography.emptyState.description}>
                 This browser profile has not been used yet. Launch it to start your first session.
               </p>
             </div>
@@ -70,42 +71,44 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               {sessions.map(session => (
                 <div
                   key={session.id}
-                  className="flex items-center gap-4 p-4 border border-neutral-200 dark:border-neutral-700 rounded-lg"
+                  className={typography.cardBordered}
                 >
-                  <div className={`p-2 rounded-lg ${
-                    session.status === 'active'
-                      ? 'bg-green-100 dark:bg-green-900/20'
-                      : 'bg-neutral-100 dark:bg-neutral-800'
-                  }`}>
-                    <Globe className={`w-5 h-5 ${
+                  <div className="flex items-center gap-4">
+                    <div className={`p-2 rounded-lg ${
                       session.status === 'active'
-                        ? 'text-green-600 dark:text-green-400'
-                        : 'text-neutral-600 dark:text-neutral-400'
-                    }`} />
-                  </div>
+                        ? 'bg-green-100 dark:bg-green-900/20'
+                        : 'bg-neutral-100 dark:bg-neutral-800'
+                    }`}>
+                      <Globe className={`w-5 h-5 ${
+                        session.status === 'active'
+                          ? 'text-green-600 dark:text-green-400'
+                          : 'text-neutral-600 dark:text-neutral-400'
+                      }`} />
+                    </div>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">
-                        {session.status === 'active' ? 'Active Session' : 'Previous Session'}
-                      </span>
-                      {session.status === 'active' && (
-                        <span className="px-2 py-1 bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-xs rounded-full">
-                          Live
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={typography.fieldValueEmphasized}>
+                          {session.status === 'active' ? 'Active Session' : 'Previous Session'}
                         </span>
-                      )}
+                        {session.status === 'active' && (
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}>
+                            Live
+                          </span>
+                        )}
+                      </div>
+                      <div className={`${typography.small} mt-1`}>
+                        Started {formatRelativeTime(session.startTime)}
+                      </div>
+                      <div className={`${typography.codeInline} mt-1`}>
+                        {session.url}
+                      </div>
                     </div>
-                    <div className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                      Started {formatRelativeTime(session.startTime)}
-                    </div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-500 mt-1 font-mono">
-                      {session.url}
-                    </div>
-                  </div>
 
-                  <div className="text-right">
-                    <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      {session.duration}
+                    <div className="text-right">
+                      <div className={typography.fieldValueEmphasized}>
+                        {session.duration}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -115,23 +118,23 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         </div>
 
         <div>
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+          <h3 className={typography.subsectionHeader}>
             Usage Statistics
           </h3>
           <div className="grid grid-cols-2 gap-4">
-            <div className="bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
-              <div className="text-sm text-neutral-600 dark:text-neutral-400">Total Sessions</div>
-              <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mt-1">
+            <div className={typography.card}>
+              <div className={typography.small}>Total Sessions</div>
+              <div className={typography.largeValue}>
                 {sessions.length}
               </div>
             </div>
-            <div className="bg-neutral-50 dark:bg-neutral-700/50 p-4 rounded-lg">
-              <div className="text-sm text-neutral-600 dark:text-neutral-400">Current Status</div>
-              <div className="text-lg font-medium mt-1">
+            <div className={typography.card}>
+              <div className={typography.small}>Current Status</div>
+              <div className={typography.mediumValue}>
                 {item.isActive ? (
-                  <span className="text-green-600 dark:text-green-400">Active</span>
+                  <span className={typography.status.success}>Active</span>
                 ) : (
-                  <span className="text-neutral-500">Inactive</span>
+                  <span className={typography.status.neutral}>Inactive</span>
                 )}
               </div>
             </div>

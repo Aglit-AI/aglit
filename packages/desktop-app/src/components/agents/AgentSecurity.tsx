@@ -60,7 +60,7 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResponse = await api.listTerminalProfiles();
+        const terminalResponse = await api.call({ method: 'GET', path: '/terminals/profiles' });
         setTerminalProfiles(terminalResponse.profiles || []);
       } catch (terminalError: any) {
         // Silently handle 404 - terminal profiles feature not implemented yet

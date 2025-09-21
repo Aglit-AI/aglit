@@ -11,8 +11,7 @@ import {
   AgentToolsResponse,
   ToolName,
 } from '../../shared/types/agent-types';
-import { getApiUrl } from '../config/api';
-import { makeRequest as utilsMakeRequest } from '../utils/toolUtils';
+import api from '../services/api';
 
 // Query keys for caching
 export const agentKeys = {
@@ -23,21 +22,25 @@ export const agentKeys = {
   detail: (id: string) => [...agentKeys.details(), id] as const,
 };
 
-// Helper function to make HTTP requests
-const makeRequest = async (url: string, options?: RequestInit) => {
-  const response = await fetch(getApiUrl(url), {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
-    ...options,
-  });
+// Helper function to make unified API requests
+const callApi = async <T = any>(url: string, options?: RequestInit): Promise<T> => {
+  const method = (options?.method || 'GET').toUpperCase();
+  const rawBody = options?.body;
+  let body: unknown;
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+  if (typeof rawBody === 'string') {
+    body = rawBody ? JSON.parse(rawBody) : undefined;
+  } else if (rawBody === undefined) {
+    body = undefined;
+  } else {
+    body = rawBody;
   }
 
-  return response.json();
+  if (body instanceof FormData) {
+    throw new Error('callApi does not support FormData bodies');
+  }
+
+  return api.call<T>({ method, path: url, body });
 };
 
 // Hook to get all agents with caching
@@ -45,7 +48,7 @@ export function useAgents() {
   return useQuery({
     queryKey: agentKeys.lists(),
     queryFn: async (): Promise<AgentConfig[]> => {
-      const response = await makeRequest('/agents');
+      const response = await callApi<{ agents: AgentConfig[] }>('/agents');
       return response.agents;
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
@@ -64,7 +67,7 @@ export function useUpdateAgent() {
       agentId: string;
       updates: Partial<AgentConfig>;
     }): Promise<AgentConfig> => {
-      return await makeRequest(`/agents/${agentId}`, {
+      return await callApi<AgentConfig>(`/agents/${agentId}`, {
         method: 'PUT',
         body: JSON.stringify(updates),
       });
@@ -84,7 +87,7 @@ export function useGetAgent(agentId: string) {
   return useQuery({
     queryKey: agentKeys.detail(agentId),
     queryFn: async (): Promise<AgentConfig> => {
-      return await makeRequest(`/agents/${agentId}`);
+      return await callApi<AgentConfig>(`/agents/${agentId}`);
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!agentId, // Only run if agentId is provided
@@ -109,13 +112,13 @@ export function useUpdateAgentTools() {
       try {
         setLoading(true);
         setError(null);
-        const response = (await utilsMakeRequest(`/agents/${agentId}`, {
+        const response = await callApi<AgentConfig>(`/agents/${agentId}`, {
           method: 'PUT',
           body: JSON.stringify({
             toolIds,
             agentSpecificToolContext,
           }),
-        })) as AgentConfig;
+        });
         return response;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
@@ -151,7 +154,7 @@ export function useExecuteAgentTool() {
           userId,
         };
 
-        const response = await utilsMakeRequest(`/agents/agents/${agentId}/execute`, {
+        const response = await callApi(`/agents/agents/${agentId}/execute`, {
           method: 'POST',
           body: JSON.stringify(requestBody),
         });
@@ -186,7 +189,7 @@ export function useGetAgentTools() {
         setLoading(true);
         setError(null);
         // Use the agent endpoint to get complete agent data including tools
-        const response = (await utilsMakeRequest(`/agents/${agentId}`)) as any;
+        const response = await callApi<any>(`/agents/${agentId}`);
         const tools = response.tools || [];
         setAgentTools(tools.map((t: any) => t.name || t.id));
         return tools;
@@ -218,9 +221,9 @@ export function useGetAgentContexts() {
     try {
       setLoading(true);
       setError(null);
-      const response = (await utilsMakeRequest(
+      const response = await callApi<AgentContextsResponse>(
         `/agents/${agentId}/contexts`
-      )) as AgentContextsResponse;
+      );
       const contexts = response.contexts || {};
       setAgentContexts(contexts);
       return contexts;

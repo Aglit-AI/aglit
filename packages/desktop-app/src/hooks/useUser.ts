@@ -10,8 +10,16 @@ import {
   UserToolsResponse,
 } from '../../shared/types/agent-types';
 import { MCPTool } from '../types/toolTypes';
-import { makeRequest, normalizeToolObject } from '../utils/toolUtils';
+import api from '../services/api';
 import { useGetAgent } from './useAgents';
+
+const normalizeToolObject = (tool: any): MCPTool => {
+  return {
+    ...tool,
+    id: tool.id || tool.name,
+    name: tool.name || tool.id,
+  };
+};
 
 // ============================================================================
 // User Tools Hook
@@ -25,9 +33,10 @@ export function useGetUserTools() {
     try {
       setLoading(true);
       setError(null);
-      const response = (await makeRequest(
-        `/agents/users/tools?userId=${userId}`
-      )) as UserToolsResponse;
+      const response = await api.call<UserToolsResponse>({
+        method: 'GET',
+        path: `/agents/users/tools?userId=${userId}`,
+      });
       return response;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -62,7 +71,10 @@ export function useAllTools() {
       // Always get all available tools from the system
       console.log('🔧 [useAllTools] Getting all available tools from system');
       const path = '/user/tools';
-      const response = (await makeRequest(path)) as AllToolsResponse;
+      const response = await api.call<AllToolsResponse>({
+        method: 'GET',
+        path,
+      });
       // Handle both old and new response formats
       const rawTools = response.tools || response.availableTools || [];
       // API should provide id already, but fallback to name if needed for backwards compatibility
@@ -82,7 +94,10 @@ export function useAllTools() {
   > => {
     try {
       setError(null);
-      const response = (await makeRequest('/tools/categories')) as ToolCategoriesResponse;
+      const response = await api.call<ToolCategoriesResponse>({
+        method: 'GET',
+        path: '/tools/categories',
+      });
       setCategories(response.categories);
       return response.categories;
     } catch (err: unknown) {
@@ -95,7 +110,10 @@ export function useAllTools() {
     async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
       try {
         setError(null);
-        const response = (await makeRequest(`/tools/available`)) as AvailableToolsResponse;
+        const response = await api.call<AvailableToolsResponse>({
+          method: 'GET',
+          path: '/tools/available',
+        });
         const available = (response.tools || response.availableTools || []).map(
           normalizeToolObject
         );

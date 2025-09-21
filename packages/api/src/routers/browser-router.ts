@@ -109,21 +109,18 @@ export function createBrowserRouter(deps: BrowserRouterDependencies, config?: Ba
       path: '/profiles/:profileId',
       method: 'GET',
       handler: getProfileHandler,
-      ipcChannel: 'getBrowserProfile'
     },
     // POST /browser/profiles/<profile-id> (create or update)
     {
       path: '/profiles/:profileId',
       method: 'POST',
       handler: createOrUpdateProfileHandler,
-      ipcChannel: 'createOrUpdateBrowserProfile'
     },
     // POST /browser/profiles (create with auto-generated ID)
     {
       path: '/profiles',
       method: 'POST',
       handler: createProfileHandler,
-      ipcChannel: 'createBrowserProfile'
     }
   ]);
 

@@ -1,17 +1,166 @@
 import { useCallback, useState } from 'react';
 
+import jsonic from 'jsonic';
+
 import { JSONRPCResponse } from '../../shared/types/api';
-import { getApiUrl } from '../config/api';
 import api from '../services/api';
 import { useChatStateStore } from '../stores/chatStateStore';
+import { useMessageStore } from '../stores/messageStore';
 import { ToolExecutionResult } from '../types/toolTypes';
-import {
-  findCachedToolResult,
-  handleChatContextUpdate,
-  handleFileNotFoundError,
-  handleScopeError,
-  makeRequest,
-} from '../utils/toolUtils';
+
+// Helper function to handle scope-related errors
+function handleScopeError(error: any): JSONRPCResponse | null {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'details' in error &&
+    error.details &&
+    typeof error.details === 'object' &&
+    'error' in error.details &&
+    (error.details as any).error === 'SCOPE_REQUIRED'
+  ) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32004,
+        message: 'Authentication required',
+        data: {
+          requiredScope: (error.details as any).requiredScope,
+          providerId: (error.details as any).providerId,
+          authUrl: (error.details as any).authUrl,
+        },
+      },
+    };
+  }
+
+  if (error instanceof Error && error.message && error.message.startsWith('SCOPE_REQUIRED:')) {
+    const requiredScope = error.message.split(':')[1];
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32004,
+        message: `This tool requires the '${requiredScope}' scope. Please re-authenticate to grant access.`,
+        data: {
+          requiredScope,
+          providerId: 'google',
+          authUrl: '',
+        },
+      },
+    };
+  }
+
+  return null;
+}
+
+// Utility function to handle file not found errors for Google Drive tools
+function handleFileNotFoundError(
+  error: any,
+  toolName: string,
+  args: Record<string, unknown>,
+  chatId?: string
+): void {
+  if (!chatId) return;
+
+  const isGoogleDriveTool =
+    toolName === 'google_drive_read_file' || toolName === 'google_drive_write_file';
+  const message = (error instanceof Error ? error.message : error?.message) || '';
+  const hasFileNotFoundError = message.includes('File not found');
+
+  if (isGoogleDriveTool && hasFileNotFoundError) {
+    const fileId = args.fileIds
+      ? Array.isArray(args.fileIds)
+        ? args.fileIds.join(', ')
+        : args.fileIds
+      : args.fileId || 'unknown';
+
+    const { sendMessage } = useMessageStore.getState();
+    sendMessage({
+      chatId,
+      from: { name: 'System', id: 'system' },
+      to: { name: 'Assistant', id: 'assistant' },
+      content: `The file ID "${fileId}" is invalid or the file cannot be found. Please check the file ID and try again with the correct ID from a google_drive_list search.`,
+      type: 'system',
+      isHiddenFromUser: true,
+    }).catch(err => {
+      console.warn('Failed to send hidden file not found message:', err);
+    });
+  }
+}
+
+// Handle chat context updates when backend notifies about changes
+async function handleChatContextUpdate(updatedContext: any, chatStateStore: any): Promise<void> {
+  if (!updatedContext.chatId || !updatedContext.hasContextVariables) return;
+
+  console.log(
+    `🔄 [CHAT UPDATE] Received updated context notification for chat ${updatedContext.chatId}:`,
+    {
+      hasContextVariables: updatedContext.hasContextVariables,
+      variableCount: updatedContext.variableNames?.length || 0,
+      vectorSetCount: updatedContext.vectorSetIds?.length || 0,
+    }
+  );
+
+  console.log(
+    `🔄 [CHAT RELOAD] Triggering chat reload for ${updatedContext.chatId} to get updated variables`
+  );
+
+  try {
+    const result = await api.call<any>({ method: 'GET', path: `/chats/${updatedContext.chatId}` });
+    if (result?.chat && result.chat.contextVariables) {
+      console.log(
+        `✅ [CHAT RELOAD] Loaded updated chat with ${Object.keys(result.chat.contextVariables).length} variables`
+      );
+      chatStateStore.getState().updateChat(updatedContext.chatId, result.chat);
+      return;
+    }
+  } catch (err) {
+    console.warn('Failed to reload specific chat:', err);
+  }
+
+  chatStateStore.getState().listChats();
+}
+
+// Helper function to check if a tool with the same name and arguments has been executed in the chat
+function findCachedToolResult(
+  chatId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  chatStateStore?: any
+): ToolExecutionResult | null {
+  if (!chatStateStore) {
+    return null;
+  }
+
+  try {
+    const chatState = chatStateStore.getState();
+    const chat = chatState.chats.find((c: any) => c.id === chatId);
+
+    if (!chat) return null;
+
+    for (const message of chat.messages) {
+      if (message.type === 'tool') {
+        try {
+          const toolResult = jsonic(message.content);
+
+          if (toolResult.toolName === toolName && toolResult.arguments) {
+            if (JSON.stringify(toolResult.arguments) === JSON.stringify(args)) {
+              console.log(`🔄 [CACHE] Found cached result for ${toolName}:`, toolResult.result);
+              return toolResult.result as ToolExecutionResult;
+            }
+          }
+        } catch {
+        }
+      }
+    }
+
+    return null;
+  } catch (error) {
+    console.warn('Error checking cached tool results:', error);
+    return null;
+  }
+}
 
 // Hook for tool execution
 export function useToolExecution() {
@@ -59,13 +208,11 @@ export function useToolExecution() {
           body: requestBody,
         });
 
-        const response = (await makeRequest(
-          `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
-          {
-            method: 'POST',
-            body: JSON.stringify(requestBody),
-          }
-        )) as JSONRPCResponse;
+        const response = await api.call<JSONRPCResponse>({
+          method: 'POST',
+          path: `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
+          body: requestBody,
+        });
 
         console.log('🔍 [USETOOLS-DEBUG] Raw response:', response);
 
@@ -176,33 +323,25 @@ export function useToolExecution() {
           },
         };
 
-        const executeUrl = getApiUrl(
-          `/agents/${agentId || 'executive-assistant-default'}/tools/execute`
-        );
-
         console.log(`🔧 [TOOL-EXECUTION] Calling tool: ${toolName}`, {
-          url: executeUrl,
+          url: `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
           body: mcpRequestBody,
         });
 
-        const response = await fetch(executeUrl, {
+        const response = await api.call<Response>({
           method: 'POST',
+          path: `/agents/${agentId || 'executive-assistant-default'}/tools/execute`,
+          body: mcpRequestBody,
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(mcpRequestBody),
+          rawResponse: true,
         });
 
         console.log(`🔧 [TOOL-EXECUTION] Response status: ${response.status}`, {
           ok: response.ok,
           statusText: response.statusText,
         });
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error(`🔧 [TOOL-EXECUTION] Error response:`, errorText);
-          throw new Error(`HTTP ${response.status}: ${response.statusText} - ${errorText}`);
-        }
 
         if (!response.body) {
           throw new Error('No response body for streaming request');

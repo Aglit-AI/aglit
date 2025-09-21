@@ -3,9 +3,10 @@ import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
 import { HardDrive, Upload, Settings } from 'lucide-react';
-import { getApiUrl } from '@/config/api';
 
 import { useEffect, useMemo, useState } from 'react';
+
+import api from '@/services/api';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -31,19 +32,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   useEffect(() => {
     const checkRemoteStatus = async () => {
       try {
-        const response = await fetch(`${getApiUrl()}/agent-remote/status`);
-        if (response.ok) {
-          const data = await response.json();
-          const statusMap: Record<string, boolean> = {};
-          if (data.agents && Array.isArray(data.agents)) {
-            data.agents.forEach((agent: any) => {
-              if (agent.agentId && agent.status === 'active') {
-                statusMap[agent.agentId] = true;
-              }
-            });
-          }
-          setRemoteConfigStatus(statusMap);
+        const data = await api.call<{
+          agents?: Array<{ id?: string; remoteAccessEnabled?: boolean }>;
+        }>({
+          method: 'GET',
+          path: '/agents',
+        });
+
+        const statusMap: Record<string, boolean> = {};
+        if (data.agents && Array.isArray(data.agents)) {
+          data.agents.forEach(agent => {
+            if (agent.id && agent.remoteAccessEnabled) {
+              statusMap[agent.id] = true;
+            }
+          });
         }
+        setRemoteConfigStatus(statusMap);
       } catch (error) {
         console.error('Failed to check remote status:', error);
       }

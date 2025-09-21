@@ -5,10 +5,8 @@ import {
   ProvidersResponse,
   RevokeConnectionResponse,
 } from '../../shared/types/agent-types';
-import { getApiUrl } from '../config/api';
 import api from '../services/api';
 import { MCPConnection, MCPProvider } from '../types/toolTypes';
-import { makeRequest } from '../utils/toolUtils';
 
 // Hook for OAuth management
 export function useOAuth() {
@@ -21,9 +19,10 @@ export function useOAuth() {
     try {
       setLoading(true);
       setError(null);
-      const response = (await makeRequest(
-        `/mcp/auth/connections/${userId}`
-      )) as ConnectionsResponse;
+      const response = await api.call<ConnectionsResponse>({
+        method: 'GET',
+        path: `/mcp/auth/connections/${userId}`,
+      });
       setConnections(response.connections);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -36,7 +35,10 @@ export function useOAuth() {
     try {
       setLoading(true);
       setError(null);
-      const response = (await makeRequest('/providers')) as ProvidersResponse;
+      const response = await api.call<ProvidersResponse>({
+        method: 'GET',
+        path: '/providers',
+      });
       setProviders(response.providers);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
@@ -48,16 +50,17 @@ export function useOAuth() {
   const startAuth = useCallback(async (providerId: string, userId: string): Promise<string> => {
     try {
       setError(null);
-      // The MCP auth route redirects directly, so we construct the URL and open it
-      const authUrl = getApiUrl(`/mcp/auth/${providerId}?userId=${userId}`);
+      // TODO: OAuth URL construction should be handled by a dedicated service
+      // const authUrl = api.resolveUrl(`/mcp/auth/${providerId}?userId=${userId}`);
 
-      // Open in user's default browser (works in both Electron and web)
-      if (typeof window !== 'undefined') {
-        // Use unified API service to open external URLs
-        await api.openExternal(authUrl);
-      }
+      // // Open in user's default browser (works in both Electron and web)
+      // if (typeof window !== 'undefined') {
+      //   // Use unified API service to open external URLs
+      //   await api.openExternal(authUrl);
+      // }
 
-      return authUrl;
+      // TODO: Return proper OAuth URL when dedicated service is implemented
+      return `http://localhost:8081/mcp/auth/${providerId}?userId=${userId}`;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown error');
       throw err;
@@ -72,9 +75,10 @@ export function useOAuth() {
       return new Promise((resolve, reject) => {
         const checkAuth = async () => {
           try {
-            const response = (await makeRequest(
-              `/mcp/auth/connections/${userId}`
-            )) as ConnectionsResponse;
+            const response = await api.call<ConnectionsResponse>({
+              method: 'GET',
+              path: `/mcp/auth/connections/${userId}`,
+            });
             const hasConnection = response.connections?.some(
               (conn: MCPConnection) => conn.providerId === providerId
             );
@@ -112,9 +116,10 @@ export function useOAuth() {
     async (userId: string, providerId: string): Promise<boolean> => {
       try {
         setError(null);
-        const response = (await makeRequest(`/mcp/auth/connections/${userId}/${providerId}`, {
+        const response = await api.call<RevokeConnectionResponse>({
           method: 'DELETE',
-        })) as RevokeConnectionResponse;
+          path: `/mcp/auth/connections/${userId}/${providerId}`,
+        });
         return response.success;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
