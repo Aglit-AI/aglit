@@ -7,6 +7,7 @@ import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { ImplementationTab } from '../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../components/tools/tabs/OutputStructureTab';
+import { ToolTestModal } from '../components/tools/ToolTestModal';
 import {
   CustomToolType,
   ToolFormErrors,
@@ -113,6 +114,7 @@ export function ToolsPage() {
   const [validationErrors, setValidationErrors] = useState<ToolFormErrors>({});
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [isTestModalOpen, setIsTestModalOpen] = useState(false);
 
   const loadAllTools = async () => {
     try {
@@ -404,29 +406,38 @@ export function ToolsPage() {
   };
 
   const handleTestTool = async (toolId: string) => {
-    console.log('Testing tool:', toolId);
+    setIsTestModalOpen(true);
+  };
 
-    setIsTesting(true);
-    setTestResult(null);
+  const handleExecuteToolFromModal = async (tool: any, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => {
+    console.log('Executing tool:', tool.name, 'with params:', parameters, 'browser profile:', browserProfileId, 'terminal profile:', terminalProfileId);
 
     try {
       // Use root agent to execute the tool
+      const body: any = {
+        params: {
+          name: tool.id,
+          arguments: parameters
+        }
+      };
+
+      // Add profile information if provided
+      if (browserProfileId || terminalProfileId) {
+        body.profiles = {};
+        if (browserProfileId) body.profiles.browser = browserProfileId;
+        if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+      }
+
       const data = await api.call({
         method: 'POST',
         path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: toolId,
-            arguments: {} // Empty test arguments - can be enhanced later
-          }
-        },
+        body
       });
-      setTestResult(JSON.stringify(data, null, 2));
-      setIsTesting(false);
+
+      return data;
     } catch (testErr) {
       console.error('Tool test failed:', testErr);
-      setTestResult(`Failed to execute tool test: ${testErr}`);
-      setIsTesting(false);
+      throw testErr;
     }
   };
 
@@ -661,6 +672,21 @@ export function ToolsPage() {
           emptyStateDescription="Choose a tool from the list to view details"
         />
       </TwoPaneLayout>
+
+      {/* Test Tool Modal */}
+      <ToolTestModal
+        tool={selectedTool ? {
+          id: selectedTool.id,
+          name: selectedTool.name,
+          description: selectedTool.description || '',
+          category: selectedTool.category || 'custom',
+          providerId: selectedTool.providerId || '',
+          inputSchema: selectedTool.inputSchema
+        } : null}
+        isOpen={isTestModalOpen}
+        onClose={() => setIsTestModalOpen(false)}
+        onExecuteTool={handleExecuteToolFromModal}
+      />
     </div>
   );
 }

@@ -1,16 +1,31 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-import { Code, Play, X } from 'lucide-react';
+import { Code, Play, X, Terminal, Globe } from 'lucide-react';
 
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { MCPTool } from '../../types/toolTypes';
+import api from '../../hooks/api';
+
+interface BrowserProfile {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+}
+
+interface TerminalProfile {
+  id: string;
+  name: string;
+  description: string;
+  isActive?: boolean;
+}
 
 interface ToolTestModalProps {
   tool: MCPTool | null;
   isOpen: boolean;
   onClose: () => void;
-  onExecuteTool: (tool: MCPTool, parameters: Record<string, any>) => Promise<any>;
+  onExecuteTool: (tool: MCPTool, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => Promise<any>;
   chatId?: string; // Optional chat context for variable substitution
 }
 
@@ -25,11 +40,57 @@ export function ToolTestModal({
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
+  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
+  const [selectedBrowserProfile, setSelectedBrowserProfile] = useState<string>('');
+  const [selectedTerminalProfile, setSelectedTerminalProfile] = useState<string>('');
+  const [loadingProfiles, setLoadingProfiles] = useState(false);
 
   // Get chat context for variable substitution
   const { chats } = useChatStateStore();
   const chat = chatId ? chats.find(c => c.id === chatId) : undefined;
   const { substituteVariables, hasVariables } = useVariableSubstitution(chat);
+
+  // Load browser and terminal profiles
+  useEffect(() => {
+    if (isOpen) {
+      loadProfiles();
+    }
+  }, [isOpen]);
+
+  const loadProfiles = async () => {
+    setLoadingProfiles(true);
+    try {
+      // Load browser profiles
+      const browserData = await api.call({
+        method: 'GET',
+        path: '/browser-profiles'
+      });
+      setBrowserProfiles(browserData.profiles || []);
+
+      // Load terminal profiles
+      const terminalData = await api.call({
+        method: 'GET',
+        path: '/terminals/profiles'
+      });
+      setTerminalProfiles(terminalData.profiles || []);
+
+      // Set default selections to active profiles if available
+      const activeBrowser = browserData.profiles?.find((p: BrowserProfile) => p.isActive);
+      if (activeBrowser) {
+        setSelectedBrowserProfile(activeBrowser.id);
+      }
+
+      const activeTerminal = terminalData.profiles?.find((p: TerminalProfile) => p.isActive);
+      if (activeTerminal) {
+        setSelectedTerminalProfile(activeTerminal.id);
+      }
+    } catch (err) {
+      console.error('Failed to load profiles:', err);
+    } finally {
+      setLoadingProfiles(false);
+    }
+  };
 
   // Generate example parameters based on tool schema
   const getExampleParameters = (tool: MCPTool): Record<string, any> => {
@@ -93,6 +154,21 @@ export function ToolTestModal({
     }
   }, [tool, isOpen]);
 
+  const isToolBrowserRelated = (tool: MCPTool): boolean => {
+    return tool.category === 'browser' ||
+           tool.providerId?.includes('browser') ||
+           tool.name.includes('browse') ||
+           tool.id.includes('browse');
+  };
+
+  const isToolTerminalRelated = (tool: MCPTool): boolean => {
+    return tool.category === 'terminal' ||
+           tool.providerId?.includes('terminal') ||
+           tool.name.includes('terminal') ||
+           tool.id.includes('terminal') ||
+           tool.name.includes('execute');
+  };
+
   const handleExecute = async () => {
     if (!tool) return;
 
@@ -100,7 +176,12 @@ export function ToolTestModal({
     setError(null);
 
     try {
-      const result = await onExecuteTool(tool, parameters);
+      const result = await onExecuteTool(
+        tool,
+        parameters,
+        selectedBrowserProfile || undefined,
+        selectedTerminalProfile || undefined
+      );
       setResult(result);
     } catch (err: any) {
       setError(err.message || 'Failed to execute tool');
@@ -153,6 +234,75 @@ export function ToolTestModal({
                   )}
                 </div>
               </div>
+
+              {/* Profile Selection */}
+              {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
+                <div className="border border-warm-200 rounded-lg p-4 bg-warm-25">
+                  <h3 className="font-semibold text-warm-900 mb-3">Profile Selection</h3>
+                  <div className="space-y-4">
+                    {isToolBrowserRelated(tool) && (
+                      <div>
+                        <label className="block text-sm font-medium text-warm-700 mb-2">
+                          <Globe size={16} className="inline mr-1" />
+                          Browser Profile
+                        </label>
+                        <select
+                          value={selectedBrowserProfile}
+                          onChange={(e) => setSelectedBrowserProfile(e.target.value)}
+                          className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                          disabled={loadingProfiles}
+                        >
+                          <option value="">Default Browser Profile</option>
+                          {browserProfiles.map((profile) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedBrowserProfile && (
+                          <p className="text-xs text-warm-500 mt-1">
+                            {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {isToolTerminalRelated(tool) && (
+                      <div>
+                        <label className="block text-sm font-medium text-warm-700 mb-2">
+                          <Terminal size={16} className="inline mr-1" />
+                          Terminal Profile
+                        </label>
+                        <select
+                          value={selectedTerminalProfile}
+                          onChange={(e) => setSelectedTerminalProfile(e.target.value)}
+                          className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                          disabled={loadingProfiles}
+                        >
+                          <option value="">Default Terminal Profile</option>
+                          {terminalProfiles.map((profile) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedTerminalProfile && (
+                          <p className="text-xs text-warm-500 mt-1">
+                            {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {loadingProfiles && (
+                      <div className="text-sm text-warm-600 flex items-center">
+                        <div className="animate-spin h-4 w-4 border-2 border-warm-300 border-t-warm-600 rounded-full mr-2"></div>
+                        Loading profiles...
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Parameters */}
               <div>
