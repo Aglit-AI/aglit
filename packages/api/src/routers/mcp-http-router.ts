@@ -690,6 +690,12 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         case 'prompts/list': {
           return respond({ prompts: [] });
         }
+        case 'logging/setLevel': {
+          // Accept but ignore logging level changes (MCP Inspector compatibility)
+          const level = payload.params?.level || 'info';
+          console.log(`🔍 [MCP] Logging level set to: ${level} (ignored for compatibility)`);
+          return respond({});
+        }
         default: {
           // Notifications we silently ignore
           if (!hasId) {
@@ -712,7 +718,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * Validates OAuth access tokens and enforces email whitelist
    * Note: Discovery and OAuth endpoints are public and don't require tokens
    */
-  const validateMCPToken = (req: any, res: Response, next: any) => {
+  const validateMCPToken = async (req: any, res: Response, next: any) => {
     // Allow initialize method without authentication (MCP spec requirement)
     if (req.body?.method === 'initialize') {
       console.log('🔓 [MCP] Allowing unauthenticated initialize method');
@@ -753,6 +759,23 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         hasHeader: !!authHeader,
         headerStart: authHeader ? authHeader.substring(0, 10) + '...' : 'None'
       });
+      // Add WWW-Authenticate header for OAuth auto-detection
+      const agentId = await getResolvedAgentId(req);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+
+      let baseUrl = process.env.OAUTH_BASE_URL;
+      if (!baseUrl) {
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        } else {
+          const host = req.get('host') || 'localhost:8081';
+          const protocol = host.includes('.aglit.ai') ? 'https' : (req.protocol || 'http');
+          baseUrl = `${protocol}://${host}`;
+        }
+      }
+
+      res.set('WWW-Authenticate', `Bearer realm="MCP Server", authorization_uri="${baseUrl}/oauth/authorize", token_endpoint="${baseUrl}/oauth/token", registration_endpoint="${baseUrl}/register"`);
       return res.status(401).json({
         error: 'invalid_token',
         error_description: 'Missing or invalid access token'
@@ -780,6 +803,24 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       } else {
         console.log('❌ [OAuth Middleware] Token not found in store');
       }
+
+      // Get baseUrl for WWW-Authenticate header
+      const agentId = await getResolvedAgentId(req);
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+
+      let baseUrl = process.env.OAUTH_BASE_URL;
+      if (!baseUrl) {
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        } else {
+          const host = req.get('host') || 'localhost:8081';
+          const protocol = host.includes('.aglit.ai') ? 'https' : (req.protocol || 'http');
+          baseUrl = `${protocol}://${host}`;
+        }
+      }
+
+      res.set('WWW-Authenticate', `Bearer realm="MCP Server", authorization_uri="${baseUrl}/oauth/authorize", token_endpoint="${baseUrl}/oauth/token", registration_endpoint="${baseUrl}/register"`);
       return res.status(401).json({
         error: 'invalid_token',
         error_description: 'Expired or invalid access token'
@@ -1374,7 +1415,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         } else {
           // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
           const host = req.get('host') || 'localhost:8081';
-          const protocol = host.includes('.aglit.ai') ? 'https' : req.protocol;
+          const protocol = host.includes('.aglit.ai') ? 'https' : (req.protocol || 'http');
           baseUrl = `${protocol}://${host}`;
         }
       }
@@ -1445,7 +1486,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         } else {
           // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
           const host = req.get('host') || 'localhost:8081';
-          const protocol = host.includes('.aglit.ai') ? 'https' : req.protocol;
+          const protocol = host.includes('.aglit.ai') ? 'https' : (req.protocol || 'http');
           baseUrl = `${protocol}://${host}`;
         }
       }
@@ -1507,6 +1548,23 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         });
       }
 
+      // Get the proper subdomain hash from remote access service
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+
+      let baseUrl = process.env.OAUTH_BASE_URL;
+      if (!baseUrl) {
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          // Use the proper hashed subdomain URL
+          baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        } else {
+          // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
+          const host = req.get('host') || 'localhost:8081';
+          const protocol = host.includes('.aglit.ai') ? 'https' : (req.protocol || 'http');
+          baseUrl = `${protocol}://${host}`;
+        }
+      }
+
       // Build tools list to determine capabilities
       const { tools } = await buildToolList(agentId);
 
@@ -1550,8 +1608,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         // Endpoints for discovery
         endpoints: {
           tools: '/tools',
-          mcp: '/mcp',
+          mcp: '/',
           oauth: '/oauth/authorize'
+        },
+
+        // OAuth discovery links for Claude.ai compatibility
+        oauth: {
+          authorization_endpoint: `${baseUrl}/oauth/authorize`,
+          token_endpoint: `${baseUrl}/oauth/token`,
+          registration_endpoint: `${baseUrl}/register`,
+          discovery_endpoint: `${baseUrl}/.well-known/oauth-authorization-server`
         }
       };
 
@@ -1960,7 +2026,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
           error_description: 'Agent ID could not be resolved from request'
         });
       }
-      const {
+      let {
         grant_type,
         code,
         client_id,
@@ -1971,11 +2037,29 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         resource // RFC 8707 Resource Indicators
       } = req.body;
 
+      // Extract client credentials from Authorization header if not in body (RFC 6749 Section 2.3.1)
+      if (!client_id || !client_secret) {
+        const authHeader = req.get('Authorization');
+        if (authHeader && authHeader.startsWith('Basic ')) {
+          try {
+            const credentials = Buffer.from(authHeader.slice(6), 'base64').toString('utf-8');
+            const [extractedClientId, extractedClientSecret] = credentials.split(':', 2);
+            if (extractedClientId && extractedClientSecret) {
+              client_id = client_id || extractedClientId;
+              client_secret = client_secret || extractedClientSecret;
+            }
+          } catch (error) {
+            console.log(`🔄 [TOKEN REFRESH] Failed to parse Authorization header:`, error);
+          }
+        }
+      }
+
       console.log(`🔄 [TOKEN REFRESH] Token request received:`, {
         grant_type,
         client_id,
         hasCode: !!code,
         hasRefreshToken: !!refresh_token,
+        agentId,
         timestamp: new Date().toISOString()
       });
 
@@ -1994,6 +2078,14 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       // Validate client credentials (check both legacy and dynamic registry)
       const legacyValid = oauthCredService.validateClientCredentials(agentId, client_id, client_secret);
       const dynamicValid = dynamicClientRegistry.validateClientCredentials(agentId, client_id, client_secret);
+
+      console.log(`🔄 [TOKEN VALIDATION] Credential validation:`, {
+        agentId,
+        client_id,
+        legacyValid,
+        dynamicValid,
+        hasClientSecret: !!client_secret
+      });
 
       if (!legacyValid && !dynamicValid) {
         return res.status(401).json({

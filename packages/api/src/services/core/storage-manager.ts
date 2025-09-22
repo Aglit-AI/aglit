@@ -175,6 +175,44 @@ export class StorageManager {
   }
 
   /**
+   * Delete a key from the database
+   * @param database Database name (becomes filename: {database}.json)
+   * @param key Key to delete from the database
+   * @returns Promise resolving when complete
+   */
+  async delete(database: string, key: string): Promise<void> {
+    try {
+      const dbPath = path.join(this.paths.userData, `${database}.json`);
+
+      // Read existing database content
+      if (!(await this.fileExists(dbPath))) {
+        console.log(`🗄️ [StorageManager] Database ${database} does not exist, delete is no-op`);
+        return;
+      }
+
+      let dbContent: Record<string, any> = {};
+      try {
+        const data = await fsPromises.readFile(dbPath, 'utf8');
+        dbContent = JSON.parse(data);
+      } catch (parseError) {
+        console.warn(`🗄️ [StorageManager] Failed to parse ${database}.json for delete:`, parseError);
+        return;
+      }
+
+      // Delete the key
+      delete dbContent[key];
+
+      // Write back to file
+      await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
+
+      console.log(`🗄️ [StorageManager] Deleted ${database}.${key}`);
+    } catch (error) {
+      console.error(`🗄️ [StorageManager] Failed to delete ${database}.${key}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Check if file exists (async helper)
    */
   private async fileExists(filePath: string): Promise<boolean> {
