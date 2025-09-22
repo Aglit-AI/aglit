@@ -198,14 +198,14 @@ export function ToolTestModal({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-warm-200">
+        <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
           <div>
-            <h2 className="text-xl font-semibold text-warm-900">Test Tool</h2>
-            <p className="text-sm text-warm-600 mt-1">{tool.name}</p>
+            <h2 className="text-xl font-semibold">Test Tool</h2>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{tool.name}</p>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-warm-100 rounded-md transition-colors">
+          <button onClick={onClose} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -215,8 +215,8 @@ export function ToolTestModal({
             {/* Left side: Tool info and parameters */}
             <div className="space-y-6">
               {/* Tool Card */}
-              <div className="border border-warm-200 rounded-lg p-4 bg-warm-25">
-                <h3 className="font-semibold text-warm-900 mb-2">Tool Information</h3>
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                <h3 className="font-semibold mb-2">Tool Information</h3>
                 <div className="text-sm space-y-2">
                   <div>
                     <strong>Name:</strong> {tool.name}
@@ -237,19 +237,19 @@ export function ToolTestModal({
 
               {/* Profile Selection */}
               {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
-                <div className="border border-warm-200 rounded-lg p-4 bg-warm-25">
-                  <h3 className="font-semibold text-warm-900 mb-3">Profile Selection</h3>
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                  <h3 className="font-semibold mb-3">Profile Selection</h3>
                   <div className="space-y-4">
                     {isToolBrowserRelated(tool) && (
                       <div>
-                        <label className="block text-sm font-medium text-warm-700 mb-2">
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                           <Globe size={16} className="inline mr-1" />
                           Browser Profile
                         </label>
                         <select
                           value={selectedBrowserProfile}
                           onChange={(e) => setSelectedBrowserProfile(e.target.value)}
-                          className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                           disabled={loadingProfiles}
                         >
                           <option value="">Default Browser Profile</option>
@@ -260,7 +260,7 @@ export function ToolTestModal({
                           ))}
                         </select>
                         {selectedBrowserProfile && (
-                          <p className="text-xs text-warm-500 mt-1">
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                             {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
                           </p>
                         )}
@@ -269,14 +269,14 @@ export function ToolTestModal({
 
                     {isToolTerminalRelated(tool) && (
                       <div>
-                        <label className="block text-sm font-medium text-warm-700 mb-2">
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                           <Terminal size={16} className="inline mr-1" />
                           Terminal Profile
                         </label>
                         <select
                           value={selectedTerminalProfile}
                           onChange={(e) => setSelectedTerminalProfile(e.target.value)}
-                          className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                           disabled={loadingProfiles}
                         >
                           <option value="">Default Terminal Profile</option>
@@ -287,7 +287,7 @@ export function ToolTestModal({
                           ))}
                         </select>
                         {selectedTerminalProfile && (
-                          <p className="text-xs text-warm-500 mt-1">
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                             {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
                           </p>
                         )}
@@ -295,8 +295,8 @@ export function ToolTestModal({
                     )}
 
                     {loadingProfiles && (
-                      <div className="text-sm text-warm-600 flex items-center">
-                        <div className="animate-spin h-4 w-4 border-2 border-warm-300 border-t-warm-600 rounded-full mr-2"></div>
+                      <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                        <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
                         Loading profiles...
                       </div>
                     )}
@@ -306,13 +306,13 @@ export function ToolTestModal({
 
               {/* Parameters */}
               <div>
-                <h3 className="font-semibold text-warm-900 mb-3">Parameters</h3>
+                <h3 className="font-semibold mb-3">Parameters</h3>
                 <div className="space-y-3">
                   {tool.inputSchema?.properties ? (
                     Object.entries(tool.inputSchema.properties).map(
                       ([key, schema]: [string, any]) => (
                         <div key={key} className="space-y-1">
-                          <label className="block text-sm font-medium text-warm-700">
+                          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                             {key}
                             {tool.inputSchema?.required?.includes(key) && (
                               <span className="text-red-500 ml-1">*</span>
@@ -329,25 +329,25 @@ export function ToolTestModal({
                                 )
                               }
                               placeholder={schema.description || `Enter ${key}`}
-                              className="w-full px-3 py-2 border border-warm-300 rounded-md text-sm focus:ring-2 focus:ring-warm-500 focus:border-warm-500"
+                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                             />
                             {/* Show variable substitution preview if value contains variables */}
                             {typeof parameters[key] === 'string' &&
                               hasVariables(parameters[key]) && (
-                                <div className="mt-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs text-blue-700">
+                                <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
                                   <span className="font-medium">Preview:</span>{' '}
                                   {substituteVariables(parameters[key])}
                                 </div>
                               )}
                           </div>
                           {schema.description && (
-                            <p className="text-xs text-warm-500">{schema.description}</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
                           )}
                         </div>
                       )
                     )
                   ) : (
-                    <p className="text-sm text-warm-600">No parameters required</p>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
                   )}
                 </div>
 
@@ -387,25 +387,25 @@ export function ToolTestModal({
 
             {/* Right side: Results */}
             <div className="space-y-4">
-              <h3 className="font-semibold text-warm-900">Results</h3>
+              <h3 className="font-semibold">Results</h3>
 
               {error && (
-                <div className="border border-red-200 rounded-lg p-4 bg-red-50">
-                  <div className="flex items-center gap-2 text-red-800 font-medium mb-2">
+                <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
+                  <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
                     <Code size={16} />
                     Error
                   </div>
-                  <pre className="text-sm text-red-700 whitespace-pre-wrap">{error}</pre>
+                  <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{error}</pre>
                 </div>
               )}
 
               {result && (
-                <div className="border border-warm-200 rounded-lg p-4 bg-warm-25">
-                  <div className="flex items-center gap-2 text-warm-800 font-medium mb-2">
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                  <div className="flex items-center gap-2 text-gray-800 dark:text-gray-200 font-medium mb-2">
                     <Code size={16} />
                     Response
                   </div>
-                  <pre className="text-sm text-warm-700 whitespace-pre-wrap overflow-auto max-h-96">
+                  <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
                     {(() => {
                       // Apply variable substitution recursively to the result
                       const substituteResultVariables = (data: any): any => {
@@ -435,9 +435,9 @@ export function ToolTestModal({
               )}
 
               {!result && !error && !isExecuting && (
-                <div className="border border-warm-200 rounded-lg p-8 bg-warm-25 text-center">
-                  <Code size={24} className="mx-auto text-warm-400 mb-2" />
-                  <p className="text-warm-600">Execute the tool to see results here</p>
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
+                  <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
+                  <p className="text-gray-600 dark:text-gray-400">Execute the tool to see results here</p>
                 </div>
               )}
             </div>

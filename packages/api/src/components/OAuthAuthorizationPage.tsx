@@ -333,6 +333,8 @@ export function OAuthAuthorizationPage(props: OAuthAuthorizationPageProps): Reac
                 placeholder="sk_..."
                 className="form-input"
                 style={styles.formInput}
+                autoComplete="off"
+                autoFocus
               />
               <div style={styles.formHelp}>Enter your API key to authenticate this request</div>
             </div>

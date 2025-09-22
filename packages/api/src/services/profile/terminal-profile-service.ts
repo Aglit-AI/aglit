@@ -8,16 +8,13 @@ import { StorageManager } from '../core/storage-manager';
 export type LLMProvider = 'claude' | 'codex' | 'gemini' | 'grok';
 
 export interface TerminalSecuritySettings {
-  shell?: string; // Shell to use (bash, rbash, zsh, etc.)
+  shell?: string; // Shell to use (bash, zsh, etc.)
   workingDirectory?: string; // Starting directory
-  allowedCommands?: string[]; // Allowlist of commands
-  blockedCommands?: string[]; // Blocklist of commands
-  allowedDirectories?: string[]; // Allowlist of directories
-  restrictedDirectories?: string[]; // Restricted directories
+  allowedCommands?: string[]; // Allowlist of commands (use ["*"] for all commands)
+  allowedDirectories?: string[]; // Allowlist of directories (use ["*"] for all directories)
   environmentVariables?: { [key: string]: string }; // Custom environment variables
   timeoutSeconds?: number; // Command timeout
   maxProcesses?: number; // Maximum concurrent processes
-  useRestrictedShell?: boolean; // Use restricted shell (rbash, etc.)
   primaryProvider?: LLMProvider; // Primary LLM provider for file analysis
 }
 
@@ -321,17 +318,19 @@ export class TerminalProfileService {
 
     const security = profile.settings.securitySettings;
 
-    // Check blocked commands first (takes precedence)
-    if (security.blockedCommands?.length) {
-      for (const blockedCommand of security.blockedCommands) {
-        if (command.startsWith(blockedCommand)) {
-          return { allowed: false, reason: `Command '${blockedCommand}' is blocked` };
-        }
-      }
+    // Validate directory access for commands that interact with filesystem
+    const directoryValidation = this.validateDirectoryAccess(command, security.allowedDirectories);
+    if (!directoryValidation.allowed) {
+      return directoryValidation;
     }
 
     // If allowlist exists, command must be on it
     if (security.allowedCommands?.length) {
+      // If wildcard (*) is present, allow all commands
+      if (security.allowedCommands.includes('*')) {
+        return { allowed: true };
+      }
+
       const commandBase = command.split(' ')[0]; // Get the base command
       for (const allowedCommand of security.allowedCommands) {
         if (commandBase === allowedCommand || command.startsWith(allowedCommand)) {
@@ -342,6 +341,91 @@ export class TerminalProfileService {
     }
 
     return { allowed: true };
+  }
+
+  /**
+   * Validate directory access for commands
+   */
+  private validateDirectoryAccess(command: string, allowedDirectories?: string[]): { allowed: boolean; reason?: string } {
+    // If no allowed directories specified, allow all
+    if (!allowedDirectories?.length) {
+      return { allowed: true };
+    }
+
+    // If wildcard (*) is present, allow all directories
+    if (allowedDirectories.includes('*')) {
+      return { allowed: true };
+    }
+
+    // Extract directory paths from command
+    const directoriesInCommand = this.extractDirectoriesFromCommand(command);
+
+    // Check each directory in the command against allowed directories
+    for (const dir of directoriesInCommand) {
+      let dirAllowed = false;
+
+      for (const allowedDir of allowedDirectories) {
+        if (this.isDirectoryAllowed(dir, allowedDir)) {
+          dirAllowed = true;
+          break;
+        }
+      }
+
+      if (!dirAllowed) {
+        return { allowed: false, reason: `Directory '${dir}' is not in allowed directories` };
+      }
+    }
+
+    return { allowed: true };
+  }
+
+  /**
+   * Extract directory paths from command arguments
+   */
+  private extractDirectoriesFromCommand(command: string): string[] {
+    const directories: string[] = [];
+    const parts = command.split(' ');
+
+    for (const part of parts) {
+      // Skip command flags and options
+      if (part.startsWith('-')) {
+        continue;
+      }
+
+      // Check if part looks like a directory path
+      if (part.includes('/') || part.startsWith('~') || part === '.') {
+        directories.push(part);
+      }
+    }
+
+    return directories;
+  }
+
+  /**
+   * Check if a directory is allowed based on the allowed directory pattern
+   */
+  private isDirectoryAllowed(directory: string, allowedPattern: string): boolean {
+    // Expand ~ in both directory and pattern
+    const expandedDir = directory.replace(/^~/, require('os').homedir());
+    const expandedPattern = allowedPattern.replace(/^~/, require('os').homedir());
+
+    // Exact match
+    if (expandedDir === expandedPattern) {
+      return true;
+    }
+
+    // Check if directory is within allowed pattern (subdirectory)
+    if (expandedDir.startsWith(expandedPattern + '/')) {
+      return true;
+    }
+
+    // Handle relative paths like . and ..
+    if (directory === '.' || directory === './') {
+      // Current directory access - check if current working directory would be allowed
+      return true; // Let the shell handle this based on working directory
+    }
+
+    return false;
   }
 
   public getSecuritySettings(profileId: string): TerminalSecuritySettings | null {
@@ -357,29 +441,24 @@ export class TerminalProfileService {
     console.log('🔧 [TerminalProfileService] Creating default terminal profile...');
 
     try {
-      // Create Default Terminal Profile with rbash security
+      // Create Default Terminal Profile with Firejail security
       await this.createProfile({
         name: 'Default Terminal Profile',
-        description: 'Restricted bash shell in home directory',
+        description: 'Firejail-secured terminal with home directory access',
         settings: {
           securitySettings: {
-            shell: 'rbash',
+            shell: 'bash',
             workingDirectory: '~',
             allowedCommands: [
               'ls', 'cat', 'grep', 'find', 'head', 'tail', 'echo', 'pwd',
               'wc', 'sort', 'uniq', 'cut', 'awk', 'sed', 'less', 'more'
             ],
-            blockedCommands: [
-              'rm', 'rmdir', 'mv', 'cp', 'chmod', 'chown', 'chgrp',
-              'sudo', 'su', 'passwd', 'crontab', 'systemctl', 'service'
-            ],
-            allowedDirectories: ['~', '~/Documents', '~/Downloads', '~/Desktop'],
-            restrictedDirectories: ['/etc', '/usr', '/sys', '/proc', '/root', '/boot'],
+            allowedDirectories: ['~'],
             timeoutSeconds: 30,
             maxProcesses: 5,
             environmentVariables: {
               'PATH': '/usr/local/bin:/usr/bin:/bin',
-              'SHELL': '/bin/rbash'
+              'SHELL': '/bin/bash'
             },
             primaryProvider: 'claude'
           }

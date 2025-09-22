@@ -66,7 +66,7 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
 
       // Set up security options for sandboxed execution
       const executionOptions: TerminalSecurityOptions = {
-        allowedFolders: [expandedFolderPath, '/tmp'], // Allow access to analysis folder and tmp
+        allowedDirectories: [expandedFolderPath, '/tmp'], // Allow access to analysis folder and tmp
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Allow aglit CLI and required commands
         workingDirectory: expandedFolderPath, // Set working directory to the folder being analyzed
         enableNetworking: false, // Disable network access for security

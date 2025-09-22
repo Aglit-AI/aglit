@@ -241,6 +241,7 @@ export function Sidebar({
             <Terminal size={14} />
             {!collapsed && 'Terminals'}
           </button>
+          {/*
           <button
             onClick={() => onNavigate?.('virtual-machine')}
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('virtual-machine') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
@@ -249,8 +250,10 @@ export function Sidebar({
             <Building size={14} />
             {!collapsed && 'Virtual Machines'}
           </button>
+          */}
         </nav>
 
+        {/*
         {!collapsed && (
           <div
             className="mt-6 flex-1 flex flex-col min-h-0"
@@ -365,7 +368,6 @@ export function Sidebar({
                         </div>
                       </button>
 
-                      {/* Action buttons positioned absolutely over title area only */}
                       <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
                         <button
                           onClick={e => handleEditClick(e, c.id, c.title)}
@@ -389,6 +391,7 @@ export function Sidebar({
             </div>
           </div>
         )}
+        */}
 
         {/* User Profile - At Bottom */}
         <div

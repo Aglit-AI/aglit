@@ -34,17 +34,55 @@ export function TerminalPage() {
   const [accessControls, setAccessControls] = useState<TerminalAccessControls>({
     allowAllCommands: true,
     allowedDirectories: [],
-    blockedDirectories: [],
     allowedCommands: [],
-    blockedCommands: [],
   });
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
+  const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('container');
 
-  // Load profiles on component mount
+  // Load profiles on component mount and create default containerized profile
   useEffect(() => {
     loadProfiles();
+    createDefaultContainerProfile();
   }, []);
+
+  const createDefaultContainerProfile = async () => {
+    try {
+      // Check if we already have a containerized profile
+      const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
+      const profileList = response.profiles || [];
+
+      const hasContainerProfile = profileList.some((profile: TerminalProfile) =>
+        profile.name.includes('Container') || profile.name.includes('Secure')
+      );
+
+      if (!hasContainerProfile) {
+        console.log('Creating default containerized terminal profile...');
+
+        // Create a containerized terminal profile with moderate security
+        const moderatePreset = TERMINAL_SECURITY_PRESETS.find(p => p.name === 'Moderate');
+
+        await api.call({
+          method: 'POST',
+          path: '/terminals/profiles',
+          body: {
+            name: 'Secure Terminal ~',
+            description: 'Containerized terminal with balanced security for safe command execution',
+            defaultWorkingDirectory: '~',
+            settings: {
+              accessControls: moderatePreset?.accessControls
+            }
+          }
+        });
+
+        console.log('✅ Created default containerized terminal profile');
+        // Refresh the list to show the new profile
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.log('Note: Could not create default container profile (backend may not be running)');
+    }
+  };
 
   const loadProfiles = async () => {
     try {
@@ -106,9 +144,7 @@ export function TerminalPage() {
         setAccessControls({
           allowAllCommands: true,
           allowedDirectories: [],
-          blockedDirectories: [],
           allowedCommands: [],
-          blockedCommands: [],
         });
         setShowCreateModal(false);
       } catch (error) {
@@ -130,7 +166,8 @@ export function TerminalPage() {
         path: '/terminals/profiles/:profileId/launch',
         params: { profileId },
         body: {
-          command: 'echo "Terminal session started"'
+          command: 'echo "Terminal session started"',
+          executionMode: executionMode
         }
       });
 
@@ -271,6 +308,34 @@ export function TerminalPage() {
     }
   ] : [];
 
+  // Security mode toggle component
+  const securityToggle = (
+    <div className="flex items-center gap-3 mb-4 p-3 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+      <Shield size={16} className={executionMode === 'container' ? 'text-green-600' : 'text-orange-600'} />
+      <div className="flex-1">
+        <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
+          Security: {executionMode === 'container' ? 'Container Isolation' : 'Unrestricted Access'}
+        </div>
+        <div className="text-xs text-neutral-600 dark:text-neutral-400">
+          {executionMode === 'container'
+            ? 'Commands run in isolated container with filesystem protection'
+            : 'Full system access - use with caution'
+          }
+        </div>
+      </div>
+      <button
+        onClick={() => setExecutionMode(prev => prev === 'container' ? 'unrestricted' : 'container')}
+        className={`px-3 py-1 text-xs rounded-full transition-colors ${
+          executionMode === 'container'
+            ? 'bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200'
+            : 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-orange-900 dark:text-orange-200'
+        }`}
+      >
+        Switch to {executionMode === 'container' ? 'Unrestricted' : 'Container'}
+      </button>
+    </div>
+  );
+
   // Custom list item renderer to include terminal-specific icon
   const renderListItem = (item: TerminalProfile, isSelected: boolean, onClick: () => void) => (
     <div
@@ -354,6 +419,7 @@ export function TerminalPage() {
           subtitle={selectedProfile?.description || 'Terminal execution profile'}
           emptyStateTitle="Select a terminal profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"
+          headerContent={selectedProfile ? securityToggle : undefined}
         />
       </TwoPaneLayout>
 
@@ -416,23 +482,36 @@ export function TerminalPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 mb-4">
+                <div className="grid grid-cols-1 gap-3 mb-4">
                   {TERMINAL_SECURITY_PRESETS.map(preset => (
                     <button
                       key={preset.name}
                       type="button"
                       onClick={() => handlePresetSelection(preset.name)}
-                      className={`p-3 text-left border rounded-lg transition-colors ${
+                      className={`p-4 text-left border rounded-lg transition-colors ${
                         selectedPreset === preset.name
                           ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
                           : 'border-neutral-300 dark:border-neutral-600 hover:border-primary-300 dark:hover:border-primary-700'
                       }`}
                     >
-                      <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
-                        {preset.name}
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">
+                          {preset.name}
+                        </div>
+                        {preset.name === 'Strict' && <Shield size={12} className="text-red-500" />}
+                        {preset.name === 'Moderate' && <Shield size={12} className="text-yellow-500" />}
+                        {preset.name === 'Permissive' && <Shield size={12} className="text-green-500" />}
                       </div>
-                      <div className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
+                      <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-2">
                         {preset.description}
+                      </div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-500">
+                        Commands: {preset.accessControls.allowAllCommands
+                          ? `All (blocked: ${preset.accessControls.blockedCommands?.length || 0})`
+                          : `${preset.accessControls.allowedCommands?.length || 0} allowed`
+                        } •
+                        Timeout: {Math.round((preset.accessControls.maxExecutionTime || 30000) / 1000)}s •
+                        Shell: {preset.accessControls.useRestrictedShell ? 'rbash' : 'bash'}
                       </div>
                     </button>
                   ))}
@@ -487,23 +566,6 @@ export function TerminalPage() {
                       </div>
                     )}
 
-                    <div>
-                      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-                        Blocked Commands (one per line)
-                      </label>
-                      <textarea
-                        value={accessControls.blockedCommands?.join('\n') || ''}
-                        onChange={e =>
-                          setAccessControls(prev => ({
-                            ...prev,
-                            blockedCommands: e.target.value.split('\n').filter(c => c.trim()),
-                          }))
-                        }
-                        placeholder="rm -rf&#10;sudo&#10;su"
-                        rows={2}
-                        className="w-full px-2 py-1 text-xs border border-neutral-300 dark:border-neutral-600 rounded bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
-                      />
-                    </div>
 
                     <div>
                       <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">

@@ -105,28 +105,6 @@ export function SecurityPresetsTab({ item }: SecurityPresetsTabProps) {
                     </div>
                   )}
 
-                  {preset.accessControls.blockedCommands && preset.accessControls.blockedCommands.length > 0 && (
-                    <div className="mt-3">
-                      <span className={typography.fieldLabel}>
-                        Blocked Commands:
-                      </span>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {preset.accessControls.blockedCommands.slice(0, 3).map((cmd, index) => (
-                          <span
-                            key={index}
-                            className={typography.codeTag.red}
-                          >
-                            {cmd}
-                          </span>
-                        ))}
-                        {preset.accessControls.blockedCommands.length > 3 && (
-                          <span className={`${typography.small} px-2 py-1`}>
-                            +{preset.accessControls.blockedCommands.length - 3} more
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>

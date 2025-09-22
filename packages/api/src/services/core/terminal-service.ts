@@ -5,23 +5,27 @@ import * as path from 'path';
 import * as os from 'os';
 import { injectable, inject } from 'tsyringe';
 import { StorageManager } from './storage-manager';
+import { promisify } from 'util';
+import { ContainerBackendManager, ContainerSession, ContainerExecutionResult } from './container-service';
+
+const execAsync = promisify(exec);
 
 export interface TerminalSecurityOptions {
-  allowedFolders?: string[];
-  allowedCommands?: string[];
-  blockedCommands?: string[];
+  allowedDirectories?: string[];
+  allowedCommands?: string[]; // Use ["*"] for all commands
   timeoutMs?: number;
   workingDirectory?: string;
   enableNetworking?: boolean;
   environmentVariables?: Record<string, string>;
-  profileMode?: 'existing' | 'dedicated' | 'isolated';
+  executionMode?: 'container' | 'unrestricted';
 }
 
 export interface TerminalSession {
   sessionId: string;
   process?: ChildProcess;
+  containerSession?: ContainerSession;
   workingDirectory: string;
-  profileMode: 'existing' | 'dedicated' | 'isolated';
+  executionMode: 'container' | 'unrestricted';
   commandHistory: CommandHistoryEntry[];
   environmentVariables: Record<string, string>;
   agentId?: string;
@@ -56,13 +60,20 @@ export interface TerminalExecutionResult {
 
 @injectable()
 export class TerminalService {
-  private firejailAvailable: boolean | null = null;
   private sessions: Map<string, TerminalSession> = new Map();
   private storageManager: StorageManager;
   private defaultSessionId = 'default';
+  private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
+  private containerManager: ContainerBackendManager = new ContainerBackendManager();
 
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
+
+  // Default safe commands for LLM sandboxing
+  private static readonly DEFAULT_SAFE_COMMANDS = [
+    'ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd',
+    'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
+  ];
 
   constructor(@inject('StorageManager') storageManager: StorageManager) {
     this.storageManager = storageManager;
@@ -74,6 +85,207 @@ export class TerminalService {
    */
   generateSessionId(): string {
     return `terminal-session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Create session-isolated sandbox directory with whitelisted commands
+   */
+  private async createSessionSandbox(sessionId: string, allowedCommands?: string[]): Promise<string> {
+    const sandboxDir = `/tmp/llm-sandbox-${sessionId}`;
+
+    try {
+      // Create sandbox directory with owner-only permissions
+      await fs.mkdir(sandboxDir, { mode: 0o700 });
+
+      // Use provided commands or default safe commands
+      const commands = allowedCommands?.includes('*')
+        ? TerminalService.DEFAULT_SAFE_COMMANDS
+        : (allowedCommands || TerminalService.DEFAULT_SAFE_COMMANDS);
+
+      // Always include bash itself so rbash can work properly
+      const allCommands = [...commands, 'bash'];
+
+      console.log(`🛡️ [TerminalService] Creating sandbox for session ${sessionId} with commands: ${commands.join(', ')}`);
+
+      // Create symlinks for each allowed command
+      for (const cmd of allCommands) {
+        try {
+          // Find the actual command path
+          const result = await execAsync(`which ${cmd}`);
+          const cmdPath = result.stdout.trim();
+
+          if (cmdPath) {
+            const symlinkPath = path.join(sandboxDir, cmd);
+            await fs.symlink(cmdPath, symlinkPath);
+            console.log(`✅ [TerminalService] Symlinked ${cmd} -> ${cmdPath}`);
+          }
+        } catch (error) {
+          console.warn(`⚠️ [TerminalService] Command '${cmd}' not found, skipping symlink`);
+        }
+      }
+
+      // Store sandbox path for cleanup
+      this.sessionSandboxes.set(sessionId, sandboxDir);
+
+      console.log(`🔒 [TerminalService] Session sandbox created at: ${sandboxDir}`);
+      return sandboxDir;
+
+    } catch (error) {
+      console.error(`❌ [TerminalService] Failed to create session sandbox: ${error}`);
+      throw new Error(`Failed to create session sandbox: ${error}`);
+    }
+  }
+
+  /**
+   * Clean up session sandbox directory
+   */
+  private async cleanupSessionSandbox(sessionId: string): Promise<void> {
+    const sandboxDir = this.sessionSandboxes.get(sessionId);
+    if (!sandboxDir) {
+      return;
+    }
+
+    try {
+      await fs.rm(sandboxDir, { recursive: true, force: true });
+      this.sessionSandboxes.delete(sessionId);
+      console.log(`🧹 [TerminalService] Cleaned up sandbox: ${sandboxDir}`);
+    } catch (error) {
+      console.warn(`⚠️ [TerminalService] Failed to cleanup sandbox ${sandboxDir}: ${error}`);
+    }
+  }
+
+  /**
+   * Execute command using container isolation
+   */
+  private async executeWithContainer(
+    command: string,
+    sessionId: string,
+    options: TerminalSecurityOptions
+  ): Promise<TerminalExecutionResult> {
+    const startTime = Date.now();
+
+    try {
+      const session = this.sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+
+      // Get or create container session
+      if (!session.containerSession) {
+        const backend = await this.containerManager.getBackend();
+        session.containerSession = await backend.createSession(sessionId, session.workingDirectory, options);
+        console.log(`🐋 [TerminalService] Created container session: ${session.containerSession.containerId}`);
+      }
+
+      const { timeoutMs = 30000 } = options;
+
+      console.log(`🔐 [TerminalService] Executing containerized command: ${command}`);
+      console.log(`🔐 [TerminalService] Container: ${session.containerSession.containerId}`);
+      console.log(`🔐 [TerminalService] Working directory: /workspace`);
+
+      // Execute command in container
+      const backend = await this.containerManager.getBackend();
+      const result = await backend.executeCommand(session.containerSession.containerId, command);
+
+      const duration = Date.now() - startTime;
+      console.log(`✅ [TerminalService] Containerized command completed in ${duration}ms`);
+
+      return {
+        sessionId,
+        command,
+        workingDirectory: session.workingDirectory,
+        output: result.output,
+        error: result.error,
+        exitCode: result.exitCode,
+        duration
+      };
+
+    } catch (error) {
+      const duration = Date.now() - startTime;
+      console.error(`❌ [TerminalService] Container execution failed: ${error}`);
+
+      return {
+        sessionId,
+        command,
+        output: '',
+        error: error instanceof Error ? error.message : String(error),
+        exitCode: 1,
+        duration,
+        workingDirectory: options.workingDirectory || process.cwd()
+      };
+    }
+  }
+
+  /**
+   * Execute command using rbash with session-isolated sandbox (legacy/fallback)
+   */
+  private async executeWithRbash(
+    command: string,
+    sessionId: string,
+    options: TerminalSecurityOptions
+  ): Promise<TerminalExecutionResult> {
+    const startTime = Date.now();
+
+    try {
+      // Get or create session sandbox
+      let sandboxDir = this.sessionSandboxes.get(sessionId);
+      if (!sandboxDir || !fsSynx.existsSync(sandboxDir)) {
+        sandboxDir = await this.createSessionSandbox(sessionId, options.allowedCommands);
+      }
+
+      const {
+        workingDirectory = process.cwd(),
+        timeoutMs = 30000
+      } = options;
+
+      // Build environment with restricted PATH
+      const env = {
+        PATH: sandboxDir,  // Only our whitelisted commands
+        HOME: workingDirectory,  // Set HOME to working directory
+        PWD: workingDirectory,
+        // Don't inherit other environment variables that could be exploited
+      };
+
+      console.log(`🔐 [TerminalService] Executing sandboxed command: ${command}`);
+      console.log(`🔐 [TerminalService] Sandbox PATH: ${sandboxDir}`);
+      console.log(`🔐 [TerminalService] Working directory: ${workingDirectory}`);
+
+      // Execute with regular bash and restricted PATH environment
+      // Security comes from PATH restriction (only whitelisted commands) rather than rbash
+      const result = await this.executeRaw(
+        `bash -c "${command.replace(/"/g, '\\"')}"`,
+        timeoutMs,
+        {
+          cwd: workingDirectory,
+          env
+        }
+      );
+
+      const duration = Date.now() - startTime;
+      console.log(`✅ [TerminalService] Sandboxed command completed in ${duration}ms`);
+
+      return {
+        ...result,
+        sessionId,
+        command,
+        workingDirectory,
+        duration
+      };
+
+    } catch (error) {
+      const duration = Date.now() - startTime;
+      console.error(`❌ [TerminalService] rbash execution failed: ${error}`);
+
+      return {
+        sessionId,
+        command,
+        output: '',
+        error: error instanceof Error ? error.message : String(error),
+        exitCode: 1,
+        duration,
+        workingDirectory: options.workingDirectory || process.cwd()
+      };
+    }
   }
 
   /**
@@ -97,25 +309,6 @@ export class TerminalService {
     return process.env.SHELL || '/bin/bash';
   }
 
-  /**
-   * Check if Firejail is available on the system
-   */
-  private async checkFirejailAvailability(): Promise<boolean> {
-    if (this.firejailAvailable !== null) {
-      return this.firejailAvailable;
-    }
-
-    try {
-      await this.executeRaw('which firejail', 5000);
-      this.firejailAvailable = true;
-      console.log('✅ [TerminalService] Firejail is available for sandboxing');
-      return true;
-    } catch (error) {
-      this.firejailAvailable = false;
-      console.warn('⚠️ [TerminalService] Firejail not available, falling back to basic execution');
-      return false;
-    }
-  }
 
   /**
    * Check if command is allowed based on security options
@@ -123,19 +316,15 @@ export class TerminalService {
   private isCommandAllowed(command: string, securityOptions?: TerminalSecurityOptions): boolean {
     if (!securityOptions) return true;
 
-    const { allowedCommands, blockedCommands } = securityOptions;
-
-    // Check blocked commands first
-    if (blockedCommands?.length) {
-      for (const blocked of blockedCommands) {
-        if (command.toLowerCase().startsWith(blocked.toLowerCase())) {
-          return false;
-        }
-      }
-    }
+    const { allowedCommands } = securityOptions;
 
     // Check allowed commands if specified
     if (allowedCommands?.length) {
+      // If wildcard (*) is present, allow all commands
+      if (allowedCommands.includes('*')) {
+        return true;
+      }
+
       for (const allowed of allowedCommands) {
         if (command.toLowerCase().startsWith(allowed.toLowerCase())) {
           return true;
@@ -167,11 +356,11 @@ export class TerminalService {
     const {
       workingDirectory = process.cwd(),
       environmentVariables = {},
-      profileMode = 'isolated'
+      executionMode = 'container'
     } = options;
 
     // Prepare session profile directory
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, agentId);
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, executionMode, agentId);
 
     try {
       const shell = this.getDefaultShell();
@@ -191,7 +380,7 @@ export class TerminalService {
       const session: TerminalSession = {
         sessionId,
         workingDirectory: workingDirectory,
-        profileMode,
+        executionMode,
         commandHistory: [],
         environmentVariables: mergedEnv,
         agentId,
@@ -221,7 +410,7 @@ export class TerminalService {
   }
 
   /**
-   * Execute command in terminal session
+   * Execute command in terminal session with rbash sandboxing
    */
   async executeCommandInSession(
     sessionId: string,
@@ -248,11 +437,27 @@ export class TerminalService {
         workingDirectory: session.workingDirectory
       };
 
-      // Execute command
-      const execResult = await this.executeRaw(command, options.timeoutMs || 30000, {
-        cwd: session.workingDirectory,
-        env: session.environmentVariables
-      });
+      // Execute command based on execution mode
+      let execResult: TerminalExecutionResult;
+
+      if (session.executionMode === 'container') {
+        // Container mode - fail if container backend is not available
+        try {
+          execResult = await this.executeWithContainer(command, sessionId, {
+            ...options,
+            workingDirectory: session.workingDirectory
+          });
+        } catch (containerError) {
+          // If container execution fails due to backend unavailability, fail the entire request
+          throw new Error(`Container execution failed: ${containerError instanceof Error ? containerError.message : String(containerError)}`);
+        }
+      } else {
+        // Unrestricted mode - use raw execution
+        execResult = await this.executeRaw(command, options.timeoutMs || 30000, {
+          cwd: session.workingDirectory,
+          env: session.environmentVariables
+        });
+      }
 
       const duration = Date.now() - startTime;
 
@@ -335,7 +540,7 @@ export class TerminalService {
     options: TerminalSecurityOptions = {}
   ): Promise<TerminalExecutionResult> {
     const {
-      allowedFolders = [],
+      allowedDirectories = [],
       allowedCommands = [],
       timeoutMs = 30000,
       workingDirectory,
@@ -354,97 +559,9 @@ export class TerminalService {
       }
     }
 
-    const firejailAvailable = await this.checkFirejailAvailability();
-
-    if (firejailAvailable && (allowedFolders.length > 0 || !enableNetworking)) {
-      return await this.executeWithFirejail(command, options);
-    } else {
-      return await this.executeBasic(command, options);
-    }
+    return await this.executeBasic(command, options);
   }
 
-  /**
-   * Execute command with Firejail sandboxing
-   */
-  private async executeWithFirejail(
-    command: string,
-    options: TerminalSecurityOptions
-  ): Promise<TerminalExecutionResult> {
-    const {
-      allowedFolders = [],
-      timeoutMs = 30000,
-      workingDirectory,
-      enableNetworking = false
-    } = options;
-
-    // Build Firejail command
-    const firejailArgs = ['firejail'];
-
-    // Network isolation (default: no network)
-    if (!enableNetworking) {
-      firejailArgs.push('--net=none');
-    }
-
-    // File system isolation
-    if (allowedFolders.length > 0) {
-      // Start with private filesystem
-      firejailArgs.push('--private');
-
-      // Whitelist only allowed folders
-      for (const folder of allowedFolders) {
-        const expandedFolder = folder.startsWith('~')
-          ? folder.replace('~', os.homedir())
-          : folder;
-
-        // Check if folder exists before whitelisting
-        try {
-          await fs.access(expandedFolder);
-          firejailArgs.push(`--whitelist=${expandedFolder}`);
-        } catch (error) {
-          console.warn(`⚠️ [TerminalService] Skipping non-existent folder: ${expandedFolder}`);
-        }
-      }
-    } else {
-      // No specific folders, use read-only root
-      firejailArgs.push('--read-only=/');
-
-      // Allow writing to tmp for command execution
-      firejailArgs.push('--read-write=/tmp');
-    }
-
-    // Working directory
-    if (workingDirectory) {
-      const expandedWorkingDir = workingDirectory.startsWith('~')
-        ? workingDirectory.replace('~', os.homedir())
-        : workingDirectory;
-
-      try {
-        await fs.access(expandedWorkingDir);
-        firejailArgs.push(`--chdir=${expandedWorkingDir}`);
-      } catch (error) {
-        console.warn(`⚠️ [TerminalService] Working directory does not exist: ${expandedWorkingDir}`);
-      }
-    }
-
-    // Disable unnecessary features for security
-    firejailArgs.push('--disable-mnt');
-    firejailArgs.push('--disable-dbus');
-    firejailArgs.push('--seccomp');
-    firejailArgs.push('--caps.drop=all');
-
-    // Add the actual command
-    firejailArgs.push('--');
-    firejailArgs.push('/bin/bash');
-    firejailArgs.push('-c');
-    firejailArgs.push(command);
-
-    const fullCommand = firejailArgs.join(' ');
-
-    console.log(`🛡️ [TerminalService] Executing sandboxed command: ${command}`);
-    console.log(`🔒 [TerminalService] Firejail args: ${firejailArgs.slice(0, -3).join(' ')}`);
-
-    return await this.executeRaw(fullCommand, timeoutMs);
-  }
 
   /**
    * Execute command without sandboxing (fallback)
@@ -564,30 +681,6 @@ export class TerminalService {
     }
   }
 
-  /**
-   * Get Firejail version info for debugging
-   */
-  async getFirejailInfo(): Promise<{ available: boolean; version?: string; error?: string }> {
-    try {
-      const result = await this.executeRaw('firejail --version', 5000);
-      if (result.exitCode === 0) {
-        return {
-          available: true,
-          version: result.output.trim()
-        };
-      } else {
-        return {
-          available: false,
-          error: result.error || 'Firejail command failed'
-        };
-      }
-    } catch (error: any) {
-      return {
-        available: false,
-        error: error.message
-      };
-    }
-  }
 
   /**
    * Change working directory for session
@@ -633,12 +726,12 @@ export class TerminalService {
   /**
    * Prepare session profile directory
    */
-  private async prepareSessionProfile(sessionId: string, profileMode: string, agentId?: string): Promise<string> {
+  private async prepareSessionProfile(sessionId: string, executionMode: string, agentId?: string): Promise<string> {
     const baseDir = agentId
       ? path.join(os.tmpdir(), 'terminal-sessions', agentId, sessionId)
       : path.join(os.tmpdir(), 'terminal-sessions', 'default', sessionId);
 
-    const sessionProfilePath = path.join(baseDir, `${profileMode}-profile`);
+    const sessionProfilePath = path.join(baseDir, `${executionMode}-profile`);
     await fs.mkdir(sessionProfilePath, { recursive: true });
     return sessionProfilePath;
   }
@@ -651,7 +744,6 @@ export class TerminalService {
       const metadata = {
         sessionId: session.sessionId,
         agentId: session.agentId,
-        profileMode: session.profileMode,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
         createdAt: session.createdAt.toISOString(),
@@ -812,6 +904,16 @@ Remember: This data persists until the terminal session is closed. Use it to und
         session.process.kill();
       }
 
+      // Clean up container session
+      if (session.containerSession) {
+        const backend = await this.containerManager.getBackend();
+        await backend.destroySession(session.containerSession.containerId);
+        console.log(`🐋 [TerminalService] Destroyed container: ${session.containerSession.containerId}`);
+      }
+
+      // Clean up session sandbox (legacy)
+      await this.cleanupSessionSandbox(sessionId);
+
       // Mark session as inactive
       session.isActive = false;
       session.lastActivity = new Date();
@@ -835,6 +937,9 @@ Remember: This data persists until the terminal session is closed. Use it to und
     const sessionIds = Array.from(this.sessions.keys());
     await Promise.all(sessionIds.map(id => this.closeSession(id)));
 
+    // Clean up any remaining containers
+    await this.containerManager.cleanup();
+
     console.log(`🔄 [TerminalService] All sessions closed`);
   }
 
@@ -850,7 +955,7 @@ Remember: This data persists until the terminal session is closed. Use it to und
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
-      profileMode: session.profileMode,
+      executionMode: session.executionMode,
       createdAt: session.createdAt,
       lastActivity: session.lastActivity,
       isActive: session.isActive,
@@ -858,7 +963,15 @@ Remember: This data persists until the terminal session is closed. Use it to und
       shell: session.shell,
       commandCount: session.commandHistory.length,
       successfulCommands: session.commandHistory.filter(cmd => cmd.exitCode === 0).length,
-      failedCommands: session.commandHistory.filter(cmd => cmd.exitCode !== 0).length
+      failedCommands: session.commandHistory.filter(cmd => cmd.exitCode !== 0).length,
+      hasContainer: !!session.containerSession
     };
+  }
+
+  /**
+   * Get container manager for checking availability
+   */
+  getContainerManager() {
+    return this.containerManager;
   }
 }

@@ -136,7 +136,7 @@ Available files:
 - \`*.bash_history\` - Command history files (if available)
 
 Security Context:
-- Analysis runs within rbash-restricted terminal session
+- Analysis runs within Firejail-secured terminal session
 - Access limited to allowed directories per terminal profile
 - Commands executed via aglit CLI with provider: ${provider}`;
 

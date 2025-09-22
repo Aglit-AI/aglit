@@ -47,6 +47,7 @@ import {
   DynamicClientRegistry,
   // Services
   OAuthCredentialService,
+  // OAuthTokenService, // DEPRECATED: Replaced by MCP SDK OAuth implementation
   // Tools
   OAuthManager,
   // LLM
@@ -266,6 +267,9 @@ async function initializeServices() {
   try {
     console.log('🔧 Initializing services...');
 
+    // Initialize system dependencies (run in background)
+    // DependencyInstallationService removed - dependency installation disabled
+
     // Initialize Ollama installer
     const ollamaInstaller = new OllamaInstaller();
     console.log('✅ Ollama installer initialized');
@@ -336,6 +340,11 @@ async function initializeServices() {
       // Register OAuth credential service (depends on RemoteAccessService)
       const oauthCredentialService = container.resolve(OAuthCredentialService);
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
+
+      // DEPRECATED: OAuth token service replaced by MCP SDK implementation
+      // const { OAuthTokenService } = await import('@aglit-ai/api');
+      // const oauthTokenService = container.resolve(OAuthTokenService);
+      // container.registerInstance('OAuthTokenService', oauthTokenService);
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);

@@ -61,6 +61,8 @@ export class OAuthProxyService extends EventEmitter {
       secret: process.env.CLAUDE_DESKTOP_CLIENT_SECRET || crypto.randomBytes(32).toString('hex'),
       name: 'Claude Desktop',
       redirectUris: [
+        'https://claude.ai/api/mcp/auth_callback',
+        'https://claude.com/api/mcp/auth_callback',
         'claude://oauth/callback',
         'http://localhost:8081/oauth/callback'
       ],

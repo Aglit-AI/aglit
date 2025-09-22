@@ -30,8 +30,9 @@ const colors = {
 };
 
 function log(message, color = colors.reset) {
-  const plainMessage = message.replace(/\x1b\[[0-9;]*m/g, ''); // Strip colors for logger
   console.log(`${color}${message}${colors.reset}`);
+  // Only log to file without duplication
+  const plainMessage = message.replace(/\x1b\[[0-9;]*m/g, ''); // Strip colors for logger
   logger.info(plainMessage);
 }
 
@@ -54,7 +55,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       // Only show non-verbose output
       if (!output.includes('Watching for file changes') && !output.includes('Compilation complete')) {
         console.log(`${colors.cyan}[${label}]${colors.reset} ${output.trim()}`);
-        logger.info(`[${label}] ${output.trim()}`);
+        // Log to file only (avoid double logging)
       }
     });
 
@@ -62,7 +63,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       const output = data.toString();
       stderr += output;
       console.error(`${colors.red}[${label}]${colors.reset} ${output.trim()}`);
-      logger.error(`[${label}] ${output.trim()}`);
+      // Log to file only (avoid double logging)
     });
 
     process.on('close', (code) => {
@@ -92,20 +93,19 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
   });
 
   process.stdout.on('data', (data) => {
-    const lines = data.toString().split(/\r?\n/);
-    lines.forEach(line => {
-      const trimmed = line.trimEnd();
-      if (trimmed.length > 0) {
-        console.log(`${colors.cyan}[${label}]${colors.reset} ${trimmed}`);
-        logger.info(`[${label}] ${trimmed}`);
-      }
-    });
+    const output = data.toString().trimEnd();
+    if (output.length > 0) {
+      console.log(`${colors.cyan}[${label}]${colors.reset} ${output}`);
+      // Log to file only (avoid double logging)
+    }
   });
 
   process.stderr.on('data', (data) => {
-    const output = data.toString();
-    console.error(`${colors.red}[${label}]${colors.reset} ${output.trim()}`);
-    logger.error(`[${label}] ${output.trim()}`);
+    const output = data.toString().trimEnd();
+    if (output.length > 0) {
+      console.error(`${colors.red}[${label}]${colors.reset} ${output}`);
+      // Log to file only (avoid double logging)
+    }
   });
 
   process.on('close', (code) => {

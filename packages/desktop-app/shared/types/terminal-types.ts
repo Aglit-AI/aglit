@@ -5,16 +5,12 @@
 
 // Terminal access controls interface
 export interface TerminalAccessControls {
-  allowedDirectories?: string[];
-  blockedDirectories?: string[];
-  allowedCommands?: string[];
-  blockedCommands?: string[];
+  allowedDirectories?: string[]; // Use ["*"] for all directories
+  allowedCommands?: string[]; // Use ["*"] for all commands
   allowAllCommands: boolean;
   restrictRootAccess?: boolean;
   maxExecutionTime?: number; // in milliseconds
   allowEnvironmentVariables?: string[];
-  blockedEnvironmentVariables?: string[];
-  useRestrictedShell?: boolean; // rbash integration
   allowedShellFeatures?: TerminalShellFeature[];
   workingDirectoryRestriction?: 'none' | 'profile-only' | 'subdirectories-only';
 }
@@ -43,7 +39,7 @@ export interface TerminalProfile {
   settings?: {
     accessControls?: TerminalAccessControls;
     shellPreferences?: {
-      preferredShell?: string; // 'bash', 'zsh', 'rbash', 'sh'
+      preferredShell?: string; // 'bash', 'zsh', 'sh'
       promptCustomization?: string;
       initCommands?: string[]; // Commands to run on session start
     };
@@ -140,43 +136,40 @@ export interface TerminalSecurityPreset {
 
 export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   {
-    name: 'Strict',
-    description: 'Maximum security with restricted access to system directories and limited commands',
+    name: 'Docker Strict',
+    description: 'Maximum security with Docker container isolation and limited commands',
     accessControls: {
       allowAllCommands: false,
       allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc'],
-      blockedDirectories: ['/etc', '/sys', '/proc', '/dev', '/var', '/usr', '/bin', '/sbin', '/root'],
+      allowedDirectories: ['~'],
       restrictRootAccess: true,
       maxExecutionTime: 30000, // 30 seconds
-      useRestrictedShell: true,
       allowedShellFeatures: ['file_redirection'],
-      workingDirectoryRestriction: 'profile-only',
-      blockedEnvironmentVariables: ['PATH', 'LD_LIBRARY_PATH', 'LD_PRELOAD']
+      workingDirectoryRestriction: 'profile-only'
     }
   },
   {
-    name: 'Moderate',
-    description: 'Balanced security with reasonable restrictions for development work',
+    name: 'Docker Moderate',
+    description: 'Balanced security with Docker container and reasonable directory access for development',
     accessControls: {
       allowAllCommands: false,
-      blockedCommands: ['rm -rf', 'sudo', 'su', 'chmod 777', 'chown', 'mount', 'umount', 'fdisk', 'mkfs'],
+      allowedCommands: ['*'], // Allow all commands, rely on Docker for security
       allowedDirectories: ['~', '~/Documents', '~/Desktop', '~/Downloads', '/tmp'],
       restrictRootAccess: true,
       maxExecutionTime: 120000, // 2 minutes
-      useRestrictedShell: false,
       allowedShellFeatures: ['file_redirection', 'pipe_operations', 'shell_expansion'],
       workingDirectoryRestriction: 'subdirectories-only'
     }
   },
   {
-    name: 'Permissive',
-    description: 'Minimal restrictions for advanced users and system administration',
+    name: 'Unrestricted',
+    description: 'No containerization - direct system access (use with caution)',
     accessControls: {
       allowAllCommands: true,
-      blockedCommands: ['rm -rf /', 'mkfs', 'dd if=/dev/zero'],
+      allowedCommands: ['*'], // Allow all commands
+      allowedDirectories: ['*'], // Allow all directories
       restrictRootAccess: false,
       maxExecutionTime: 300000, // 5 minutes
-      useRestrictedShell: false,
       allowedShellFeatures: [
         'file_redirection',
         'pipe_operations',
