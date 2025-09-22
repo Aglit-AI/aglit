@@ -1,13 +1,4 @@
-// RSA Key Manager
-export {
-  RSAKeyManagerService,
-  type RSAKeypair,
-  type SignatureResult,
-  type VerificationResult,
-  type SecureStoreResult,
-  type LoadPrivateKeyResult,
-  type StorageManager
-} from './rsa-key-manager';
+// RSA Key Manager types are now exported from the API package
 
 // RSA Operations
 export {

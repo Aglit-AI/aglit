@@ -22,7 +22,9 @@ export { AgentManagementService } from './services/agent/agent-management-servic
 export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
 export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
+export { BrowserService } from './services/core/browser-service';
 export { StorageManager } from './services/core/storage-manager';
+export { TerminalService } from './services/core/terminal-service';
 export { AgentChatService } from './services/legacy/agent-chat-service';
 export { ChatService } from './services/legacy/chat-service';
 export { ModelManagementService } from './services/legacy/model-management-service';
@@ -31,10 +33,18 @@ export { BrowserProfileService } from './services/profile/browser-profile-servic
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { VMService } from './services/vm-service';
 export { VMProfileService } from './services/vm-profile-service';
+export { ApiKeyService } from './services/auth/api-key-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { UserToolsService } from './services/tool/user-tools-service';
-// RSA services are now exported from the crypto package
-// export { RSAKeyManagerService } from '@aglit-ai/crypto';
+// RSA services
+export {
+  RSAKeyManagerService,
+  type RSAKeypair,
+  type SignatureResult,
+  type VerificationResult,
+  type SecureStoreResult,
+  type LoadPrivateKeyResult
+} from './services/remote/rsa-key-manager-service';
 export { AgentRemoteStatusService } from './services/agent/agent-remote-status-service';
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';

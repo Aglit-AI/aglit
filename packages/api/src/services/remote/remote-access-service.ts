@@ -1,4 +1,5 @@
-import { RSAKeypair as RSAKeypairType, RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
+import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
+import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { ChildProcess, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
@@ -93,7 +94,6 @@ const RSA_PUBLIC_EXPONENT = 65537;
  */
 @injectable()
 export class RemoteAccessService extends EventEmitter {
-  private storagePath: string;
 
   // Per-agent tunnel management properties
   private agentTunnels: Map<string, {
@@ -123,7 +123,7 @@ export class RemoteAccessService extends EventEmitter {
     @inject('AgentRemoteStatusService') private agentStatusService?: any
   ) {
     super();
-    this.storagePath = this.storageManager.getRemoteAccessPath();
+    // Use storage manager for remote access configs
 
     // Initialize tunnel configuration
     this.tunnelConfig = {
@@ -212,10 +212,8 @@ export class RemoteAccessService extends EventEmitter {
     const existing = await this.getRemoteAccessMapping(agentId);
     if (existing) {
       if (removeMapping) {
-        // Completely remove the mapping
-        const mappings = await this.readMappings();
-        const filteredMappings = mappings.filter(m => m.agentId !== agentId);
-        await this.saveMappings(filteredMappings);
+        // Completely remove the mapping file
+        await this.deleteMapping(agentId);
         console.log(`🗑️ [RemoteAccess] Removed remote access mapping for agent: ${agentId}`);
       } else {
         // Just disable the mapping
@@ -284,15 +282,15 @@ export class RemoteAccessService extends EventEmitter {
    * Internal: Find agent by Cloudflare tunnel URL (used by subdomain resolver)
    */
   async cloudflareURLToAgent(tunnelUrl: string): Promise<{ id: string; publicKey: string } | null> {
-    console.log(`🔍 [RemoteAccess] Looking up agent for Cloudflare URL: ${tunnelUrl}`);
+    // console.log(`🔍 [RemoteAccess] Looking up agent for Cloudflare URL: ${tunnelUrl}`);
 
     const mappings = await this.readMappings();
-    console.log(`🔍 [RemoteAccess] Available mappings:`, mappings.map(m => ({ agentId: m.agentId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
+    // console.log(`🔍 [RemoteAccess] Available mappings:`, mappings.map(m => ({ agentId: m.agentId, tunnelUrl: m.tunnelUrl, enabled: m.enabled })));
 
     // Direct string matching on tunnelUrl for temporary Cloudflare URLs
     for (const mapping of mappings) {
       if (mapping.enabled && mapping.tunnelUrl === tunnelUrl) {
-        console.log(`✅ [RemoteAccess] Found agent ${mapping.agentId} for tunnel URL: ${tunnelUrl}`);
+        // console.log(`✅ [RemoteAccess] Found agent ${mapping.agentId} for tunnel URL: ${tunnelUrl}`);
         const appPublicKey = await this.getAppPublicKey();
         return { id: mapping.agentId, publicKey: appPublicKey };
       }
@@ -335,7 +333,7 @@ export class RemoteAccessService extends EventEmitter {
    * Get or generate app-level RSA keypair (one per application)
    */
   private async getOrGenerateAppRSAKeypair(): Promise<RSAKeypairType> {
-    const keyPath = path.join(this.storageManager.getPath('userData'), 'app-rsa-key.pem');
+    const keyPath = path.join(this.storageManager.userDataPath, 'app-rsa-key.pem');
 
     // Check if app-level RSA key already exists
     if (fs.existsSync(keyPath)) {
@@ -356,7 +354,7 @@ export class RemoteAccessService extends EventEmitter {
           keySize: RSA_KEY_SIZE
         };
 
-        this.log(`✅ [RSA] Loaded existing app-level RSA keypair: ${fingerprint.substring(0, 16)}...`);
+        // this.log(`✅ [RSA] Loaded existing app-level RSA keypair: ${fingerprint.substring(0, 16)}...`);
         return keypair;
       } catch (error) {
         this.log(`⚠️ [RSA] Failed to load existing app-level key, generating new one: ${error}`);
@@ -547,12 +545,40 @@ export class RemoteAccessService extends EventEmitter {
   // ===============================
 
   /**
-   * Read mappings from storage (async)
+   * Read mappings from storage (async) - now reads from per-agent files
    */
   private async readMappings(): Promise<RemoteAccessMapping[]> {
     try {
-      const mappings = await this.storageManager.get<RemoteAccessMapping[]>('remote-access', 'mappings');
-      return mappings || [];
+      const mappings: RemoteAccessMapping[] = [];
+      const userDataPath = this.storageManager.userDataPath;
+
+      // Read all remote-access-{agentId}.json files
+      const fs = require('fs').promises;
+      const path = require('path');
+
+      try {
+        const files = await fs.readdir(userDataPath);
+        const remoteAccessFiles = files.filter((file: string) =>
+          file.startsWith('remote-access-') &&
+          file.endsWith('.json') &&
+          file !== 'remote-access.json'
+        );
+
+        for (const file of remoteAccessFiles) {
+          try {
+            const filePath = path.join(userDataPath, file);
+            const data = await fs.readFile(filePath, 'utf8');
+            const mapping = JSON.parse(data);
+            mappings.push(mapping);
+          } catch (fileError) {
+            console.warn(`⚠️ [RemoteAccess] Failed to read ${file}:`, fileError);
+          }
+        }
+      } catch (dirError) {
+        console.error('⚠️ [RemoteAccess] Failed to read user data directory:', dirError);
+      }
+
+      return mappings;
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to read mappings:', error);
       return [];
@@ -620,12 +646,17 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Save mappings to storage (async)
+   * Save mappings to storage (async) - saves each mapping to its own file
    */
   private async saveMappings(mappings: RemoteAccessMapping[]): Promise<void> {
     try {
       console.log("Updated Mappings", mappings);
-      await this.storageManager.put('remote-access', 'mappings', mappings);
+
+      // Save each mapping to its own file
+      for (const mapping of mappings) {
+        await this.saveMapping(mapping);
+      }
+
       console.log(`💾 [RemoteAccess] Saved ${mappings.length} remote access mappings`);
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to save mappings:', error);
@@ -634,22 +665,44 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Save single mapping by updating the full mappings array (async)
+   * Save single mapping to its own file (async)
    */
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
     try {
-      const mappings = await this.readMappings();
-      const existingIndex = mappings.findIndex(m => m.agentId === mapping.agentId);
+      const fs = require('fs').promises;
+      const path = require('path');
+      const userDataPath = this.storageManager.userDataPath;
+      const filePath = path.join(userDataPath, `remote-access-${mapping.agentId}.json`);
 
-      if (existingIndex >= 0) {
-        mappings[existingIndex] = mapping;
-      } else {
-        mappings.push(mapping);
-      }
-
-      await this.saveMappings(mappings);
+      await fs.writeFile(filePath, JSON.stringify(mapping, null, 2), 'utf8');
+      console.log(`💾 [RemoteAccess] Saved remote access mapping for agent: ${mapping.agentId}`);
     } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to save mapping:', error);
+      console.error(`❌ [RemoteAccess] Failed to save mapping for agent ${mapping.agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Delete mapping file for a specific agent
+   */
+  private async deleteMapping(agentId: string): Promise<void> {
+    try {
+      const fs = require('fs').promises;
+      const path = require('path');
+      const userDataPath = this.storageManager.userDataPath;
+      const filePath = path.join(userDataPath, `remote-access-${agentId}.json`);
+
+      try {
+        await fs.unlink(filePath);
+        console.log(`🗑️ [RemoteAccess] Deleted remote access file for agent: ${agentId}`);
+      } catch (unlinkError: any) {
+        if (unlinkError.code !== 'ENOENT') {
+          throw unlinkError;
+        }
+        console.log(`🗑️ [RemoteAccess] Remote access file for agent ${agentId} already deleted`);
+      }
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to delete mapping for agent ${agentId}:`, error);
       throw error;
     }
   }

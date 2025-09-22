@@ -7,7 +7,7 @@ import { EventEmitter } from 'events';
 import * as crypto from 'crypto';
 import { performance } from 'perf_hooks';
 import { deriveSubdomainHash } from '@aglit-ai/crypto';
-import { RSAKeyManagerService } from '@aglit-ai/crypto';
+import { RSAKeyManagerService } from '../rsa-key-manager-service';
 import { MockCloudflareWorkersService } from './mock-cloudflare-workers-service';
 
 export interface SecurityTestResult {

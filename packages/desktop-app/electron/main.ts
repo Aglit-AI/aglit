@@ -58,6 +58,7 @@ import {
   RemoteAccessService,
   StorageManager,
   TerminalProfileService,
+  TerminalService,
   ToolRegistry,
   VMService,
   VMProfileService,
@@ -67,8 +68,8 @@ import {
   getResolvedAgentId
 } from '@aglit-ai/api';
 
-// Crypto services
-import { RSAKeyManagerService } from '@aglit-ai/crypto';
+// RSA services
+import { RSAKeyManagerService } from '@aglit-ai/api';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
@@ -277,6 +278,11 @@ async function initializeServices() {
       const storageManager = new StorageManager();
       container.registerInstance('StorageManager', storageManager);
 
+      // Initialize and register BrowserService (depends on StorageManager)
+      const { BrowserService } = await import('@aglit-ai/api');
+      const browserService = container.resolve(BrowserService);
+      container.registerInstance('BrowserService', browserService);
+
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve(ApiKeyService);
       container.registerInstance('ApiKeyService', apiKeyService);
@@ -288,12 +294,14 @@ async function initializeServices() {
       const terminalProfileService = container.resolve(TerminalProfileService);
       const vmService = container.resolve(VMService);
       const vmProfileService = container.resolve(VMProfileService);
+      const terminalService = container.resolve(TerminalService);
 
       // Register core services in container first
       container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('BrowserProfileService', browserProfileService);
       container.registerInstance('TerminalProfileService', terminalProfileService);
+      container.registerInstance('TerminalService', terminalService);
       container.registerInstance('VMService', vmService);
       container.registerInstance('VMProfileService', vmProfileService);
 
@@ -314,7 +322,7 @@ async function initializeServices() {
       }
 
       // Initialize RSA service for secure remote access
-      const rsaKeyManager = new RSAKeyManagerService(storageManager);
+      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
 
       // Initialize Agent Remote Status Service FIRST (required by RemoteAccessService)
@@ -390,7 +398,7 @@ async function initializeServices() {
 
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
-        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://chatgpt.com;";
+        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com;";
         res.setHeader('Content-Security-Policy', csp);
         console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
         next();
@@ -478,7 +486,8 @@ async function initializeServices() {
 
       // Create and mount the browser profile router
       const browserProfileRouter = createBrowserProfileRouter({
-        browserProfileService
+        browserProfileService,
+        browserService
       });
 
       // Create and mount the terminal profile router
@@ -843,7 +852,7 @@ async function initializeServices() {
         }
       };
 
-      // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Removed direct MCP path exposure
+      validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/chats', chatRouter, 'Chat');
@@ -1263,12 +1272,40 @@ if (isElectronContext) {
             if (uploadData && uploadData.bytes) {
               let payloadStr = uploadData.bytes.toString('utf8');
 
+              // Log original payload for debugging
+              console.log('📊 Original RUM payload:', payloadStr.substring(0, 500) + '...');
+
               // Replace localhost URLs with aglit.ai URLs, preserving the path structure
               // Replace http://localhost:5173/ with https://aglit.ai/
               payloadStr = payloadStr.replace(/http:\/\/localhost:5173\//g, 'https://aglit.ai/');
               // Also handle any remaining localhost references
               payloadStr = payloadStr.replace(/http:\/\/localhost:5173/g, 'https://aglit.ai');
               payloadStr = payloadStr.replace(/localhost:5173/g, 'aglit.ai');
+
+              // Ensure the payload has proper URL structure for path tracking
+              try {
+                const payload = JSON.parse(payloadStr);
+
+                // Log the structure to understand what Cloudflare expects
+                console.log('📊 Payload structure:', Object.keys(payload));
+
+                // Ensure url field is properly set for path tracking
+                if (payload.url && payload.url.includes('localhost')) {
+                  payload.url = payload.url.replace(/http:\/\/localhost:5173/g, 'https://aglit.ai');
+                  console.log('📊 Updated payload.url to:', payload.url);
+                }
+
+                // Also check for any other URL fields
+                if (payload.referrer && payload.referrer.includes('localhost')) {
+                  payload.referrer = payload.referrer.replace(/http:\/\/localhost:5173/g, 'https://aglit.ai');
+                  console.log('📊 Updated payload.referrer to:', payload.referrer);
+                }
+
+                // Convert back to string
+                payloadStr = JSON.stringify(payload);
+              } catch (parseError) {
+                console.log('📊 Payload is not JSON, using string replacement method');
+              }
 
               console.log('📊 Modified payload URLs to use aglit.ai domain');
 
