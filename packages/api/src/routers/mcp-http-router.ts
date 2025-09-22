@@ -235,6 +235,7 @@ interface AuthorizationCode {
   codeChallengeMethod?: string;
   resource?: string; // RFC 8707 Resource Indicators
   scope?: string;
+  requestOrigin?: string; // Capture origin for audience
   expiresAt: Date;
 }
 
@@ -1745,7 +1746,8 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
           codeChallenge: code_challenge as string,
           codeChallengeMethod: code_challenge_method as string,
           expiresAt: new Date(Date.now() + (10 * 60 * 1000)), // 10 minutes
-          resource: resource as string
+          resource: resource as string,
+          requestOrigin: req.get('Origin') // Capture origin for audience
         });
 
         // Redirect to callback with authorization code
@@ -1929,6 +1931,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         codeChallengeMethod: code_challenge_method,
         resource: resource, // RFC 8707 Resource Indicators
         scope: scope,
+        requestOrigin: req.get('Origin'), // Capture origin for audience
         expiresAt: new Date(Date.now() + 10 * 60 * 1000) // 10 minutes
       };
 
@@ -2138,9 +2141,15 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       const refreshToken = crypto.randomBytes(32).toString('hex');
 
       // Build audience array for token validation (RFC 8707)
-      // Only use resource parameter if provided, otherwise omit audience for maximum flexibility
+      // Use resource parameter if provided, otherwise use request origin
       const finalResource = resource || codeData.resource;
-      const audience = finalResource ? [finalResource] : [];
+      const audience: string[] = [];
+
+      if (finalResource) {
+        audience.push(finalResource);
+      } else if (codeData.requestOrigin) {
+        audience.push(codeData.requestOrigin);
+      }
 
       const tokenData: AccessToken = {
         token: accessToken,
