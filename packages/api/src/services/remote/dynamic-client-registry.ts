@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import { injectable, inject } from 'tsyringe';
 import { OAuthCredentialService } from './oauth-credential-service';
+import { StorageManager } from '../core/storage-manager';
 
 /**
  * Dynamic Client Registration Service
@@ -95,9 +96,14 @@ export class DynamicClientRegistry {
   private readonly DATABASE_NAME = 'oauth-clients';
 
   constructor(
-    @inject('OAuthCredentialService') private oauthCredService: OAuthCredentialService
+    @inject('OAuthCredentialService') private oauthCredService: OAuthCredentialService,
+    @inject('StorageManager') private storageManager: StorageManager
   ) {
-    console.log('🔑 [DCR] Initialized OAuth dynamic client registry (in-memory mode)');
+    console.log('🔑 [DCR] Initialized OAuth dynamic client registry with persistence');
+    // Load persisted clients asynchronously to avoid blocking constructor
+    this.loadPersistedClients().catch(error => {
+      console.error('🔑 [DCR] Failed to load persisted clients during initialization:', error);
+    });
   }
 
   /**
@@ -144,8 +150,8 @@ export class DynamicClientRegistry {
       }
       this.clientsByAgent.get(agentId)!.add(clientId);
 
-      // TODO: Add persistence later
-      // await this.saveClientToPersistentStorage(registeredClient);
+      // Save to persistent storage
+      await this.saveClientToPersistentStorage(registeredClient);
 
       console.log(`✅ [DCR] Registered client ${clientId} for agent ${agentId}`);
 
@@ -254,8 +260,8 @@ export class DynamicClientRegistry {
     this.registeredClients.delete(clientId);
     this.clientsByAgent.get(client.agentId)?.delete(clientId);
 
-    // TODO: Add persistence later
-    // await this.deleteClientFromPersistentStorage(clientId);
+    // Remove from persistent storage
+    await this.deleteClientFromPersistentStorage(clientId);
 
     console.log(`✅ [DCR] Deleted client ${clientId} for agent ${client.agentId}`);
   }
@@ -420,5 +426,78 @@ export class DynamicClientRegistry {
       subject_type: metadata.subject_type,
       resource: metadata.resource
     };
+  }
+
+  /**
+   * Load persisted clients from storage
+   */
+  private async loadPersistedClients(): Promise<void> {
+    try {
+      // Load client index to know which clients exist
+      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+
+      for (const clientId of clientIndex) {
+        try {
+          const client = await this.storageManager.get<RegisteredClient>(this.DATABASE_NAME, clientId);
+          if (client) {
+            // Restore client to memory
+            this.registeredClients.set(clientId, client);
+
+            // Update agent index
+            if (!this.clientsByAgent.has(client.agentId)) {
+              this.clientsByAgent.set(client.agentId, new Set());
+            }
+            this.clientsByAgent.get(client.agentId)!.add(clientId);
+          }
+        } catch (error) {
+          console.warn(`⚠️ [DCR] Failed to load client ${clientId}:`, error);
+        }
+      }
+
+      const clientCount = this.registeredClients.size;
+      console.log(`🔑 [DCR] Loaded ${clientCount} persisted OAuth clients`);
+    } catch (error) {
+      console.log(`⚠️ [DCR] Failed to load persisted clients:`, error);
+    }
+  }
+
+  /**
+   * Save client to persistent storage
+   */
+  private async saveClientToPersistentStorage(client: RegisteredClient): Promise<void> {
+    try {
+      // Save the client
+      await this.storageManager.put(this.DATABASE_NAME, client.clientId, client);
+
+      // Update client index
+      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+      if (!clientIndex.includes(client.clientId)) {
+        clientIndex.push(client.clientId);
+        await this.storageManager.put(this.DATABASE_NAME, 'client-index', clientIndex);
+      }
+
+      console.log(`💾 [DCR] Saved client ${client.clientId} to persistent storage`);
+    } catch (error) {
+      console.error(`❌ [DCR] Failed to save client ${client.clientId}:`, error);
+    }
+  }
+
+  /**
+   * Delete client from persistent storage
+   */
+  private async deleteClientFromPersistentStorage(clientId: string): Promise<void> {
+    try {
+      // Remove client data
+      await this.storageManager.delete(this.DATABASE_NAME, clientId);
+
+      // Update client index
+      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+      const updatedIndex = clientIndex.filter(id => id !== clientId);
+      await this.storageManager.put(this.DATABASE_NAME, 'client-index', updatedIndex);
+
+      console.log(`🗑️ [DCR] Deleted client ${clientId} from persistent storage`);
+    } catch (error) {
+      console.error(`❌ [DCR] Failed to delete client ${clientId}:`, error);
+    }
   }
 }
