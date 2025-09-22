@@ -90,6 +90,7 @@ function DefaultListItem<T extends BaseListItem>({
  */
 export function ListSidebar<T extends BaseListItem>({
   title,
+  description,
   items,
   selectedId,
   onSelect,
@@ -140,6 +141,11 @@ export function ListSidebar<T extends BaseListItem>({
             </GradientButton>
           )}
         </div>
+        {description && (
+          <div className="mb-3 text-xs text-neutral-600 dark:text-neutral-400">
+            {description}
+          </div>
+        )}
       </div>
 
       {/* Search */}

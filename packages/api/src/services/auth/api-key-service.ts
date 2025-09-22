@@ -177,7 +177,7 @@ export class ApiKeyService {
       // This would require reading the entire database file
       // For now, return a simple implementation
       // In a real database, this would be more efficient
-      const dbPath = this.storageManager.getPath('userData');
+      const dbPath = this.storageManager.userDataPath;
       const apiKeysPath = `${dbPath}/${this.DATABASE_NAME}.json`;
 
       try {

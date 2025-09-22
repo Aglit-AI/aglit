@@ -1,5 +1,5 @@
 import { AgentToolContext, ToolName } from '../../../shared/types/agent-types';
-import api from '../../services/api';
+import api from '../../hooks/api';
 import { useAgentStore } from '../agentStore';
 import { useChatStateStore } from '../chatStateStore';
 import { useMessageStore } from '../messageStore';
@@ -205,7 +205,7 @@ export class MessageStreamHandler {
 
         for (const action of actions) {
           // Always auto-run prompt_user to surface questions; otherwise use agent auto-exec flag
-          const toolContext = agent.agentSpecificToolContext?.[action.tool as ToolName] as
+          const toolContext = agent.toolIdToAgentSpecificToolContext?.[action.tool as ToolName] as
             | AgentToolContext
             | undefined;
           const shouldAuto = action.tool === 'prompt_user' || toolContext?.autoExecute === true;

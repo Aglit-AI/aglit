@@ -252,15 +252,116 @@ interface AccessToken {
 // In-memory stores for OAuth (consider Redis for production)
 const authorizationCodes = new Map<string, AuthorizationCode>();
 const accessTokens = new Map<string, AccessToken>();
+const refreshTokens = new Map<string, {
+  clientId: string;
+  agentId: string;
+  scope: string;
+  expiresAt: Date;
+  resource?: string;
+}>();
+
+/**
+ * Handle refresh token requests
+ */
+async function handleRefreshToken(req: any, res: any, refresh_token: string, client_id: string, client_secret: string) {
+  console.log(`🔄 [TOKEN REFRESH] Processing refresh token request:`, {
+    client_id,
+    tokenPrefix: refresh_token ? refresh_token.substring(0, 8) + '...' : 'none',
+    timestamp: new Date().toISOString()
+  });
+
+  const agentId = await getResolvedAgentId(req);
+
+  // Validate refresh token
+  const refreshData = refreshTokens.get(refresh_token);
+  if (!refreshData || refreshData.expiresAt < new Date()) {
+    console.log(`🔄 [TOKEN REFRESH] Invalid or expired refresh token:`, {
+      tokenExists: !!refreshData,
+      isExpired: refreshData ? refreshData.expiresAt < new Date() : 'N/A'
+    });
+    refreshTokens.delete(refresh_token);
+    return res.status(400).json({
+      error: 'invalid_grant',
+      error_description: 'Invalid or expired refresh token'
+    });
+  }
+
+  // Validate client matches
+  if (refreshData.clientId !== client_id || refreshData.agentId !== agentId) {
+    console.log(`🔄 [TOKEN REFRESH] Client/agent mismatch:`, {
+      expectedClient: refreshData.clientId,
+      providedClient: client_id,
+      expectedAgent: refreshData.agentId,
+      providedAgent: agentId
+    });
+    return res.status(400).json({
+      error: 'invalid_grant',
+      error_description: 'Refresh token client mismatch'
+    });
+  }
+
+  // Generate new access token
+  const newAccessToken = crypto.randomBytes(32).toString('hex');
+  const newRefreshToken = crypto.randomBytes(32).toString('hex');
+
+  // Build audience for the new token
+  const baseUrl = req.get('host') || 'localhost:8081';
+  const audience = [
+    `${req.protocol || 'http'}://${baseUrl}/mcp`,
+    `${req.protocol || 'http'}://${baseUrl}/tools`,
+    `${req.protocol || 'http'}://${baseUrl}/`
+  ];
+  if (refreshData.resource) {
+    audience.push(refreshData.resource);
+  }
+
+  const tokenData: AccessToken = {
+    token: newAccessToken,
+    agentId: refreshData.agentId,
+    clientId: refreshData.clientId,
+    resource: refreshData.resource,
+    scope: refreshData.scope,
+    audience: audience,
+    expiresAt: new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000) // 100 years (effectively never expires)
+  };
+
+  // Store new tokens
+  accessTokens.set(newAccessToken, tokenData);
+  refreshTokens.set(newRefreshToken, {
+    clientId: refreshData.clientId,
+    agentId: refreshData.agentId,
+    scope: refreshData.scope,
+    expiresAt: new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000), // 100 years (effectively never expires)
+    resource: refreshData.resource
+  });
+
+  // Remove old refresh token
+  refreshTokens.delete(refresh_token);
+
+  console.log(`🔄 [TOKEN REFRESH] Successfully refreshed token:`, {
+    client_id,
+    agentId: refreshData.agentId,
+    newTokenPrefix: newAccessToken.substring(0, 8) + '...',
+    newRefreshPrefix: newRefreshToken.substring(0, 8) + '...',
+    expiresAt: tokenData.expiresAt.toISOString()
+  });
+
+  return res.json({
+    access_token: newAccessToken,
+    token_type: 'Bearer',
+    expires_in: 3153600000, // 100 years (effectively never expires)
+    refresh_token: newRefreshToken,
+    scope: refreshData.scope
+  });
+}
 
 /**
  * Check if an API key is valid for the given agent
  */
 async function isValidApiKey(agentId: string, apiKey: string): Promise<boolean> {
   try {
-    const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
-    const agent = await agentManagementService.getAgent(agentId);
-    return agent?.apiKeys?.some((key: any) => key.key === apiKey) || false;
+    const apiKeyService = container.resolve('ApiKeyService') as any;
+    return await apiKeyService.validateApiKey(agentId, apiKey);
   } catch (error) {
     console.error('Error validating API key:', error);
     return false;
@@ -312,6 +413,12 @@ function cleanupExpiredCodes(): void {
       accessTokens.delete(token);
     }
   }
+
+  for (const [token, data] of refreshTokens.entries()) {
+    if (data.expiresAt < now) {
+      refreshTokens.delete(token);
+    }
+  }
 }
 
 export async function createMCPHttpRouter(config: MCPRouterConfig) {
@@ -329,8 +436,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
   const HTTP_CAPABILITIES: ServerCapabilities = {
     tools: {
-      listChanged: true,
+      listChanged: false,  // Static tool list for this agent
     },
+    resources: {
+      subscribe: false,     // Resources not yet implemented
+      listChanged: false
+    },
+    prompts: {
+      listChanged: false    // Prompts not yet implemented
+    },
+    logging: {}             // Basic logging support
   };
 
   /**
@@ -506,14 +621,12 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     });
   };
 
-  // Friendly root endpoint so HTTP clients (e.g., Claude web) receive a 200 instead of Express 404
-  router.get('/', sendRootStatus);
-  router.get('', sendRootStatus);
+  // HEAD requests for connection checking (return minimal response)
   router.head('/', (req: Request, res: Response) => {
-    sendRootStatus(req, res);
+    res.status(200).end();
   });
   router.head('', (req: Request, res: Response) => {
-    sendRootStatus(req, res);
+    res.status(200).end();
   });
   const JSONRPC_VERSION = '2.0';
 
@@ -568,7 +681,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
           if (!name || typeof name !== 'string') {
             return createJsonRpcError(payload.id, -32602, 'Invalid params: missing tool name');
           }
-          const result = await executeToolForAgent(agentId, version, name, args);
+          const result = await agentManagementService.executeToolForAgent(agentId, name, args, version);
           return respond(result);
         }
         case 'resources/list': {
@@ -600,10 +713,30 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * Note: Discovery and OAuth endpoints are public and don't require tokens
    */
   const validateMCPToken = (req: any, res: Response, next: any) => {
+    // Allow initialize method without authentication (MCP spec requirement)
+    if (req.body?.method === 'initialize') {
+      console.log('🔓 [MCP] Allowing unauthenticated initialize method');
+      return next();
+    }
+
     // Check if this is an external request that requires OAuth
     const isExternalRequest = !req.hostname.includes('localhost') &&
                               !req.hostname.includes('127.0.0.1') &&
                               !req.hostname.includes('0.0.0.0');
+
+    console.log(`🔍 [OAuth Middleware] Request details:`, {
+      hostname: req.hostname,
+      host: req.get('Host'),
+      origin: req.get('Origin'),
+      userAgent: req.get('User-Agent'),
+      isExternalRequest,
+      url: req.originalUrl,
+      method: req.method,
+      headers: {
+        authorization: req.get('Authorization') ? 'Bearer [REDACTED]' : 'None',
+        contentType: req.get('Content-Type')
+      }
+    });
 
     // Only require OAuth for external requests
     if (!isExternalRequest) {
@@ -611,9 +744,15 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       return next();
     }
 
+    console.log('🔒 [OAuth Middleware] External request detected, validating OAuth token');
+
     // Check for authorization header
     const authHeader = req.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      console.log('❌ [OAuth Middleware] Missing or invalid authorization header:', {
+        hasHeader: !!authHeader,
+        headerStart: authHeader ? authHeader.substring(0, 10) + '...' : 'None'
+      });
       return res.status(401).json({
         error: 'invalid_token',
         error_description: 'Missing or invalid access token'
@@ -623,8 +762,24 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     const token = authHeader.substring(7);
     const tokenData = accessTokens.get(token);
 
+    console.log(`🔍 [OAuth Middleware] Token validation:`, {
+      tokenExists: !!tokenData,
+      tokenPrefix: token.substring(0, 8) + '...',
+      availableTokenCount: accessTokens.size,
+      isExpired: tokenData ? tokenData.expiresAt < new Date() : 'N/A'
+    });
+
     if (!tokenData || tokenData.expiresAt < new Date()) {
-      accessTokens.delete(token);
+      if (tokenData) {
+        console.log('❌ [OAuth Middleware] Token expired:', {
+          expiresAt: tokenData.expiresAt,
+          currentTime: new Date(),
+          agentId: tokenData.agentId
+        });
+        accessTokens.delete(token);
+      } else {
+        console.log('❌ [OAuth Middleware] Token not found in store');
+      }
       return res.status(401).json({
         error: 'invalid_token',
         error_description: 'Expired or invalid access token'
@@ -633,7 +788,17 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
     // Get agent ID from subdomain resolution
     const agentId = (req as any).agentId;
+    console.log(`🔍 [OAuth Middleware] Agent validation:`, {
+      requestAgentId: agentId,
+      tokenAgentId: tokenData.agentId,
+      match: tokenData.agentId === agentId
+    });
+
     if (tokenData.agentId !== agentId) {
+      console.log('❌ [OAuth Middleware] Agent ID mismatch:', {
+        expected: agentId,
+        tokenAgent: tokenData.agentId
+      });
       return res.status(403).json({
         error: 'insufficient_scope',
         error_description: 'Token not valid for this agent'
@@ -645,32 +810,193 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       const requestUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
       const mcpEndpoint = `${req.protocol}://${req.get('host')}/mcp`;
 
+      console.log(`🔍 [OAuth Middleware] Audience validation:`, {
+        requestUrl,
+        mcpEndpoint,
+        tokenAudience: tokenData.audience,
+        protocol: req.protocol,
+        host: req.get('host')
+      });
+
       const isValidAudience = tokenData.audience.some(aud => {
-        return requestUrl.startsWith(aud) || aud === mcpEndpoint;
+        // Check if the request URL starts with the audience URL
+        const startsWithMatch = requestUrl.startsWith(aud);
+        // Check if the audience covers the current endpoint (more permissive)
+        const baseUrlMatch = requestUrl.startsWith(aud.replace(/\/[^\/]*$/, ''));
+        // Check if it's the exact MCP endpoint
+        const mcpMatch = aud === mcpEndpoint;
+
+        const match = startsWithMatch || baseUrlMatch || mcpMatch;
+        console.log(`🔍 [OAuth Middleware] Checking audience: ${aud}, requestUrl: ${requestUrl}, match: ${match} (starts: ${startsWithMatch}, base: ${baseUrlMatch}, mcp: ${mcpMatch})`);
+        return match;
       });
 
       if (!isValidAudience) {
-        console.log(`⚠️ [OAuth] Token audience validation failed. Expected: ${tokenData.audience}, Request: ${requestUrl}`);
+        console.log(`❌ [OAuth Middleware] Token audience validation failed:`, {
+          expectedAudiences: tokenData.audience,
+          requestUrl,
+          mcpEndpoint
+        });
         return res.status(403).json({
           error: 'invalid_token',
           error_description: 'Token not valid for this resource'
         });
       }
+
+      // console.log(`✅ [OAuth Middleware] Audience validation passed`);
+    } else {
+      // console.log(`🔍 [OAuth Middleware] No audience validation required (token has no audience)`);
     }
 
-    console.log(`✅ [OAuth Middleware] Valid token for agent ${agentId}`);
+    // console.log(`✅ [OAuth Middleware] Valid token for agent ${agentId}`);
     req.tokenData = tokenData;
     next();
   };
 
+  // GET endpoint for SSE connection establishment (Claude Web MCP protocol)
+  router.get(['/', ''], validateMCPToken, async (req: Request, res: Response) => {
+    const connectionId = `sse_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const userAgent = req.get('User-Agent') || 'unknown';
+    const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
+
+    // Log Claude Web SSE connection specifically
+    if (userAgent.includes('claude') || userAgent.includes('Claude')) {
+      console.log(`🟢 [CLAUDE-WEB] SSE connection request from Claude Web:`, {
+        connectionId,
+        agentId: (req as any).agentId,
+        userAgent: userAgent.substring(0, 50),
+        host: req.get('Host')
+      });
+    }
+
+    console.log(`🔗 [SSE CONNECTION] ${connectionId} - SSE connection initiated for MCP protocol`);
+
+    // Resolve agent ID
+    let agentId = (req as any).agentId || req.params.agentId;
+    if (!agentId) {
+      console.log(`🔗 [SSE CONNECTION] ${connectionId} - Connection terminated: No agent found`);
+      return res.status(404).json({
+        error: 'Agent not found',
+        message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    try {
+      // Set proper SSE headers
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Cache-Control');
+
+      console.log(`🔗 [SSE CONNECTION] ${connectionId} - SSE headers set for agent: ${agentId}`);
+
+      // Send initial connection established event
+      res.write(`event: connection\n`);
+      res.write(`data: ${JSON.stringify({
+        type: 'connection_established',
+        connectionId,
+        agentId,
+        timestamp: new Date().toISOString(),
+        protocol: 'mcp',
+        version: LATEST_PROTOCOL_VERSION
+      })}\n\n`);
+
+      // Send MCP initialization event
+      res.write(`event: initialize\n`);
+      res.write(`data: ${JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'initialize',
+        params: {
+          protocolVersion: LATEST_PROTOCOL_VERSION,
+          capabilities: {
+            tools: {},
+            resources: {},
+            prompts: {},
+            experimental: {}
+          },
+          clientInfo: {
+            name: 'AGLIT AI MCP Server',
+            version: '1.0.0'
+          }
+        }
+      })}\n\n`);
+
+      console.log(`🔗 [SSE CONNECTION] ${connectionId} - MCP initialization sent for agent: ${agentId}`);
+
+      // Keep connection alive with periodic heartbeat
+      const heartbeatInterval = setInterval(() => {
+        try {
+          res.write(`event: heartbeat\n`);
+          res.write(`data: ${JSON.stringify({
+            type: 'heartbeat',
+            timestamp: new Date().toISOString(),
+            connectionId
+          })}\n\n`);
+        } catch (error) {
+          console.log(`🔗 [SSE CONNECTION] ${connectionId} - Heartbeat failed, cleaning up`);
+          clearInterval(heartbeatInterval);
+        }
+      }, 30000); // 30 second heartbeat
+
+      // Handle client disconnect
+      req.on('close', () => {
+        console.log(`🔗 [SSE CONNECTION] ${connectionId} - Client disconnected, cleaning up`);
+        clearInterval(heartbeatInterval);
+      });
+
+      req.on('error', (error) => {
+        console.log(`🔗 [SSE CONNECTION] ${connectionId} - Connection error:`, error);
+        clearInterval(heartbeatInterval);
+      });
+
+      console.log(`🔗 [SSE CONNECTION] ${connectionId} - SSE connection established successfully for agent: ${agentId}`);
+
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Internal error';
+      console.log(`🔗 [SSE CONNECTION] ${connectionId} - Connection terminated with error:`, {
+        error: message,
+        stack: error instanceof Error ? error.stack : undefined
+      });
+      res.status(500).json({
+        error: 'SSE connection failed',
+        message,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
   router.post(['/', ''], validateMCPToken, async (req: Request, res: Response) => {
+    const connectionId = `conn_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const userAgent = req.get('User-Agent') || 'unknown';
+    const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
+
+    // Log Claude Web requests specifically for debugging
+    if (userAgent.includes('claude') || userAgent.includes('Claude')) {
+      console.log(`🟢 [CLAUDE-WEB] MCP request from Claude Web:`, {
+        method: req.body?.method || 'unknown',
+        agentId: (req as any).agentId,
+        userAgent: userAgent.substring(0, 50)
+      });
+    }
+
+    // Verbose connection logging disabled - uncomment for debugging
+    // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - MCP connection initiated:`, {
+    //   userAgent, clientIP, host: req.get('Host'), url: req.originalUrl, method: req.method, timestamp: new Date().toISOString()
+    // });
+
     // Try direct host-to-agent lookup first (for external tunnels)
     const host = req.get('Host');
     let agentId = (req as any).agentId || req.params.agentId;
 
+    // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Agent resolution:`, {
+    //   agentId, host, resolvedFrom: (req as any).agentId ? 'middleware' : 'params'
+    // });
 
     // Require agent resolution - no fallbacks
     if (!agentId) {
+      console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Connection terminated: No agent found`);
       return res.status(404).json({
         error: 'Agent not found',
         message: 'No agent could be resolved for this request. Ensure you are accessing a valid agent subdomain.',
@@ -681,28 +1007,52 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     const version = (req as any).agentVersion;
 
     const body = req.body;
+    // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Processing request:`, {
+    //   agentId, version, bodyType: Array.isArray(body) ? 'array' : typeof body,
+    //   requestCount: Array.isArray(body) ? body.length : 1, method: body?.method || 'unknown', hasTokenData: !!(req as any).tokenData
+    // });
 
-    const handlePayload = async (payload: any) => handleJsonRpcRequest(payload, agentId, version);
+    const handlePayload = async (payload: any) => {
+      // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Handling payload:`, {
+      //   method: payload?.method, id: payload?.id, hasParams: !!payload?.params
+      // });
+      return handleJsonRpcRequest(payload, agentId, version);
+    };
 
     try {
+      let responseData;
       if (Array.isArray(body)) {
         const responses = await Promise.all(body.map(handlePayload));
         const filtered = responses.filter(response => response !== undefined);
+        responseData = filtered;
         if (filtered.length === 0) {
+          // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Sending 204 No Content (array, no responses)`);
           res.status(204).end();
         } else {
+          // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Sending JSON response (array):`, { responseCount: filtered.length });
           res.json(filtered);
         }
       } else {
         const response = await handlePayload(body);
+        responseData = response;
         if (!response) {
+          // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Sending 204 No Content (single, no response)`);
           res.status(204).end();
         } else {
+          // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Sending JSON response (single):`, {
+          //   responseType: typeof response, hasResult: 'result' in response, hasError: 'error' in response
+          // });
           res.json(response);
         }
       }
+
+      // console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Connection completed successfully`);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal error';
+      console.log(`🔗 [CONNECTION LIFECYCLE] ${connectionId} - Connection terminated with error:`, {
+        error: message,
+        stack: error instanceof Error ? error.stack : undefined
+      });
       res.status(500).json(createJsonRpcError(null, -32603, message));
     }
   });
@@ -715,13 +1065,11 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   const oauthManager = container.resolve(OAuthManager);
   container.registerInstance('OAuthManager', oauthManager);
 
-  // Initialize ToolRegistry with dependencies (not injectable due to Object param)
-  const toolRegistry = new ToolRegistry({ oauthManager, chatService: config.chatService });
-  container.registerInstance('ToolRegistry', toolRegistry);
+  // Use existing ToolRegistry from container (created in main.ts)
+  const toolRegistry = container.resolve('ToolRegistry') as ToolRegistry;
 
-  // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
-  const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
-  container.registerInstance('AgentManagementService', agentManagementService);
+  // Use existing AgentManagementService from container (created in main.ts)
+  const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
 
   // Initialize and register DynamicClientRegistry
   const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
@@ -771,26 +1119,6 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
     };
   };
 
-  const executeToolForAgent = async (
-    agentId: string,
-    version: string | undefined,
-    toolName: string,
-    args: Record<string, any>,
-  ) => {
-    const { agent } = await buildToolList(agentId, version);
-
-    if (!agent.toolIds.includes(toolName as any)) {
-      throw new Error(`Tool ${toolName} is not available for agent ${agentId}`);
-    }
-
-    const tool = toolRegistry.getTool(toolName);
-    if (!tool || !tool.execute) {
-      throw new Error(`Tool not found or not executable: ${toolName}`);
-    }
-
-    const context = { userId: 'default-user', agentId };
-    return await tool.execute(args, context);
-  };
 
   // Initialize MCP server
   const mcpServer = new Server(
@@ -962,7 +1290,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
 
       // Register Terminal tools provider
       try {
-        const terminalProvider = new TerminalProvider();
+        const terminalProvider = container.resolve(TerminalProvider);
         await toolRegistry.registerProvider(terminalProvider);
         console.log('✅ Terminal tools provider registered');
       } catch (error) {
@@ -1028,6 +1356,9 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * This is what OpenAI checks to see if OAuth is supported
    */
   router.get('/.well-known/oauth-authorization-server', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔍 [OAuth Discovery] Request from: ${userAgent.substring(0, 60)}`);
+
     try {
       const agentId = await getResolvedAgentId(req);
 
@@ -1092,11 +1423,158 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   });
 
   /**
+   * OAuth Protected Resource Metadata Endpoint (RFC 8707)
+   * Provides information about OAuth protected resources and their required scopes
+   */
+  router.get('/.well-known/oauth-protected-resource', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔍 [OAuth Protected Resource] Request from: ${userAgent.substring(0, 60)}`);
+
+    try {
+      const agentId = await getResolvedAgentId(req);
+
+      // Get the proper subdomain hash from remote access service
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+
+      let baseUrl = process.env.OAUTH_BASE_URL;
+      if (!baseUrl) {
+        if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
+          // Use the proper hashed subdomain URL
+          baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        } else {
+          // Fallback to request-based URL, but ensure HTTPS for aglit.ai domains
+          const host = req.get('host') || 'localhost:8081';
+          const protocol = host.includes('.aglit.ai') ? 'https' : req.protocol;
+          baseUrl = `${protocol}://${host}`;
+        }
+      }
+
+      console.log(`🔍 [OAuth Protected Resource] Returning metadata for agent ${agentId}`);
+
+      const protectedResourceMetadata = {
+        resource: baseUrl,
+        scopes_supported: ['mcp:read', 'mcp:execute'],
+        bearer_methods_supported: ['header'],
+        resource_documentation: `${baseUrl}/.well-known/mcp-server`,
+        authorization_servers: [`${baseUrl}/.well-known/oauth-authorization-server`]
+      };
+
+      res.header('Access-Control-Allow-Origin', '*');
+      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.header('Content-Type', 'application/json');
+
+      res.json(protectedResourceMetadata);
+    } catch (error) {
+      console.error(`❌ [OAuth Protected Resource] Error for agent resolution:`, error);
+      res.status(500).json({
+        error: 'Agent resolution failed',
+        message: 'Could not resolve agent for OAuth protected resource metadata'
+      });
+    }
+  });
+
+  /**
+   * OAuth Authorization Server Discovery (Duplicate Path Handler)
+   * Handles Claude Web's URL duplication bug: /.well-known/oauth-authorization-server/.well-known/oauth-authorization-server
+   */
+  router.get('/.well-known/oauth-authorization-server/.well-known/oauth-authorization-server', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔍 [OAuth Discovery Duplicate] Claude Web URL duplication detected from: ${userAgent.substring(0, 60)}`);
+
+    // Redirect to the correct OAuth discovery endpoint
+    res.redirect(301, '/.well-known/oauth-authorization-server');
+  });
+
+  /**
+   * MCP Server Discovery Endpoint (RFC-compliant)
+   * Required by Claude and other MCP clients for server discovery
+   */
+  router.get('/.well-known/mcp-server', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔍 [MCP Discovery] Request from: ${userAgent.substring(0, 60)}`);
+
+    try {
+      const agentId = await getResolvedAgentId(req);
+
+      // Get agent information for server metadata
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({
+          error: 'Agent not found',
+          agentId
+        });
+      }
+
+      // Build tools list to determine capabilities
+      const { tools } = await buildToolList(agentId);
+
+      const serverMetadata = {
+        name: `${agent.name || agentId}-mcp-server`,
+        version: agent.version || '1.0.0',
+        description: agent.systemPrompt || `MCP Server for ${agent.name || agentId} with integrated tools and capabilities`,
+
+        // MCP Protocol version (latest supported)
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+
+        // Server capabilities
+        capabilities: {
+          tools: {
+            listChanged: false  // Static tool list for now
+          },
+          resources: {
+            subscribe: false,   // Resources not implemented yet
+            listChanged: false
+          },
+          prompts: {
+            listChanged: false  // Prompts not implemented yet
+          }
+        },
+
+        // Server info (duplicate for compatibility)
+        serverInfo: {
+          name: `${agent.name || agentId}-mcp-server`,
+          version: agent.version || '1.0.0'
+        },
+
+        // Additional metadata
+        agentId,
+        toolCount: tools.length,
+        supportedFeatures: [
+          'tools',
+          'oauth-authentication',
+          'dynamic-client-registration'
+        ],
+
+        // Endpoints for discovery
+        endpoints: {
+          tools: '/tools',
+          mcp: '/mcp',
+          oauth: '/oauth/authorize'
+        }
+      };
+
+      console.log(`🔍 [MCP Discovery] Served metadata for agent ${agentId} with ${tools.length} tools`);
+
+      res.json(serverMetadata);
+    } catch (error) {
+      console.error('MCP server discovery error:', error);
+      res.status(500).json({
+        error: 'Failed to generate MCP server metadata',
+        message: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
+  /**
    * OAuth Authorization Endpoint (GET)
    * Shows authorization page to user
    */
 
   router.get('/oauth/authorize', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔐 [OAuth Authorize] Request from: ${userAgent.substring(0, 60)}`);
     console.log(`🔍 [OAUTH-DEBUG] Entering OAuth authorization handler`);
     try {
       console.log(`🔍 [OAUTH-DEBUG] Starting OAuth authorization request`);
@@ -1147,9 +1625,20 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       const isDynamicClient = dynamicClientRegistry.validateClientCredentials(agentId, client_id as string);
       console.log(`🔍 [OAUTH-DEBUG] Dynamic client validation: ${isDynamicClient}`);
 
-      // Temporarily bypass client validation for debugging
+      // TEMPORARY: Allow failed validation due to in-memory storage reset issue
+      // TODO: Implement persistent storage for DynamicClientRegistry
       if (!isDynamicClient) {
-        console.log(`⚠️ [OAUTH-DEBUG] Client validation failed, but proceeding for debug purposes`);
+        console.log(`⚠️ [OAUTH-DEBUG] Client validation failed for client_id: ${client_id}, but allowing for now due to in-memory storage limitation`);
+        console.log(`🔍 [OAUTH-DEBUG] Client follows expected format: ${(client_id as string).startsWith('mcp_')}`);
+
+        // Basic format validation - client_id should start with 'mcp_' and contain agent ID
+        if (!(client_id as string).startsWith('mcp_') || !(client_id as string).includes(agentId)) {
+          console.log(`❌ [OAUTH-DEBUG] Client ID format validation failed for: ${client_id}`);
+          return res.status(400).json({
+            error: 'invalid_client',
+            error_description: 'The client credentials are invalid'
+          });
+        }
       }
 
       // Check if remote access is enabled
@@ -1165,24 +1654,139 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         console.log(`🔍 [OAUTH-DEBUG] Proceeding anyway for debug`);
       }
 
-      console.log(`🔐 [OAUTH-SERVER] Authorization request for agent ${agentId} from client ${client_id}`);
+      // Check if this is an approval/denial action
+      const action = req.query.action;
 
-      // Render authorization page
-      const authorizationPageHtml = generateAuthorizationPage({
-        agentId: agentId,
-        clientId: client_id as string,
-        redirectUri: redirect_uri as string,
-        scope: scope as string,
-        state: state as string,
-        codeChallenge: code_challenge as string,
-        codeChallengeMethod: code_challenge_method as string,
-        resource: resource as string // RFC 8707 Resource Indicators
-      });
+      if (action === 'approve') {
+        console.log(`✅ [OAUTH-SERVER] User approved authorization for agent ${agentId} from client ${client_id}`);
 
-      // CSP is handled by main.ts middleware
+        // Validate API key
+        const api_key = req.query.api_key as string;
+        if (!api_key || !(await isValidApiKey(agentId, api_key))) {
+          const callbackUrl = new URL(redirect_uri as string);
+          callbackUrl.searchParams.set('error', 'access_denied');
+          callbackUrl.searchParams.set('error_description', 'Invalid API key for this agent');
+          if (state) callbackUrl.searchParams.set('state', state as string);
 
-      res.setHeader('Content-Type', 'text/html');
-      res.send(authorizationPageHtml);
+          console.log(`❌ [OAUTH-SERVER] Invalid API key for agent ${agentId}`);
+          res.redirect(callbackUrl.toString());
+          return;
+        }
+
+        // Generate authorization code
+        const authCode = crypto.randomBytes(32).toString('hex');
+        console.log(`✅ [OAUTH-SERVER] Generated authorization code for approved request`);
+
+        // Store the authorization code for token exchange
+        authorizationCodes.set(authCode, {
+          code: authCode,
+          clientId: client_id as string,
+          agentId: agentId,
+          scope: scope as string,
+          redirectUri: redirect_uri as string,
+          codeChallenge: code_challenge as string,
+          codeChallengeMethod: code_challenge_method as string,
+          expiresAt: new Date(Date.now() + (10 * 60 * 1000)), // 10 minutes
+          resource: resource as string
+        });
+
+        // Redirect to callback with authorization code
+        const callbackUrl = new URL(redirect_uri as string);
+        callbackUrl.searchParams.set('code', authCode);
+        if (state) callbackUrl.searchParams.set('state', state as string);
+
+        console.log(`🔄 [OAUTH-SERVER] Redirecting to callback: ${callbackUrl.toString()}`);
+        res.redirect(callbackUrl.toString());
+        return;
+      }
+
+      if (action === 'deny') {
+        console.log(`❌ [OAUTH-SERVER] User denied authorization for agent ${agentId} from client ${client_id}`);
+
+        // Redirect to callback with error
+        const callbackUrl = new URL(redirect_uri as string);
+        callbackUrl.searchParams.set('error', 'access_denied');
+        callbackUrl.searchParams.set('error_description', 'User denied the authorization request');
+        if (state) callbackUrl.searchParams.set('state', state as string);
+
+        console.log(`🔄 [OAUTH-SERVER] Redirecting to callback with denial: ${callbackUrl.toString()}`);
+        res.redirect(callbackUrl.toString());
+        return;
+      }
+
+      // Show authorization form (no action parameter)
+      console.log(`📋 [OAUTH-SERVER] Showing authorization form for agent ${agentId} from client ${client_id}`);
+
+      const authForm = `
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Authorize Application</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 500px; margin: 50px auto; padding: 20px; }
+            .auth-form { background: #f9f9f9; padding: 20px; border-radius: 8px; border: 1px solid #ddd; }
+            .app-info { background: #e8f4fd; padding: 15px; border-radius: 6px; margin-bottom: 20px; }
+            .scopes { background: #fff; padding: 15px; border-radius: 6px; margin: 15px 0; }
+            .scope-item { margin: 5px 0; }
+            .api-key-input { margin: 15px 0; }
+            .api-key-input label { display: block; margin-bottom: 5px; font-weight: bold; }
+            .api-key-input input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-family: monospace; }
+            .buttons { margin-top: 20px; text-align: center; }
+            .btn { padding: 12px 24px; margin: 0 10px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
+            .btn-approve { background: #007bff; color: white; }
+            .btn-deny { background: #6c757d; color: white; }
+            .btn:hover { opacity: 0.9; }
+            .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+          </style>
+          <script>
+            function handleApprove() {
+              const apiKey = document.getElementById('api_key').value.trim();
+              if (!apiKey) {
+                alert('Please enter your API key');
+                return;
+              }
+
+              // Use GET request with API key as parameter to avoid CSP form-action issues
+              const currentUrl = new URL(window.location.href);
+              currentUrl.searchParams.set('action', 'approve');
+              currentUrl.searchParams.set('api_key', apiKey);
+              window.location.href = currentUrl.toString();
+            }
+
+            function handleDeny() {
+              const currentUrl = new URL(window.location.href);
+              currentUrl.searchParams.set('action', 'deny');
+              window.location.href = currentUrl.toString();
+            }
+          </script>
+        </head>
+        <body>
+          <div class="auth-form">
+            <h2>Authorize Application</h2>
+            <div class="app-info">
+              <strong>Application:</strong> ${client_id}<br>
+              <strong>Agent:</strong> ${agentId}<br>
+              <strong>Redirect URI:</strong> ${redirect_uri}
+            </div>
+            <div class="scopes">
+              <strong>Requested permissions:</strong>
+              <div class="scope-item">• Read MCP tools and resources</div>
+              <div class="scope-item">• Execute MCP tools</div>
+            </div>
+            <div class="api-key-input">
+              <label for="api_key">API Key for ${agentId}:</label>
+              <input type="password" id="api_key" name="api_key" placeholder="Enter your API key" required>
+            </div>
+            <div class="buttons">
+              <button onclick="handleApprove()" class="btn btn-approve">Approve</button>
+              <button onclick="handleDeny()" class="btn btn-deny">Deny</button>
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
+
+      res.send(authForm);
 
     } catch (error) {
       console.error(`❌ [OAUTH-SERVER] Authorization error for agent:`, error);
@@ -1198,6 +1802,24 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * Handles user's authorization decision
    */
   router.post('/oauth/authorize', async (req: SubdomainRequest, res: Response) => {
+    // Helper function to safely create URL and handle errors
+    const createSafeRedirectUrl = (redirectUri: string, errorType: string, errorDescription: string, state?: string) => {
+      try {
+        if (!redirectUri || typeof redirectUri !== 'string') {
+          throw new Error('Invalid redirect URI');
+        }
+        const url = new URL(redirectUri);
+        url.searchParams.set('error', errorType);
+        url.searchParams.set('error_description', errorDescription);
+        if (state) url.searchParams.set('state', state);
+        return url.toString();
+      } catch (error) {
+        console.error(`❌ [OAUTH-SERVER] Failed to create redirect URL for ${redirectUri}:`, error);
+        // Return a JSON error response instead of redirect
+        return null;
+      }
+    };
+
     try {
       const agentId = await getResolvedAgentId(req);
       const {
@@ -1213,22 +1835,28 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       } = req.body;
 
       if (decision !== 'allow') {
-        const errorUrl = new URL(redirect_uri);
-        errorUrl.searchParams.set('error', 'access_denied');
-        errorUrl.searchParams.set('error_description', 'User denied access');
-        if (state) errorUrl.searchParams.set('state', state);
-
-        return res.redirect(errorUrl.toString());
+        const redirectUrl = createSafeRedirectUrl(redirect_uri, 'access_denied', 'User denied access', state);
+        if (redirectUrl) {
+          return res.redirect(redirectUrl);
+        } else {
+          return res.status(400).json({
+            error: 'access_denied',
+            error_description: 'User denied access - invalid redirect URI'
+          });
+        }
       }
 
       // Validate API key
       if (!api_key || !(await isValidApiKey(agentId, api_key))) {
-        const errorUrl = new URL(redirect_uri);
-        errorUrl.searchParams.set('error', 'access_denied');
-        errorUrl.searchParams.set('error_description', 'Invalid API key for this agent');
-        if (state) errorUrl.searchParams.set('state', state);
-
-        return res.redirect(errorUrl.toString());
+        const redirectUrl = createSafeRedirectUrl(redirect_uri, 'access_denied', 'Invalid API key for this agent', state);
+        if (redirectUrl) {
+          return res.redirect(redirectUrl);
+        } else {
+          return res.status(400).json({
+            error: 'access_denied',
+            error_description: 'Invalid API key for this agent - invalid redirect URI'
+          });
+        }
       }
 
       // Generate authorization code
@@ -1254,18 +1882,68 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       console.log(`✅ [OAUTH-SERVER] Generated authorization code for API key -> agent ${agentId}`);
 
       // Redirect back to client with authorization code
-      const successUrl = new URL(redirect_uri);
-      successUrl.searchParams.set('code', authCode);
-      if (state) successUrl.searchParams.set('state', state);
+      try {
+        if (!redirect_uri || typeof redirect_uri !== 'string') {
+          throw new Error('Invalid redirect URI');
+        }
 
-      res.redirect(successUrl.toString());
+        // Safe URL construction with comprehensive validation
+        let successUrl;
+        try {
+          successUrl = new URL(redirect_uri);
+        } catch (urlError) {
+          console.error(`❌ [OAUTH-SERVER] Invalid redirect URI format: ${redirect_uri}`, urlError);
+          throw new Error(`Invalid redirect URI format: ${redirect_uri}`);
+        }
+
+        successUrl.searchParams.set('code', authCode);
+        if (state) successUrl.searchParams.set('state', state);
+
+        res.redirect(successUrl.toString());
+      } catch (urlError) {
+        console.error(`❌ [OAUTH-SERVER] Invalid redirect URI for success case:`, urlError);
+        return res.status(400).json({
+          error: 'invalid_request',
+          error_description: 'Invalid redirect URI provided'
+        });
+      }
 
     } catch (error) {
       console.error(`❌ [OAUTH-SERVER] Authorization decision error:`, error);
-      const errorUrl = new URL(req.body.redirect_uri);
-      errorUrl.searchParams.set('error', 'server_error');
-      errorUrl.searchParams.set('error_description', 'Internal server error');
-      res.redirect(errorUrl.toString());
+
+      // Safely handle redirect URI in error case
+      try {
+        if (req.body.redirect_uri && typeof req.body.redirect_uri === 'string') {
+          // Safe URL construction with comprehensive validation
+          let errorUrl;
+          try {
+            errorUrl = new URL(req.body.redirect_uri);
+          } catch (urlError) {
+            console.error(`❌ [OAUTH-SERVER] Invalid redirect URI format in error handler: ${req.body.redirect_uri}`, urlError);
+            // Fallback to JSON error response
+            return res.status(400).json({
+              error: 'invalid_request',
+              error_description: 'Invalid redirect URI format'
+            });
+          }
+
+          errorUrl.searchParams.set('error', 'server_error');
+          errorUrl.searchParams.set('error_description', 'Internal server error');
+          res.redirect(errorUrl.toString());
+        } else {
+          // No valid redirect URI, return JSON error
+          res.status(400).json({
+            error: 'server_error',
+            error_description: 'Internal server error - invalid redirect URI'
+          });
+        }
+      } catch (urlError) {
+        console.error(`❌ [OAUTH-SERVER] Invalid redirect URI in error handler:`, urlError);
+        res.status(400).json({
+          error: 'server_error',
+          error_description: 'Internal server error - malformed redirect URI'
+        });
+      }
     }
   });
 
@@ -1275,7 +1953,13 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    */
   router.post('/oauth/token', async (req: SubdomainRequest, res: Response) => {
     try {
-      const agentId = await getResolvedAgentId(req);
+      const agentId = (req as any).agentId;
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'invalid_request',
+          error_description: 'Agent ID could not be resolved from request'
+        });
+      }
       const {
         grant_type,
         code,
@@ -1283,13 +1967,27 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         client_secret,
         redirect_uri,
         code_verifier,
+        refresh_token,
         resource // RFC 8707 Resource Indicators
       } = req.body;
 
+      console.log(`🔄 [TOKEN REFRESH] Token request received:`, {
+        grant_type,
+        client_id,
+        hasCode: !!code,
+        hasRefreshToken: !!refresh_token,
+        timestamp: new Date().toISOString()
+      });
+
+      if (grant_type === 'refresh_token') {
+        return await handleRefreshToken(req, res, refresh_token, client_id, client_secret);
+      }
+
       if (grant_type !== 'authorization_code') {
+        console.log(`🔄 [TOKEN REFRESH] Unsupported grant type: ${grant_type}`);
         return res.status(400).json({
           error: 'unsupported_grant_type',
-          error_description: 'Only authorization code grant is supported'
+          error_description: 'Only authorization_code and refresh_token grants are supported'
         });
       }
 
@@ -1361,10 +2059,14 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       if (finalResource) {
         audience.push(finalResource);
       }
-      // Always include the agent's MCP endpoint as an audience
+      // Always include the agent's MCP endpoints as audience
       const baseUrl = req.get('host') || 'localhost:8081';
       const mcpEndpoint = `${req.protocol || 'http'}://${baseUrl}/mcp`;
+      const toolsEndpoint = `${req.protocol || 'http'}://${baseUrl}/tools`;
+      const rootEndpoint = `${req.protocol || 'http'}://${baseUrl}/`;
       audience.push(mcpEndpoint);
+      audience.push(toolsEndpoint);
+      audience.push(rootEndpoint);
 
       const tokenData: AccessToken = {
         token: accessToken,
@@ -1374,10 +2076,19 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
         resource: finalResource,
         scope: codeData.scope || 'mcp:read mcp:execute',
         audience: audience,
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000) // 1 hour
+        expiresAt: new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000) // 100 years (effectively never expires)
       };
 
       accessTokens.set(accessToken, tokenData);
+
+      // Store refresh token
+      refreshTokens.set(refreshToken, {
+        clientId: client_id,
+        agentId: agentId,
+        scope: tokenData.scope || 'mcp:read mcp:execute',
+        expiresAt: new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000), // 100 years (effectively never expires)
+        resource: finalResource
+      });
 
       // Remove used authorization code
       authorizationCodes.delete(code);
@@ -1385,12 +2096,18 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       // Update last used timestamp
       oauthCredService.updateLastUsed(agentId);
 
-      console.log(`🎫 [OAUTH-SERVER] Issued access token for client ${client_id} -> agent ${agentId}`);
+      console.log(`🎫 [OAUTH-SERVER] Issued access token for client ${client_id} -> agent ${agentId}:`, {
+        tokenPrefix: accessToken.substring(0, 8) + '...',
+        expiresAt: tokenData.expiresAt.toISOString(),
+        expiresInYears: 100,
+        audienceCount: audience.length,
+        audience: audience
+      });
 
       const tokenResponse: any = {
         access_token: accessToken,
         token_type: 'Bearer',
-        expires_in: 3600,
+        expires_in: 3153600000, // 100 years in seconds (effectively never expires)
         refresh_token: refreshToken,
         scope: tokenData.scope
       };
@@ -1419,6 +2136,9 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
    * Client Registration Endpoint (RFC 7591 Section 2)
    */
   router.post('/register', async (req: SubdomainRequest, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    console.log(`🔐 [Client Registration] Request from: ${userAgent.substring(0, 60)}`);
+
     try {
       const agentId = await getResolvedAgentId(req);
       const registrationRequest: ClientRegistrationRequest = req.body;
@@ -1686,12 +2406,80 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   });
 
 
-  // Health and diagnostics
-  router.get('/health', validateMCPToken, async (req: Request, res: Response) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  // Health endpoint removed - consolidated with the more comprehensive one below
+
+
+
+  // Token revocation endpoint
+  router.post('/oauth/revoke', async (req: SubdomainRequest, res: Response) => {
+    try {
+      const { token, token_type_hint } = req.body;
+      const agentId = await getResolvedAgentId(req);
+
+      console.log(`🔐 [TOKEN REVOCATION] Revoking token:`, {
+        agentId,
+        tokenPrefix: token ? token.substring(0, 8) + '...' : 'none',
+        tokenTypeHint: token_type_hint,
+        timestamp: new Date().toISOString()
+      });
+
+      let revoked = false;
+
+      // Try to revoke as access token
+      if (accessTokens.has(token)) {
+        const tokenData = accessTokens.get(token);
+        if (tokenData && tokenData.agentId === agentId) {
+          accessTokens.delete(token);
+          revoked = true;
+          console.log(`🔐 [TOKEN REVOCATION] Access token revoked successfully for agent ${agentId}`);
+        }
+      }
+
+      // Try to revoke as refresh token
+      if (refreshTokens.has(token)) {
+        const tokenData = refreshTokens.get(token);
+        if (tokenData && tokenData.agentId === agentId) {
+          refreshTokens.delete(token);
+          revoked = true;
+          console.log(`🔐 [TOKEN REVOCATION] Refresh token revoked successfully for agent ${agentId}`);
+        }
+      }
+
+      if (revoked) {
+        console.log(`🔐 [TOKEN REVOCATION] Token revocation completed for agent ${agentId}`);
+      } else {
+        console.log(`🔐 [TOKEN REVOCATION] Token not found or access denied for agent ${agentId}`);
+      }
+
+      // Always return 200 OK per RFC 7009 (don't leak token existence)
+      res.status(200).json({ revoked: true });
+
+    } catch (error) {
+      console.error(`🔐 [TOKEN REVOCATION] Error:`, error);
+      res.status(500).json({
+        error: 'server_error',
+        error_description: 'Token revocation failed'
+      });
+    }
   });
 
+  // Health/connection monitoring endpoint
+  router.get('/health', validateMCPToken, async (req: Request, res: Response) => {
+    const stats = {
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      connections: {
+        activeTokens: accessTokens.size,
+        refreshTokens: refreshTokens.size,
+        authCodes: authorizationCodes.size
+      },
+      uptime: process.uptime(),
+      version: '1.0.0'
+    };
 
+    // console.log(`💓 [HEALTH CHECK] MCP health check requested:`, stats);
+    res.json(stats);
+  });
 
   // Expose MCP service methods
   (router as any).getOAuthManager = () => oauthManager;
@@ -1701,6 +2489,64 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
   (router as any).startMCPServer = startMCPServer;
   (router as any).stopMCPServer = stopMCPServer;
   (router as any).isServiceInitialized = () => true; // Router is always initialized
+
+  // Expose token management for API key integration
+  (router as any).revokeTokensForAgent = (agentId: string) => {
+    console.log(`🔐 [TOKEN REVOCATION] Revoking all tokens for agent ${agentId} (API key deleted)`);
+    let revokedCount = 0;
+
+    // Revoke all access tokens for this agent
+    for (const [token, data] of accessTokens.entries()) {
+      if (data.agentId === agentId) {
+        accessTokens.delete(token);
+        revokedCount++;
+      }
+    }
+
+    // Revoke all refresh tokens for this agent
+    for (const [token, data] of refreshTokens.entries()) {
+      if (data.agentId === agentId) {
+        refreshTokens.delete(token);
+        revokedCount++;
+      }
+    }
+
+    console.log(`🔐 [TOKEN REVOCATION] Revoked ${revokedCount} tokens for agent ${agentId}`);
+    return revokedCount;
+  };
+
+  // Catch-all route for logging unmatched requests (must be last)
+  router.use('*', (req: Request, res: Response) => {
+    const userAgent = req.get('User-Agent') || 'unknown';
+    const method = req.method;
+    const path = req.originalUrl || req.url;
+    const agentId = (req as any).agentId || 'unknown';
+
+    console.log(`🚫 [MCP 404] Unmatched route - Agent: ${agentId}, Method: ${method}, Path: ${path}, User-Agent: ${userAgent.substring(0, 60)}`);
+
+    // Return a helpful error with available endpoints
+    res.status(404).json({
+      error: 'Route not found',
+      method,
+      path,
+      agentId,
+      availableEndpoints: [
+        'GET /.well-known/oauth-authorization-server',
+        'GET /.well-known/oauth-authorization-server/.well-known/oauth-authorization-server (duplicate path handler)',
+        'GET /.well-known/oauth-protected-resource',
+        'GET /.well-known/mcp-server',
+        'GET /oauth/authorize',
+        'POST /oauth/token',
+        'POST /register',
+        'GET /mcp (SSE connection)',
+        'POST /mcp (JSON-RPC)',
+        'GET /tools',
+        'GET /versions',
+        'GET /health'
+      ],
+      timestamp: new Date().toISOString()
+    });
+  });
 
   return router;
 }

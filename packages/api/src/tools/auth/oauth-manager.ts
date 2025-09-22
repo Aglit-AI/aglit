@@ -17,7 +17,7 @@ export class OAuthManager extends EventEmitter {
     super();
 
     // Use StorageManager for auth storage directory
-    this.dataDir = this.storageManager.getAuthPath();
+    this.dataDir = path.join(this.storageManager.userDataPath, 'auth');
 
     // Load existing connections
     this.loadConnections();

@@ -1,5 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
-import { AgentToolContext } from '@aglit-ai/types';
+import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-registry';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -37,7 +36,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
           description: 'Array of tool names to give the agent access to',
           items: { type: 'string' }
         },
-        agentSpecificToolContext: {
+        toolIdToAgentSpecificToolContext: {
           type: 'object',
           description: 'Map of tool IDs to configuration overrides for this agent',
           additionalProperties: {
@@ -86,7 +85,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         name,
         description,
         toolIds,
-        agentSpecificToolContext = {},
+        toolIdToAgentSpecificToolContext = {},
         model = 'qwen3:4b-instruct'
       } = args;
 
@@ -119,7 +118,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       const normalizedContext: Record<string, AgentToolContext> = {};
 
-      Object.entries(agentSpecificToolContext as Record<string, AgentToolContext>).forEach(
+      Object.entries(toolIdToAgentSpecificToolContext as Record<string, AgentToolContext>).forEach(
         ([toolId, context]) => {
           normalizedContext[toolId] = {
             ...context,
@@ -133,7 +132,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         description,
         model,
         toolIds: validTools,
-        agentSpecificToolContext: normalizedContext
+        toolIdToAgentSpecificToolContext: normalizedContext
       };
 
       this.logExecution('Creating new agent', {

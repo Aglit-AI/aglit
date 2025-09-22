@@ -275,7 +275,7 @@ export function AgentEvaluation({ agent, versionHistory }: AgentEvaluationProps)
 
     // Create a unified data structure where each point has all possible version values
     const result = trendData.map((point, idx) => {
-      const base = {
+      const base: Record<string, any> = {
         name: point.dateLabel,
         reportNumber: point.reportNumber,
         fullDate: point.date ? new Date(point.date).toLocaleDateString() : 'Unknown',

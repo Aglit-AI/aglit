@@ -13,7 +13,7 @@ export class ChatService {
 
   constructor(@inject('StorageManager') private storageManager: StorageManager) {
     // Use StorageManager for chat storage directory
-    this.dataDir = this.storageManager.getChatsPath();
+    this.dataDir = path.join(this.storageManager.userDataPath, 'chats');
 
     // Load existing chats
     this.loadChats();

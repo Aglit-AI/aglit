@@ -1,7 +1,7 @@
+import api from '@/hooks/api';
 import { useGetAgent } from '@/hooks/useAgents';
 import { useBackgroundToolMonitoring, useToolExecution } from '@/hooks/useToolExecution';
 import { useVariableSubstitution } from '@/hooks/useVariableSubstitution';
-import api from '@/services/api';
 import { AgentConfigHelpers, ToolName } from '@/shared/types/agent-types';
 import { ExtendedJSONSchema } from '@/shared/types/api';
 import { useChatStateStore } from '@/stores/chatStateStore';

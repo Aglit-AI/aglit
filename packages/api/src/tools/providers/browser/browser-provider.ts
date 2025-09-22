@@ -2,47 +2,47 @@ import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStat
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
+import { BrowserService } from '../../../services/core/browser-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
-import { BrowserTool } from './base-browser-tool';
-import { BrowserSessionManager } from './session-manager';
-import { BrowseWebsiteTool } from './tools/browse-website';
-import { BrowserAnalysisTool } from './tools/browser-analysis';
+import { OpenBrowserTool } from './tools/open-browser';
+import { NavigateTool } from './tools/navigate';
+import { ClickTool } from './tools/click';
+import { TypeTool } from './tools/type';
+import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
-import { ExtractPageContentTool } from './tools/extract-page-content';
-import { GetConsoleLogsTool } from './tools/get-console-logs';
-import { SearchNetworkLogsTool } from './tools/search-network-logs';
+import { BrowserAnalyzeTool } from './tools/browser-analyze';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
   name = 'browser-provider';
   requiresAuth = false;
-  private sessionManager: BrowserSessionManager;
   private backgroundManager: BackgroundExecutionManager;
-  private tools: Map<string, BrowserTool> = new Map();
+  private tools: Map<string, any> = new Map();
 
   constructor(
+    @inject('BrowserService') private browserService: BrowserService,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('AgentManagementService') private agentManagementService: AgentManagementService
   ) {
-    this.sessionManager = new BrowserSessionManager(this.browserProfileService);
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 5000, // 5 seconds default for browser operations
+      defaultTimeout: 15000, // 15 seconds default for browser operations
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
       cleanupInterval: 300000 // 5 minutes cleanup interval
     });
 
-    // Register all browser tools dynamically
+    // Register all browser tools
     this.registerTools([
-      BrowseWebsiteTool,
-      BrowserAnalysisTool,
-      SearchNetworkLogsTool,
-      ExtractPageContentTool,
+      OpenBrowserTool,
+      NavigateTool,
+      ClickTool,
+      TypeTool,
+      CloseBrowserTool,
       ExecuteJavaScriptTool,
-      GetConsoleLogsTool
+      BrowserAnalyzeTool
     ]);
 
-    console.log(`🔧 [ModularBrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
+    console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
   }
 
   /**
@@ -78,11 +78,13 @@ export class BrowserProvider implements ToolProvider {
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
-        const tool = new ToolClass();
 
-        // Validate that tool implements the BrowserTool interface properly
+        // Create tool instance with dependency injection
+        const tool = new ToolClass(this.browserService);
+
+        // Validate that tool implements the required interface
         if (!tool.name || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement BrowserTool interface properly. Missing: ${[
+          throw new Error(`Tool ${ToolClass.name} does not implement required interface properly. Missing: ${[
             !tool.name && 'name',
             !tool.description && 'description',
             !tool.inputSchema && 'inputSchema',
@@ -92,9 +94,9 @@ export class BrowserProvider implements ToolProvider {
         }
 
         this.tools.set(tool.id, tool);
-        console.log(`✅ [ModularBrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        console.log(`✅ [BrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
-        console.error(`❌ [ModularBrowserProvider] Failed to register tool ${ToolClass.name}:`, error);
+        console.error(`❌ [BrowserProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
       }
     }
@@ -115,92 +117,7 @@ export class BrowserProvider implements ToolProvider {
       delete toolArgs.timeout_ms;
       delete toolArgs.process_id;
 
-      // Special handling for browse_website as it creates sessions
-      if (toolName === 'browse_website') {
-        const tool = this.tools.get(toolName);
-        if (!tool) {
-          throw new Error(`Tool '${toolName}' not found`);
-        }
-
-        // Validate arguments using tool's validation
-        tool.validateArgs?.(toolArgs);
-
-        // Check if should run in background
-        if (executionOptions.run_in_background && context?.userId) {
-          const executeFunction = async () => {
-            const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
-            const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
-            const browserProfile = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfile);
-            const session = await this.sessionManager.getOrCreateSession(sessionId, 'existing', headless, browserProfile);
-            return await tool.execute(session, toolArgs);
-          };
-
-          const execution = await this.backgroundManager.startBackgroundExecution(
-            toolName,
-            toolArgs,
-            executeFunction,
-            {
-              ...executionOptions,
-              userId: context.userId,
-              chatId: context.chatId,
-              agentId: context.agentId,
-              timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 5000
-            }
-          );
-
-          return {
-            content: [{
-              type: 'text',
-              text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}\nUse tool_output to monitor progress.`
-            }],
-            isError: false,
-            _meta: {
-              backgroundExecution: execution,
-              executionId: execution.id
-            }
-          };
-        }
-
-        // Handle session creation for browse_website (synchronous execution)
-        const sessionId = toolArgs.sessionId || this.sessionManager.generateUniqueSessionId();
-        const headless = toolArgs.headless !== undefined ? toolArgs.headless : true;
-        const browserProfile = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfile);
-        const session = await this.sessionManager.getOrCreateSession(sessionId, 'existing', headless, browserProfile);
-
-        return await tool.execute(session, toolArgs);
-      }
-
-      // Handle close_browser_session specially as it doesn't need a tool
-      if (toolName === 'close_browser_session') {
-        const sessionId = args.sessionId;
-        if (!sessionId) {
-          throw new Error('sessionId parameter is required for close_browser_session');
-        }
-
-        await this.sessionManager.closeSession(sessionId);
-        return {
-          content: [{
-            type: 'text',
-            text: `🔄 Browser session '${sessionId}' closed successfully.`
-          }],
-          isError: false
-        };
-      }
-
-      // Handle close_all_browser_sessions specially
-      if (toolName === 'close_all_browser_sessions') {
-        const sessionIds = Array.from(this.sessionManager.sessions.keys());
-        await this.sessionManager.closeAllSessions();
-        return {
-          content: [{
-            type: 'text',
-            text: `🔄 All browser sessions closed successfully. Closed ${sessionIds.length} session(s).`
-          }],
-          isError: false
-        };
-      }
-
-      // Dynamic tool lookup and execution
+      // Get the tool
       const tool = this.tools.get(toolName);
       if (!tool) {
         throw new Error(`Unknown tool: ${toolName}`);
@@ -209,19 +126,16 @@ export class BrowserProvider implements ToolProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
 
+      // Add agent context to args
+      const toolArgsWithContext = {
+        ...toolArgs,
+        agentId: context?.agentId
+      };
+
       // Check if should run in background
       if (executionOptions.run_in_background && context?.userId) {
         const executeFunction = async () => {
-          // Get session for the tool (all other tools require an existing session)
-          const browserSession = toolArgs.sessionId
-            ? this.sessionManager.getSession(toolArgs.sessionId)
-            : Array.from(this.sessionManager.sessions.values())[0]; // Fallback to any available session
-
-          if (!browserSession) {
-            throw new Error(`Session not found. Use 'browse_website' first to create a browser session${toolArgs.sessionId ? ` or provide a valid sessionId` : ''}`);
-          }
-
-          return await tool.execute(browserSession, toolArgs);
+          return await tool.execute(toolArgsWithContext, context);
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -233,7 +147,7 @@ export class BrowserProvider implements ToolProvider {
             userId: context.userId,
             chatId: context.chatId,
             agentId: context.agentId,
-            timeout_ms: executionOptions.timeout_ms || (tool as any).suggestedTimeout || 5000
+            timeout_ms: executionOptions.timeout_ms || tool.suggestedTimeout || 15000
           }
         );
 
@@ -251,19 +165,10 @@ export class BrowserProvider implements ToolProvider {
       }
 
       // Synchronous execution
-      // Get session for the tool (all other tools require an existing session)
-      const browserSession = toolArgs.sessionId
-        ? this.sessionManager.getSession(toolArgs.sessionId)
-        : Array.from(this.sessionManager.sessions.values())[0]; // Fallback to any available session
-
-      if (!browserSession) {
-        throw new Error(`Session not found. Use 'browse_website' first to create a browser session${toolArgs.sessionId ? ` or provide a valid sessionId` : ''}`);
-      }
-
-      return await tool.execute(browserSession, toolArgs);
+      return await tool.execute(toolArgsWithContext, context);
 
     } catch (error) {
-      console.error(`❌ [ModularBrowserProvider] Error in ${toolName}:`, error);
+      console.error(`❌ [BrowserProvider] Error in ${toolName}:`, error);
       return {
         content: [{
           type: 'text',
@@ -276,44 +181,15 @@ export class BrowserProvider implements ToolProvider {
 
   getAvailableTools() {
     // Generate tools list dynamically from registered tools
-    const toolsList = Array.from(this.tools.values()).map(tool => ({
+    return Array.from(this.tools.values()).map(tool => ({
       name: tool.id, // Use tool id for consistency with agent tool lists
       description: tool.description,
       inputSchema: tool.inputSchema
     }));
-
-    // Add close_browser_session as it's handled specially
-    toolsList.push({
-      name: 'close_browser_session',
-      description: 'Close a browser session',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          sessionId: {
-            type: 'string',
-            description: 'Session ID to close (required)'
-          }
-        },
-        required: ['sessionId']
-      }
-    });
-
-    // Add close_all_browser_sessions as it's handled specially
-    toolsList.push({
-      name: 'close_all_browser_sessions',
-      description: 'Close all active browser sessions',
-      inputSchema: {
-        type: 'object',
-        properties: {},
-        required: []
-      }
-    });
-
-    return toolsList;
   }
 
   async cleanup() {
-    await this.sessionManager.closeAllSessions();
+    await this.browserService.closeAllSessions();
     this.backgroundManager.shutdown();
   }
 
@@ -333,49 +209,14 @@ export class BrowserProvider implements ToolProvider {
 
   // ToolProvider interface implementation
   getTools(): Tool[] {
-    const tools = Array.from(this.tools.values()).map(tool => ({
-      id: tool.id, // Use the tool's id (e.g., 'browse_website')
-      name: tool.name, // Use the tool's display name (e.g., 'Browse Website')
+    return Array.from(this.tools.values()).map(tool => ({
+      id: tool.id, // Use the tool's id (e.g., 'open_browser')
+      name: tool.name, // Use the tool's display name (e.g., 'Open Browser')
       description: tool.description,
       category: 'Browser Automation',
       inputSchema: tool.inputSchema as any, // Cast to avoid complex schema type issues
       providerId: this.name
     }));
-
-    // Add close_browser_session as it's handled specially
-    tools.push({
-      id: 'close_browser_session',
-      name: 'close_browser_session',
-      description: 'Close a browser session',
-      category: 'Browser Automation',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          sessionId: {
-            type: 'string',
-            description: 'Session ID to close (required)'
-          }
-        },
-        required: ['sessionId']
-      } as any,
-      providerId: this.name
-    });
-
-    // Add close_all_browser_sessions as it's handled specially
-    tools.push({
-      id: 'close_all_browser_sessions',
-      name: 'close_all_browser_sessions',
-      description: 'Close all active browser sessions',
-      category: 'Browser Automation',
-      inputSchema: {
-        type: 'object',
-        properties: {},
-        required: []
-      } as any,
-      providerId: this.name
-    });
-
-    return tools;
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -471,10 +312,10 @@ export class BrowserProvider implements ToolProvider {
   async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
     try {
       // Browser tools don't require external setup, so we check internal capabilities
-      const activeSessions = this.sessionManager.sessions.size;
+      const activeSessions = this.browserService.listSessions().length;
 
-      // Test basic functionality by checking if we can create a session manager
-      const canCreateSessions = !!this.sessionManager;
+      // Test basic functionality by checking if we can create sessions
+      const canCreateSessions = !!this.browserService;
 
       // Get browser profile information
       const profiles = await this.browserProfileService.listProfiles();
@@ -485,23 +326,22 @@ export class BrowserProvider implements ToolProvider {
         isAuthenticated: true, // No authentication required
         lastChecked: new Date(),
         capabilities: [
+          'Open Browser Sessions',
           'Website Navigation',
-          'Element Interaction',
-          'Screenshot Capture',
-          'Content Extraction',
-          'Network Monitoring',
-          'JavaScript Execution',
+          'Element Clicking',
+          'Text Input',
+          'Page Content Extraction',
+          'Network Request Monitoring',
           'Console Log Capture',
           'Session Management',
-          'Multi-tab Support',
-          'Recording Capabilities',
           'Browser Profile Management',
-          'Network Access Controls'
+          'Network Access Controls',
+          'Full Page Capture'
         ],
         connectionInfo: {
           activeSessions,
           availableTools: this.tools.size,
-          sessionManagerReady: canCreateSessions,
+          browserServiceReady: canCreateSessions,
           browserProfiles: profileCount,
           profileServiceReady: !!this.browserProfileService
         }
@@ -548,10 +388,10 @@ export class BrowserProvider implements ToolProvider {
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.sessionManager.getOrCreateSession(testSessionId, 'existing', false);
+        const testSession = await this.browserService.getOrCreateSession(testSessionId, { headless: true, profileMode: 'isolated' });
 
         // Clean up test session
-        await this.sessionManager.closeSession(testSessionId);
+        await this.browserService.closeSession(testSessionId);
 
         const status = await this.checkSetupStatus(context);
 
@@ -582,7 +422,7 @@ export class BrowserProvider implements ToolProvider {
   async resetSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Close all active browser sessions
-      await this.sessionManager.closeAllSessions();
+      await this.browserService.closeAllSessions();
 
       const status = await this.checkSetupStatus(context);
 

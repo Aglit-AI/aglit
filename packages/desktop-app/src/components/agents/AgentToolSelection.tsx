@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Filter, Search } from 'lucide-react';
 
@@ -15,7 +15,7 @@ const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete'];
 interface AgentToolSelectionProps {
   tools: MCPTool[];
   selectedTools: Record<string, boolean>;
-  agentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
   onToggleTool: (toolId: string) => void;
   onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
   onTestTool?: (tool: MCPTool) => Promise<any>;
@@ -26,7 +26,7 @@ interface AgentToolSelectionProps {
 export function AgentToolSelection({
   tools,
   selectedTools,
-  agentSpecificToolContext,
+  toolIdToAgentSpecificToolContext,
   onToggleTool,
   onToolContextChange,
   onTestTool,
@@ -35,7 +35,7 @@ export function AgentToolSelection({
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [showOnlySelected, setShowOnlySelected] = useState(false);
+  const [showOnlySelected, setShowOnlySelected] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 6;
 
@@ -294,7 +294,7 @@ export function AgentToolSelection({
                     key={tool.id}
                     tool={tool}
                     isSelected={selectedTools[tool.id]}
-                    toolContext={agentSpecificToolContext[tool.id]}
+                    toolContext={toolIdToAgentSpecificToolContext[tool.id]}
                     showTestButtons={showTestButtons}
                     onToggle={() => onToggleTool(tool.id)}
                     onTestTool={() => handleTestTool(tool)}
@@ -322,7 +322,7 @@ export function AgentToolSelection({
         onClose={handleCloseConfigureDialog}
         tool={selectedConfigureTool}
         toolContext={
-          selectedConfigureTool ? agentSpecificToolContext[selectedConfigureTool.id] || {} : {}
+          selectedConfigureTool ? toolIdToAgentSpecificToolContext[selectedConfigureTool.id] || {} : {}
         }
         onToolContextChange={context => {
           if (selectedConfigureTool) {

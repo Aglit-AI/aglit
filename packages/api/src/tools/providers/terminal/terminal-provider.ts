@@ -1,197 +1,256 @@
 /**
  * Terminal Tool Provider
- * Main provider class for terminal operations including command execution and file operations
+ * Session-based terminal management with PTY support and isolated history
  */
 
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
-import { injectable } from 'tsyringe';
+import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
-import { extractBackgroundOptions } from '../../utils/background-schema-utils';
-import { ExecuteCommandTool } from './tools/execute-command';
+import { TerminalSessionManager } from './terminal-session-manager';
+import { OpenTerminalTool } from './tools/open-terminal';
+import { ExecuteCommandTool } from './tools/execute-command-tool';
+import { AnalyzeTerminalHistoryTool } from './tools/analyze-terminal-history';
+import { TerminalFileAndFolderAnalysisTool } from './tools/terminal-file-and-folder-analysis-tool';
+import { CloseTerminalTool } from './tools/close-terminal';
+import { TerminalService } from '../../../services/core/terminal-service';
 
 @injectable()
 export class TerminalProvider implements ToolProvider {
-  name = 'Terminal';
+  name = 'terminal-provider';
   requiresAuth = false;
 
-  private executeCommandTool: ExecuteCommandTool;
+  private sessionManager: TerminalSessionManager;
   private backgroundManager: BackgroundExecutionManager;
+  private terminalService: TerminalService;
+  private tools: Map<string, any> = new Map();
 
-  constructor() {
-    // Initialize tool instance
-    this.executeCommandTool = new ExecuteCommandTool();
-
-    // Initialize background execution manager
+  constructor(
+    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
+    @inject('TerminalService') terminalService: TerminalService
+  ) {
+    this.sessionManager = new TerminalSessionManager(this.terminalProfileService);
+    this.terminalService = terminalService;
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 120000, // 2 minutes default for terminal commands
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
       cleanupInterval: 300000 // 5 minutes cleanup interval
     });
 
-    console.log('🔧 [TERMINAL-PROVIDER] Initialized with command execution and background support');
+    // Register all terminal tools dynamically
+    this.registerTools([
+      OpenTerminalTool,
+      ExecuteCommandTool,
+      { class: AnalyzeTerminalHistoryTool, params: [this.terminalService] },
+      { class: TerminalFileAndFolderAnalysisTool, params: [this.terminalService] },
+      CloseTerminalTool
+    ]);
+
+    console.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
   }
 
-  getTools(): Tool[] {
-    return [
-      this.executeCommandTool.getToolDefinition()
-    ];
+  /**
+   * Register terminal tools dynamically from tool classes
+   */
+  private registerTools(toolClasses: any[]) {
+    for (const toolDefinition of toolClasses) {
+      // Handle both direct classes and objects with class + params
+      const ToolClass = toolDefinition.class || toolDefinition;
+      const params = toolDefinition.params || [];
+
+      try {
+        console.log(`🔧 [TerminalProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        if (!ToolClass) {
+          throw new Error('Tool class is undefined');
+        }
+        const tool = new ToolClass(...params);
+
+        // Validate that tool implements the terminal tool interface properly
+        if (!tool.name || !tool.id || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
+          throw new Error(`Tool ${ToolClass.name} does not implement terminal tool interface properly. Missing: ${[
+            !tool.name && 'name',
+            !tool.id && 'id',
+            !tool.description && 'description',
+            !tool.inputSchema && 'inputSchema',
+            typeof tool.execute !== 'function' && 'execute method'
+          ].filter(Boolean).join(', ')
+            }`);
+        }
+
+        this.tools.set(tool.id, tool);
+        console.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+      } catch (error) {
+        console.error(`❌ [TerminalProvider] Failed to register tool ${(ToolClass as any)?.name || 'unknown'}:`, error);
+        throw error; // Fail fast - don't allow improperly implemented tools
+      }
+    }
   }
 
-  async executeTool(
-    toolName: string,
-    args: Record<string, any>,
-    userConnection?: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      console.log(`🖥️  [TERMINAL-PROVIDER] Executing tool: ${toolName}`);
-
-      // Extract background execution options
-      const { executionOptions, toolArgs } = extractBackgroundOptions(args);
-
-      // Helper function to detect long-running commands
-      const isLongRunningCommand = (command: string): boolean => {
-        const longRunningPatterns = [
-          /npm\s+run\s+dev/,
-          /npm\s+run\s+start/,
-          /npm\s+start/,
-          /npm\s+run\s+serve/,
-          /npm\s+run\s+watch/,
-          /yarn\s+dev/,
-          /yarn\s+start/,
-          /yarn\s+serve/,
-          /pnpm\s+dev/,
-          /pnpm\s+start/,
-          /ng\s+serve/,
-          /react-scripts\s+start/,
-          /vite\s+dev/,
-          /vite\s+serve/,
-          /webpack-dev-server/,
-          /nodemon/,
-          /pm2\s+start/,
-          /python.*-m.*http\.server/,
-          /python.*-m.*flask/,
-          /rails\s+server/,
-          /php\s+artisan\s+serve/,
-          /docker\s+run.*-d/,
-          /docker-compose\s+up/,
-          /watchify/,
-          /rollup.*--watch/,
-          /parcel.*watch/,
-          /gtimeout/,
-          /timeout.*\d+/
-        ];
-
-        return longRunningPatterns.some(pattern => pattern.test(command.toLowerCase()));
+      // Extract execution options from args
+      const executionOptions: ToolExecutionOptions = {
+        run_in_background: args.run_in_background,
+        timeout_ms: args.timeout_ms,
+        process_id: args.process_id
       };
 
-      switch (toolName) {
-        case 'execute_command':
-          // Auto-detect background execution for long-running commands
-          const isLongRunning = toolArgs.command && isLongRunningCommand(toolArgs.command);
-          const shouldRunInBackground = executionOptions.run_in_background || isLongRunning;
+      // Remove execution options from tool args
+      const toolArgs = { ...args };
+      delete toolArgs.run_in_background;
+      delete toolArgs.timeout_ms;
+      delete toolArgs.process_id;
 
-          if (isLongRunning && !executionOptions.run_in_background) {
-            console.log(`🚀 [TERMINAL-PROVIDER] Auto-detected long-running command, enabling background execution: ${toolArgs.command}`);
-          }
+      console.log(`🖥️ [TerminalProvider] Executing tool: ${toolName}`);
 
-          // Check if should run in background
-          if (shouldRunInBackground && context?.userId) {
-            const executeFunction = async () => {
-              return await this.executeCommandTool.execute(toolArgs, context);
-            };
-
-            const execution = await this.backgroundManager.startBackgroundExecution(
-              toolName,
-              toolArgs,
-              executeFunction,
-              {
-                ...executionOptions,
-                userId: context.userId,
-                chatId: context.chatId,
-                agentId: context.agentId,
-                timeout_ms: executionOptions.timeout_ms || 120000 // 2 minutes default
-              }
-            );
-
-            return {
-              content: [{
-                type: 'text',
-                text: `🔄 Terminal command started in background\n\nCommand: \`${toolArgs.command}\`\nExecution ID: ${execution.id}\nStatus: ${execution.status}\n\nUse tool_output to monitor progress or kill_tool_execution to cancel.`
-              }],
-              isError: false,
-              _meta: {
-                backgroundExecution: execution,
-                executionId: execution.id,
-                toolName: 'execute_command',
-                command: toolArgs.command
-              }
-            };
-          }
-
-          // Execute synchronously (existing behavior)
-          return await this.executeCommandTool.execute(toolArgs, context);
-
-        default:
-          throw new Error(`Unknown terminal tool: ${toolName}`);
+      // Handle close_all_terminal_sessions specially
+      if (toolName === 'close_all_terminal_sessions') {
+        const sessionIds = Array.from(this.sessionManager.sessions.keys());
+        await this.sessionManager.closeAllSessions();
+        return {
+          content: [{
+            type: 'text',
+            text: `🔄 All terminal sessions closed successfully. Closed ${sessionIds.length} session(s).`
+          }],
+          isError: false
+        };
       }
-    } catch (error: any) {
-      console.error(`❌ [TERMINAL-PROVIDER] Tool execution failed: ${toolName}`, error);
 
+      // Dynamic tool lookup and execution
+      const tool = this.tools.get(toolName);
+      if (!tool) {
+        throw new Error(`Unknown terminal tool: ${toolName}`);
+      }
+
+      // Validate arguments using tool's validation method
+      tool.validateArgs?.(toolArgs);
+
+      // Check if should run in background
+      if (executionOptions.run_in_background && context?.userId) {
+        const executeFunction = async () => {
+          return await tool.execute(this.sessionManager, toolArgs, context);
+        };
+
+        const execution = await this.backgroundManager.startBackgroundExecution(
+          toolName,
+          toolArgs,
+          executeFunction,
+          {
+            ...executionOptions,
+            userId: context.userId,
+            chatId: context.chatId,
+            agentId: context.agentId,
+            timeout_ms: executionOptions.timeout_ms || 120000 // 2 minutes default
+          }
+        );
+
+        return {
+          content: [{
+            type: 'text',
+            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}\nUse tool_output to monitor progress.`
+          }],
+          isError: false,
+          _meta: {
+            backgroundExecution: execution,
+            executionId: execution.id
+          }
+        };
+      }
+
+      // Synchronous execution
+      return await tool.execute(this.sessionManager, toolArgs, context);
+
+    } catch (error: any) {
+      console.error(`❌ [TerminalProvider] Error in ${toolName}:`, error);
       return {
         content: [{
           type: 'text',
-          text: `**Terminal Tool Error**
-
-**Tool:** ${toolName}
-**Error:** ${error.message}
-
-Please check:
-- Tool parameters are correct
-- Required permissions are available
-- System resources are sufficient
-
-If the issue persists, try running the operation manually in your terminal.`
+          text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true,
-        _meta: {
-          toolName,
-          provider: 'Terminal',
-          error: error.message
-        }
+        isError: true
       };
     }
   }
 
-  /**
-   * Get running processes from the execute command tool
-   */
-  public getRunningProcesses() {
-    return this.executeCommandTool.getRunningProcesses();
+  getAvailableTools() {
+    // Generate tools list dynamically from registered tools
+    const toolsList = Array.from(this.tools.values()).map(tool => ({
+      name: tool.id, // Use tool id for consistency with agent tool lists
+      description: tool.description,
+      inputSchema: tool.inputSchema
+    }));
+
+    // Add close_all_terminal_sessions as it's handled specially
+    toolsList.push({
+      name: 'close_all_terminal_sessions',
+      description: 'Close all active terminal sessions',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        required: []
+      }
+    });
+
+    return toolsList;
+  }
+
+  async cleanup() {
+    await this.sessionManager.closeAllSessions();
+    this.backgroundManager.shutdown();
   }
 
   /**
-   * Kill a specific process
+   * Cleanup background executions for a specific conversation
    */
-  public killProcess(pid: number, signal: string = 'SIGTERM'): boolean {
-    return this.executeCommandTool.killProcess(pid, signal);
+  async cleanupConversation(chatId: string) {
+    this.backgroundManager.cleanupConversation(chatId);
   }
 
   /**
-   * Get the background execution manager for monitoring tools
+   * Get background execution manager for monitoring tools
    */
-  public getBackgroundManager(): BackgroundExecutionManager {
+  getBackgroundManager(): BackgroundExecutionManager {
     return this.backgroundManager;
   }
 
+  // ToolProvider interface implementation
+  getTools(): Tool[] {
+    const tools = Array.from(this.tools.values()).map(tool => ({
+      id: tool.id, // Use the tool's id (e.g., 'open_terminal')
+      name: tool.name, // Use the tool's display name (e.g., 'Open Terminal')
+      description: tool.description,
+      category: 'Terminal',
+      inputSchema: tool.inputSchema as any, // Cast to avoid complex schema type issues
+      providerId: this.name
+    }));
+
+    // Add close_all_terminal_sessions as it's handled specially
+    tools.push({
+      id: 'close_all_terminal_sessions',
+      name: 'close_all_terminal_sessions',
+      description: 'Close all active terminal sessions',
+      category: 'Terminal',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        required: []
+      } as any,
+      providerId: this.name
+    });
+
+    return tools;
+  }
+
+  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    return await this.callTool(toolName, args, context);
+  }
+
   /**
-   * Clean up all resources
+   * Get session manager for external access
    */
-  public cleanup(): void {
-    console.log('🧹 [TERMINAL-PROVIDER] Cleaning up resources');
-    this.executeCommandTool.cleanup();
-    this.backgroundManager.shutdown();
+  public getSessionManager(): TerminalSessionManager {
+    return this.sessionManager;
   }
 
   // Setup system implementation
@@ -284,7 +343,7 @@ If the issue persists, try running the operation manually in your terminal.`
   async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
     try {
       // Terminal tools work locally, so we check basic shell access
-      const runningProcesses = this.executeCommandTool.getRunningProcesses();
+      const activeSessions = this.sessionManager.sessions.size;
 
       // Test basic shell functionality
       let shellAvailable = false;
@@ -296,26 +355,14 @@ If the issue persists, try running the operation manually in your terminal.`
       }
 
       return {
-        isConfigured: shellAvailable,
+        isConfigured: true, // Session-based terminals work locally
         isAuthenticated: true, // No authentication needed for local terminal
         lastChecked: new Date(),
-        capabilities: [
-          'Command Execution',
-          'Process Management',
-          'File System Access',
-          'Environment Variables',
-          'Cross-platform Support',
-          'Real-time Output Streaming',
-          'Timeout Controls',
-          'Working Directory Management',
-          'Process Monitoring',
-          'Resource Cleanup'
-        ],
         connectionInfo: {
-          runningProcesses: runningProcesses.length,
+          activeSessions,
           shellType: process.platform === 'win32' ? 'cmd/PowerShell' : 'bash/zsh',
           platform: process.platform,
-          hasShellAccess: shellAvailable
+          availableTerminalApps: this.sessionManager.getAvailableApps()
         }
       };
     } catch (error) {
@@ -415,14 +462,14 @@ If the issue persists, try running the operation manually in your terminal.`
 
   async resetSetup(context?: SetupContext): Promise<SetupResult> {
     try {
-      // Clean up all running processes
-      this.executeCommandTool.cleanup();
+      // Clean up all terminal sessions
+      await this.sessionManager.closeAllSessions();
 
       const status = await this.checkSetupStatus(context);
 
       return {
         success: true,
-        message: 'Terminal operations have been reset. All running processes have been cleaned up and tools are ready for use.',
+        message: 'Terminal operations have been reset. All terminal sessions have been closed and tools are ready for use.',
         status
       };
     } catch (error) {

@@ -5,6 +5,8 @@ import { inject, injectable } from 'tsyringe';
 
 import { StorageManager } from '../core/storage-manager';
 
+export type LLMProvider = 'claude' | 'codex' | 'gemini' | 'grok';
+
 export interface TerminalSecuritySettings {
   shell?: string; // Shell to use (bash, rbash, zsh, etc.)
   workingDirectory?: string; // Starting directory
@@ -16,6 +18,7 @@ export interface TerminalSecuritySettings {
   timeoutSeconds?: number; // Command timeout
   maxProcesses?: number; // Maximum concurrent processes
   useRestrictedShell?: boolean; // Use restricted shell (rbash, etc.)
+  primaryProvider?: LLMProvider; // Primary LLM provider for file analysis
 }
 
 export interface TerminalProfile {
@@ -55,7 +58,7 @@ export class TerminalProfileService {
 
   constructor(@inject('StorageManager') private storageManager: StorageManager) {
     // Create terminal-profiles directory structure
-    this.dataDir = path.join(this.storageManager.getPath('userData'), 'terminal-profiles');
+    this.dataDir = path.join(this.storageManager.userDataPath, 'terminal-profiles');
     this.profilesDir = path.join(this.dataDir, 'profiles');
     this.metadataFile = path.join(this.dataDir, 'metadata.json');
 
@@ -289,7 +292,7 @@ export class TerminalProfileService {
     }
 
     // Mark all other profiles as inactive
-    for (const p of this.profiles.values()) {
+    for (const p of Array.from(this.profiles.values())) {
       if (p.id !== profileId && p.isActive) {
         p.isActive = false;
         this.saveProfile(p);
@@ -377,7 +380,8 @@ export class TerminalProfileService {
             environmentVariables: {
               'PATH': '/usr/local/bin:/usr/bin:/bin',
               'SHELL': '/bin/rbash'
-            }
+            },
+            primaryProvider: 'claude'
           }
         }
       });

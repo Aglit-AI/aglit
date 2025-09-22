@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 
 import { ExternalLink, Globe, Maximize2, Monitor, RefreshCw } from 'lucide-react';
 
-import api from '../../services/api';
+import api from '../../hooks/api';
 
 interface BrowserPreviewData {
   screenshot: string;
@@ -79,16 +79,16 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
         <head>
           <title>Browser Preview - ${new Date(previewData.timestamp).toLocaleTimeString()}</title>
           <style>
-            body { 
-              margin: 0; 
-              padding: 20px; 
-              font-family: Arial, sans-serif; 
+            body {
+              margin: 0;
+              padding: 20px;
+              font-family: Arial, sans-serif;
               background: #f5f5f5;
             }
-            .preview-container { 
-              background: white; 
-              border-radius: 8px; 
-              padding: 20px; 
+            .preview-container {
+              background: white;
+              border-radius: 8px;
+              padding: 20px;
               box-shadow: 0 2px 10px rgba(0,0,0,0.1);
             }
             .header {
@@ -105,10 +105,10 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
               border-radius: 50%;
               background: ${previewData.visible ? '#10b981' : '#ef4444'};
             }
-            img { 
-              max-width: 100%; 
-              height: auto; 
-              border: 1px solid #ddd; 
+            img {
+              max-width: 100%;
+              height: auto;
+              border: 1px solid #ddd;
               border-radius: 4px;
             }
           </style>
@@ -119,7 +119,7 @@ export const BrowserPreview: React.FC<BrowserPreviewProps> = ({ previewData }) =
               <div class="status-indicator"></div>
               <h2>Browser Preview</h2>
               <span style="color: #666; margin-left: auto;">
-                ${previewData.visible ? 'Visible' : 'Headless'} • 
+                ${previewData.visible ? 'Visible' : 'Headless'} •
                 ${new Date(previewData.timestamp).toLocaleString()}
               </span>
             </div>

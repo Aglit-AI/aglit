@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Server, Plus, Cpu, Info, Settings } from 'lucide-react';
+import { Cpu, Info, Plus, Server, Settings } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
-import { TwoPaneLayout, ListSidebar, DetailPanel, BaseListItem, TabConfig, ActionConfig, FilterPill } from '../../components/layouts';
-import { VMInfoTab } from './components/tabs/VMInfoTab';
-import { ResourcesTab } from './components/tabs/ResourcesTab';
+import { VMInstance, VMProfile } from '@aglit-ai/types';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import api from '../../hooks/api';
 import { ActionsTab } from './components/tabs/ActionsTab';
-import { VMProfile, VMInstance, VMStatus } from '@aglit-ai/types';
-import api from '../../services/api';
+import { ResourcesTab } from './components/tabs/ResourcesTab';
+import { VMInfoTab } from './components/tabs/VMInfoTab';
 
 // VM Data interface extending BaseListItem
 interface VMCardData extends BaseListItem {

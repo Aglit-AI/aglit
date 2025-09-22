@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import api from '../services/api';
+import api from './api';
 
 interface ClaudeDesktopStatusResult {
   success: boolean;

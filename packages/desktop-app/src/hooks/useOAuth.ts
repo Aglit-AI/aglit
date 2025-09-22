@@ -5,8 +5,8 @@ import {
   ProvidersResponse,
   RevokeConnectionResponse,
 } from '../../shared/types/agent-types';
-import api from '../services/api';
 import { MCPConnection, MCPProvider } from '../types/toolTypes';
+import api from './api';
 
 // Hook for OAuth management
 export function useOAuth() {

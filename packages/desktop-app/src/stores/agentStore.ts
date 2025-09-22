@@ -1,9 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-import { AgentConfigHelpers, AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
-import api from '../services/api';
-import { RemoteAccessService } from '../services/remoteAccessService';
+import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
+import api from '../hooks/api';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -40,13 +39,13 @@ export interface ApiKey {
 export interface Agent {
   id: string;
   name: string;
-  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
   successCriteria?: string;
   failureCriteria?: string;
   toolIds: ToolName[];
-  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
   securityConfig?: AgentSecurityConfig; // Security configuration
-  systemPrompt?: string;
   model?: string; // Add model configuration for the agent
   scope?: AgentScope; // Agent scope for organization (defaults to 'personal')
   picture?: string; // URL or path to agent profile picture
@@ -70,6 +69,7 @@ interface AgentState {
   setAgentToolContext: (id: string, toolId: ToolName, context: Partial<AgentToolContext>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
   setAgentDescription: (id: string, description: string) => void;
+  setAgentShortDescription: (id: string, shortDescription: string) => void;
   setAgentSuccessCriteria: (id: string, successCriteria: string) => void;
   setAgentFailureCriteria: (id: string, failureCriteria: string) => void;
   setAgentModel: (id: string, model: string) => void;
@@ -120,7 +120,7 @@ const getDefaultAgentById = async (agentId: string = 'executive-assistant-defaul
       model: 'qwen3:4b-instruct',
       isDefault: true,
       tags: ['default'],
-      agentSpecificToolContext: {
+      toolIdToAgentSpecificToolContext: {
         google_calendar_list: {
           autoExecute: true,
           customDescription: 'Schedule meetings and manage calendar events',
@@ -195,7 +195,7 @@ export const useAgentStore = create<AgentState>()(
           id,
           name: name || 'New Agent',
           toolIds: [],
-          agentSpecificToolContext: {},
+          toolIdToAgentSpecificToolContext: {},
           scope,
         };
         set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
@@ -228,10 +228,10 @@ export const useAgentStore = create<AgentState>()(
             a.id === id
               ? {
                   ...a,
-                  agentSpecificToolContext: {
-                    ...a.agentSpecificToolContext,
+                  toolIdToAgentSpecificToolContext: {
+                    ...a.toolIdToAgentSpecificToolContext,
                     [toolId]: {
-                      ...a.agentSpecificToolContext[toolId],
+                      ...a.toolIdToAgentSpecificToolContext[toolId],
                       ...context,
                     },
                   },
@@ -245,9 +245,14 @@ export const useAgentStore = create<AgentState>()(
           agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
         }));
       },
-      setAgentDescription: (id: string, description: string) => {
+      setAgentDescription: (id: string, systemPrompt: string) => {
         set(state => ({
-          agents: state.agents.map(a => (a.id === id ? { ...a, description } : a)),
+          agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
+        }));
+      },
+      setAgentShortDescription: (id: string, shortDescription: string) => {
+        set(state => ({
+          agents: state.agents.map(a => (a.id === id ? { ...a, shortDescription } : a)),
         }));
       },
       setAgentSuccessCriteria: (id: string, successCriteria: string) => {

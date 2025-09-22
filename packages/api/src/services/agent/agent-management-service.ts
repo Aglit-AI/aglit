@@ -10,17 +10,16 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
-  ToolName,
+  PathManager,
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { StorageManager } from '../core/storage-manager';
-import { PathManager } from '@aglit-ai/types';
 
 // System tools that should be automatically available to every agent
-const SYSTEM_TOOLS: ToolName[] = ['get_system_prompt', 'conversation_complete'];
+const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete'];
 
 // Default system tool contexts
 const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
@@ -31,7 +30,8 @@ const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
   name: 'Agent Builder',
-  description:
+  shortDescription: 'Design, test, and validate AI agents with hands-on analysis',
+  systemPrompt:
     'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
@@ -66,7 +66,7 @@ const AGENT_BUILDER: AgentConfig = {
     'close_browser_session',
     'execute_javascript',
   ],
-  agentSpecificToolContext: {
+  toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
@@ -92,7 +92,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
 {
   id: 'web-development-agent-claude',
   name: 'Web Dev (Claude)', // Updated name
-  description:
+  shortDescription: 'Full-stack development with Claude Code CLI, GitHub, and testing',
+  systemPrompt:
     'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
@@ -126,7 +127,7 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     'kill_tool_execution',
     'list_active_tools',
   ],
-  agentSpecificToolContext: {
+  toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
@@ -183,7 +184,8 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
 const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
   id: 'web-development-agent-codex',
   name: 'Web Dev (Codex)',
-  description:
+  shortDescription: 'Modern web development with Codex CLI and framework expertise',
+  systemPrompt:
     'You are a modern web development specialist powered by Codex CLI and comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to package managers, build tools, testing frameworks, and browser automation for complete development workflows. Your Codex integration provides secure, project-scoped development with configurable security settings.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
@@ -217,7 +219,7 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
     'kill_tool_execution',
     'list_active_tools',
   ],
-  agentSpecificToolContext: {
+  toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
@@ -266,69 +268,49 @@ const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
 const BROWSER_EXPLORER: AgentConfig = {
   id: 'browser-explorer',
   name: 'Browser Explorer',
-  description:
+  shortDescription: 'Web browsing, research, and automated interactions',
+  systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
   toolIds: [
-    // Comprehensive Browser Automation Tools (ModularBrowserProvider)
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'get_console_logs',
-    'close_browser_session',
-    'close_all_browser_sessions',
+    // Core system tools (automatically injected)
+    'get_system_prompt',
+    'conversation_complete',
+    // Available Browser Automation Tools
+    'open_browser',
+    'navigate',
+    'click',
+    'type',
+    'close_browser',
     'execute_javascript',
-    // Recording tools
-    'start_record',
-    'end_record',
+    'browser_analyze',
     // Background monitoring tools
     'tool_output',
     'kill_tool_execution',
     'list_active_tools',
   ],
-  agentSpecificToolContext: {
-    claude_code: {
+  toolIdToAgentSpecificToolContext: {
+    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for browser context' },
+    conversation_complete: { autoExecute: true, customDescription: 'Mark browser sessions as complete' },
+    open_browser: {
       autoExecute: true,
-      customDescription: 'Execute Claude CLI for seamless workflows',
-      securitySettings: {
-        cliFlags: ['--scope', 'local'] // Enable MCP server integration for browser tools
-      }
+      customDescription: 'Open new browser sessions for automation'
     },
-    browse_website: {
+    navigate: {
       autoExecute: true,
       customDescription: 'Navigate websites and capture screenshots for analysis'
     },
-    get_page_elements: {
-      autoExecute: true,
-      customDescription: 'Discover and analyze page elements for interaction'
-    },
-    click_element: {
+    click: {
       autoExecute: true,
       customDescription: 'Click on page elements for user interaction'
     },
-    input_text: {
+    type: {
       autoExecute: true,
       customDescription: 'Input text into forms and fields'
     },
-    scroll_page: {
-      autoExecute: true,
-      customDescription: 'Scroll pages to reveal content'
-    },
-    extract_page_content: {
-      autoExecute: true,
-      customDescription: 'Extract and analyze page content'
-    },
-    search_network_logs: {
-      autoExecute: true,
-      customDescription: 'Search network logs for API calls and data'
-    },
-    close_browser_session: {
+    close_browser: {
       autoExecute: true,
       customDescription: 'Close browser sessions when done'
     },
@@ -336,13 +318,18 @@ const BROWSER_EXPLORER: AgentConfig = {
       autoExecute: true,
       customDescription: 'Execute JavaScript with network search capabilities'
     },
+    browser_analyze: {
+      autoExecute: true,
+      customDescription: 'Analyze browser session data including screenshots, network logs, and console logs'
+    },
   },
 }
 
 const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant-default',
   name: 'Executive Assistant',
-  description:
+  shortDescription: 'Professional assistant for Google Workspace and productivity',
+  systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
   model: 'qwen3:4b-instruct',
   isDefault: true,
@@ -353,7 +340,7 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
     'gmail_list_messages',
     'gmail_send_message',
   ],
-  agentSpecificToolContext: {
+  toolIdToAgentSpecificToolContext: {
     google_drive_list: {
       autoExecute: true,
       customDescription: 'Organize and locate important documents in Google Drive'
@@ -373,81 +360,38 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   },
 }
 
-// Hidden browser launcher agents for programmatic use (not visible in UI)
-const HIDDEN_BROWSER_LAUNCHER: AgentConfig = {
-  id: 'hidden-browser-launcher',
-  name: 'Hidden Browser Launcher',
-  description: 'Hidden agent for programmatic browser launching. Not visible in UI.',
+// Root agent with dynamic tool access - gets all available tools from ToolRegistry
+const ROOT_AGENT: AgentConfig = {
+  id: 'root-agent',
+  name: 'Root Agent',
+  shortDescription: 'Universal access to all tools for direct execution',
+  systemPrompt: 'Universal agent with access to all available tools. Used for direct tool execution from browser and terminal pages.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
-  tags: ['default', 'hidden'],
-  toolIds: [
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'get_console_logs',
-    'close_browser_session',
-    'execute_javascript'
-  ],
-  agentSpecificToolContext: {
+  tags: ['default', 'system'],
+  toolIds: [], // Will be populated dynamically from ToolRegistry
+  toolIdToAgentSpecificToolContext: {
     browse_website: {
       autoExecute: true,
-      customDescription: 'Launch browser sessions programmatically'
+      customDescription: 'Launch browser sessions for automation and browsing'
     }
   },
-  hidden: true // Mark as hidden so it doesn't appear in UI
+  hidden: true // Hidden from UI - system agent for internal use only
 }
 
-const HIDDEN_BROWSER_LAUNCHER_VISIBLE: AgentConfig = {
-  id: 'hidden-browser-launcher-visible',
-  name: 'Hidden Browser Launcher (Visible)',
-  description: 'Hidden agent for launching visible browser sessions. Not visible in UI.',
-  model: 'qwen3:4b-instruct',
-  isDefault: true,
-  tags: ['default', 'hidden'],
-  toolIds: [
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'get_console_logs',
-    'close_browser_session',
-    'execute_javascript'
-  ],
-  agentSpecificToolContext: {
-    browse_website: {
-      autoExecute: true,
-      customDescription: 'Launch visible browser sessions programmatically'
-    }
-  },
-  hidden: true // Mark as hidden so it doesn't appear in UI
-}
-
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, HIDDEN_BROWSER_LAUNCHER, HIDDEN_BROWSER_LAUNCHER_VISIBLE];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, ROOT_AGENT];
 
 @injectable()
 export class AgentManagementService {
 
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
-  private agentsStoragePath: string;
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
-  private versionsStoragePath: string;
   private backgroundManager: BackgroundExecutionManager;
 
   constructor(
     private toolRegistry: ToolRegistry,
     @inject('StorageManager') private storageManager: StorageManager
   ) {
-    // Set up persistent storage paths using StorageManager
-    this.agentsStoragePath = this.storageManager.getAgentsPath();
-    this.versionsStoragePath = this.storageManager.getAgentVersionsPath();
 
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -456,12 +400,16 @@ export class AgentManagementService {
       cleanupInterval: 600000 // 10 minutes cleanup interval
     });
 
-    // Load existing data from disk
-    this.loadAgentsFromDisk();
-    this.loadVersionsFromDisk();
+    // Load existing data from storage (async initialization)
+    this.initializeAsync();
 
     // Initialize version history for default agents
-    this.initializeDefaultAgentVersions();
+    this.initializeDefaultAgentVersions().catch(err => console.error('Failed to initialize default agent versions:', err));
+  }
+
+  private async initializeAsync(): Promise<void> {
+    await this.loadAgentsFromDisk();
+    await this.loadVersionsFromDisk();
   }
 
   /**
@@ -471,6 +419,7 @@ export class AgentManagementService {
     return this.backgroundManager;
   }
 
+
   /**
    * Inject system tools into an agent configuration
    */
@@ -479,15 +428,15 @@ export class AgentManagementService {
     const toolIds = [...new Set([...agent.toolIds, ...SYSTEM_TOOLS])];
 
     // Merge system tool contexts with existing contexts
-    const agentSpecificToolContext = {
+    const toolIdToAgentSpecificToolContext = {
       ...DEFAULT_SYSTEM_TOOL_CONTEXT,
-      ...agent.agentSpecificToolContext,
+      ...agent.toolIdToAgentSpecificToolContext,
     };
 
     return {
       ...agent,
       toolIds,
-      agentSpecificToolContext,
+      toolIdToAgentSpecificToolContext,
     };
   }
 
@@ -518,104 +467,77 @@ export class AgentManagementService {
     return undefined;
   }
 
-  private loadAgentsFromDisk(): void {
+  private async loadAgentsFromDisk(): Promise<void> {
     try {
-      // Ensure the directory exists
-      const storageDir = path.dirname(this.agentsStoragePath);
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
-      }
+      const agentsArray = await this.storageManager.get<AgentConfig[]>('agents', 'list') || [];
 
-      // Load agents if file exists
-      if (fs.existsSync(this.agentsStoragePath)) {
-        const agentsData = fs.readFileSync(this.agentsStoragePath, 'utf8');
-        const agentsArray: AgentConfig[] = JSON.parse(agentsData);
+      // Clear existing and load from storage
+      this.userCreatedAgents.clear();
+      agentsArray.forEach(agent => {
+        const agentWithContext = {
+          ...agent,
+          toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+        } as AgentConfig;
+        this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
+      });
 
-        // Clear existing and load from file
-        this.userCreatedAgents.clear();
-        agentsArray.forEach(agent => {
-          const agentWithContext = {
-            ...agent,
-            agentSpecificToolContext: agent.agentSpecificToolContext || {},
-          } as AgentConfig;
-          this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
-        });
-
-        console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from disk`);
-      } else {
-        console.log(`📋 [AgentManagement] No existing agents file found, starting fresh`);
-      }
+      console.log(`✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`);
     } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to load agents from disk:', error);
+      console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
     }
   }
 
-  private saveAgentsToDisk(): void {
+  private async saveAgentsToDisk(): Promise<void> {
     try {
       // Convert Map to array for storage
       const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
         ...agent,
-        agentSpecificToolContext: agent.agentSpecificToolContext || {},
+        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
       }));
 
-      // Ensure directory exists
-      const storageDir = path.dirname(this.agentsStoragePath);
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
-      }
-
-      // Save to file
-      fs.writeFileSync(this.agentsStoragePath, JSON.stringify(agentsArray, null, 2));
-      console.log(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to disk`);
+      // Save to storage
+      await this.storageManager.put('agents', 'list', agentsArray);
+      console.log(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`);
     } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to save agents to disk:', error);
+      console.error('⚠️ [AgentManagement] Failed to save agents to storage:', error);
     }
   }
 
-  private loadVersionsFromDisk(): void {
+  private async loadVersionsFromDisk(): Promise<void> {
     try {
-      if (fs.existsSync(this.versionsStoragePath)) {
-        const versionsData = fs.readFileSync(this.versionsStoragePath, 'utf8');
-        const versionsArray: AgentVersionHistory[] = JSON.parse(versionsData);
+      const versionsArray = await this.storageManager.get<AgentVersionHistory[]>('agent-versions', 'list') || [];
 
-        this.agentVersions.clear();
-        versionsArray.forEach(versionHistory => {
-          this.agentVersions.set(versionHistory.agentId, {
-            ...versionHistory,
-            versions: versionHistory.versions.map(version => ({
-              ...version,
-              agentSpecificToolContext: version.agentSpecificToolContext || {},
-            })),
-          });
+      this.agentVersions.clear();
+      versionsArray.forEach(versionHistory => {
+        this.agentVersions.set(versionHistory.agentId, {
+          ...versionHistory,
+          versions: versionHistory.versions.map(version => ({
+            ...version,
+            toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
+          })),
         });
+      });
 
-        console.log(`✅ [AgentManagement] Loaded ${versionsArray.length} agent version histories from disk`);
-      }
+      console.log(`✅ [AgentManagement] Loaded ${versionsArray.length} agent version histories from storage`);
     } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to load versions from disk:', error);
+      console.error('⚠️ [AgentManagement] Failed to load versions from storage:', error);
     }
   }
 
-  private saveVersionsToDisk(): void {
+  private async saveVersionsToDisk(): Promise<void> {
     try {
       const versionsArray = Array.from(this.agentVersions.values()).map(history => ({
         ...history,
         versions: history.versions.map(version => ({
           ...version,
-          agentSpecificToolContext: version.agentSpecificToolContext || {},
+          toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
         })),
       }));
 
-      // Ensure directory exists
-      const storageDir = path.dirname(this.versionsStoragePath);
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
-      }
-
-      fs.writeFileSync(this.versionsStoragePath, JSON.stringify(versionsArray, null, 2));
-      console.log(`💾 [AgentManagement] Saved ${versionsArray.length} agent version histories to disk`);
+      await this.storageManager.put('agent-versions', 'list', versionsArray);
+      console.log(`💾 [AgentManagement] Saved ${versionsArray.length} agent version histories to storage`);
     } catch (error) {
-      console.error('⚠️ [AgentManagement] Failed to save versions to disk:', error);
+      console.error('⚠️ [AgentManagement] Failed to save versions to storage:', error);
     }
   }
 
@@ -647,7 +569,7 @@ export class AgentManagementService {
     };
   }
 
-  private addAgentVersion(agentId: string, version: AgentVersion): void {
+  private async addAgentVersion(agentId: string, version: AgentVersion): Promise<void> {
     let versionHistory = this.agentVersions.get(agentId);
 
     if (!versionHistory) {
@@ -667,7 +589,7 @@ export class AgentManagementService {
     }
 
     this.agentVersions.set(agentId, versionHistory);
-    this.saveVersionsToDisk();
+    await this.saveVersionsToDisk();
   }
 
   compareAgentVersions(agentId: string, fromVersion: number, toVersion: number): AgentVersionDelta | null {
@@ -685,10 +607,10 @@ export class AgentManagementService {
     // Compare each field
     const fieldsToCompare: (keyof AgentConfig)[] = [
       'name',
-      'description',
+      'systemPrompt',
       'model',
       'toolIds',
-      'agentSpecificToolContext'
+      'toolIdToAgentSpecificToolContext'
     ];
 
     fieldsToCompare.forEach(field => {
@@ -697,8 +619,8 @@ export class AgentManagementService {
 
       if (field === 'toolIds') {
         // Special handling for toolIds array comparison
-        const oldTools = (oldValue as ToolName[]) || [];
-        const newTools = (newValue as ToolName[]) || [];
+        const oldTools = (oldValue as string[]) || [];
+        const newTools = (newValue as string[]) || [];
 
         const addedTools = newTools.filter(tool => !oldTools.includes(tool));
         const removedTools = oldTools.filter(tool => !newTools.includes(tool));
@@ -766,7 +688,7 @@ export class AgentManagementService {
     return versionHistory.versions.find(v => v.version === version) || null;
   }
 
-  private initializeDefaultAgentVersions(): void {
+  private async initializeDefaultAgentVersions(): Promise<void> {
     // Initialize version history for each default agent if not already exists
     DEFAULT_AGENTS.forEach(agent => {
       if (!this.agentVersions.has(agent.id)) {
@@ -790,8 +712,8 @@ export class AgentManagementService {
       }
     });
 
-    // Save the initialized versions to disk
-    this.saveVersionsToDisk();
+    // Save the initialized versions to storage
+    await this.saveVersionsToDisk();
   }
 
   private getDefaultAgent(agentId: string) {
@@ -823,7 +745,7 @@ export class AgentManagementService {
 
     return filteredAgents.map(agent => ({
       ...agent,
-      agentSpecificToolContext: agent.agentSpecificToolContext || {},
+      toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
   }
 
@@ -838,7 +760,7 @@ export class AgentManagementService {
     if (defaultAgent) {
       const agent = {
         ...defaultAgent,
-        agentSpecificToolContext: defaultAgent.agentSpecificToolContext || {},
+        toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       };
       return this.injectSystemTools(agent);
     }
@@ -847,7 +769,7 @@ export class AgentManagementService {
     if (agent) {
       const agentWithContext = {
         ...agent,
-        agentSpecificToolContext: agent.agentSpecificToolContext || {},
+        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
       };
       return this.injectSystemTools(agentWithContext);
     }
@@ -879,7 +801,7 @@ export class AgentManagementService {
     if (agentVersion) {
       const agent = {
         ...agentVersion,
-        agentSpecificToolContext: agentVersion.agentSpecificToolContext || {},
+        toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
       return this.injectSystemTools(agent);
     }
@@ -901,7 +823,7 @@ export class AgentManagementService {
     const latestVersion = versionHistory.versions[versionHistory.versions.length - 1];
     const agent = {
       ...latestVersion,
-      agentSpecificToolContext: latestVersion.agentSpecificToolContext || {},
+      toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
     };
     return this.injectSystemTools(agent);
   }
@@ -937,7 +859,7 @@ export class AgentManagementService {
     const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
-      agentSpecificToolContext: agentConfig.agentSpecificToolContext || {},
+      toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       version,
       createdAt: now,
       updatedAt: now,
@@ -955,10 +877,10 @@ export class AgentManagementService {
 
     // Create first version
     const agentVersion = this.createVersionFromAgent(newAgent, 'Initial agent creation');
-    this.addAgentVersion(agentId, agentVersion);
+    await this.addAgentVersion(agentId, agentVersion);
 
-    // Persist to disk
-    this.saveAgentsToDisk();
+    // Persist to storage
+    await this.saveAgentsToDisk();
 
     return newAgent;
   }
@@ -973,7 +895,7 @@ export class AgentManagementService {
     // Prevent editing of default agents, except for remote access configuration
     if (existingAgent.isDefault) {
       // Allow only remote access and publication-related updates for default agents
-      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus', 'apiKeys'];
+      const allowedFields = ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'];
       const updateKeys = Object.keys(updates);
       const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
 
@@ -993,13 +915,13 @@ export class AgentManagementService {
       id: agentId, // Always preserve the original ID
       version: newVersion,
       updatedAt: now,
-      agentSpecificToolContext:
-        updates.agentSpecificToolContext ?? existingAgent.agentSpecificToolContext ?? {},
+      toolIdToAgentSpecificToolContext:
+        updates.toolIdToAgentSpecificToolContext ?? existingAgent.toolIdToAgentSpecificToolContext ?? {},
     };
 
     // Skip validation for remote access only updates on default agents
     const isRemoteAccessOnlyUpdate = existingAgent.isDefault &&
-      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus', 'apiKeys'].includes(key));
+      Object.keys(updates).every(key => ['remoteAccessEnabled', 'remoteAccessDomain', 'remoteAccessPublicKey', 'publicationStatus'].includes(key));
 
     if (!isRemoteAccessOnlyUpdate) {
       // Validate the updated configuration
@@ -1027,10 +949,10 @@ export class AgentManagementService {
       // Create a new version
       const changelog = `Updated ${Object.keys(updates).join(', ')}`;
       const agentVersion = this.createVersionFromAgent(updatedAgent, changelog, previousVersion);
-      this.addAgentVersion(agentId, agentVersion);
+      await this.addAgentVersion(agentId, agentVersion);
 
-      // Persist to disk
-      this.saveAgentsToDisk();
+      // Persist to storage
+      await this.saveAgentsToDisk();
 
       if (isDefaultAgentWithAllowedUpdates) {
         console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with allowed configuration changes and persisted to disk`);
@@ -1053,8 +975,8 @@ export class AgentManagementService {
     const wasDeleted = this.userCreatedAgents.delete(agentId);
     if (wasDeleted) {
       console.log('🔧 [AGENT-MANAGEMENT] Deleted agent:', { agentId });
-      // Persist to disk
-      this.saveAgentsToDisk();
+      // Persist to storage
+      await this.saveAgentsToDisk();
       return true;
     }
 
@@ -1079,7 +1001,7 @@ export class AgentManagementService {
       errors.push('Agent name is required');
     }
 
-    if (!agentConfig.description || agentConfig.description.trim() === '') {
+    if (!agentConfig.systemPrompt || agentConfig.systemPrompt.trim() === '') {
       errors.push('Agent description is required');
     }
 
@@ -1108,27 +1030,27 @@ export class AgentManagementService {
       warnings.push('No model specified, will use default');
     }
 
-    // Validate agentSpecificToolContext configuration
-    if (agentConfig.agentSpecificToolContext) {
-      for (const [toolId, toolContext] of Object.entries(agentConfig.agentSpecificToolContext)) {
+    // Validate toolIdToAgentSpecificToolContext configuration
+    if (agentConfig.toolIdToAgentSpecificToolContext) {
+      for (const [toolId, toolContext] of Object.entries(agentConfig.toolIdToAgentSpecificToolContext)) {
         if (!agentConfig.toolIds.includes(toolId as any)) {
-          warnings.push(`agentSpecificToolContext contains tool '${toolId}' not in toolIds`);
+          warnings.push(`toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`);
         }
 
         if (toolContext) {
           // Validate custom description
           if (toolContext.customDescription && typeof toolContext.customDescription !== 'string') {
-            errors.push(`agentSpecificToolContext.${toolId}.customDescription must be string`);
+            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.customDescription must be string`);
           }
 
           // Validate auto-execute setting
           if (toolContext.autoExecute !== undefined && typeof toolContext.autoExecute !== 'boolean') {
-            errors.push(`agentSpecificToolContext.${toolId}.autoExecute must be boolean`);
+            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.autoExecute must be boolean`);
           }
 
           // Validate security settings
           if (toolContext.securitySettings && typeof toolContext.securitySettings !== 'object') {
-            errors.push(`agentSpecificToolContext.${toolId}.securitySettings must be object`);
+            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.securitySettings must be object`);
           }
         }
       }
@@ -1170,10 +1092,10 @@ export class AgentManagementService {
 
     const clonedAgent = await this.createAgent({
       name: newName,
-      description: newDescription || `Cloned from ${sourceAgent.name}`,
+      systemPrompt: newDescription || `Cloned from ${sourceAgent.name}`,
       model: sourceAgent.model,
       toolIds: [...sourceAgent.toolIds], // Create a copy of the array
-      agentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.agentSpecificToolContext || {}))
+      toolIdToAgentSpecificToolContext: JSON.parse(JSON.stringify(sourceAgent.toolIdToAgentSpecificToolContext || {}))
     });
 
     console.log('🔧 [AGENT-MANAGEMENT] Cloned agent:', {
@@ -1183,6 +1105,45 @@ export class AgentManagementService {
     });
 
     return clonedAgent;
+  }
+
+  // Programmatic tool execution method for MCP and other non-Express use cases
+  async executeToolForAgent(
+    agentId: string,
+    toolName: string,
+    args: Record<string, any>,
+    version?: string
+  ): Promise<CallToolResult> {
+    // Agent access validation
+    const agentConfig = version
+      ? await this.getAgentByVersion(agentId, version)
+      : await this.getAgent(agentId);
+
+    if (!agentConfig) {
+      const versionInfo = version ? ` version ${version}` : '';
+      throw new Error(`Agent${versionInfo} not found`);
+    }
+
+    // Tool access validation (bypass for root-agent)
+    const hasAccess = agentConfig.toolIds.includes(toolName) || agentId === 'root-agent';
+    if (!hasAccess) {
+      const toolExists = this.toolRegistry.getTool(toolName);
+      if (!toolExists) {
+        throw new Error(`Tool ${toolName} does not exist`);
+      }
+      throw new Error(`Agent ${agentId} does not have access to tool: ${toolName}`);
+    }
+
+    // Execute using existing toolRegistry pattern
+    return await this.toolRegistry.executeToolTyped({
+      name: toolName,
+      arguments: args,
+      context: {
+        userId: 'default-user',
+        agentId,
+        toolContext: undefined
+      }
+    });
   }
 
   // Streaming version of executeAgentTool for real-time updates
@@ -1210,8 +1171,8 @@ export class AgentManagementService {
 
       const agenttoolIds = agentConfig.toolIds;
 
-      // Check if tool is in agent's static configuration
-      const hasStaticAccess = agenttoolIds.includes(toolName);
+      // Check if tool is in agent's static configuration (bypass for root-agent)
+      const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
       const toolExists = this.toolRegistry.getTool(toolName);
@@ -1224,16 +1185,13 @@ export class AgentManagementService {
         return;
       }
 
-      // For dynamically loaded tools, verify the agent is allowed to use them
+      // For dynamically loaded tools, agent must have explicit access
       if (!hasStaticAccess && toolExists) {
-        const agentsWithDynamicAccess = ['browser-explorer'];
-        if (!agentsWithDynamicAccess.includes(agentId)) {
-          res.status(403).json({
-            error: `Agent ${agentId} does not have access to tool: ${toolName}`,
-            availableTools: agenttoolIds,
-          });
-          return;
-        }
+        res.status(403).json({
+          error: `Agent ${agentId} does not have access to tool: ${toolName}`,
+          availableTools: agenttoolIds,
+        });
+        return;
       }
 
       // Set up Server-Sent Events streaming
@@ -1294,6 +1252,14 @@ export class AgentManagementService {
 
       // Parse MCP-compliant request body
       const { params } = req.body as any; // CallToolRequest has params structure
+
+      // Handle case where params might be undefined
+      if (!params) {
+        return res.status(400).json({
+          error: 'Invalid request format: params is required in MCP format'
+        });
+      }
+
       const { name: toolName, arguments: args = {} } = params;
       const { _meta = {} } = req.body as any;
       const userId = 'default-user'; // TODO: Replace with actual user ID from auth context
@@ -1337,8 +1303,8 @@ export class AgentManagementService {
 
       const agenttoolIds = agentConfig.toolIds;
 
-      // Check if tool is in agent's static configuration
-      const hasStaticAccess = agenttoolIds.includes(toolName);
+      // Check if tool is in agent's static configuration (bypass for root-agent)
+      const hasStaticAccess = agenttoolIds.includes(toolName) || agentId === 'root-agent';
 
       // If not in static config, check if it's a dynamically loaded tool that the agent should have access to
       const toolExists = this.toolRegistry.getTool(toolName);
@@ -1357,26 +1323,19 @@ export class AgentManagementService {
         return;
       }
 
-      // For dynamically loaded tools, verify the agent is allowed to use them
+      // For dynamically loaded tools, agent must have explicit access
       if (!hasStaticAccess && toolExists) {
-        // Define agents that have dynamic tool access
-        const agentsWithDynamicAccess = ['browser-explorer'];
-
-        if (!agentsWithDynamicAccess.includes(agentId)) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32003,
-              message: `Agent ${agentId} does not have access to tool: ${toolName}`,
-              data: { availableTools: agenttoolIds }
-            }
-          };
-          res.status(403).json(errorResponse);
-          return;
-        }
-
-        // Browser Explorer has access to dynamically loaded tools that match its purpose
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: {
+            code: -32003,
+            message: `Agent ${agentId} does not have access to tool: ${toolName}`,
+            data: { availableTools: agenttoolIds }
+          }
+        };
+        res.status(403).json(errorResponse);
+        return;
       }
 
       if (stream) {
@@ -1524,7 +1483,7 @@ export class AgentManagementService {
         id: agent.id,
         name: agent.name || agent.id,
         userId,
-        description: agent.description,
+        systemPrompt: agent.systemPrompt,
         model: agent.model,
         tools: agent.toolIds || []
       }));

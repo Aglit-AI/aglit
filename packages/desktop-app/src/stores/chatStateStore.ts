@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { AgentId, Chat, Message } from '../components/types';
-import api from '../services/api';
+import api from '../hooks/api';
 
 // Default user ID for now - in a real app this would come from authentication
 const DEFAULT_USER_ID = 'default-user';

@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
+import analyticsService from './analytics';
+import api from './hooks/api';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { AgentsPage } from './pages/AgentsPage';
@@ -14,8 +16,6 @@ import { SettingsPage } from './pages/SettingsPage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
-import api from './services/api';
-import { rumService } from './services/rumService';
 import { View, useChatStateStore } from './stores/chatStateStore';
 
 // Window typings are declared in src/electron.d.ts
@@ -50,17 +50,25 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
-  // Initialize RUM tracking and make globally available
+  // Initialize analytics tracking
   useEffect(() => {
-    // Make rumService globally available for backend to call
-    (window as any).rumService = rumService;
-
     // Track app initialization
-    rumService.trackCustomEvent('app_initialized', {
+    analyticsService.trackEvent('app_initialized', {
       view: currentView,
       timestamp: Date.now()
     });
   }, []);
+
+  // Track view changes with custom analytics
+  useEffect(() => {
+    const title = `Aglit AI - ${currentView.charAt(0).toUpperCase() + currentView.slice(1)}`;
+
+    // Track page view as if from aglit.ai
+    analyticsService.trackPageView(`/${currentView}`, title, {
+      view: currentView,
+      timestamp: Date.now()
+    });
+  }, [currentView]);
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
@@ -136,8 +144,6 @@ export default function App() {
       stopChatStream();
     };
   }, [startChatStream, stopChatStream, listChats]);
-
-  // Browser view cleanup removed - functionality not currently needed
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
@@ -226,7 +232,6 @@ export default function App() {
                   onBack={() => setActiveChat(null, 'home')}
                   provider="ollama"
                   onProviderChange={provider => {
-                    // TODO: Implement provider change
                     console.log('Changing provider to:', provider);
                   }}
                 />

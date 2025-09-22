@@ -2,11 +2,12 @@ import { GradientButton } from '@/components/universal/GradientButton';
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { HardDrive, Upload, Settings } from 'lucide-react';
+import { HardDrive, Settings, Upload } from 'lucide-react';
 
 import { useEffect, useMemo, useState } from 'react';
 
-import api from '@/services/api';
+import analyticsService from '@/analytics';
+import api from '@/hooks/api';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -63,6 +64,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     console.log('🚀 HomePage: Starting handleCreateNewChat with message:', message);
 
     try {
+      // Track chat creation event
+      analyticsService.trackEvent('chat_created', {
+        source: 'home_page',
+        message_preview: message.substring(0, 50),
+        timestamp: Date.now()
+      });
+
       // Create a new chat WITH the initial message
       console.log('🚀 HomePage: Creating new chat...');
       const chatId = await createChat(message); // Pass the message here
@@ -99,6 +107,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   };
 
   const handleAgentAction = (agentId: string, action: 'enableLocally' | 'enableRemotely') => {
+    // Track agent interaction
+    analyticsService.trackEvent('agent_action', {
+      agent_id: agentId,
+      action,
+      source: 'home_page',
+      timestamp: Date.now()
+    });
+
     setCurrentAgent(agentId);
     setPendingAction(agentId, action);
     onNavigateToAgents?.();
@@ -144,7 +160,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => onNavigateToAgents?.()}
+                  onClick={onNavigateToAgents}
                   className="inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium shadow-sm transition accent-button"
                 >
                   Create an agent
@@ -216,7 +232,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     <p>Your workspace doesn&apos;t have any agents yet.</p>
                     <button
                       type="button"
-                      onClick={() => onNavigateToAgents?.()}
+                      onClick={onNavigateToAgents}
                       className="inline-flex items-center gap-2 rounded-md border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:border-neutral-600"
                     >
                       Build your first agent
@@ -232,7 +248,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     .join('')
                     .slice(0, 2)
                     .toUpperCase();
-                  const trimmedDescription = agent.description?.trim();
+                  const trimmedDescription = agent.shortDescription?.trim();
                   const tags =
                     (agent.categories && agent.categories.length > 0
                       ? agent.categories
@@ -317,7 +333,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                             onClick={() => handleAgentAction(agent.id, 'enableLocally')}
                           >
                             <HardDrive size={16} />
-                            Enable locally
+                            Local Test
                           </GradientButton>
                         </div>
                       </div>

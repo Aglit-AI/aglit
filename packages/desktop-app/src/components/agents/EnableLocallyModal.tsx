@@ -46,7 +46,7 @@ export function EnableLocallyModal({
         {/* Modal Header */}
         <div className="relative pt-6 pl-6 pr-6 dark:border-neutral-700">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Enable Locally
+            Local Test
           </h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
             Enables this agent locally on your favorite LLM providers. This enables testing for

@@ -10,7 +10,10 @@ interface Message {
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
-  sendChatMessage: (args: { 
+  // Generic IPC invoke method for UnifiedAPIService
+  invoke: (channel: string, data: any) => ipcRenderer.invoke(channel, data),
+
+  sendChatMessage: (args: {
     modelRequest: {
       model: string;
       messages: { role: 'user' | 'assistant' | 'system'; content: string }[];

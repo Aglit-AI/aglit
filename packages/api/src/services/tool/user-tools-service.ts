@@ -35,24 +35,15 @@ const HIDDEN_TOOLS = new Set(['get_system_prompt', 'conversation_complete']);
 
 @injectable()
 export class UserToolsService {
-  private customToolsFilePath: string;
-  private customToolsDirectoryPath: string;
+
+  private userData: string;
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('ToolRegistry') private toolRegistry: ToolRegistry,
     @inject('StorageManager') private storageManager: StorageManager,
   ) {
-    this.customToolsFilePath = this.storageManager.getCustomToolsPath();
-    this.customToolsDirectoryPath = this.storageManager.getCustomToolsDirectory();
-
-    if (!fs.existsSync(this.customToolsDirectoryPath)) {
-      fs.mkdirSync(this.customToolsDirectoryPath, { recursive: true });
-    }
-
-    if (!fs.existsSync(this.customToolsFilePath)) {
-      this.saveCustomToolsStorage({});
-    }
+    this.userData = this.storageManager.userDataPath;
   }
 
   async getUserTools(userId: string) {
@@ -133,19 +124,18 @@ export class UserToolsService {
     }
   }
 
-  private loadCustomToolsStorage(): CustomToolsStorage {
+  private async loadCustomToolsStorage(): Promise<CustomToolsStorage> {
     try {
-      const data = fs.readFileSync(this.customToolsFilePath, 'utf8');
-      return JSON.parse(data);
+      return await this.storageManager.get<CustomToolsStorage>('custom-tools', 'data') || {};
     } catch (error) {
       console.error('Failed to load custom tools storage:', error);
       return {};
     }
   }
 
-  private saveCustomToolsStorage(storage: CustomToolsStorage): void {
+  private async saveCustomToolsStorage(storage: CustomToolsStorage): Promise<void> {
     try {
-      fs.writeFileSync(this.customToolsFilePath, JSON.stringify(storage, null, 2), 'utf8');
+      await this.storageManager.put('custom-tools', 'data', storage);
     } catch (error) {
       console.error('Failed to save custom tools storage:', error);
       throw new Error('Failed to save custom tools');
@@ -163,7 +153,14 @@ export class UserToolsService {
 
   private persistToolCode(toolId: string, code: string, language?: string): string {
     const extension = this.getCodeFileExtension(language);
-    const filePath = path.join(this.customToolsDirectoryPath, `${toolId}.${extension}`);
+    const customToolsDir = path.join(this.userData, 'custom-tools');
+
+    // Ensure directory exists
+    if (!fs.existsSync(customToolsDir)) {
+      fs.mkdirSync(customToolsDir, { recursive: true });
+    }
+
+    const filePath = path.join(customToolsDir, `${toolId}.${extension}`);
     fs.writeFileSync(filePath, code ?? '', 'utf8');
     return filePath;
   }
@@ -397,21 +394,21 @@ export class UserToolsService {
   }
 
   async saveCustomTool(userId: string, payload: any): Promise<CustomToolApiModel> {
-    const storage = this.loadCustomToolsStorage();
+    const storage = await this.loadCustomToolsStorage();
     if (!storage[userId]) {
       storage[userId] = {};
     }
 
     const record = this.createRecord(userId, payload);
     storage[userId][record.id] = record;
-    this.saveCustomToolsStorage(storage);
+    await this.saveCustomToolsStorage(storage);
 
     console.log(`💾 [USER-TOOLS] Saved custom tool: ${record.tool.name} (${record.id})`);
     return this.toApiModel(record);
   }
 
   async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {
-    const storage = this.loadCustomToolsStorage();
+    const storage = await this.loadCustomToolsStorage();
     const existing = storage[userId]?.[toolId];
 
     if (!existing) {
@@ -420,14 +417,14 @@ export class UserToolsService {
 
     const record = this.createRecord(userId, payload, existing, toolId);
     storage[userId][toolId] = record;
-    this.saveCustomToolsStorage(storage);
+    await this.saveCustomToolsStorage(storage);
 
     console.log(`🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId})`);
     return this.toApiModel(record);
   }
 
   async getCustomTools(userId: string): Promise<CustomToolApiModel[]> {
-    const storage = this.loadCustomToolsStorage();
+    const storage = await this.loadCustomToolsStorage();
     const userTools = storage[userId] || {};
     return Object.values(userTools)
       .map(record => this.toApiModel(record))
@@ -435,13 +432,13 @@ export class UserToolsService {
   }
 
   async getCustomTool(userId: string, toolId: string): Promise<CustomToolApiModel | null> {
-    const storage = this.loadCustomToolsStorage();
+    const storage = await this.loadCustomToolsStorage();
     const record = storage[userId]?.[toolId];
     return record ? this.toApiModel(record) : null;
   }
 
   async deleteCustomTool(userId: string, toolId: string): Promise<boolean> {
-    const storage = this.loadCustomToolsStorage();
+    const storage = await this.loadCustomToolsStorage();
     const record = storage[userId]?.[toolId];
 
     if (!record) {
@@ -457,7 +454,7 @@ export class UserToolsService {
       this.deleteToolCodeFile(record.tool.body.filePath);
     }
 
-    this.saveCustomToolsStorage(storage);
+    await this.saveCustomToolsStorage(storage);
     console.log(`🗑️ [USER-TOOLS] Deleted custom tool: ${record.tool.name} (${toolId})`);
     return true;
   }

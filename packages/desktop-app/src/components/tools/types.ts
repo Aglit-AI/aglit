@@ -44,8 +44,6 @@ export interface ToolListItem {
   integrationInstructions?: string;
   testCases?: any[];
   metadata?: any;
-  isCustom?: boolean;
-  isDraft?: boolean;
   body?: ToolBody;
 }
 

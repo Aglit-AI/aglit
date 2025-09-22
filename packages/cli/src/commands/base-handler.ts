@@ -13,6 +13,7 @@ export interface HandlerOptions {
   dryRun?: boolean;
   additionalArgs?: string[];
   autoStart?: boolean;
+  oneShot?: boolean | string;
 }
 
 export abstract class BaseCommandHandler {
@@ -21,6 +22,7 @@ export abstract class BaseCommandHandler {
   protected dryRun: boolean;
   protected additionalArgs: string[];
   protected autoStart: boolean;
+  protected oneShot: boolean | string;
 
   constructor(options: HandlerOptions) {
     this.installationInfo = options.installationInfo;
@@ -28,9 +30,11 @@ export abstract class BaseCommandHandler {
     this.dryRun = options.dryRun || false;
     this.additionalArgs = options.additionalArgs || [];
     this.autoStart = options.autoStart !== false; // Default to true unless explicitly false
+    this.oneShot = options.oneShot || false;
   }
 
   abstract execute(agentId: string): Promise<void>;
+  abstract executeDirectly(): Promise<void>;
 
   protected async runCommand(command: string, description?: string): Promise<string> {
     if (this.verbose && description) {
@@ -47,9 +51,14 @@ export abstract class BaseCommandHandler {
     }
 
     try {
+      // In one-shot mode, always use 'pipe' to avoid interactive prompts
+      // In verbose mode, use 'inherit' unless one-shot is enabled
+      const isOneShotMode = Boolean(this.oneShot);
+      const stdio = isOneShotMode ? 'pipe' : (this.verbose ? 'inherit' : 'pipe');
+
       const result = execSync(command, {
         encoding: 'utf8',
-        stdio: this.verbose ? 'inherit' : 'pipe',
+        stdio: stdio,
         cwd: this.installationInfo.appInstallationPath
       });
       return result.toString().trim();

@@ -4,15 +4,14 @@ import { AgentToolContext } from '@/shared/types/agent-types';
 import { Agent } from '@/stores/agentStore';
 import { MCPTool } from '@/types/toolTypes';
 
-import React from 'react';
 
 import { BarChart3, Clock, Save, Settings, Shield, Users, Wrench } from 'lucide-react';
 
-import { ApiKeysPanel } from './ApiKeysPanel';
 import { AgentEvaluation } from './AgentEvaluation';
 import { AgentSecurity } from './AgentSecurity';
 import { AgentToolSelection } from './AgentToolSelection';
 import { AgentVersions } from './AgentVersions';
+import { ApiKeysPanel } from './ApiKeysPanel';
 
 interface AgentTabsProps {
   agent: Agent;
@@ -24,7 +23,7 @@ interface AgentTabsProps {
   toolsLoading: boolean;
   toolsError: Error | null;
   selectedTools: Record<string, boolean>;
-  agentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
   onToggleTool: (toolId: string) => void;
   onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
   onTestTool: (tool: MCPTool) => Promise<any>;
@@ -38,7 +37,8 @@ interface AgentTabsProps {
   onSystemPromptChange: (systemPrompt: string) => void;
   onModelChange: (model: string) => void;
   detailsFormData: {
-    description: string;
+    systemPrompt: string;
+    shortDescription: string;
     picture: string;
     categories: string[];
   };
@@ -65,7 +65,7 @@ export function AgentTabs({
   toolsLoading,
   toolsError,
   selectedTools,
-  agentSpecificToolContext,
+  toolIdToAgentSpecificToolContext,
   onToggleTool,
   onToolContextChange,
   onTestTool,
@@ -112,15 +112,15 @@ export function AgentTabs({
               <div className="max-w-4xl">
                 <div className="mb-6">
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                    Description
+                    Instructions
                   </h3>
                   <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-                    Describe what this agent does and how it should behave
+                    The instructions used as the system prompt for the agent
                   </p>
                   <textarea
                     className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-                    value={detailsFormData.description}
-                    onChange={e => onDetailsFormChange('description', e.target.value)}
+                    value={detailsFormData.systemPrompt}
+                    onChange={e => onDetailsFormChange('systemPrompt', e.target.value)}
                     placeholder="Describe what this agent does, its purpose, and how it should behave..."
                   />
                 </div>
@@ -292,7 +292,7 @@ export function AgentTabs({
                   <AgentToolSelection
                     tools={allTools}
                     selectedTools={selectedTools}
-                    agentSpecificToolContext={agentSpecificToolContext}
+                    toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
                     onToggleTool={onToggleTool}
                     onToolContextChange={onToolContextChange}
                     onTestTool={onTestTool}

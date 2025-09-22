@@ -6,7 +6,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { UserToolsService } from '../../../services/tool/user-tools-service';
 import { Tool, ToolExecutionContext, ToolProvider, ToolRegistry } from '../../tool-registry';
-import { AgentBuilderTool } from './agent-builder-tool.interface';
+import { BaseTool } from '../../base-tool';
 
 // Import individual tool classes
 import { CreateAgentTool } from './tools/create-agent';
@@ -21,7 +21,7 @@ import { UpdateAgentTool } from './tools/update-agent';
 export class AgentBuilderProvider implements ToolProvider {
   name = 'AgentBuilder';
   requiresAuth = false;
-  private tools: Map<string, AgentBuilderTool> = new Map();
+  private tools: Map<string, BaseTool> = new Map();
 
   // Dependencies
   private toolRegistry?: ToolRegistry;
@@ -56,9 +56,9 @@ export class AgentBuilderProvider implements ToolProvider {
       try {
         const tool = new ToolClass();
 
-        // Validate that tool implements the AgentBuilderTool interface properly
+        // Validate that tool implements the Tool interface properly
         if (!tool.name || !tool.description || !tool.inputSchema || !tool.outputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement AgentBuilderTool interface properly. Missing: ${[
+          throw new Error(`Tool ${ToolClass.name} does not implement Tool interface properly. Missing: ${[
             !tool.name && 'name',
             !tool.description && 'description',
             !tool.inputSchema && 'inputSchema',
@@ -107,10 +107,13 @@ export class AgentBuilderProvider implements ToolProvider {
       }
 
       // Validate arguments using tool's validation method
-      tool.validateArgs?.(args);
+      if (tool.validateArgs) {
+        tool.validateArgs(args);
+      }
 
       // Execute the tool
-      return await tool.execute(args, context);
+      const result = await tool.execute(args, context);
+      return result;
 
     } catch (error) {
       console.error(`❌ [AgentBuilderProvider] Error in ${toolName}:`, error);
@@ -141,12 +144,7 @@ export class AgentBuilderProvider implements ToolProvider {
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
 
-    // Update dependencies for all tools
-    for (const tool of this.tools.values()) {
-      if (typeof tool.setDependencies === 'function') {
-        tool.setDependencies(this.toolRegistry, this.agentManagementService, this.userToolsService);
-      }
-    }
+    // Dependencies are now managed directly by the tools themselves
 
     console.log(`🔧 [AgentBuilderProvider] Updated dependencies for ${this.tools.size} tools`);
   }

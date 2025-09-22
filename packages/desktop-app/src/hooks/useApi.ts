@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { Chat, Message } from '../components/types';
-import api from '../services/api';
+import api from './api';
 
 /**
  * Hook that provides convenient wrappers around the generic API call method.

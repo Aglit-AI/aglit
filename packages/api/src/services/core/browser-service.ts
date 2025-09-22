@@ -1,0 +1,1309 @@
+import { exec } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import { Browser, BrowserContext, chromium, Page } from 'playwright';
+import { promisify } from 'util';
+import { inject, injectable } from 'tsyringe';
+import { StorageManager } from './storage-manager';
+
+const execAsync = promisify(exec);
+
+export interface BrowserSecurityOptions {
+  allowedOrigins?: string[];
+  headless?: boolean;
+  timeoutMs?: number;
+  profileMode?: 'existing' | 'dedicated' | 'isolated';
+}
+
+export interface BrowserSession {
+  browser?: Browser;
+  context: BrowserContext;
+  page: Page;
+  sessionId: string;
+  profileMode: 'existing' | 'dedicated' | 'isolated';
+  networkLogs: NetworkLogEntry[];
+  consoleLogs: ConsoleLogEntry[];
+  agentId?: string;
+  createdAt: Date;
+}
+
+export interface NetworkLogEntry {
+  id: string;
+  timestamp: number;
+  url: string;
+  method: string;
+  status?: number;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  requestBody?: string;
+  responseBody?: string;
+  resourceType?: string;
+  size?: number;
+  error?: string;
+}
+
+export interface ConsoleLogEntry {
+  timestamp: number;
+  type: string;
+  text: string;
+  location?: string;
+  args: string[];
+}
+
+export interface BrowserNavigationResult {
+  sessionId: string;
+  url: string;
+  title: string;
+  success: boolean;
+  error?: string;
+  sessionPath?: string;
+}
+
+@injectable()
+export class BrowserService {
+  private sessions: Map<string, BrowserSession> = new Map();
+  private storageManager: StorageManager;
+  private defaultSessionId = 'default';
+
+  // Network logging constants
+  private static readonly MAX_NETWORK_LOGS = 1000;
+  private static readonly MAX_CONSOLE_LOGS = 1000;
+
+  // Remote debugging configuration
+  private static readonly REMOTE_DEBUG_PORT = 9222;
+  private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+  private sessionPorts: Map<string, number> = new Map();
+
+  constructor(@inject('StorageManager') storageManager: StorageManager) {
+    this.storageManager = storageManager;
+    console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+  }
+
+  /**
+   * Generate a unique session ID
+   */
+  generateSessionId(): string {
+    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Get the next available debugging port
+   */
+  private getNextDebuggingPort(): number {
+    const port = BrowserService.nextAvailablePort;
+    BrowserService.nextAvailablePort++;
+    return port;
+  }
+
+  /**
+   * Get session folder path using StorageManager
+   */
+  private getSessionFolderPath(sessionId: string, agentId?: string): string {
+    const userData = this.storageManager.userDataPath;
+    const baseDir = agentId
+      ? path.join(userData, 'browser-sessions', agentId, sessionId)
+      : path.join(userData, 'browser-sessions', 'default', sessionId);
+    return baseDir;
+  }
+
+  /**
+   * Get Chrome executable path
+   */
+  private getChromePath(): string {
+    const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+    if (!fs.existsSync(chromePath)) {
+      throw new Error(`Chrome not found at ${chromePath}. Please install Google Chrome.`);
+    }
+
+    return chromePath;
+  }
+
+  /**
+   * Check if domain is allowed based on security options
+   */
+  private isDomainAllowed(url: string, allowedOrigins?: string[]): boolean {
+    if (!allowedOrigins || allowedOrigins.length === 0) {
+      return true;
+    }
+
+    try {
+      const requestUrl = new URL(url);
+      const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
+
+      for (const allowedPattern of allowedOrigins) {
+        if (allowedPattern.includes('*')) {
+          const regexPattern = allowedPattern
+            .replace(/\./g, '\\.')
+            .replace(/\*/g, '.*');
+          const regex = new RegExp(`^${regexPattern}$`);
+
+          if (regex.test(requestOrigin) || regex.test(url)) {
+            return true;
+          }
+        } else {
+          if (requestOrigin === allowedPattern || url.startsWith(allowedPattern)) {
+            return true;
+          }
+        }
+      }
+
+      return false;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Invalid URL for domain validation: ${url}`);
+      return false;
+    }
+  }
+
+  /**
+   * Create or get existing browser session
+   */
+  async getOrCreateSession(
+    sessionId: string = this.defaultSessionId,
+    options: BrowserSecurityOptions = {},
+    agentId?: string
+  ): Promise<BrowserSession> {
+    const existingSession = this.sessions.get(sessionId);
+    if (existingSession) {
+      console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId}`);
+      return existingSession;
+    }
+
+    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${agentId || 'default'})`);
+
+    const {
+      headless = false,
+      profileMode = 'isolated',
+      timeoutMs = 30000
+    } = options;
+
+    // Allocate debugging port
+    const debuggingPort = this.getNextDebuggingPort();
+    this.sessionPorts.set(sessionId, debuggingPort);
+
+    // Prepare session profile directory
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, agentId);
+
+    try {
+      const chromePath = this.getChromePath();
+      const commonArgs = [
+        `--remote-debugging-port=${debuggingPort}`,
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+      ];
+
+      let browser: Browser | undefined;
+      let context: BrowserContext;
+      let page: Page;
+
+      if (profileMode === 'isolated') {
+        // Create isolated browser instance
+        browser = await chromium.launch({
+          executablePath: chromePath,
+          headless: headless,
+          args: commonArgs,
+          timeout: timeoutMs
+        });
+
+        context = await browser.newContext({
+          viewport: { width: 1280, height: 720 }
+        });
+        page = await context.newPage();
+      } else {
+        // Create persistent context
+        context = await chromium.launchPersistentContext(sessionProfilePath, {
+          executablePath: chromePath,
+          headless: headless,
+          args: commonArgs,
+          viewport: { width: 1280, height: 720 },
+          timeout: timeoutMs
+        });
+        page = context.pages()[0] || await context.newPage();
+      }
+
+      // Create session object
+      const session: BrowserSession = {
+        browser,
+        context,
+        page,
+        sessionId,
+        profileMode,
+        networkLogs: [],
+        consoleLogs: [],
+        agentId,
+        createdAt: new Date()
+      };
+
+      // Store session
+      this.sessions.set(sessionId, session);
+
+      // Set up logging
+      await this.setupNetworkLogging(session);
+      await this.setupConsoleLogging(session);
+
+      // Set up domain blocking if configured
+      if (options.allowedOrigins) {
+        await this.setupNetworkBlocking(session, options.allowedOrigins);
+      }
+
+      console.log(`✅ [BrowserService] Browser session ready: ${sessionId} (port: ${debuggingPort})`);
+      return session;
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to create session: ${error}`);
+      this.sessionPorts.delete(sessionId);
+      throw error;
+    }
+  }
+
+  /**
+   * Navigate to a URL and return basic result
+   */
+  async navigateToUrl(
+    sessionId: string,
+    url: string,
+    options: BrowserSecurityOptions = {}
+  ): Promise<BrowserNavigationResult> {
+    try {
+      const session = await this.getOrCreateSession(sessionId, options);
+
+      console.log(`🌐 [BrowserService] Navigating to: ${url}`);
+
+      await session.page.goto(url, {
+        waitUntil: 'domcontentloaded',
+        timeout: options.timeoutMs || 30000
+      });
+
+      // Wait for page to stabilize
+      await session.page.waitForTimeout(2000);
+
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+
+      // Create session folder if it doesn't exist
+      await fs.promises.mkdir(sessionPath, { recursive: true });
+
+      // Save basic page data including screenshot
+      await this.saveBasicPageMetadata(session, sessionPath, url);
+
+      console.log(`✅ [BrowserService] Navigation completed: ${title}`);
+
+      return {
+        sessionId,
+        url: currentUrl,
+        title,
+        success: true,
+        sessionPath
+      };
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Navigation failed: ${error}`);
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Save complete page capture with all assets and data
+   */
+  async saveFullPageCapture(sessionId: string, url?: string): Promise<string> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+    const captureUrl = url || session.page.url();
+    const capturePath = await this.createCaptureFolder(sessionId, captureUrl);
+
+    // Capture all data in parallel
+    await Promise.all([
+      this.saveNetworkRequests(session, capturePath),
+      this.saveConsoleLogs(session, capturePath),
+      this.savePageMetadata(session, capturePath, captureUrl),
+      this.savePageAssets(session, capturePath)
+    ]);
+
+    // Update session tracking
+    await this.updateSessionHistory(sessionPath, captureUrl, capturePath);
+    await this.generateClaudeAnalysisGuide(sessionPath);
+
+    console.log(`✅ [BrowserService] Full page capture completed: ${path.basename(capturePath)}`);
+    return capturePath;
+  }
+
+  /**
+   * Create capture folder with timestamp and URL info
+   */
+  private async createCaptureFolder(sessionId: string, url: string): Promise<string> {
+    const sessionPath = this.getSessionFolderPath(sessionId);
+    const captureNumber = this.getCaptureNumber(sessionPath);
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+    const sanitizedUrl = this.sanitizeUrlForFilename(url);
+
+    const captureFolderName = `${captureNumber}-${timestamp}-${sanitizedUrl}`;
+    const capturePath = path.join(sessionPath, 'captures', captureFolderName);
+
+    // Ensure all necessary directories exist
+    await fs.promises.mkdir(capturePath, { recursive: true });
+    await fs.promises.mkdir(path.join(capturePath, 'network-requests'), { recursive: true });
+    await fs.promises.mkdir(path.join(capturePath, 'styles'), { recursive: true });
+    await fs.promises.mkdir(path.join(capturePath, 'scripts'), { recursive: true });
+    await fs.promises.mkdir(path.join(capturePath, 'images'), { recursive: true });
+    await fs.promises.mkdir(path.join(capturePath, 'resources'), { recursive: true });
+
+    return capturePath;
+  }
+
+  /**
+   * Get capture number for sequential naming
+   */
+  private getCaptureNumber(sessionPath: string): string {
+    const capturesPath = path.join(sessionPath, 'captures');
+    if (!fs.existsSync(capturesPath)) {
+      return '001';
+    }
+
+    const captures = fs.readdirSync(capturesPath)
+      .filter(name => name.match(/^\d{3}-/))
+      .sort();
+
+    if (captures.length === 0) {
+      return '001';
+    }
+
+    const lastNumber = parseInt(captures[captures.length - 1].substring(0, 3));
+    return String(lastNumber + 1).padStart(3, '0');
+  }
+
+  /**
+   * Sanitize URL for filename with length limits and hash uniqueness
+   */
+  private sanitizeUrlForFilename(url: string): string {
+    try {
+      const urlObj = new URL(url);
+      let filename = urlObj.hostname;
+      if (urlObj.pathname && urlObj.pathname !== '/') {
+        filename += urlObj.pathname.replace(/\//g, '-');
+      }
+
+      // Add query parameters for uniqueness but truncate if too long
+      if (urlObj.search) {
+        filename += urlObj.search.replace(/[^a-zA-Z0-9.-]/g, '-');
+      }
+
+      // Sanitize the filename
+      filename = filename.replace(/[^a-zA-Z0-9.-]/g, '');
+
+      // Truncate if too long and add hash for uniqueness
+      const maxLength = 100; // Conservative limit for most filesystems
+      if (filename.length > maxLength) {
+        // Create a hash of the original URL for uniqueness
+        const hash = Math.abs(this.hashCode(url)).toString(36);
+        const truncated = filename.substring(0, maxLength - hash.length - 1);
+        filename = `${truncated}-${hash}`;
+      }
+
+      return filename;
+    } catch {
+      // Fallback for invalid URLs
+      let sanitized = url.replace(/[^a-zA-Z0-9.-]/g, '');
+      const maxLength = 100;
+      if (sanitized.length > maxLength) {
+        const hash = Math.abs(this.hashCode(url)).toString(36);
+        const truncated = sanitized.substring(0, maxLength - hash.length - 1);
+        sanitized = `${truncated}-${hash}`;
+      }
+      return sanitized;
+    }
+  }
+
+  private hashCode(str: string): number {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      const char = str.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash; // Convert to 32-bit integer
+    }
+    return hash;
+  }
+
+  /**
+   * Save network requests to files
+   */
+  private async saveNetworkRequests(session: BrowserSession, capturePath: string): Promise<void> {
+    const networkPath = path.join(capturePath, 'network-requests');
+    const requestsSummary: any[] = [];
+
+    // Process each network log entry
+    for (let i = 0; i < session.networkLogs.length; i++) {
+      const log = session.networkLogs[i];
+      const filename = `${String(i + 1).padStart(3, '0')}-${log.method}-${this.sanitizeUrlForFilename(log.url)}.txt`;
+      const filePath = path.join(networkPath, filename);
+
+      // Create detailed request/response file
+      const content = [
+        `=== REQUEST ===`,
+        `URL: ${log.url}`,
+        `Method: ${log.method}`,
+        `Resource Type: ${log.resourceType}`,
+        `Timestamp: ${new Date(log.timestamp).toISOString()}`,
+        ``,
+        `--- Request Headers ---`,
+        JSON.stringify(log.requestHeaders, null, 2),
+        ``,
+        `--- Request Body ---`,
+        log.requestBody || '(no body)',
+        ``,
+        `=== RESPONSE ===`,
+        `Status: ${log.status || 'pending'}`,
+        ``,
+        `--- Response Headers ---`,
+        JSON.stringify(log.responseHeaders || {}, null, 2),
+        ``,
+        `--- Response Body ---`,
+        log.responseBody || '(no body)',
+        ``,
+        `--- Metadata ---`,
+        `Size: ${log.size || 'unknown'} bytes`,
+        `ID: ${log.id}`
+      ].join('\n');
+
+      await fs.promises.writeFile(filePath, content, 'utf-8');
+
+      // Add to summary
+      requestsSummary.push({
+        sequence: i + 1,
+        filename,
+        url: log.url,
+        method: log.method,
+        status: log.status,
+        resourceType: log.resourceType,
+        timestamp: log.timestamp,
+        size: log.size
+      });
+    }
+
+    // Save requests summary index
+    await fs.promises.writeFile(
+      path.join(networkPath, 'requests-summary.json'),
+      JSON.stringify(requestsSummary, null, 2),
+      'utf-8'
+    );
+  }
+
+  /**
+   * Save console logs
+   */
+  private async saveConsoleLogs(session: BrowserSession, capturePath: string): Promise<void> {
+    const consoleLogs = session.consoleLogs.map(log => ({
+      timestamp: new Date(log.timestamp).toISOString(),
+      type: log.type,
+      text: log.text,
+      location: log.location,
+      args: log.args
+    }));
+
+    await fs.promises.writeFile(
+      path.join(capturePath, 'console-logs.json'),
+      JSON.stringify(consoleLogs, null, 2),
+      'utf-8'
+    );
+  }
+
+  /**
+   * Save page metadata
+   */
+  private async savePageMetadata(session: BrowserSession, capturePath: string, url: string): Promise<void> {
+    try {
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+
+      const metadata = {
+        originalUrl: url,
+        finalUrl: currentUrl,
+        title,
+        captureTime: new Date().toISOString(),
+        sessionId: session.sessionId,
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length
+      };
+
+      await fs.promises.writeFile(
+        path.join(capturePath, 'page-metadata.json'),
+        JSON.stringify(metadata, null, 2),
+        'utf-8'
+      );
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
+    }
+  }
+
+  /**
+   * Save page assets (HTML, CSS, JS, etc.) without downloading external files
+   */
+  private async savePageAssets(session: BrowserSession, capturePath: string): Promise<void> {
+    try {
+      // Save current HTML
+      const html = await session.page.content();
+      await fs.promises.writeFile(path.join(capturePath, 'index.html'), html, 'utf-8');
+
+      // Extract and save inline styles only (no external CSS downloads)
+      const inlineStyles = await session.page.$$eval('style', styles =>
+        styles.map((style: any, index: number) => ({ content: style.innerHTML, index }))
+      );
+
+      console.log(`📄 [BrowserService] Found ${inlineStyles.length} inline styles to capture`);
+
+      for (const style of inlineStyles) {
+        const filename = `inline-${String(style.index + 1).padStart(2, '0')}.css`;
+        await fs.promises.writeFile(path.join(capturePath, 'styles', filename), style.content, 'utf-8');
+      }
+
+      // Extract and save inline scripts only (no external JS downloads)
+      const inlineScripts = await session.page.$$eval('script:not([src])', scripts =>
+        scripts.map((script: any, index: number) => ({ content: script.innerHTML, index }))
+      );
+
+      console.log(`📄 [BrowserService] Found ${inlineScripts.length} inline scripts to capture`);
+
+      for (const script of inlineScripts) {
+        const filename = `inline-${String(script.index + 1).padStart(2, '0')}.js`;
+        await fs.promises.writeFile(path.join(capturePath, 'scripts', filename), script.content, 'utf-8');
+      }
+
+      // Save references to external assets without downloading them
+      await this.saveAssetReferences(session, capturePath);
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Asset capture had issues:`, error);
+    }
+  }
+
+  /**
+   * Save references to external assets without downloading them
+   */
+  private async saveAssetReferences(session: BrowserSession, capturePath: string): Promise<void> {
+    try {
+      // Get references to external CSS files
+      const cssLinks = await session.page.$$eval('link[rel="stylesheet"]', links =>
+        links.map((link: any) => ({ href: link.href, media: link.media || 'all' }))
+      );
+
+      // Get references to external JavaScript files
+      const scriptSrcs = await session.page.$$eval('script[src]', scripts =>
+        scripts.map((script: any) => script.src).filter(Boolean)
+      );
+
+      // Get references to images
+      const imageSrcs = await session.page.$$eval('img', imgs =>
+        imgs.map((img: any) => ({
+          src: img.src,
+          alt: img.alt || '',
+          width: img.width || 0,
+          height: img.height || 0
+        })).filter(img => img.src && !img.src.startsWith('data:'))
+      );
+
+      // Save references as JSON files
+      const references = {
+        cssFiles: cssLinks,
+        jsFiles: scriptSrcs,
+        images: imageSrcs,
+        captureTime: new Date().toISOString(),
+        note: "External asset references only. Files not downloaded to prevent browser instability."
+      };
+
+      await fs.promises.writeFile(
+        path.join(capturePath, 'external-asset-references.json'),
+        JSON.stringify(references, null, 2),
+        'utf-8'
+      );
+
+      console.log(`📄 [BrowserService] Saved references to ${cssLinks.length} CSS files, ${scriptSrcs.length} JS files, and ${imageSrcs.length} images`);
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Asset reference extraction had issues:`, error);
+    }
+  }
+
+  /**
+   * Update session history
+   */
+  private async updateSessionHistory(sessionPath: string, url: string, capturePath: string): Promise<void> {
+    const historyFile = path.join(sessionPath, 'session-history.json');
+    let history: any = { captures: [], startTime: new Date().toISOString() };
+
+    if (fs.existsSync(historyFile)) {
+      try {
+        history = JSON.parse(await fs.promises.readFile(historyFile, 'utf-8'));
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to read session history:`, error);
+      }
+    }
+
+    history.captures.push({
+      url,
+      timestamp: new Date().toISOString(),
+      capturePath: path.basename(capturePath)
+    });
+
+    await fs.promises.writeFile(historyFile, JSON.stringify(history, null, 2), 'utf-8');
+  }
+
+  /**
+   * Generate Claude analysis guide
+   */
+  private async generateClaudeAnalysisGuide(sessionPath: string): Promise<void> {
+    const claudeMdPath = path.join(sessionPath, 'claude.md');
+
+    // Only generate if it doesn't exist (first capture in session)
+    if (fs.existsSync(claudeMdPath)) {
+      return;
+    }
+
+    const guide = `# Browser Session Analysis Guide
+
+## Overview
+This folder contains a complete capture of browser session activity including all page assets, network requests, and console logs.
+
+## Folder Structure
+
+### captures/
+Each subfolder represents a page navigation with timestamp and URL:
+- \`index.html\` - Complete rendered HTML of the page
+- \`network-requests/\` - Individual files for each HTTP request/response
+- \`console-logs.json\` - Browser console output for this page
+- \`styles/\` - Inline CSS styles from the page
+- \`scripts/\` - Inline JavaScript code from the page
+- \`external-asset-references.json\` - References to external assets (not downloaded)
+- \`page-metadata.json\` - Page information and capture stats
+
+### session-history.json
+Timeline of all page navigations in this session with timestamps.
+
+## Analysis Priorities
+
+### 1. User Journey Analysis
+- Check \`session-history.json\` for navigation timeline
+- Compare page captures to understand user flow
+- Look for patterns in page transitions
+
+### 2. Network Activity Investigation
+- Search \`network-requests/\` folders for specific API calls
+- Check \`requests-summary.json\` files for quick overview
+- Look for authentication flows, data submissions
+
+### 3. Content and Functionality Analysis
+- Examine \`index.html\` files for page structure
+- Review \`scripts/\` for client-side functionality
+- Check \`external-asset-references.json\` for dependencies
+
+### 4. Debugging and Issues
+- Review \`console-logs.json\` for errors and warnings
+- Look for failed network requests in network logs
+- Check for JavaScript errors or performance issues
+
+## Search Tips
+
+Use Claude Code's search tools to find specific information:
+- \`grep -r "api/login" network-requests/\` - Find login API calls
+- \`grep -r "error" */console-logs.json\` - Find console errors
+- \`find . -name "*.html" -exec grep "keyword" {} +\` - Search page content
+
+## Common Analysis Tasks
+
+1. **Authentication Flow**: Look for login forms, auth tokens in network requests
+2. **API Usage**: Search network requests for REST endpoints and GraphQL queries
+3. **Error Investigation**: Check console logs and failed network requests
+4. **Performance Analysis**: Review request timings and resource sizes
+5. **Content Changes**: Compare HTML across different captures
+
+Remember: This data persists until the browser session is closed. Use it to understand the complete context of the user's browsing activity.
+`;
+
+    await fs.promises.writeFile(claudeMdPath, guide, 'utf-8');
+  }
+
+  /**
+   * Prepare session profile directory
+   */
+  private async prepareSessionProfile(sessionId: string, profileMode: string, agentId?: string): Promise<string> {
+    const baseDir = agentId
+      ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
+      : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
+
+    const sessionProfilePath = path.join(baseDir, `${profileMode}-profile`);
+    await fs.promises.mkdir(sessionProfilePath, { recursive: true });
+    return sessionProfilePath;
+  }
+
+  /**
+   * Set up network logging for the session
+   */
+  private async setupNetworkLogging(session: BrowserSession): Promise<void> {
+    session.page.on('request', (request) => {
+      const logEntry: NetworkLogEntry = {
+        id: `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        timestamp: Date.now(),
+        url: request.url(),
+        method: request.method(),
+        requestHeaders: request.headers(),
+        resourceType: request.resourceType(),
+        requestBody: request.postData() || undefined
+      };
+
+      session.networkLogs.push(logEntry);
+
+      // Maintain circular buffer
+      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+        session.networkLogs.shift();
+      }
+    });
+
+    session.page.on('response', async (response) => {
+      const request = response.request();
+      const logEntry = session.networkLogs.find(log =>
+        log.url === request.url() && log.method === request.method()
+      );
+
+      if (logEntry) {
+        logEntry.status = response.status();
+        logEntry.responseHeaders = response.headers();
+
+        try {
+          const contentType = response.headers()['content-type'] || '';
+          if (contentType.includes('application/json') || contentType.includes('text/')) {
+            const body = await response.text();
+            if (body.length < 10000) { // Only save small responses
+              logEntry.responseBody = body;
+            }
+          }
+        } catch (error) {
+          // Ignore response body capture errors
+        }
+      }
+    });
+  }
+
+  /**
+   * Set up console logging for the session
+   */
+  private async setupConsoleLogging(session: BrowserSession): Promise<void> {
+    session.page.on('console', (msg) => {
+      const logEntry: ConsoleLogEntry = {
+        timestamp: Date.now(),
+        type: msg.type(),
+        text: msg.text(),
+        location: msg.location()?.url || undefined,
+        args: msg.args().map(arg => arg.toString())
+      };
+
+      session.consoleLogs.push(logEntry);
+
+      // Maintain circular buffer
+      if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
+        session.consoleLogs.shift();
+      }
+    });
+  }
+
+  /**
+   * Set up network blocking based on allowed origins
+   */
+  private async setupNetworkBlocking(session: BrowserSession, allowedOrigins: string[]): Promise<void> {
+    await session.context.route('**/*', (route) => {
+      const request = route.request();
+      const url = request.url();
+
+      if (this.isDomainAllowed(url, allowedOrigins)) {
+        route.continue();
+      } else {
+        console.log(`🚫 [BrowserService] Blocked request to: ${new URL(url).hostname}`);
+        route.abort();
+      }
+    });
+
+    console.log(`🔒 [BrowserService] Network blocking active for session: ${session.sessionId}`);
+  }
+
+  /**
+   * Get existing session
+   */
+  getSession(sessionId: string): BrowserSession | undefined {
+    return this.sessions.get(sessionId);
+  }
+
+  /**
+   * List all active sessions
+   */
+  listSessions(): BrowserSession[] {
+    return Array.from(this.sessions.values());
+  }
+
+  /**
+   * Get sessions for a specific profile
+   */
+  async getSessionsForProfile(profileId: string): Promise<any[]> {
+    // Filter sessions that are associated with this profile
+    // Sessions created via browser profile launch include the profileId in their sessionId
+    const profileSessions = Array.from(this.sessions.values())
+      .filter(session => session.sessionId.startsWith(profileId))
+      .map(session => ({
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        profileMode: session.profileMode,
+        createdAt: session.createdAt,
+        currentUrl: session.page.url(),
+        networkRequests: session.networkLogs.length,
+        consoleLogs: session.consoleLogs.length,
+        isActive: true // All sessions in memory are active
+      }));
+
+    return profileSessions;
+  }
+
+  /**
+   * Close a specific session
+   */
+  async closeSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
+      return;
+    }
+
+    try {
+      if (session.browser) {
+        await session.browser.close();
+      } else {
+        await session.context.close();
+      }
+
+      this.sessions.delete(sessionId);
+      this.sessionPorts.delete(sessionId);
+
+      console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Error closing session ${sessionId}: ${error}`);
+    }
+  }
+
+  /**
+   * Close all sessions
+   */
+  async closeAllSessions(): Promise<void> {
+    const sessionIds = Array.from(this.sessions.keys());
+    await Promise.all(sessionIds.map(id => this.closeSession(id)));
+
+    // Reset port counter
+    BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+    console.log(`🔄 [BrowserService] All sessions closed, port counter reset`);
+  }
+
+  /**
+   * Extract high-level page overview for analysis
+   */
+  async extractPageOverview(sessionId: string): Promise<any> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const page = session.page;
+
+      // Basic page information
+      const title = await page.title();
+      const url = page.url();
+      const viewport = page.viewportSize();
+
+      // Extract page structure
+      const pageStructure = await page.evaluate(() => {
+        const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(h => ({
+          tag: h.tagName.toLowerCase(),
+          text: h.textContent?.trim().substring(0, 100) || '',
+          id: h.id || undefined
+        }));
+
+        const links = Array.from(document.querySelectorAll('a[href]')).map(a => ({
+          text: a.textContent?.trim().substring(0, 50) || '',
+          href: (a as HTMLAnchorElement).href,
+          internal: (a as HTMLAnchorElement).href.startsWith(window.location.origin)
+        })).slice(0, 20); // Limit to first 20 links
+
+        const forms = Array.from(document.querySelectorAll('form')).map(form => ({
+          action: (form as HTMLFormElement).action || 'current page',
+          method: (form as HTMLFormElement).method || 'get',
+          inputs: Array.from(form.querySelectorAll('input, select, textarea')).map(input => ({
+            type: (input as HTMLInputElement).type || 'text',
+            name: (input as HTMLInputElement).name || '',
+            placeholder: (input as HTMLInputElement).placeholder || ''
+          }))
+        }));
+
+        const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"]')).map(btn => ({
+          text: btn.textContent?.trim().substring(0, 30) || '',
+          type: (btn as HTMLButtonElement).type || 'button',
+          id: btn.id || undefined,
+          classes: Array.from(btn.classList)
+        })).slice(0, 10); // Limit to first 10 buttons
+
+        const images = Array.from(document.querySelectorAll('img')).map(img => ({
+          src: (img as HTMLImageElement).src,
+          alt: (img as HTMLImageElement).alt || '',
+          width: (img as HTMLImageElement).width || 0,
+          height: (img as HTMLImageElement).height || 0
+        })).slice(0, 10); // Limit to first 10 images
+
+        return {
+          headings,
+          links,
+          forms,
+          buttons,
+          images,
+          bodyText: document.body?.textContent?.trim().substring(0, 500) || ''
+        };
+      });
+
+      // Get recent network activity
+      const recentRequests = session.networkLogs.slice(-10).map(log => ({
+        url: log.url,
+        method: log.method,
+        status: log.status,
+        resourceType: log.resourceType,
+        timestamp: new Date(log.timestamp).toISOString()
+      }));
+
+      // Get recent console activity
+      const recentConsole = session.consoleLogs.slice(-10).map(log => ({
+        type: log.type,
+        text: log.text.substring(0, 200),
+        timestamp: new Date(log.timestamp).toISOString()
+      }));
+
+      return {
+        page: {
+          title,
+          url,
+          viewport
+        },
+        structure: pageStructure,
+        activity: {
+          networkRequests: recentRequests,
+          consoleLogs: recentConsole
+        },
+        stats: {
+          totalNetworkRequests: session.networkLogs.length,
+          totalConsoleLogs: session.consoleLogs.length,
+          extractedAt: new Date().toISOString()
+        }
+      };
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to extract page overview: ${error}`);
+      throw error;
+    }
+  }
+
+
+  /**
+   * Get clickable elements on the page
+   */
+  async getClickableElements(sessionId: string): Promise<any[]> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const clickableElements = await session.page.evaluate(() => {
+        const selectors = [
+          'button',
+          'a[href]',
+          'input[type="button"]',
+          'input[type="submit"]',
+          '[onclick]',
+          '[role="button"]',
+          '.btn, .button',
+          'select'
+        ];
+
+        const elements: any[] = [];
+
+        selectors.forEach(selector => {
+          document.querySelectorAll(selector).forEach((el, index) => {
+            const rect = el.getBoundingClientRect();
+            const isVisible = !!(rect.width && rect.height && (el as HTMLElement).offsetParent);
+
+            if (isVisible && elements.length < 20) {
+              elements.push({
+                selector: selector,
+                index,
+                tagName: el.tagName.toLowerCase(),
+                text: el.textContent?.trim().substring(0, 50) || '',
+                id: el.id || undefined,
+                className: el.className || undefined,
+                href: (el as HTMLAnchorElement).href || undefined,
+                type: (el as HTMLInputElement).type || undefined,
+                position: {
+                  x: Math.round(rect.x),
+                  y: Math.round(rect.y),
+                  width: Math.round(rect.width),
+                  height: Math.round(rect.height)
+                }
+              });
+            }
+          });
+        });
+
+        return elements.slice(0, 20); // Limit to 20 most relevant elements
+      });
+
+      return clickableElements;
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to get clickable elements: ${error}`);
+      return [];
+    }
+  }
+
+
+
+
+  /**
+   * Save basic page metadata including screenshot
+   */
+  private async saveBasicPageMetadata(session: BrowserSession, sessionPath: string, url: string): Promise<void> {
+    try {
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+
+      // Capture screenshot
+      const screenshotPath = await this.captureScreenshot(session.sessionId, sessionPath);
+
+      const metadata = {
+        originalUrl: url,
+        finalUrl: currentUrl,
+        title,
+        captureTime: new Date().toISOString(),
+        sessionId: session.sessionId,
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length,
+        screenshot: screenshotPath ? path.basename(screenshotPath) : undefined
+      };
+
+      await fs.promises.writeFile(
+        path.join(sessionPath, 'page-metadata.json'),
+        JSON.stringify(metadata, null, 2),
+        'utf-8'
+      );
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
+    }
+  }
+
+  /**
+   * Capture screenshot for a session and save to session folder
+   */
+  async captureScreenshot(sessionId: string, sessionPath?: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+      const screenshotName = `screenshot-${timestamp}.png`;
+      const screenshotPath = path.join(
+        sessionPath || this.getSessionFolderPath(sessionId, session.agentId),
+        screenshotName
+      );
+
+      // Ensure directory exists
+      await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
+
+      // Capture full page screenshot
+      await session.page.screenshot({
+        path: screenshotPath,
+        fullPage: true,
+        type: 'png'
+      });
+
+      console.log(`📸 [BrowserService] Screenshot captured: ${screenshotName}`);
+      return screenshotPath;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Capture and save screenshot in capture folder
+   */
+  private async captureAndSaveScreenshot(session: BrowserSession, capturePath: string): Promise<void> {
+    try {
+      const screenshotPath = path.join(capturePath, 'screenshot.png');
+
+      await session.page.screenshot({
+        path: screenshotPath,
+        fullPage: true,
+        type: 'png'
+      });
+
+      console.log(`📸 [BrowserService] Screenshot saved to capture folder: screenshot.png`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save screenshot to capture: ${error}`);
+    }
+  }
+
+  /**
+   * Click at specific coordinates
+   */
+  async clickAtCoordinates(sessionId: string, x: number, y: number): Promise<any> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      console.log(`🖱️ [BrowserService] Clicking at coordinates (${x}, ${y}) with human-like movement`);
+
+      // Simulate human-like mouse movement with jitter
+      const jitterRadius = 3; // Small jitter radius for realism
+      const steps = 3 + Math.floor(Math.random() * 3); // 3-5 movement steps
+
+      // Get current mouse position (or use a random starting point near target)
+      const startX = x + (Math.random() - 0.5) * 20; // Start within 20px of target
+      const startY = y + (Math.random() - 0.5) * 20;
+
+      // Move to starting position
+      await session.page.mouse.move(startX, startY);
+
+      // Create jittery path to target
+      for (let i = 0; i < steps; i++) {
+        const progress = (i + 1) / steps;
+        const currentX = startX + (x - startX) * progress + (Math.random() - 0.5) * jitterRadius;
+        const currentY = startY + (y - startY) * progress + (Math.random() - 0.5) * jitterRadius;
+
+        await session.page.mouse.move(currentX, currentY);
+        await session.page.waitForTimeout(50 + Math.random() * 100); // 50-150ms delay between moves
+      }
+
+      // Final precise move to target and click
+      await session.page.mouse.move(x, y);
+      await session.page.waitForTimeout(100 + Math.random() * 200); // Brief pause before click
+      await session.page.mouse.click(x, y);
+
+      // Wait for potential page changes
+      await session.page.waitForTimeout(1000);
+
+      // Capture screenshot after click
+      const screenshotPath = await this.captureScreenshot(sessionId);
+
+      return {
+        success: true,
+        action: 'click',
+        coordinates: { x, y },
+        screenshot: screenshotPath ? path.basename(screenshotPath) : undefined,
+        currentUrl: session.page.url()
+      };
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Click at coordinates failed: ${error}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Get current page screenshot as base64
+   */
+  async getPageScreenshot(sessionId: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const screenshot = await session.page.screenshot({
+        fullPage: true,
+        type: 'png'
+      });
+
+      return screenshot.toString('base64');
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to get screenshot: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Enhanced typing with support for special keys
+   */
+  async typeWithSpecialKeys(sessionId: string, text: string, options: { pressEnter?: boolean; specialKeys?: string[] } = {}): Promise<any> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const { pressEnter = false, specialKeys = [] } = options;
+
+      // Type the text
+      await session.page.keyboard.type(text);
+
+      // Press Enter if requested
+      if (pressEnter) {
+        await session.page.keyboard.press('Enter');
+      }
+
+      // Press any additional special keys
+      for (const key of specialKeys) {
+        await session.page.keyboard.press(key);
+      }
+
+      // Wait for potential page changes
+      await session.page.waitForTimeout(500);
+
+      return {
+        success: true,
+        action: 'type',
+        text,
+        specialKeys: pressEnter ? ['Enter', ...specialKeys] : specialKeys,
+        currentUrl: session.page.url()
+      };
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Enhanced typing failed: ${error}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Get session statistics
+   */
+  getSessionStats(sessionId: string): any {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return null;
+    }
+
+    return {
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+      profileMode: session.profileMode,
+      createdAt: session.createdAt,
+      networkRequests: session.networkLogs.length,
+      consoleLogs: session.consoleLogs.length,
+      currentUrl: session.page.url()
+    };
+  }
+}

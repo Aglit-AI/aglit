@@ -1,5 +1,5 @@
 // Removed injectable import - ToolRegistry is manually managed
-import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus, ToolName } from '@aglit-ai/types';
+import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { ChatService } from '../services/legacy/chat-service';
 import { OAuthManager } from './auth/oauth-manager';
 
@@ -336,8 +336,8 @@ export class ToolRegistry {
       if (agentId && this.agentManagementService) {
         try {
           const agentConfig = await this.agentManagementService.getAgent(agentId);
-          if (agentConfig?.agentSpecificToolContext) {
-            toolContext = agentConfig.agentSpecificToolContext[name as ToolName];
+          if (agentConfig?.toolIdToAgentSpecificToolContext) {
+            toolContext = agentConfig.toolIdToAgentSpecificToolContext[name];
           }
         } catch (error) {
           console.warn(`⚠️ [TOOL REGISTRY] Failed to get agent config for ${agentId}:`, error);

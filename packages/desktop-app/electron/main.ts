@@ -492,7 +492,8 @@ async function initializeServices() {
 
       // Create and mount the terminal profile router
       const terminalProfileRouter = createTerminalProfileRouter({
-        terminalProfileService
+        terminalProfileService,
+        terminalService
       });
 
       // Create and mount the VM routers

@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { SiGmail, SiMicrosoftoutlook } from 'react-icons/si';
 
-import { CheckCircle, Clock, Loader2, Mail, XCircle } from 'lucide-react';
+import { CheckCircle, Mail, XCircle } from 'lucide-react';
 
 import { AgentConfigHelpers, ToolName } from '../../../shared/types/agent-types';
 import { useGetAgent } from '../../hooks/useAgents';
@@ -72,7 +72,7 @@ export const ToolProposal = React.memo(
         agentId,
         hasAgentConfig: !!agentConfig,
         agentConfig: agentConfig,
-        agentSpecificToolContext: agentConfig?.agentSpecificToolContext,
+        toolIdToAgentSpecificToolContext: agentConfig?.toolIdToAgentSpecificToolContext,
         actions: actions.map(a => ({ id: a.id, tool: a.tool, approvalStatus: a.approvalStatus })),
       });
 
@@ -86,7 +86,7 @@ export const ToolProposal = React.memo(
         );
         console.log(`🔍 Checking auto-execute for ${action.tool}:`, {
           shouldAutoExecute,
-          agentSpecificToolContext: agentConfig.agentSpecificToolContext,
+          toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext,
           approvalStatus: action.approvalStatus,
           hasAgentConfig: !!agentConfig,
           agentId: agentConfig?.id,

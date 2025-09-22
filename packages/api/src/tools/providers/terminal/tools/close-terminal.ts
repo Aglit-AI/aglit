@@ -1,0 +1,130 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { TerminalSessionManager } from '../terminal-session-manager';
+
+export class CloseTerminalTool {
+  get name(): string {
+    return 'Close Terminal';
+  }
+
+  get id(): string {
+    return 'close_terminal';
+  }
+
+  get description(): string {
+    return 'Close a terminal session and clean up its resources. This will terminate the PTY process and remove the session from memory.';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: {
+          type: 'string',
+          description: 'Terminal session ID from open_terminal tool (required).'
+        }
+      },
+      required: ['sessionId']
+    };
+  }
+
+  validateArgs(args: any): void {
+    if (!args.sessionId || typeof args.sessionId !== 'string') {
+      throw new Error('sessionId is required and must be a string');
+    }
+  }
+
+  async execute(sessionManager: TerminalSessionManager, args: any): Promise<CallToolResult> {
+    try {
+      this.validateArgs(args);
+
+      const { sessionId } = args;
+
+      console.log(`🔄 [CloseTerminalTool] Closing terminal session: ${sessionId}`);
+
+      // Check if session exists
+      const session = sessionManager.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Not Found**
+
+Session ID \`${sessionId}\` does not exist or has already been closed.
+
+No action needed - the session is already unavailable.`
+          }],
+          isError: false,
+          _meta: {
+            sessionId,
+            alreadyClosed: true
+          }
+        };
+      }
+
+      // Capture session info before closing
+      const sessionInfo = {
+        sessionId: session.sessionId,
+        workingDirectory: session.workingDirectory,
+        shell: session.shell,
+        terminalApp: session.terminalApp,
+        createdAt: session.createdAt.toISOString(),
+        lastUsed: session.lastUsed.toISOString(),
+        isActive: session.isActive,
+        historyFilePath: session.historyFilePath
+      };
+
+      // Close the session
+      await sessionManager.closeSession(sessionId);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `✅ **Terminal Session Closed**
+
+**Session ID:** \`${sessionId}\`
+**Shell:** ${sessionInfo.shell}
+**Working Directory:** ${sessionInfo.workingDirectory}
+**Terminal App:** ${sessionInfo.terminalApp}
+**Duration:** ${sessionInfo.createdAt} → ${sessionInfo.lastUsed}
+**History Preserved:** \`${sessionInfo.historyFilePath}\`
+
+The terminal session has been successfully closed and all resources have been cleaned up. The session history file remains available for future analysis.
+
+To start a new terminal session, use \`open_terminal\`.`
+        }],
+        isError: false,
+        _meta: {
+          sessionClosed: true,
+          sessionInfo,
+          timestamp: new Date().toISOString()
+        }
+      };
+    } catch (error: any) {
+      console.error(`❌ [CloseTerminalTool] Error closing session:`, error);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**Terminal Close Error**
+
+**Error:** ${error.message}
+
+**Session ID:** \`${args.sessionId}\`
+
+The terminal session could not be closed properly. This may indicate:
+- Session was already closed
+- PTY process termination failed
+- File system cleanup issues
+
+The session may still be removed from active sessions despite the error.`
+        }],
+        isError: true,
+        _meta: {
+          error: error.message,
+          toolName: 'close_terminal',
+          sessionId: args.sessionId
+        }
+      };
+    }
+  }
+}

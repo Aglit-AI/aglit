@@ -2,52 +2,14 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { ToolExecutionContext } from './tool-registry';
 
 /**
- * Unified base interface that all tools must implement
- * This ensures consistency across all tool providers
- */
-export interface BaseTool {
-  /** Unique snake_case identifier (e.g., 'browse_website', 'execute_command') */
-  readonly id: string;
-
-  /** Human-readable display name (e.g., 'Browse Website', 'Execute Command') */
-  readonly name: string;
-
-  /** Human-readable description of what this tool does */
-  readonly description: string;
-
-  /** Tool category for organization */
-  readonly category: string;
-
-  /** JSON Schema definition for the tool's input parameters */
-  readonly inputSchema: ExtendedJSONSchema;
-
-  /** Optional JSON Schema definition for the tool's output format */
-  readonly outputSchema?: ExtendedJSONSchema;
-
-  /** Optional security/configuration schema */
-  readonly security?: ExtendedJSONSchema;
-
-  /**
-   * Execute the tool with the given arguments and context
-   * @param args - Tool-specific arguments (should match inputSchema)
-   * @param context - Tool execution context with user info, chat context, etc.
-   * @returns Promise resolving to tool execution result
-   */
-  execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
-
-  /**
-   * Optional method to validate arguments before execution
-   * Should throw an Error with descriptive message if validation fails
-   * @param args - Arguments to validate
-   */
-  validateArgs?(args: Record<string, any>): void;
-}
-
-/**
  * Abstract base class that provides common functionality for tools
- * Tools can extend this instead of implementing BaseTool directly
+ * All tools should extend this class for consistent behavior
  */
-export abstract class BaseToolImplementation implements BaseTool {
+export abstract class BaseTool {
+  constructor() {
+    // Base constructor - can be overridden by subclasses
+  }
+
   // Abstract getters that each tool must implement
   abstract get id(): string;
   abstract get name(): string;

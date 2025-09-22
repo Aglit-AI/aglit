@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import api from '../../services/api';
+import { useEffect, useRef, useState } from 'react';
+import api from '../../hooks/api';
 
 interface BrowserViewProps {
   viewId?: string;
@@ -11,10 +11,10 @@ interface BrowserViewProps {
   onViewIdCreated?: (viewId: string) => void;
 }
 
-export function BrowserView({ 
-  viewId, 
-  url, 
-  isActive = false, 
+export function BrowserView({
+  viewId,
+  url,
+  isActive = false,
   onLoad,
   className = "",
   onTextSelected,
@@ -34,18 +34,18 @@ export function BrowserView({
     const loadBrowserView = async () => {
       try {
         let currentViewId = viewId;
-        
+
         // TODO: Browser functionality needs API methods to be added to the unified API service
         // The following functionality is currently commented out until browser methods are added:
         // - api.createBrowserView()
         // - api.setBrowserViewBounds()
         // - api.loadURL()
-        
+
         const envInfo = await api.getEnvironmentInfo();
         if (!envInfo.isElectron) {
           throw new Error('Browser views are only available in Electron environment');
         }
-        
+
         // Currently using direct window.electronAPI calls until unified API methods are implemented
         // Create browser view if no viewId is provided
         if (!currentViewId) {
@@ -57,7 +57,7 @@ export function BrowserView({
           setCurrentViewId(currentViewId);
           onViewIdCreated?.(currentViewId);
         }
-        
+
         // Set the bounds to match our container
         if (containerRef.current && currentViewId) {
           const rect = containerRef.current.getBoundingClientRect();
@@ -163,7 +163,7 @@ export function BrowserView({
     // Update bounds on scroll and resize
     window.addEventListener('scroll', updateBounds);
     window.addEventListener('resize', updateBounds);
-    
+
     // Also update when the container changes size
     const resizeObserver = new ResizeObserver(updateBounds);
     if (containerRef.current) {
@@ -182,7 +182,7 @@ export function BrowserView({
   }
 
   return (
-    <div 
+    <div
       ref={containerRef}
       className={`browser-view-container ${className}`}
       style={{
@@ -200,13 +200,13 @@ export function BrowserView({
           <div className="text-zinc-400">Loading browser...</div>
         </div>
       )}
-      
+
       {error && (
         <div className="flex items-center justify-center h-full">
           <div className="text-red-400">Error: {error}</div>
         </div>
       )}
-      
+
       {!isLoading && !error && (
         <div className="w-full h-full">
           {/* Browser view will be embedded here by Electron */}

@@ -1,13 +1,11 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { BaseToolImplementation } from '../../base-tool.interface';
+import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext, ToolRegistry } from '../../tool-registry';
-import { AgentBuilderTool } from './agent-builder-tool.interface';
 
 /**
  * Base class that provides common functionality for agent builder tools
- * Tools can extend this instead of implementing AgentBuilderTool directly
  */
-export abstract class BaseAgentBuilderTool extends BaseToolImplementation implements AgentBuilderTool {
+export abstract class BaseAgentBuilderTool extends BaseTool {
   // Abstract getters that each tool must implement (id, name, description from BaseToolImplementation)
   abstract get id(): string;
   abstract get name(): string;

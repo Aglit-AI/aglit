@@ -1,5 +1,5 @@
+import api from '../../hooks/api';
 import { useChatStateStore } from '../chatStateStore';
-import api from '../../services/api';
 
 export class NotificationUtils {
   // Show desktop notification for completed chat responses

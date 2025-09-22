@@ -1,5 +1,5 @@
 import React from 'react';
-import { agentStatusManager } from '../../services/agentStatusManager';
+import { useAgentStatusStore } from '../../stores/agentStatusStore';
 
 export interface OnlineStatusIndicatorProps {
   isOnline: boolean;
@@ -98,6 +98,9 @@ export function AgentStatusIndicator({
   showLabel?: boolean;
   agent?: { remoteAccessEnabled?: boolean };
 }) {
+  const getAgentStatus = useAgentStatusStore(state => state.getAgentStatus);
+  const refreshAgent = useAgentStatusStore(state => state.refreshAgent);
+
   const [isOnline, setIsOnline] = React.useState(false);
   const [lastSeen, setLastSeen] = React.useState<Date | undefined>(undefined);
 
@@ -108,21 +111,24 @@ export function AgentStatusIndicator({
       return;
     }
 
-    // Subscribe to centralized status manager
-    const unsubscribe = agentStatusManager.subscribe(agentId, (status) => {
-      setIsOnline(status.isOnline);
-      setLastSeen(status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined);
-    });
+    // Get initial status
+    const updateStatus = () => {
+      const status = getAgentStatus(agentId);
+      if (status) {
+        setIsOnline(status.isOnline);
+        setLastSeen(status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined);
+      }
+    };
 
-    // Get initial cached status
-    const initialStatus = agentStatusManager.getCurrentStatus(agentId);
-    if (initialStatus) {
-      setIsOnline(initialStatus.isOnline);
-      setLastSeen(initialStatus.lastHeartbeat ? new Date(initialStatus.lastHeartbeat) : undefined);
-    }
+    updateStatus();
 
-    return unsubscribe;
-  }, [agentId, agent?.remoteAccessEnabled]);
+    // Set up polling for this agent
+    const interval = setInterval(() => {
+      refreshAgent(agentId).then(updateStatus);
+    }, 30000); // Poll every 30 seconds
+
+    return () => clearInterval(interval);
+  }, [agentId, agent?.remoteAccessEnabled, getAgentStatus, refreshAgent]);
 
   // Always show indicator for published agents, but only for published agents
   if (!agent?.remoteAccessEnabled) {
