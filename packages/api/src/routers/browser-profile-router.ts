@@ -1,9 +1,11 @@
 import { Request, Response } from 'express';
+import { BrowserService } from '../services/core/browser-service';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface BrowserProfileRouterDependencies {
   browserProfileService: BrowserProfileService;
+  browserService: BrowserService;
 }
 
 export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencies, config?: BaseRouterConfig) {
@@ -103,6 +105,105 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
     }
   };
 
+  // Launch browser with specific profile
+  const launchProfileHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const { headless = false, url } = req.body;
+
+      console.log(`🔍 [BrowserProfileRouter] Launch handler called with profileId: "${profileId}"`);
+      console.log(`🔍 [BrowserProfileRouter] Request params:`, req.params);
+      console.log(`🔍 [BrowserProfileRouter] Request body:`, req.body);
+
+      // Load the browser profile
+      const profile = await deps.browserProfileService.getProfile(profileId);
+      if (!profile) {
+        console.error(`❌ [BrowserProfileRouter] Profile not found for ID: "${profileId}"`);
+        return res.status(404).json({ error: 'Browser profile not found' });
+      }
+
+      console.log(`🚀 [BrowserProfileRouter] Launching browser with profile: ${profile.name} (${profileId})`);
+
+      // Mark profile as used
+      await deps.browserProfileService.markProfileAsUsed(profileId);
+
+      // Create browser session with profile's security settings
+      // Handle both new securitySettings format and legacy networkAccessControls format
+      const securitySettings = profile.settings?.securitySettings;
+      const networkAccessControls = profile.settings?.networkAccessControls;
+
+      let allowedOrigins: string[] | undefined;
+
+      if (securitySettings) {
+        // New format
+        allowedOrigins = securitySettings.allowedOrigins;
+      } else if (networkAccessControls) {
+        // Legacy format - convert to new format
+        if (!networkAccessControls.allowAllByDefault && networkAccessControls.allowedDomains?.length) {
+          // Convert domain patterns to origin patterns
+          allowedOrigins = networkAccessControls.allowedDomains.map((domain: string) => {
+            if (domain.includes(':')) return domain; // Already has protocol
+            return `http://${domain}:*`; // Add protocol and port wildcard
+          });
+          // Add HTTPS variants
+          const httpsOrigins = networkAccessControls.allowedDomains.map((domain: string) => {
+            if (domain.includes(':')) return domain.replace('http://', 'https://');
+            return `https://${domain}:*`;
+          });
+          allowedOrigins = [...(allowedOrigins || []), ...httpsOrigins];
+        }
+      }
+
+      const options = {
+        headless: Boolean(headless),
+        allowedOrigins,
+        profileMode: 'isolated' as const,
+        timeoutMs: 30000
+      };
+
+      const session = await deps.browserService.getOrCreateSession(
+        profileId, // Use profile ID as session ID
+        options
+      );
+
+      // If URL provided, navigate to it
+      let navigationResult;
+      if (url && typeof url === 'string') {
+        navigationResult = await deps.browserService.navigateToUrl(profileId, url, options);
+      }
+
+      const sessionStats = deps.browserService.getSessionStats(profileId);
+
+      res.json({
+        success: true,
+        profile: {
+          id: profile.id,
+          name: profile.name,
+          description: profile.description
+        },
+        session: {
+          sessionId: session.sessionId,
+          profileMode: session.profileMode,
+          agentId: session.agentId,
+          createdAt: session.createdAt
+        },
+        securitySettings: {
+          allowedOrigins: allowedOrigins || null,
+          hasRestrictions: Boolean(allowedOrigins?.length)
+        },
+        navigation: navigationResult,
+        stats: sessionStats
+      });
+
+    } catch (error) {
+      console.error('Launch profile error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      res.status(500).json({
+        error: 'Failed to launch browser with profile',
+        details: errorMessage
+      });
+    }
+  };
 
   // Stream browser profile updates (similar to chat updates)
   const streamProfilesHandler = async (req: Request, res: Response) => {
@@ -169,6 +270,11 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       path: '/:profileId',
       method: 'DELETE',
       handler: deleteProfileHandler
+    },
+    {
+      path: '/:profileId/launch',
+      method: 'POST',
+      handler: launchProfileHandler
     }
   ]);
 

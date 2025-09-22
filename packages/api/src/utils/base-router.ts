@@ -12,7 +12,6 @@ export interface BaseRouterConfig {
   prefix: string; // Required prefix for router
   baseURL?: string;
   enableCSRF?: boolean; // Enable CSRF for REST endpoints (default: true for REST mode)
-  enableRUM?: boolean; // Enable RUM tracking for IPC calls (default: true)
 }
 
 export class BaseRouter {
@@ -21,22 +20,19 @@ export class BaseRouter {
   private prefix: string;
   private baseURL: string;
   private enableCSRF: boolean;
-  private enableRUM: boolean;
   // Use global route registry instead of instance-specific one
 
   constructor(config: BaseRouterConfig) {
     this.router = Router();
-    this.mode = config.mode || 'ipc'; // Default to IPC-only for desktop app
+    // Auto-detect mode based on environment: 'both' in dev, 'ipc' in production
+    this.mode = config.mode || (process.env.NODE_ENV === 'development' ? 'both' : 'ipc');
     this.prefix = config.prefix;
     this.baseURL = config.baseURL || 'http://localhost:8081';
 
-    // Enable CSRF by default if REST mode is enabled, unless explicitly disabled
+    // Disable CSRF by default for now
     this.enableCSRF = config.enableCSRF !== undefined
       ? config.enableCSRF
-      : (this.mode === 'rest' || this.mode === 'both');
-
-    // Enable RUM tracking by default unless explicitly disabled
-    this.enableRUM = config.enableRUM !== false;
+      : false;
 
     // Note: Global IPC handler registration moved to main.ts to prevent conflicts
   }
@@ -229,104 +225,6 @@ export class BaseRouter {
     };
   }
 
-  /**
-   * Track IPC call as pseudo REST request for Cloudflare RUM
-   */
-  static trackIPCAsREST(channel: string, method: string, path: string, startTime: number, success: boolean, errorMessage?: string) {
-    const endTime = performance.now();
-    const duration = endTime - startTime;
-
-    // Create pseudo URL for RUM tracking (use aglit.ai for Cloudflare Web Analytics)
-    const baseURL = 'https://aglit.ai';
-    const pseudoURL = `${baseURL}${path}`;
-
-    // Determine pseudo HTTP status code based on error type
-    let statusCode = 200;
-    if (!success) {
-      if (errorMessage?.includes('timeout')) {
-        statusCode = 408; // Request Timeout
-      } else if (errorMessage?.includes('not found') || errorMessage?.includes('ENOENT')) {
-        statusCode = 404; // Not Found
-      } else if (errorMessage?.includes('permission') || errorMessage?.includes('unauthorized')) {
-        statusCode = 403; // Forbidden
-      } else if (errorMessage?.includes('validation') || errorMessage?.includes('invalid')) {
-        statusCode = 400; // Bad Request
-      } else {
-        statusCode = 500; // Internal Server Error
-      }
-    }
-
-    const rumEvent = {
-      type: 'ipc_to_rest',
-      url: pseudoURL,
-      method: method,
-      ipcChannel: channel,
-      duration: Math.round(duration), // Latency in milliseconds
-      success: success,
-      statusCode: statusCode, // Pseudo HTTP status code
-      errorMessage: errorMessage || null,
-      timestamp: Date.now(),
-      userAgent: 'Electron-IPC/1.0',
-      // Additional latency metrics
-      latencyMetrics: {
-        totalTime: Math.round(duration),
-        connectTime: 0, // IPC has no connection time
-        ttfb: Math.round(duration * 0.1), // Simulated "time to first byte"
-        downloadTime: Math.round(duration * 0.9) // Simulated processing time
-      }
-    };
-
-    // Send directly to Cloudflare analytics from backend
-    BaseRouter.sendToCloudflareAnalytics(rumEvent);
-
-    console.log(`📊 RUM: IPC ${channel} -> ${method} ${pseudoURL} (${duration.toFixed(2)}ms, ${statusCode}, ${success ? 'success' : 'error'})`);
-  }
-
-  /**
-   * Send RUM data to Cloudflare Web Analytics RUM endpoint
-   */
-  static async sendToCloudflareAnalytics(event: any) {
-    try {
-      // Use navigator.sendBeacon format with simple key-value pairs
-      const rumUrl = 'https://cloudflareinsights.com/cdn-cgi/rum';
-
-      // Create form data like navigator.sendBeacon would send
-      const formData = new URLSearchParams({
-        // Basic page load info
-        r: '', // referrer
-        u: event.url, // URL
-        t: '58c5226a19d348ce9239a22c628c4f9e', // token
-        d: Date.now().toString(), // timestamp
-        // Performance metrics
-        plt: event.duration.toString(), // page load time
-        dnt: '0', // do not track
-        // Basic timings
-        'timing.navigationStart': (event.timestamp - event.duration).toString(),
-        'timing.loadEventEnd': event.timestamp.toString(),
-        'timing.domContentLoadedEventEnd': (event.timestamp - Math.round(event.duration * 0.3)).toString()
-      });
-
-      const response = await fetch(rumUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Electron-Desktop',
-          'Origin': 'https://aglit.ai',
-          'Referer': 'https://aglit.ai/'
-        },
-        body: formData
-      });
-
-      console.log(`📊 RUM: Sent to Cloudflare RUM (${response.status}):`, event.url);
-
-      if (response.status !== 200 && response.status !== 204) {
-        const responseText = await response.text();
-        console.log(`📊 RUM: Response body:`, responseText);
-      }
-    } catch (error) {
-      console.debug('Failed to send RUM data to Cloudflare:', error);
-    }
-  }
 
   /**
    * Register generic IPC handler that routes calls based on method and path
@@ -352,9 +250,6 @@ export class BaseRouter {
         body?: any;
         params?: Record<string, string>;
       }) => {
-        const startTime = performance.now();
-        let success = false;
-        let errorMessage: string | undefined;
 
         try {
           // Substitute parameters in path
@@ -366,7 +261,8 @@ export class BaseRouter {
           }
 
           // Find matching route and extract parameters from global registry
-          const routeMatch = registry.getRouteWithParams(request.method, request.path);
+          // Use the resolved path to find the route pattern and extract parameters
+          const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
 
           if (!routeMatch) {
             throw new Error(`No route found for ${request.method} ${request.path}`);
@@ -381,25 +277,13 @@ export class BaseRouter {
           // Execute handler
           await route.handler(mockReq, mockRes as any);
 
-          success = true;
-
-          // Track RUM for successful IPC call
-          BaseRouter.trackIPCAsREST('api', request.method, request.path, startTime, true);
-
           if (route.streaming) {
             return { success: true, streaming: true };
           } else {
             return (mockRes as any).getResult();
           }
         } catch (error) {
-          success = false;
-          errorMessage = error instanceof Error ? error.message : String(error);
-
           console.error(`Global IPC handler failed for ${request.method} ${request.path}:`, error);
-
-          // Track RUM for failed IPC call
-          BaseRouter.trackIPCAsREST('api', request.method, request.path, startTime, false, errorMessage);
-
           throw error;
         }
       });

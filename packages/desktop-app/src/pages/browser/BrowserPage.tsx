@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Globe, Plus, Shield, Info, History } from 'lucide-react';
+import { Globe, History, Info, Shield } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
-import { TwoPaneLayout, ListSidebar, DetailPanel, BaseListItem, TabConfig, ActionConfig, FilterPill } from '../../components/layouts';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-import api from '../../services/api';
 
 // Browser security settings interface
 interface BrowserSecuritySettings {
@@ -21,39 +21,6 @@ interface BrowserProfile extends BaseListItem {
   };
 }
 
-// Mock data for now - will be replaced with API calls
-const mockProfiles: BrowserProfile[] = [
-  {
-    id: 'profile-1',
-    name: 'Work Profile',
-    description: 'For work-related browsing and automation',
-    createdAt: '2025-01-10T10:00:00Z',
-    lastUsed: '2025-01-15T14:30:00Z',
-    isActive: true,
-    tags: [
-      { id: 'work', name: 'Work', color: 'blue' },
-      { id: 'secure', name: 'Secure', color: 'green' }
-    ],
-    settings: {
-      securitySettings: {
-        allowedOrigins: ['https://company.com', 'https://*.work.com'],
-        blockedOrigins: ['https://social-media.com']
-      }
-    }
-  },
-  {
-    id: 'profile-2',
-    name: 'Testing Profile',
-    description: 'For testing websites and applications',
-    createdAt: '2025-01-12T09:15:00Z',
-    lastUsed: '2025-01-14T16:45:00Z',
-    isActive: false,
-    tags: [
-      { id: 'testing', name: 'Testing', color: 'yellow' },
-      { id: 'development', name: 'Development', color: 'purple' }
-    ],
-  },
-];
 
 export function BrowserPage() {
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
@@ -77,11 +44,12 @@ export function BrowserPage() {
   const loadProfiles = async () => {
     try {
       setLoading(true);
-      // For now, use mock data. Replace with actual API call:
-      // const response = await api.listBrowserProfiles();
-      // const profileList = response.profiles || [];
-      const profileList = mockProfiles;
+      const response = await api.call<{ profiles: BrowserProfile[] }>({
+        method: 'GET',
+        path: '/browser-profiles'
+      });
 
+      const profileList = response.profiles || [];
       setProfiles(profileList);
 
       // Set initial selection
@@ -93,6 +61,8 @@ export function BrowserPage() {
       });
     } catch (error) {
       console.error('Failed to load browser profiles:', error);
+      // Fallback to empty list on error
+      setProfiles([]);
     } finally {
       setLoading(false);
     }
@@ -163,11 +133,30 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      console.log('Launching profile:', profileId);
+      console.log('Launching browser profile:', profileId);
+
+      // Use the new dedicated browser profile launch API
+      const response = await api.call({
+        method: 'POST',
+        path: '/browser-profiles/:profileId/launch',
+        params: { profileId },
+        body: {
+          headless: false,
+          url: 'https://google.com' // Navigate to Google automatically
+        }
+      });
+
+      if (response.success) {
+        console.log('✅ Browser profile launched successfully');
+        console.log('Security settings applied:', response.securitySettings);
+
+        // Refresh profiles to get updated lastUsed time
+        await loadProfiles();
+      } else {
+        console.error('❌ Failed to launch browser profile:', response.error || 'Unknown error');
+      }
     } catch (error) {
-      console.error('Failed to launch profile:', error);
+      console.error('Failed to launch browser profile:', error);
     } finally {
       setLaunchingProfiles(prev => {
         const newSet = new Set(prev);
@@ -180,9 +169,19 @@ export function BrowserPage() {
   const handleCloseAllBrowsers = async () => {
     setIsClosingAll(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      console.log('Closing all browsers');
+      await api.call({
+        method: 'POST',
+        path: '/agents/root-agent/tools/execute',
+        body: {
+          params: {
+            name: 'close_browser',
+            arguments: {
+              closeAll: true
+            }
+          }
+        }
+      });
+      console.log('✅ All browser sessions closed successfully');
     } catch (error) {
       console.error('Failed to close browsers:', error);
     } finally {
@@ -193,12 +192,18 @@ export function BrowserPage() {
   const handleDeleteProfile = async (profileId: string) => {
     if (window.confirm('Are you sure you want to delete this browser profile?')) {
       try {
-        // Simulate API call
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await api.call({
+          method: 'DELETE',
+          path: '/browser-profiles/:profileId',
+          params: { profileId }
+        });
+
+        // Update local state after successful deletion
         setProfiles(prev => prev.filter(p => p.id !== profileId));
         if (selectedProfileId === profileId) {
           setSelectedProfileId(null);
         }
+        console.log('✅ Browser profile deleted successfully');
       } catch (error) {
         console.error('Failed to delete profile:', error);
       }

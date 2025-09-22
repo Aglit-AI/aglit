@@ -7,7 +7,6 @@ import { StorageManager } from '../core/storage-manager';
 
 export interface BrowserSecuritySettings {
   allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
-  blockedOrigins?: string[]; // e.g., ["https://*.ads.com", "https://malicious.com"] - checked first
 }
 
 export interface BrowserProfile {
@@ -47,7 +46,7 @@ export class BrowserProfileService {
 
   constructor(@inject('StorageManager') private storageManager: StorageManager) {
     // Create browser-profiles directory structure
-    this.dataDir = path.join(this.storageManager.getPath('userData'), 'browser-profiles');
+    this.dataDir = path.join(this.storageManager.userDataPath, 'browser-profiles');
     this.profilesDir = path.join(this.dataDir, 'profiles');
     this.metadataFile = path.join(this.dataDir, 'metadata.json');
 
@@ -313,11 +312,6 @@ export class BrowserProfileService {
     const settings = profile.settings.securitySettings;
     const args: string[] = [];
 
-    // Add blocked origins (checked first by Chromium)
-    if (settings.blockedOrigins?.length) {
-      args.push(`--blocked-origins=${settings.blockedOrigins.join(',')}`);
-    }
-
     // Add allowed origins (only if specified - empty means allow all)
     if (settings.allowedOrigins?.length) {
       args.push(`--allowed-origins=${settings.allowedOrigins.join(',')}`);
@@ -357,18 +351,13 @@ export class BrowserProfileService {
         }
       });
 
-      // Create Global Browser Profile (basic security)
+      // Create Global Browser Profile (no restrictions)
       await this.createProfile({
         name: 'Global Browser Profile',
-        description: 'Full internet access with basic ad/tracker blocking',
+        description: 'Full internet access with no restrictions',
         settings: {
           securitySettings: {
-            blockedOrigins: [
-              'https://*.ads.com',
-              'https://*.doubleclick.net',
-              'https://*.googleadservices.com',
-              'https://*.googlesyndication.com'
-            ]
+            // No restrictions - empty allowedOrigins means allow all
           }
         }
       });
