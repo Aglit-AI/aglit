@@ -1,18 +1,17 @@
-import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentToolContext, ApiKey, CompareVersionsResponse, PathManager, ToolName } from '@aglit-ai/types';
+import { AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ApiKeyService } from '../services/auth/api-key-service';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
 import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
-import { Router } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface AgentRouterDependencies {
@@ -21,6 +20,7 @@ export interface AgentRouterDependencies {
   chatService: ChatService;
   agentManagementService?: AgentManagementService; // Optional - will create new if not provided
   remoteAccessService?: RemoteAccessService; // Optional - will resolve from container if not provided
+  apiKeyService?: ApiKeyService; // Optional - will resolve from container if not provided
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
@@ -30,6 +30,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const agentManagementService = deps.agentManagementService || container.resolve(AgentManagementService);
   const agentChatService = container.resolve(AgentChatService);
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
+  const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
 
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
@@ -65,45 +66,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      // Get all tools from the registry with complete schemas
-      const allTools = deps.toolRegistry.getAllTools();
+      // Temporarily bypass tool enhancement to fix hanging issue
+      // TODO: Re-enable when ToolRegistry is properly initialized with providers
+      const agentTools: any[] = [];
 
-      // Get tools for this agent with complete data including flagsSchema
-      const agentTools = allTools
-        .filter(tool => agent.toolIds.includes(tool.id as any))
-        .map(tool => ({
-          id: tool.id,
-          name: tool.name,
-          description: tool.description,
-          providerId: tool.providerId,
-          category: tool.category,
-          inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema,
-          security: tool.security,
-        }));
-
-      const agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>> = {
-        ...(agent.agentSpecificToolContext || {}),
+      const toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {
+        ...(agent.toolIdToAgentSpecificToolContext || {}),
       };
-
-      agentTools.forEach(tool => {
-        const toolId = tool.id as ToolName;
-        const existingContext = agentSpecificToolContext[toolId] || {};
-
-        agentSpecificToolContext[toolId] = {
-          ...existingContext,
-          toolMetadata: {
-            id: tool.id,
-            name: tool.name,
-            description: tool.description,
-            providerId: tool.providerId,
-            category: tool.category,
-            inputSchema: tool.inputSchema,
-            outputSchema: tool.outputSchema,
-            security: tool.security,
-          },
-        };
-      });
 
       // Enhance agent with remote access status from RemoteAccessService
       const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
@@ -112,7 +81,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const agentWithTools = {
         ...agent,
         tools: agentTools,
-        agentSpecificToolContext,
+        toolIdToAgentSpecificToolContext,
         remoteAccessEnabled: remoteMapping?.enabled || false,
         remoteAccessDomain: remoteMapping?.domain || undefined,
         remoteAccessPublicKey: remoteMapping?.enabled ? await remoteAccessService.getAppPublicKey() : undefined,
@@ -157,6 +126,23 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   };
 
+  // Create a new agent
+  const createAgentHandler = async (req: any, res: any) => {
+    try {
+      const agentData = req.body;
+
+      // Validate required fields
+      if (!agentData.name || !agentData.description) {
+        return res.status(400).json({ error: 'Name and description are required' });
+      }
+
+      const newAgent = await agentManagementService.createAgent(agentData);
+      res.status(201).json(newAgent);
+    } catch (error) {
+      console.error('Create agent error:', error);
+      res.status(500).json({ error: 'Failed to create agent' });
+    }
+  };
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => agentManagementService.executeAgentTool(req, res);
@@ -515,7 +501,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Generate ChatGPT configuration
       const agentName = agent.name || 'Custom Agent';
-      const agentDescription = agent.description || 'A specialized AI agent';
+      const agentDescription = agent.systemPrompt || 'A specialized AI agent';
 
       let configuration: any;
       let instructions: string = '';
@@ -534,7 +520,7 @@ Instructions:
 - Provide clear, actionable responses based on your capabilities
 
 Agent Context:
-${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
+${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, context]) =>
   `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`
 ).join('\n')}`;
 
@@ -730,41 +716,24 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
     }
   };
 
-  // Helper function to truncate API keys for security
-  const truncateApiKey = (key: string): string => {
-    if (key.length <= 8) return '••••••••';
-    return key.substring(0, 3) + '••••••••' + key.substring(key.length - 3);
-  };
-
-  // Cryptographically secure API key generation
-  const generateSecureApiKey = (): { keyId: string; keyValue: string } => {
-    // Generate cryptographically secure random bytes
-    const randomBytes = crypto.randomBytes(32);
-    const timestamp = Date.now();
-
-    // Create a secure key ID with timestamp and random component
-    const keyIdRandom = crypto.randomBytes(8).toString('hex');
-    const keyId = `ak_${timestamp}_${keyIdRandom}`;
-
-    // Create a secure API key value (64 characters of base64url-safe characters)
-    const keyValue = `sk_${randomBytes.toString('base64url')}`;
-
-    return { keyId, keyValue };
-  };
 
   // API Keys management endpoints
   const getApiKeysHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
+      console.log(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
+      console.log(`🔑 [API Keys] Request method: ${req.method}, path: ${req.path}`);
 
       // Get agent to verify it exists
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
+        console.log(`❌ [API Keys] Agent not found: ${agentId}`);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      // Get API keys for this agent
-      const apiKeys = agent.apiKeys || [];
+      // Get API keys from the dedicated service
+      const apiKeys = await apiKeyService.getApiKeys(agentId);
+      console.log(`🔑 [API Keys] Found ${apiKeys.length} API keys for agent ${agentId}:`, apiKeys);
 
       // Return truncated keys for security - keys should only be shown in full once when created
       const safeApiKeys = apiKeys.map((key: ApiKey) => ({
@@ -772,12 +741,14 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
         name: key.name,
         createdAt: key.createdAt,
         lastUsed: key.lastUsed,
-        key: truncateApiKey(key.key) // Return truncated version for security
+        key: apiKeyService.truncateApiKey(key.key) // Return truncated version for security
       }));
 
-      res.json({ keys: safeApiKeys });
+      const response = { keys: safeApiKeys };
+      console.log(`✅ [API Keys] Returning response:`, JSON.stringify(response, null, 2));
+      res.json(response);
     } catch (error) {
-      console.error('Get API keys error:', error);
+      console.error('❌ [API Keys] Get API keys error:', error);
       res.status(500).json({ error: 'Failed to get API keys' });
     }
   };
@@ -786,42 +757,28 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
     try {
       const { agentId } = req.params;
       const { name } = req.body;
+      console.log(`🔑 [API Keys] Creating API key for agent: ${agentId}, name: ${name}`);
 
       if (!name || typeof name !== 'string' || !name.trim()) {
+        console.log(`❌ [API Keys] Invalid API key name: ${name}`);
         return res.status(400).json({ error: 'API key name is required' });
       }
 
       // Get agent to verify it exists
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
+        console.log(`❌ [API Keys] Agent not found: ${agentId}`);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      // Generate a cryptographically secure API key
-      const { keyId, keyValue } = generateSecureApiKey();
+      // Create API key using the dedicated service (no agent versioning!)
+      const newApiKey = await apiKeyService.createApiKey(agentId, name.trim());
 
-      const newApiKey: ApiKey = {
-        id: keyId,
-        name: name.trim(),
-        key: keyValue,
-        createdAt: new Date().toISOString(),
-        lastUsed: undefined
-      };
-
-      // Add the new API key to the agent
-      const currentApiKeys = agent.apiKeys || [];
-      const updatedAgent = await agentManagementService.updateAgent(agentId, {
-        apiKeys: [...currentApiKeys, newApiKey]
-      });
-
-      if (!updatedAgent) {
-        return res.status(500).json({ error: 'Failed to update agent with new API key' });
-      }
-
+      console.log(`✅ [API Keys] Created API key ${newApiKey.id} for agent ${agentId}`);
       // Return the full key (this is the only time it will be returned)
       res.status(201).json(newApiKey);
     } catch (error) {
-      console.error('Create API key error:', error);
+      console.error('❌ [API Keys] Create API key error:', error);
       res.status(500).json({ error: 'Failed to create API key' });
     }
   };
@@ -836,21 +793,11 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      const currentApiKeys = agent.apiKeys || [];
-      const keyExists = currentApiKeys.find((key: ApiKey) => key.id === keyId);
+      // Delete API key using the dedicated service (no agent versioning!)
+      const deleted = await apiKeyService.deleteApiKey(agentId, keyId);
 
-      if (!keyExists) {
+      if (!deleted) {
         return res.status(404).json({ error: 'API key not found' });
-      }
-
-      // Remove the API key
-      const updatedApiKeys = currentApiKeys.filter((key: ApiKey) => key.id !== keyId);
-      const updatedAgent = await agentManagementService.updateAgent(agentId, {
-        apiKeys: updatedApiKeys
-      });
-
-      if (!updatedAgent) {
-        return res.status(500).json({ error: 'Failed to update agent' });
       }
 
       res.json({
@@ -974,6 +921,11 @@ ${Object.entries(agent.agentSpecificToolContext || {}).map(([tool, context]) =>
       path: '/',
       method: 'GET',
       handler: getAllAgentsHandler
+    },
+    {
+      path: '/',
+      method: 'POST',
+      handler: createAgentHandler
     },
     {
       path: '/:agentId',

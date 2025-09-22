@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { StorageManager } from '../core/storage-manager';
 import { RemoteAccessService } from './remote-access-service';
@@ -284,7 +285,7 @@ export class OAuthCredentialService {
    */
   private loadCredentials(): void {
     try {
-      const authDir = this.storageManager.getPath('auth');
+      const authDir = path.join(this.storageManager.userDataPath, 'auth');
       const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
       const fs = require('fs');
 
@@ -320,7 +321,7 @@ export class OAuthCredentialService {
    */
   private saveCredentials(): void {
     try {
-      const authDir = this.storageManager.getPath('auth');
+      const authDir = path.join(this.storageManager.userDataPath, 'auth');
       const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
       const fs = require('fs');
 

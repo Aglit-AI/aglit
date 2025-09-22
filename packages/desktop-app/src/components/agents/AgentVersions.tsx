@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import api from '../../services/api';
+import api from '../../hooks/api';
 import { Agent } from '../../stores/agentStore';
 
 interface AgentVersionsProps {

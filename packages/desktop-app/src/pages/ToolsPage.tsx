@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap } from 'lucide-react';
+import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap, FileText, SlidersHorizontal, KeyRound } from 'lucide-react';
 
-import { ToolDetailTabs } from '../components/tools/ToolDetailTabs';
-import { ToolEditorTabs } from '../components/tools/ToolEditorTabs';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../components/layouts';
+import { FlexibleTabs } from '../components/universal/FlexibleTabs';
+import { ImplementationTab } from '../components/tools/tabs/ImplementationTab';
+import { InputParametersTab } from '../components/tools/tabs/InputParametersTab';
+import { OutputStructureTab } from '../components/tools/tabs/OutputStructureTab';
 import {
   CustomToolType,
   ToolFormErrors,
@@ -11,8 +14,7 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../components/tools/types';
-import { GradientButton } from '../components/universal/GradientButton';
-import api from '../services/api';
+import api from '../hooks/api';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -24,17 +26,15 @@ import {
   validateFormState,
 } from './tools/utils';
 
-type ToolFilter = 'all' | 'custom' | 'builtin' | 'code' | 'browser';
+type ToolFilter = 'all' | 'code' | 'browser';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+// Extend ToolListItem to match BaseListItem interface
+interface ExtendedToolListItem extends ToolListItem, Omit<BaseListItem, 'id' | 'name' | 'description'> {}
+
 const getToolIcon = (tool: ToolListItem) => {
-  if (tool.isCustom) {
-    return tool.type === 'browser' ? (
-      <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />
-    ) : (
-      <Code className="w-5 h-5 text-blue-600" aria-hidden="true" />
-    );
-  }
+  if (tool.type === 'browser')
+    return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
   if (tool.providerId?.includes('google'))
     return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
   if (tool.providerId?.includes('browser') || tool.providerId?.includes('playwright'))
@@ -43,17 +43,16 @@ const getToolIcon = (tool: ToolListItem) => {
     return <Shield className="w-5 h-5 text-purple-600" aria-hidden="true" />;
   if (tool.category === 'agent-builder')
     return <Zap className="w-5 h-5 text-yellow-600" aria-hidden="true" />;
-  return <Zap className="w-5 h-5 text-gray-600" aria-hidden="true" />;
+  return <Code className="w-5 h-5 text-blue-600" aria-hidden="true" />;
 };
 
 const getProviderName = (tool: ToolListItem) => {
-  if (tool.isCustom) return 'Custom Tool';
   if (tool.providerId?.includes('google')) return 'Google Workspace';
   if (tool.providerId?.includes('browser') || tool.providerId?.includes('playwright'))
     return 'Browser Automation';
   if (tool.category === 'system') return 'System Tools';
   if (tool.category === 'agent-builder') return 'Agent Builder';
-  return 'Built-in Tool';
+  return 'User Tool';
 };
 
 const buildSavePayload = (
@@ -120,13 +119,10 @@ export function ToolsPage() {
       setLoading(true);
       setError(null);
 
-      const [builtinData, customData] = await Promise.all([
-        api.call({ method: 'GET', path: '/user/tools' }),
-        api.call({ method: 'GET', path: '/user/tools/custom' }),
-      ]);
+      const data = await api.call({ method: 'GET', path: '/user/tools' });
 
-      const builtinTools: ToolListItem[] = (builtinData.tools || []).map(mapBuiltinTool);
-      const customTools: ToolListItem[] = (customData.tools || []).map((entry: CustomToolApiModel) =>
+      const builtinTools: ToolListItem[] = (data.tools || []).map(mapBuiltinTool);
+      const customTools: ToolListItem[] = (data.customTools || []).map((entry: CustomToolApiModel) =>
         mapCustomTool(entry),
       );
 
@@ -202,11 +198,7 @@ export function ToolsPage() {
   const filteredTools = useMemo(() => {
     let filtered = [...tools];
 
-    if (filter === 'custom') {
-      filtered = filtered.filter(tool => tool.isCustom || tool.isDraft);
-    } else if (filter === 'builtin') {
-      filtered = filtered.filter(tool => !tool.isCustom && !tool.isDraft);
-    } else if (filter === 'code') {
+    if (filter === 'code') {
       filtered = filtered.filter(tool => (tool.type || 'code') === 'code');
     } else if (filter === 'browser') {
       filtered = filtered.filter(tool => tool.type === 'browser');
@@ -228,11 +220,9 @@ export function ToolsPage() {
 
   const counts = useMemo(() => {
     const all = tools.length;
-    const custom = tools.filter(tool => tool.isCustom || tool.isDraft).length;
-    const builtin = tools.filter(tool => !tool.isCustom && !tool.isDraft).length;
     const code = tools.filter(tool => (tool.type || 'code') === 'code').length;
     const browser = tools.filter(tool => tool.type === 'browser').length;
-    return { all, custom, builtin, code, browser };
+    return { all, code, browser };
   }, [tools]);
 
   const hasChanges = useMemo(() => {
@@ -311,8 +301,8 @@ export function ToolsPage() {
     try {
       const isDraft = Boolean(selectedTool.isDraft);
       const path = isDraft
-        ? '/user/tools/custom'
-        : `/user/tools/custom/${selectedTool.id}`;
+        ? '/user/tools'
+        : `/user/tools/${selectedTool.id}`;
       const method = isDraft ? 'POST' : 'PUT';
 
       const data = await api.call({
@@ -365,7 +355,7 @@ export function ToolsPage() {
     try {
       await api.call({
         method: 'DELETE',
-        path: `/user/tools/custom/${selectedTool.id}`,
+        path: `/user/tools/${selectedTool.id}`,
       });
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
@@ -393,10 +383,16 @@ export function ToolsPage() {
 
     try {
       const payload = extractTestPayload(formState);
+      // Use root agent to execute the tool instead of separate test endpoint
       const data = await api.call({
         method: 'POST',
-        path: `/user/tools/custom/${selectedTool.id}/test`,
-        body: payload,
+        path: '/agents/root-agent/tools/execute',
+        body: {
+          params: {
+            name: selectedTool.id,
+            arguments: payload
+          }
+        },
       });
       setTestResult(JSON.stringify(data, null, 2));
       setIsTesting(false);
@@ -407,24 +403,201 @@ export function ToolsPage() {
     }
   };
 
-  const handleReadOnlyTest = (_toolId: string) => {
-    alert('To test this built-in tool, configure it in an agent and run it inside a conversation.');
+  const handleTestTool = async (toolId: string) => {
+    console.log('Testing tool:', toolId);
+
+    setIsTesting(true);
+    setTestResult(null);
+
+    try {
+      // Use root agent to execute the tool
+      const data = await api.call({
+        method: 'POST',
+        path: '/agents/root-agent/tools/execute',
+        body: {
+          params: {
+            name: toolId,
+            arguments: {} // Empty test arguments - can be enhanced later
+          }
+        },
+      });
+      setTestResult(JSON.stringify(data, null, 2));
+      setIsTesting(false);
+    } catch (testErr) {
+      console.error('Tool test failed:', testErr);
+      setTestResult(`Failed to execute tool test: ${testErr}`);
+      setIsTesting(false);
+    }
   };
 
-  const renderToolListItem = (tool: ToolListItem) => {
-    const isSelected = selectedToolId === tool.id;
-    const displayName = isSelected && formState ? formState.name || 'Untitled Tool' : tool.name;
-    const displayDescription = isSelected && formState ? formState.description : tool.description;
+  // Filter pills configuration
+  const filters: FilterPill[] = [
+    { id: 'all', label: 'All Tools', count: counts.all },
+    { id: 'code', label: 'Code', count: counts.code },
+    { id: 'browser', label: 'Browser', count: counts.browser },
+  ];
+
+  // Actions for detail panel
+  const actions: ActionConfig[] = selectedTool ? [
+    {
+      id: 'delete',
+      label: 'Delete',
+      variant: 'secondary',
+      icon: <Trash2 size={16} />,
+      onClick: handleDelete,
+      disabled: !selectedTool.isCustom && !selectedTool.isDraft
+    },
+    {
+      id: 'test',
+      label: isTesting ? 'Testing...' : 'Test Tool',
+      variant: 'primary',
+      loading: isTesting,
+      onClick: () => handleTestTool(selectedTool.id)
+    }
+  ] : [];
+
+  // Tool details component with full tabs functionality but no duplicate header
+  const ToolDetailsContent = ({ item }: { item: ToolListItem }) => {
+    const [activeTab, setActiveTab] = useState<'overview' | 'implementation' | 'input' | 'output' | 'security'>('overview');
+
+    const isCodeTool = item.type !== 'browser';
+    const hasImplementation = item.isCustom && !!item.toolCode;
+
+    const tabs = useMemo(() => {
+      const base = [
+        { id: 'overview', name: 'Overview', icon: <FileText size={14} /> },
+        {
+          id: 'implementation',
+          name: isCodeTool ? 'Implementation' : 'Workflow',
+          icon: isCodeTool ? <Code size={14} /> : <Globe size={14} />,
+        },
+        { id: 'input', name: 'Input', icon: <SlidersHorizontal size={14} /> },
+        { id: 'output', name: 'Output', icon: <SlidersHorizontal size={14} /> },
+        { id: 'security', name: 'Security', icon: <KeyRound size={14} /> },
+      ];
+
+      if (!hasImplementation) {
+        return base.filter(tab => tab.id !== 'implementation');
+      }
+      return base;
+    }, [hasImplementation, isCodeTool]);
+
+    // Overview section component (extracted from ToolDetailTabs)
+    const OverviewSection = () => (
+      <div className="p-8 space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="md:col-span-2 space-y-3">
+            <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+              {getToolIcon(item)}
+              <span>{getProviderName(item)}</span>
+            </div>
+            <div className="text-sm text-neutral-600 dark:text-neutral-400">
+              {item.description || 'No description provided yet. Add one so your teammates know what this tool does.'}
+            </div>
+          </div>
+          <div className="space-y-3 text-sm text-neutral-600 dark:text-neutral-400">
+            <div>
+              <span className="font-semibold text-neutral-700 dark:text-neutral-200">Category:</span>{' '}
+              {item.category || 'custom'}
+            </div>
+            {item.type && (
+              <div>
+                <span className="font-semibold text-neutral-700 dark:text-neutral-200">Type:</span>{' '}
+                {item.type === 'browser' ? 'Browser Tool' : 'Code Tool'}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {testResult && (
+          <div className="border-t border-neutral-200 dark:border-neutral-700 pt-6">
+            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+              Test Results
+            </h3>
+            <div className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-4 text-sm font-mono text-neutral-800 dark:text-neutral-200 overflow-auto max-h-96">
+              <pre className="whitespace-pre-wrap">{testResult}</pre>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+
+    // Security section component
+    const SecuritySection = () => {
+      const securityNote = item.security || item.metadata?.security;
+      return (
+        <div className="p-8 space-y-6">
+          {securityNote ? (
+            <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4 text-sm text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
+              {securityNote}
+            </div>
+          ) : (
+            <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
+              No security guidance documented.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+            {item.metadata?.createdAt && (
+              <div>
+                <span className="font-semibold block text-neutral-600 dark:text-neutral-300">Created</span>
+                <span>{new Date(item.metadata.createdAt).toLocaleString()}</span>
+              </div>
+            )}
+            {item.metadata?.updatedAt && (
+              <div>
+                <span className="font-semibold block text-neutral-600 dark:text-neutral-300">Updated</span>
+                <span>{new Date(item.metadata.updatedAt).toLocaleString()}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    return (
+      <div className="flex-1 flex flex-col min-h-0">
+        <FlexibleTabs
+          tabs={tabs}
+          activeTab={activeTab}
+          onTabChange={tabId => setActiveTab(tabId as typeof activeTab)}
+        />
+
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          {activeTab === 'overview' && <OverviewSection />}
+          {activeTab === 'implementation' && hasImplementation && <ImplementationTab tool={item} />}
+          {activeTab === 'input' && <InputParametersTab tool={item} />}
+          {activeTab === 'output' && <OutputStructureTab tool={item} />}
+          {activeTab === 'security' && <SecuritySection />}
+        </div>
+      </div>
+    );
+  };
+
+  // Tab configuration for detail panel
+  const tabs: TabConfig[] = [
+    {
+      id: 'details',
+      label: 'Tool Details',
+      icon: <Code size={16} />,
+      component: ToolDetailsContent
+    }
+  ];
+
+  // Custom list item renderer
+  const renderListItem = (item: ToolListItem, isSelected: boolean, onClick: () => void) => {
+    const displayName = isSelected && formState ? formState.name || 'Untitled Tool' : item.name;
+    const displayDescription = isSelected && formState ? formState.description : item.description;
 
     return (
       <div
-        key={tool.id}
+        key={item.id}
         className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
           isSelected
             ? 'sidebar-selected text-white shadow-lg'
             : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
         }`}
-        onClick={() => setSelectedToolId(tool.id)}
+        onClick={onClick}
       >
         <div className="flex items-start gap-3">
           <div
@@ -434,7 +607,7 @@ export function ToolsPage() {
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
             }`}
           >
-            {getToolIcon(tool)}
+            {getToolIcon(item)}
           </div>
           <div className="flex-1 min-w-0">
             <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
@@ -454,217 +627,40 @@ export function ToolsPage() {
   };
 
   return (
-    <div className="h-full flex min-h-0">
-      <div
-        className={
-          'w-80 border-r border-primary-200/30 dark:border-primary-700/30 glass-light transition-all duration-300 h-full flex flex-col min-h-0'
-        }
-      >
-        <div className="px-4 pt-8 pb-4 border-b border-primary-200/30 dark:border-primary-700/20">
-          <div className="flex items-center">
-            <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-              Tools
-            </div>
-            <GradientButton onClick={handleCreateTool} variant="subtle" className="ml-auto">
-              <Plus size={16} /> Create
-            </GradientButton>
-          </div>
-        </div>
+    <div className="h-full">
+      <TwoPaneLayout>
+        <ListSidebar
+          title="Tools"
+          description="Browse and test available tools for agents including browser automation and custom code"
+          items={filteredTools}
+          selectedId={selectedToolId}
+          onSelect={setSelectedToolId}
+          loading={loading}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Search tools..."
+          filters={filters}
+          activeFilter={filter}
+          onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
+          onCreateAction={handleCreateTool}
+          createButtonText="Create"
+          renderItem={renderListItem}
+          emptyStateTitle="No tools match your filters"
+          emptyStateDescription="Adjust search or filters to find tools"
+          error={error}
+          onRetry={loadAllTools}
+        />
 
-        <div className="px-4 pt-4 pb-2">
-          <div className="relative">
-            <Search
-              size={16}
-              className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
-            />
-            <input
-              type="text"
-              placeholder="Search tools..."
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-            />
-          </div>
-        </div>
-
-        <div className="px-4 pb-4">
-          <div className="overflow-x-auto">
-            <div className="flex items-center gap-2 min-w-max">
-              {[
-                { id: 'all', label: 'All Tools', count: counts.all },
-                { id: 'custom', label: 'Custom', count: counts.custom },
-                { id: 'builtin', label: 'Built-in', count: counts.builtin },
-                { id: 'code', label: 'Code', count: counts.code },
-                { id: 'browser', label: 'Browser', count: counts.browser },
-              ].map(pill => {
-                const isActive = filter === (pill.id as ToolFilter);
-                return (
-                  <button
-                    key={pill.id}
-                    onClick={() => setFilter(pill.id as ToolFilter)}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
-                      isActive
-                        ? 'sidebar-selected text-white shadow-sm'
-                        : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
-                    }`}
-                  >
-                    <span>{pill.label}</span>
-                    <span className="ml-2 text-[10px] uppercase tracking-wide opacity-80">{pill.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 flex flex-col">
-          {loading ? (
-            <div className="flex-1 flex items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Loading tools...
-            </div>
-          ) : error ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
-              <div className="text-red-600 text-sm mb-2">{error}</div>
-              <button
-                onClick={loadAllTools}
-                className="text-xs px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
-              >
-                Retry
-              </button>
-            </div>
-          ) : filteredTools.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-center px-6">
-              <div>
-                <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
-                  No tools match your filters
-                </div>
-                <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
-                  Adjust search or filters, or create a new custom tool
-                </div>
-                <GradientButton onClick={handleCreateTool} variant="subtle" size="sm">
-                  <Plus size={14} aria-hidden="true" /> Create Tool
-                </GradientButton>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
-              {filteredTools.map(renderToolListItem)}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="flex-1 flex flex-col min-h-0">
-        {selectedTool ? (
-          selectedTool.isCustom || selectedTool.isDraft ? (
-            formState && (
-              <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-dark-surface-100">
-                <div className="px-6 pt-6 pb-4 border-b border-neutral-200/60 dark:border-neutral-800/60">
-                  <div className="flex flex-col gap-4">
-                    <div>
-                      <input
-                    value={formState.name}
-                    onChange={event => handleFieldChange('name', event.target.value)}
-                    className={`w-full text-2xl font-semibold bg-transparent border-b border-transparent focus:border-sky-500 focus:outline-none text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 ${
-                      validationErrors.name ? 'border-red-500 focus:border-red-500' : ''
-                    }`}
-                    placeholder="Untitled Tool"
-                  />
-                  {validationErrors.name && (
-                    <p className="text-xs text-red-500 mt-1">{validationErrors.name}</p>
-                  )}
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                    {(selectedTool.isDraft ? 'Draft Tool' : 'Custom Tool') +
-                      ' · ' +
-                      (formState.type === 'browser' ? 'Browser Tool' : 'Code Tool')}
-                  </div>
-                </div>
-                    <div>
-                      <textarea
-                        value={formState.description}
-                        onChange={event => handleFieldChange('description', event.target.value)}
-                        className={`w-full bg-transparent border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-700 dark:text-neutral-200 placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/40 transition-colors min-h-[80px] ${
-                          validationErrors.description ? 'border-red-500 focus:border-red-500 focus:ring-red-500/40' : ''
-                        }`}
-                        placeholder="Describe what this tool does and how to use it..."
-                      />
-                      {validationErrors.description && (
-                        <p className="text-xs text-red-500 mt-1">{validationErrors.description}</p>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                        {(selectedTool.isDraft ? 'Draft Tool' : 'Custom Tool') +
-                          ' · ' +
-                          (formState.type === 'browser' ? 'Browser Tool' : 'Code Tool')}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {saveStatus === 'error' && saveError && (
-                          <span className="text-xs text-red-500 mr-2">{saveError}</span>
-                        )}
-                        {saveStatus === 'saved' && (
-                          <span className="text-xs text-emerald-500 mr-2">Saved</span>
-                        )}
-                        <GradientButton
-                          onClick={handleSave}
-                          disabled={!hasChanges || saveStatus === 'saving'}
-                          size="sm"
-                        >
-                          {saveStatus === 'saving' ? 'Saving...' : 'Save'}
-                        </GradientButton>
-                        <button
-                          onClick={handleRevert}
-                          disabled={!hasChanges}
-                          className="px-3 py-2 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 rounded-lg transition-colors text-sm"
-                        >
-                          Revert
-                        </button>
-                        <button
-                          onClick={handleDelete}
-                          className="px-3 py-2 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-colors text-sm"
-                        >
-                          <Trash2 size={14} /> Delete
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <ToolEditorTabs
-                  formState={formState}
-                  errors={validationErrors}
-                  onFieldChange={handleFieldChange}
-                  meta={currentMeta}
-                  onRunTest={handleRunTest}
-                  isTesting={isTesting}
-                  testResult={testResult}
-                  canRunTest={!selectedTool.isDraft}
-                />
-              </div>
-            )
-          ) : (
-            <ToolDetailTabs
-              tool={selectedTool}
-              getToolIcon={getToolIcon}
-              getProviderName={getProviderName}
-              onTestTool={handleReadOnlyTest}
-              onDeleteTool={() => {}}
-            />
-          )
-        ) : (
-          <div className="flex-1 flex items-center justify-center">
-            <div className="text-center">
-              <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-                Select a tool to view or edit details
-              </div>
-              <div className="text-sm text-neutral-400 dark:text-neutral-500">
-                Create a custom tool or choose one from the list
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+        <DetailPanel
+          item={selectedTool}
+          tabs={tabs}
+          actions={actions}
+          title={selectedTool?.name}
+          subtitle={selectedTool ? getProviderName(selectedTool) : 'Tool information and testing'}
+          emptyStateTitle="Select a tool to view details"
+          emptyStateDescription="Choose a tool from the list to view details"
+        />
+      </TwoPaneLayout>
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import React from 'react';
 
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
@@ -58,9 +57,9 @@ describe('AgentTabs Evaluation view', () => {
   const baseAgent: Agent = {
     id: 'agent-1',
     name: 'Analysis Agent',
-    description: 'Helps with research tasks',
+    systemPrompt: 'Helps with research tasks',
     toolIds: [],
-    agentSpecificToolContext: {},
+    toolIdToAgentSpecificToolContext: {},
     scope: 'local',
   };
 
@@ -77,7 +76,7 @@ describe('AgentTabs Evaluation view', () => {
         toolsLoading={false}
         toolsError={null}
         selectedTools={{}}
-        agentSpecificToolContext={{}}
+        toolIdToAgentSpecificToolContext={{}}
         onToggleTool={noop}
         onToolContextChange={noop}
         onTestTool={async () => undefined}
@@ -86,7 +85,12 @@ describe('AgentTabs Evaluation view', () => {
         saveStatus="idle"
         onSystemPromptChange={noop}
         onModelChange={noop}
-        detailsFormData={{ description: baseAgent.description || '' }}
+        detailsFormData={{
+          systemPrompt: baseAgent.systemPrompt || '',
+          shortDescription: baseAgent.shortDescription || '',
+          picture: '',
+          categories: []
+        }}
         onDetailsFormChange={handleDetailsChange}
         handleDetailsSave={noop}
         handleDetailsRevert={noop}

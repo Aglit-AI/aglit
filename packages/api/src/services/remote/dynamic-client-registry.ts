@@ -92,10 +92,13 @@ export interface RegisteredClient {
 export class DynamicClientRegistry {
   private registeredClients = new Map<string, RegisteredClient>();
   private clientsByAgent = new Map<string, Set<string>>();
+  private readonly DATABASE_NAME = 'oauth-clients';
 
   constructor(
     @inject('OAuthCredentialService') private oauthCredService: OAuthCredentialService
-  ) {}
+  ) {
+    console.log('🔑 [DCR] Initialized OAuth dynamic client registry (in-memory mode)');
+  }
 
   /**
    * Register a new OAuth client for an agent (RFC 7591)
@@ -141,7 +144,8 @@ export class DynamicClientRegistry {
       }
       this.clientsByAgent.get(agentId)!.add(clientId);
 
-      // Note: DynamicClientRegistry manages its own storage separate from OAuthCredentialService
+      // TODO: Add persistence later
+      // await this.saveClientToPersistentStorage(registeredClient);
 
       console.log(`✅ [DCR] Registered client ${clientId} for agent ${agentId}`);
 
@@ -250,7 +254,8 @@ export class DynamicClientRegistry {
     this.registeredClients.delete(clientId);
     this.clientsByAgent.get(client.agentId)?.delete(clientId);
 
-    // Note: DynamicClientRegistry manages its own storage separate from OAuthCredentialService
+    // TODO: Add persistence later
+    // await this.deleteClientFromPersistentStorage(clientId);
 
     console.log(`✅ [DCR] Deleted client ${clientId} for agent ${client.agentId}`);
   }
@@ -285,6 +290,7 @@ export class DynamicClientRegistry {
       .map(id => this.registeredClients.get(id))
       .filter((client): client is RegisteredClient => client !== undefined);
   }
+
 
   /**
    * Validate registration request per RFC 7591

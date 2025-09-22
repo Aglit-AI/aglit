@@ -94,4 +94,13 @@ export class GeminiCliHandler extends BaseCommandHandler {
       console.log(`   ${command}`);
     }
   }
+
+  async executeDirectly(): Promise<void> {
+    this.log('Executing Gemini CLI directly without agent configuration');
+
+    // For now, just log that direct execution is not fully implemented
+    console.log('\n💡 Direct Gemini CLI execution is not yet fully implemented');
+    console.log('   This provider currently requires agent configuration');
+    console.log('   Please use: aglit -a <agent-id> -p gemini');
+  }
 }

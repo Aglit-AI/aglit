@@ -1,10 +1,10 @@
-import React, { useState, useRef } from 'react';
+import { useRef, useState } from 'react';
 
-import { AlertCircle, File, FileText, Image, Eye, Code, ExternalLink } from 'lucide-react';
+import { AlertCircle, Code, ExternalLink, Eye, File, FileText, Image } from 'lucide-react';
 
-import { ToolCard } from './ui';
+import api from '../../hooks/api';
 import { DriveFileCard, DriveFileData } from './DriveFileCard';
-import api from '../../services/api';
+import { ToolCard } from './ui';
 
 interface DriveFilePreviewProps {
   result: {
@@ -41,10 +41,10 @@ interface DriveFilePreviewProps {
 }
 
 export function DriveFilePreview({ result, className = '' }: DriveFilePreviewProps) {
-  
+
   // State for toggling between document view and parsed content
   const [viewMode, setViewMode] = useState<'document' | 'parsed'>('document');
-  
+
   // State for iframe loading errors
   const [iframeError, setIframeError] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -116,14 +116,14 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   // Convert result to DriveFileData format for the shared component
   const convertToFileData = (): DriveFileData => {
     const originalDoc = result.documentPreview?.originalDocument;
-    
+
     return {
       id: result.fileId,
       name: result.fileName,
       mimeType: result.mimeType,
       size: result.size,
-      driveUrl: originalDoc?.webViewLink || 
-                result.driveUrl || 
+      driveUrl: originalDoc?.webViewLink ||
+                result.driveUrl ||
                 `https://drive.google.com/file/d/${result.fileId}/view`,
       // Include timestamps and owner data from originalDocument if available
       createdTime: originalDoc?.createdTime,
@@ -147,7 +147,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const isConversionFailure =
     result.content?.includes('Microsoft Office document') &&
     result.content?.includes('convert it to Google Docs format');
-  
+
   // Check if we should show toggle functionality
   // Be permissive: show toggle if we have any parsed text, any inline content, or at least a document preview URL
   const supportsToggle = Boolean(
@@ -159,7 +159,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   // Determine what content to show based on view mode
   const getActiveContent = () => {
     if (!supportsToggle) return result.content;
-    
+
     if (viewMode === 'parsed') {
       // If we have structured parsed content, use it, otherwise use the main content
       return result.documentPreview?.parsedContent || result.content || '(no text extracted)';
@@ -178,7 +178,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
       }, null, 2);
     }
   };
-  
+
   const isBinaryContent =
     result.content?.startsWith('[Binary file content') ||
     result.content?.includes('cannot display as text');
@@ -195,7 +195,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   const getDocumentPreview = () => {
     const mimeType = result.mimeType || '';
     const content = getActiveContent() || '';
-    
+
     // If we're in parsed view and have parsed content, show it as plain text
     if (viewMode === 'parsed' && supportsToggle) {
       return (
@@ -268,7 +268,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
               if (iframeError) setIframeError(false);
             }}
           />
-          
+
           {/* Debug info and reload button - positioned in top-right corner */}
           <div className="absolute top-2 right-2 flex items-center space-x-2">
             <button
@@ -455,7 +455,7 @@ export function DriveFilePreview({ result, className = '' }: DriveFilePreviewPro
   return (
     <div className={`w-full space-y-3 ${className}`}>
       {/* File Header - Using shared DriveFileCard component */}
-      <DriveFileCard 
+      <DriveFileCard
         file={convertToFileData()}
         onClick={handleFileCardClick}
         className="p-4"

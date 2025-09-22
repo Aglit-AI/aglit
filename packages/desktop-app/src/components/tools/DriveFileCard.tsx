@@ -1,7 +1,6 @@
-import React from 'react';
-import { File, FileText, Image, Music, Video, Archive, Code, FileSpreadsheet, Monitor, ExternalLink } from 'lucide-react';
+import { Archive, Code, ExternalLink, File, FileSpreadsheet, FileText, Image, Monitor, Music, Video } from 'lucide-react';
+import api from '../../hooks/api';
 import { ToolCard } from './ui';
-import api from '../../services/api';
 
 export interface DriveFileData {
   id: string;
@@ -26,7 +25,7 @@ interface DriveFileCardProps {
 export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardProps) {
   const getFileIcon = (mimeType: string = '') => {
     const iconProps = { size: 12, className: "text-warm-500 dark:text-dark-surface-400" };
-    
+
     if (mimeType.includes('folder')) return <File {...iconProps} className="text-blue-500" />;
     if (mimeType.includes('image')) return <Image {...iconProps} className="text-green-500" />;
     if (mimeType.includes('video')) return <Video {...iconProps} className="text-red-500" />;
@@ -37,7 +36,7 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
     if (mimeType.includes('presentation')) return <Monitor {...iconProps} className="text-orange-600" />;
     if (mimeType.includes('zip') || mimeType.includes('archive')) return <Archive {...iconProps} className="text-yellow-600" />;
     if (mimeType.includes('javascript') || mimeType.includes('json') || mimeType.includes('text/plain')) return <Code {...iconProps} className="text-gray-600" />;
-    
+
     return <File {...iconProps} />;
   };
 
@@ -59,7 +58,7 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
   const formatFileSize = (size: string | number): string => {
     const bytes = typeof size === 'string' ? parseInt(size, 10) : size;
     if (isNaN(bytes)) return '';
-    
+
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -71,21 +70,21 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
       const date = new Date(dateString);
       const now = new Date();
       const diffInHours = Math.abs(now.getTime() - date.getTime()) / (1000 * 60 * 60);
-      
+
       if (diffInHours < 24) {
-        return date.toLocaleTimeString('en-US', { 
-          hour: 'numeric', 
+        return date.toLocaleTimeString('en-US', {
+          hour: 'numeric',
           minute: '2-digit',
-          hour12: true 
+          hour12: true
         });
       } else if (diffInHours < 24 * 7) {
-        return date.toLocaleDateString('en-US', { 
+        return date.toLocaleDateString('en-US', {
           weekday: 'short',
           month: 'short',
           day: 'numeric'
         });
       } else {
-        return date.toLocaleDateString('en-US', { 
+        return date.toLocaleDateString('en-US', {
           month: 'short',
           day: 'numeric',
           year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
@@ -121,33 +120,33 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
       <div className="flex-shrink-0">
         {getFileIcon(file.mimeType)}
       </div>
-      
+
       {/* File Info */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center space-x-2">
           <span className="text-xs font-medium text-warm-800 dark:text-dark-surface-200 truncate">
             {file.name}
           </span>
-          
+
           {/* File Type Badge */}
           <span className="flex-shrink-0 px-1.5 py-0.5 text-xs bg-warm-100 dark:bg-dark-surface-300 text-warm-600 dark:text-dark-surface-600 rounded">
             {getFileTypeLabel(file.mimeType)}
           </span>
         </div>
-        
+
         {/* File Details - More compact */}
         <div className="flex items-center space-x-2 mt-1 text-xs text-warm-500 dark:text-dark-surface-500">
           {file.owners && file.owners.length > 0 && (
             <span className="truncate">{file.owners[0].displayName || file.owners[0].emailAddress?.split('@')[0]}</span>
           )}
-          
+
           {file.size && (
             <>
               {file.owners && file.owners.length > 0 && <span>•</span>}
               <span>{formatFileSize(file.size)}</span>
             </>
           )}
-          
+
           {file.modifiedTime && (
             <>
               <span>•</span>
@@ -156,7 +155,7 @@ export function DriveFileCard({ file, onClick, className = '' }: DriveFileCardPr
           )}
         </div>
       </div>
-      
+
       {/* Open in Drive icon - always visible to show it's clickable */}
       <div className="flex-shrink-0">
         <ExternalLink className="w-4 h-4 text-warm-400 dark:text-dark-surface-400" />

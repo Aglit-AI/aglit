@@ -161,18 +161,20 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         timeoutMs: 30000
       };
 
+      // Generate unique session ID while associating with profile
+      const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
       const session = await deps.browserService.getOrCreateSession(
-        profileId, // Use profile ID as session ID
+        sessionId,
         options
       );
 
       // If URL provided, navigate to it
       let navigationResult;
       if (url && typeof url === 'string') {
-        navigationResult = await deps.browserService.navigateToUrl(profileId, url, options);
+        navigationResult = await deps.browserService.navigateToUrl(sessionId, url, options);
       }
 
-      const sessionStats = deps.browserService.getSessionStats(profileId);
+      const sessionStats = deps.browserService.getSessionStats(sessionId);
 
       res.json({
         success: true,
@@ -202,6 +204,27 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         error: 'Failed to launch browser with profile',
         details: errorMessage
       });
+    }
+  };
+
+  // Get browser sessions for a specific profile
+  const getProfileSessionsHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+
+      // Get the profile to ensure it exists
+      const profile = await deps.browserProfileService.getProfile(profileId);
+      if (!profile) {
+        return res.status(404).json({ error: 'Profile not found' });
+      }
+
+      // Get sessions for this profile from browser service
+      const sessions = await deps.browserService.getSessionsForProfile(profileId);
+
+      res.json({ sessions });
+    } catch (error) {
+      console.error('Get profile sessions error:', error);
+      res.status(500).json({ error: 'Failed to get profile sessions' });
     }
   };
 
@@ -275,6 +298,11 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       path: '/:profileId/launch',
       method: 'POST',
       handler: launchProfileHandler
+    },
+    {
+      path: '/:profileId/sessions',
+      method: 'GET',
+      handler: getProfileSessionsHandler
     }
   ]);
 

@@ -1,7 +1,8 @@
-import { Globe, History, Info, Shield } from 'lucide-react';
+import { Globe, History, Info, Shield, Edit3, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -15,6 +16,7 @@ interface BrowserSecuritySettings {
 
 // Browser Profile interface extending BaseListItem
 interface BrowserProfile extends BaseListItem {
+  isDefault?: boolean;
   settings?: {
     securitySettings?: BrowserSecuritySettings;
     [key: string]: any;
@@ -27,7 +29,7 @@ export function BrowserPage() {
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [filter, setFilter] = useState<'all'>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
@@ -35,6 +37,11 @@ export function BrowserPage() {
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editProfileName, setEditProfileName] = useState('');
+  const [editProfileDescription, setEditProfileDescription] = useState('');
+  const [editProfileCategory, setEditProfileCategory] = useState('');
+  const [newProfileCategory, setNewProfileCategory] = useState('');
 
   // Load profiles on component mount
   useEffect(() => {
@@ -50,6 +57,8 @@ export function BrowserPage() {
       });
 
       const profileList = response.profiles || [];
+      // Sort profiles by name alphabetically
+      profileList.sort((a, b) => a.name.localeCompare(b.name));
       setProfiles(profileList);
 
       // Set initial selection
@@ -73,10 +82,6 @@ export function BrowserPage() {
 
   // Filtering logic
   const filteredProfiles = profiles.filter(profile => {
-    // Status filter
-    if (filter === 'active' && !profile.isActive) return false;
-    if (filter === 'inactive' && profile.isActive) return false;
-
     // Search filter
     const query = searchQuery.trim().toLowerCase();
     if (query) {
@@ -92,18 +97,9 @@ export function BrowserPage() {
     return true;
   });
 
-  // Count for filter pills
-  const counts = {
-    all: profiles.length,
-    active: profiles.filter(p => p.isActive).length,
-    inactive: profiles.filter(p => !p.isActive).length,
-  };
-
   // Filter pills configuration
   const filters: FilterPill[] = [
-    { id: 'all', label: 'All Profiles', count: counts.all },
-    { id: 'active', label: 'Active', count: counts.active },
-    { id: 'inactive', label: 'Inactive', count: counts.inactive },
+    { id: 'all', label: 'All Profiles', count: profiles.length }
   ];
 
   // Tab configuration for detail panel
@@ -118,8 +114,7 @@ export function BrowserPage() {
       id: 'security',
       label: 'Security',
       icon: <Shield size={16} />,
-      component: SecuritySettingsTab,
-      badge: selectedProfile?.settings?.securitySettings ? '⚡' : undefined
+      component: SecuritySettingsTab
     },
     {
       id: 'history',
@@ -189,32 +184,131 @@ export function BrowserPage() {
     }
   };
 
-  const handleDeleteProfile = async (profileId: string) => {
-    if (window.confirm('Are you sure you want to delete this browser profile?')) {
-      try {
-        await api.call({
-          method: 'DELETE',
-          path: '/browser-profiles/:profileId',
-          params: { profileId }
-        });
-
-        // Update local state after successful deletion
-        setProfiles(prev => prev.filter(p => p.id !== profileId));
-        if (selectedProfileId === profileId) {
-          setSelectedProfileId(null);
-        }
-        console.log('✅ Browser profile deleted successfully');
-      } catch (error) {
-        console.error('Failed to delete profile:', error);
-      }
-    }
-  };
 
   const handleEditProfile = () => {
     if (selectedProfile) {
       setEditingProfile(selectedProfile);
-      setShowSettingsModal(true);
+      setEditProfileName(selectedProfile.name);
+      setEditProfileDescription(selectedProfile.description || '');
+      setEditProfileCategory(selectedProfile.tags?.[0]?.name || '');
+      setShowEditModal(true);
     }
+  };
+
+  const handleSaveProfile = async () => {
+    if (!editingProfile || !editProfileName.trim()) return;
+
+    try {
+      const tags = editProfileCategory.trim() ? [{
+        id: editProfileCategory.trim().toLowerCase().replace(/\s+/g, '-'),
+        name: editProfileCategory.trim()
+      }] : [];
+
+      const response = await api.call<{ profile: BrowserProfile }>({
+        method: 'PUT',
+        path: '/browser-profiles/:profileId',
+        params: { profileId: editingProfile.id },
+        body: {
+          name: editProfileName.trim(),
+          description: editProfileDescription.trim(),
+          tags
+        }
+      });
+
+      if (response.profile) {
+        // Update profile in local state
+        setProfiles(prev => prev.map(p =>
+          p.id === editingProfile.id ? response.profile : p
+        ).sort((a, b) => a.name.localeCompare(b.name)));
+
+        // Close modal and reset form
+        setShowEditModal(false);
+        setEditingProfile(null);
+        setEditProfileName('');
+        setEditProfileDescription('');
+        setEditProfileCategory('');
+
+        console.log('✅ Browser profile updated successfully:', response.profile.name);
+      }
+    } catch (error) {
+      console.error('Failed to update browser profile:', error);
+      // TODO: Show error notification to user
+    }
+  };
+
+  const handleCreateProfile = async () => {
+    if (!newProfileName.trim()) return;
+
+    try {
+      const tags = newProfileCategory.trim() ? [{
+        id: newProfileCategory.trim().toLowerCase().replace(/\s+/g, '-'),
+        name: newProfileCategory.trim()
+      }] : [];
+
+      const response = await api.call<{ profile: BrowserProfile }>({
+        method: 'POST',
+        path: '/browser-profiles',
+        body: {
+          name: newProfileName.trim(),
+          description: newProfileDescription.trim(),
+          tags,
+          settings: {}
+        }
+      });
+
+      if (response.profile) {
+        // Add new profile to local state and sort by name
+        setProfiles(prev => {
+          const newProfiles = [response.profile, ...prev];
+          newProfiles.sort((a, b) => a.name.localeCompare(b.name));
+          return newProfiles;
+        });
+
+        // Select the new profile
+        setSelectedProfileId(response.profile.id);
+
+        // Close modal and reset form
+        setShowCreateModal(false);
+        setNewProfileName('');
+        setNewProfileDescription('');
+        setNewProfileCategory('');
+
+        console.log('✅ Browser profile created successfully:', response.profile.name);
+      }
+    } catch (error) {
+      console.error('Failed to create browser profile:', error);
+      // TODO: Show error notification to user
+    }
+  };
+
+  const handleDeleteProfile = async () => {
+    if (!selectedProfile) return;
+
+    if (confirm('Are you sure you want to delete this browser profile? This action cannot be undone.')) {
+      try {
+        await api.call({
+          method: 'DELETE',
+          path: '/browser-profiles/:profileId',
+          params: { profileId: selectedProfile.id }
+        });
+
+        // Remove from local state
+        setProfiles(prev => prev.filter(p => p.id !== selectedProfile.id));
+
+        // Clear selection
+        setSelectedProfileId(null);
+
+        console.log('✅ Browser profile deleted successfully');
+      } catch (error) {
+        console.error('Failed to delete browser profile:', error);
+        // TODO: Show error notification to user
+      }
+    }
+  };
+
+  // Check if a profile is a default profile (cannot be edited or deleted)
+  const isDefaultProfile = (profile: BrowserProfile) => {
+    return profile.isDefault === true;
   };
 
   // Actions for detail panel
@@ -247,7 +341,14 @@ export function BrowserPage() {
       }`}
       onClick={onClick}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 relative">
+        {/* Online Status Indicator - Fixed top-right */}
+        {item.isActive && (
+          <div className="absolute top-0 right-0">
+            <OnlineStatusIndicator isOnline={true} size="sm" />
+          </div>
+        )}
+
         <div
           className={`p-2 rounded-lg ${
             isSelected
@@ -257,7 +358,7 @@ export function BrowserPage() {
         >
           <Globe className="w-5 h-5" />
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 pr-6">
           <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
             {item.name}
           </div>
@@ -268,17 +369,6 @@ export function BrowserPage() {
           >
             {item.description || 'No description available'}
           </div>
-          {item.isActive && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
-              Active session
-            </div>
-          )}
-          {item.settings?.securitySettings && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-              <Shield size={12} className="inline mr-1" />
-              Security enabled
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -289,6 +379,7 @@ export function BrowserPage() {
       <TwoPaneLayout>
         <ListSidebar
           title="Browser Profiles"
+          description="Manage browser profiles and security settings for automated browser tasks"
           items={filteredProfiles}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}
@@ -310,15 +401,167 @@ export function BrowserPage() {
           item={selectedProfile}
           tabs={tabs}
           actions={actions}
-          title={selectedProfile?.name}
+          title={selectedProfile ? (
+            <div className="flex items-center gap-2">
+              <span>{selectedProfile.name}</span>
+              {!isDefaultProfile(selectedProfile) && (
+                <div className="flex items-center">
+                  <button
+                    onClick={handleEditProfile}
+                    className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                    title="Edit profile"
+                  >
+                    <Edit3 size={14} />
+                  </button>
+                  <button
+                    onClick={handleDeleteProfile}
+                    className="p-1 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                    title="Delete profile"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : undefined}
           subtitle={selectedProfile?.description || 'Browser automation profile'}
           emptyStateTitle="Select a browser profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"
         />
       </TwoPaneLayout>
 
-      {/* Keep existing modals for now */}
-      {/* Create Profile Modal and other modals would go here */}
+      {/* Create Profile Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
+            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">Create Browser Profile</h3>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Profile Name</label>
+                <input
+                  type="text"
+                  value={newProfileName}
+                  onChange={(e) => setNewProfileName(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="Enter profile name"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Description (Optional)</label>
+                <textarea
+                  value={newProfileDescription}
+                  onChange={(e) => setNewProfileDescription(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="Brief description of this profile"
+                  rows={3}
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Category (Optional)</label>
+                <input
+                  type="text"
+                  value={newProfileCategory}
+                  onChange={(e) => setNewProfileCategory(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="e.g., Web Dev"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <button
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setNewProfileName('');
+                  setNewProfileDescription('');
+                  setNewProfileCategory('');
+                }}
+                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleCreateProfile}
+                disabled={!newProfileName.trim()}
+                className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+              >
+                Create Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Profile Modal */}
+      {showEditModal && editingProfile && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 w-96 max-w-md mx-4">
+            <h3 className="text-lg font-semibold mb-4 text-neutral-900 dark:text-neutral-100">Edit Browser Profile</h3>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Profile Name</label>
+                <input
+                  type="text"
+                  value={editProfileName}
+                  onChange={(e) => setEditProfileName(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="Enter profile name"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Description (Optional)</label>
+                <textarea
+                  value={editProfileDescription}
+                  onChange={(e) => setEditProfileDescription(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="Brief description of this profile"
+                  rows={3}
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1 text-neutral-900 dark:text-neutral-100">Category (Optional)</label>
+                <input
+                  type="text"
+                  value={editProfileCategory}
+                  onChange={(e) => setEditProfileCategory(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100"
+                  placeholder="e.g., Web Dev"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <button
+                onClick={() => {
+                  setShowEditModal(false);
+                  setEditingProfile(null);
+                  setEditProfileName('');
+                  setEditProfileDescription('');
+                  setEditProfileCategory('');
+                }}
+                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveProfile}
+                disabled={!editProfileName.trim()}
+                className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

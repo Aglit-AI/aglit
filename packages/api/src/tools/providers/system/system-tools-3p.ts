@@ -143,7 +143,7 @@ export class SystemToolsProvider3P implements ToolProvider {
 
       // Return the agent's description as the system prompt
       // This is the actual behavioral instruction that defines the agent
-      const systemPrompt = agent.description || `You are ${agent.name || context.agentId}`;
+      const systemPrompt = agent.systemPrompt || `You are ${agent.name || context.agentId}`;
 
       // Generate a random chat ID if none is provided
       const chatId = context.chatId || `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;

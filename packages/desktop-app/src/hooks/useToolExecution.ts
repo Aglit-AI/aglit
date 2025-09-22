@@ -3,10 +3,10 @@ import { useCallback, useState } from 'react';
 import jsonic from 'jsonic';
 
 import { JSONRPCResponse } from '../../shared/types/api';
-import api from '../services/api';
 import { useChatStateStore } from '../stores/chatStateStore';
 import { useMessageStore } from '../stores/messageStore';
 import { ToolExecutionResult } from '../types/toolTypes';
+import api from './api';
 
 // Helper function to handle scope-related errors
 function handleScopeError(error: any): JSONRPCResponse | null {

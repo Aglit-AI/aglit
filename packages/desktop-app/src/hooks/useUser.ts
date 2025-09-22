@@ -10,8 +10,7 @@ import {
   UserToolsResponse,
 } from '../../shared/types/agent-types';
 import { MCPTool } from '../types/toolTypes';
-import api from '../services/api';
-import { useGetAgent } from './useAgents';
+import api from './api';
 
 const normalizeToolObject = (tool: any): MCPTool => {
   return {

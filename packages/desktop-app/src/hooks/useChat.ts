@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useToolExecution, useTools as useToolsHook } from './useTools';
-import api from '../services/api';
+import api from './api';
+import { useToolExecution } from './useTools';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -70,7 +70,7 @@ export function useSendChatMessage() {
             chatId: undefined, // TODO: Pass chatId when available from export context
           }
         });
-        
+
         return {
           success: result.success,
           content: result.content,

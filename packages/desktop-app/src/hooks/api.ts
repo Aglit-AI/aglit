@@ -255,4 +255,5 @@ class UnifiedAPIService {
 
 // Export singleton instance
 const api = new UnifiedAPIService();
+export { api };
 export default api;

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Download, CheckCircle, AlertCircle, ExternalLink, Loader } from 'lucide-react';
-import api from '../../services/api';
+import { AlertCircle, CheckCircle, Download, ExternalLink, Loader } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import api from '../../hooks/api';
 
 interface VirtualBoxInstallStatus {
   isInstalled: boolean;

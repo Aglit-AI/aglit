@@ -19,7 +19,7 @@ export function DetailHeader({
   children
 }: DetailHeaderProps) {
   return (
-    <div className="px-6 pt-6 pb-4 border-b border-neutral-200/60 dark:border-neutral-800/60">
+    <div className="relative px-6 pt-6 pb-4">
       <div className="flex items-center justify-between">
         <div className="flex-1 min-w-0">
           <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2 truncate">
@@ -34,7 +34,7 @@ export function DetailHeader({
         </div>
 
         {actions.length > 0 && (
-          <div className="flex items-center gap-2 ml-4">
+          <div className="absolute top-6 right-6 flex items-center gap-2">
             {actions.map(action => (
               <ActionButton key={action.id} action={action} />
             ))}
@@ -56,10 +56,10 @@ function ActionButton({ action }: { action: ActionConfig }) {
         variant="light"
       >
         {loading ? 'Loading...' : (
-          <>
+          <div className="flex items-center gap-2">
             {action.icon}
-            {action.label}
-          </>
+            <span>{action.label}</span>
+          </div>
         )}
       </GradientButton>
     );
@@ -73,10 +73,10 @@ function ActionButton({ action }: { action: ActionConfig }) {
         className="px-3 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {loading ? 'Loading...' : (
-          <>
+          <div className="flex items-center gap-2">
             {action.icon}
-            {action.label}
-          </>
+            <span>{action.label}</span>
+          </div>
         )}
       </button>
     );

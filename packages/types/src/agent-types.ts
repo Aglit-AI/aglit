@@ -1,77 +1,3 @@
-// Strongly typed tool names - add new tools here as they're registered
-export type ToolName =
-  // Google Workspace tools
-  | 'google_calendar_list'
-  | 'google_drive_list'
-  | 'google_drive_read_file'
-  | 'google_drive_write_file'
-  | 'gmail_list_messages'
-  | 'gmail_send_message'
-  | 'google_gmail_list'
-  | 'google_gmail_send'
-  | 'google_find_contact'
-  // System tools
-  | 'get_system_prompt'
-  | 'conversation_complete'
-  | 'prompt_user'
-  | 'cite_document'
-  // Background monitoring tools
-  | 'tool_output'
-  | 'kill_tool_execution'
-  | 'list_active_tools'
-  // Agent Builder tools
-  | 'list_tool_names'
-  | 'get_tool_details'
-  | 'execute_tool'
-  | 'create_agent'
-  | 'update_agent'
-  | 'list_agents'
-  | 'get_agent'
-  | 'create_tool'
-  | 'search_conversation'
-  | 'delegate'
-  // Browser control tools (legacy)
-  | 'navigate_to_url'
-  | 'click_element'
-  | 'fill_input'
-  | 'get_text_content'
-  | 'get_page_title'
-  | 'get_page_url'
-  | 'take_screenshot'
-  | 'close_browser_session'
-  | 'close_all_browser_sessions'
-  // BrowserMCP tools
-  | 'browse_website'
-  | 'close_browser_mcp'
-  // Enhanced Browser tools
-  | 'find_element_by_description'
-  | 'click_element'
-  | 'type_text'
-  | 'wait_for_element'
-  | 'screenshot'
-  | 'execute_javascript'
-  | 'get_console_logs'
-  | 'search_network_logs'
-  | 'get_network_log_details'
-  | 'get_accessibility_tree'
-  // New Comprehensive Browser Automation tools
-  | 'get_page_elements'
-  | 'input_text'
-  | 'scroll_page'
-  | 'extract_page_content'
-  | 'start_record'
-  | 'end_record'
-  // Anthropic tools
-  | 'claude_code'
-  // Terminal tools
-  | 'execute_command'
-  // GitHub tools
-  | 'github_operations'
-  | 'github_create_pr_with_media'
-  // Codex tools
-  | 'codex_execute'
-  | 'codex_agent_select'
-  | 'codex_config';
 
 import { ExtendedJSONSchema } from './api';
 import type { AgentSecurityConfig } from './vm-types';
@@ -125,10 +51,10 @@ export interface ApiKey {
 
 export interface AgentConfig {
   id: string;
-  toolIds: ToolName[];
+  toolIds: string[];
 
   // Consolidated tool context structure
-  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
   // Security configuration (import AgentSecurityConfig from vm-types for new VM-based security)
   securityConfig?: LegacyAgentSecurityConfig;
@@ -139,9 +65,6 @@ export interface AgentConfig {
   // Access control configuration
   accessControl?: AgentAccessControl;
 
-  // API keys for secure access
-  apiKeys?: ApiKey[];
-
   // Remote access configuration
   remoteAccessEnabled?: boolean;
   remoteAccessDomain?: string;
@@ -149,7 +72,8 @@ export interface AgentConfig {
 
   // Agent metadata
   name?: string;
-  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
   model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
@@ -167,42 +91,42 @@ export const AgentConfigHelpers = {
   /**
    * Gets tool context (custom description) with fallback to default
    */
-  getToolContext(agentConfig: AgentConfig, toolId: ToolName, defaultContext?: string): string {
-    const customDescription = agentConfig.agentSpecificToolContext[toolId]?.customDescription;
+  getToolContext(agentConfig: AgentConfig, toolId: string, defaultContext?: string): string {
+    const customDescription = agentConfig.toolIdToAgentSpecificToolContext[toolId]?.customDescription;
     return customDescription || defaultContext || `Use the ${toolId} tool`;
   },
 
   /**
    * Gets auto-execute setting
    */
-  getAutoExecute(agentConfig: AgentConfig, toolId: ToolName): boolean {
-    return agentConfig.agentSpecificToolContext[toolId]?.autoExecute ?? false;
+  getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean {
+    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.autoExecute ?? false;
   },
 
   /**
    * Gets security settings
    */
-  getSecuritySettings(agentConfig: AgentConfig, toolId: ToolName): Record<string, any> | undefined {
-    return agentConfig.agentSpecificToolContext[toolId]?.securitySettings;
+  getSecuritySettings(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
+    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.securitySettings;
   },
 
   /**
    * Gets tool metadata
    */
-  getToolMetadata(agentConfig: AgentConfig, toolId: ToolName): AgentTool | undefined {
-    return agentConfig.agentSpecificToolContext[toolId]?.toolMetadata;
+  getToolMetadata(agentConfig: AgentConfig, toolId: string): AgentTool | undefined {
+    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.toolMetadata;
   },
 
   /**
    * Updates tool context in the consolidated structure
    */
-  updateToolContext(agentConfig: AgentConfig, toolId: ToolName, updates: Partial<AgentToolContext>): AgentConfig {
-    const currentContext = agentConfig.agentSpecificToolContext[toolId] || {};
+  updateToolContext(agentConfig: AgentConfig, toolId: string, updates: Partial<AgentToolContext>): AgentConfig {
+    const currentContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] || {};
 
     return {
       ...agentConfig,
-      agentSpecificToolContext: {
-        ...agentConfig.agentSpecificToolContext,
+      toolIdToAgentSpecificToolContext: {
+        ...agentConfig.toolIdToAgentSpecificToolContext,
         [toolId]: {
           ...currentContext,
           ...updates,
@@ -215,7 +139,8 @@ export const AgentConfigHelpers = {
 export interface AgentMetadata {
   id: string;
   name: string;
-  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
   model?: string;
   picture?: string;
   categories?: string[];
@@ -232,7 +157,7 @@ export interface AgentToolsResponse {
   }>;
 
   // Consolidated tool context structure
-  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
   total: number;
   agentId: string;
@@ -240,7 +165,7 @@ export interface AgentToolsResponse {
 
 export interface AgentContextsResponse {
   // Consolidated tool context structure
-  agentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 }
 
 export interface UserToolsResponse {

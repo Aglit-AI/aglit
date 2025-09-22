@@ -5,7 +5,6 @@ import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { csrfMiddleware } from '../middleware/csrf-middleware';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -68,17 +67,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: trafficLightHoverHandler
   });
 
-  // Health check endpoint for system router
-  router.get('/health', (req, res) => {
+  // Health check endpoint for system router - converted to BaseRouter
+  const healthHandler = async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: 'System router is healthy',
       timestamp: new Date().toISOString()
     });
+  };
+
+  baseRouter.registerRoute({
+    path: '/health',
+    method: 'GET',
+    handler: healthHandler
   });
 
-  // Global cleanup endpoint for background processes and browser sessions (with CSRF protection)
-  router.post('/cleanup', csrfMiddleware, async (req, res) => {
+  // Global cleanup endpoint for background processes and browser sessions - converted to BaseRouter
+  const cleanupHandler = async (req: Request, res: Response) => {
     try {
       console.log('🧹 [System] Performing global cleanup...');
 
@@ -104,6 +109,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/cleanup',
+    method: 'POST',
+    handler: cleanupHandler
   });
 
   // Remote MCP Security Control Endpoints
@@ -120,8 +131,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     remoteMCPControlCallbacks = callbacks;
   };
 
-  // Enable remote MCP access (SECURITY SENSITIVE)
-  router.post('/enable-remote-mcp', async (req, res) => {
+  // Enable remote MCP access (SECURITY SENSITIVE) - converted to BaseRouter
+  const enableRemoteMcpHandler = async (req: Request, res: Response) => {
     try {
       console.log('🔐 [System] Remote MCP enable requested');
 
@@ -149,10 +160,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/enable-remote-mcp',
+    method: 'POST',
+    handler: enableRemoteMcpHandler
   });
 
-  // Disable remote MCP access (SECURITY CRITICAL)
-  router.post('/disable-remote-mcp', async (req, res) => {
+  // Disable remote MCP access (SECURITY CRITICAL) - converted to BaseRouter
+  const disableRemoteMcpHandler = async (req: Request, res: Response) => {
     try {
       console.log('🛑 [System] Remote MCP disable requested');
 
@@ -180,10 +197,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/disable-remote-mcp',
+    method: 'POST',
+    handler: disableRemoteMcpHandler
   });
 
-  // Emergency kill remote MCP (NUCLEAR OPTION)
-  router.post('/emergency-kill-remote-mcp', async (req, res) => {
+  // Emergency kill remote MCP (NUCLEAR OPTION) - converted to BaseRouter
+  const emergencyKillRemoteMcpHandler = async (req: Request, res: Response) => {
     try {
       console.log('🚨 [System] EMERGENCY: Remote MCP kill requested');
 
@@ -213,10 +236,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/emergency-kill-remote-mcp',
+    method: 'POST',
+    handler: emergencyKillRemoteMcpHandler
   });
 
-  // Get remote MCP status
-  router.get('/remote-mcp-status', (req, res) => {
+  // Get remote MCP status - converted to BaseRouter
+  const remoteMcpStatusHandler = async (req: Request, res: Response) => {
     try {
       const status = remoteMCPControlCallbacks.status ? remoteMCPControlCallbacks.status() : {
         enabled: false,
@@ -235,10 +264,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         timestamp: new Date().toISOString()
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/remote-mcp-status',
+    method: 'GET',
+    handler: remoteMcpStatusHandler
   });
 
-  // Configure agent for remote access (unified endpoint)
-  router.post('/configure-agent-remote', async (req, res) => {
+  // Configure agent for remote access (unified endpoint) - converted to BaseRouter
+  const configureAgentRemoteHandler = async (req: Request, res: Response) => {
     try {
       const { agentId, userId = 'default-user' } = req.body as {
         agentId: string;
@@ -323,10 +358,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/configure-agent-remote',
+    method: 'POST',
+    handler: configureAgentRemoteHandler
   });
 
-  // Unpublish agent and clean up tunnel
-  router.post('/unpublish-agent', async (req, res) => {
+  // Unpublish agent and clean up tunnel - converted to BaseRouter
+  const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
       const { agentId, userId = 'default-user' } = req.body as {
         agentId: string;
@@ -414,6 +455,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         error: error instanceof Error ? error.message : 'Failed to unpublish agent'
       });
     }
+  };
+
+  baseRouter.registerRoute({
+    path: '/unpublish-agent',
+    method: 'POST',
+    handler: unpublishAgentHandler
   });
 
   // Convert /installation-info to BaseRouter

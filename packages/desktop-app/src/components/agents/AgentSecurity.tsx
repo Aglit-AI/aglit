@@ -4,7 +4,7 @@ import { Globe, Save, Terminal } from 'lucide-react';
 
 import { AgentSecurityConfig } from '../../../shared/types/agent-types';
 import { TerminalProfile } from '../../../shared/types/terminal-types';
-import api from '../../services/api';
+import api from '../../hooks/api';
 import { Agent } from '../../stores/agentStore';
 import { GradientButton } from '../universal/GradientButton';
 
@@ -51,7 +51,7 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResponse = await api.listBrowserProfiles();
+        const browserResponse = await api.call({ method: 'GET', path: '/browser-profiles/' });
         setBrowserProfiles(browserResponse.profiles || []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
@@ -60,7 +60,7 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResponse = await api.call({ method: 'GET', path: '/terminals/profiles' });
+        const terminalResponse = await api.call<{ profiles: any[] }>({ method: 'GET', path: '/terminals/profiles' });
         setTerminalProfiles(terminalResponse.profiles || []);
       } catch (terminalError: any) {
         // Silently handle 404 - terminal profiles feature not implemented yet

@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseTool, BaseToolImplementation } from '../../base-tool.interface';
+import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../tool-registry';
 
 /**
@@ -53,7 +53,7 @@ export interface CodexTool extends BaseTool {
 /**
  * Base class for Codex tools with common functionality
  */
-export abstract class BaseCodexTool extends BaseToolImplementation implements CodexTool {
+export abstract class BaseCodexTool extends BaseTool implements CodexTool {
   // Abstract getters that each tool must implement
   abstract get id(): string;
   abstract get name(): string;

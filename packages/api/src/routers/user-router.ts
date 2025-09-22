@@ -20,122 +20,55 @@ export function createUserRouter(deps: UserRouterDependencies, config: BaseRoute
     try {
       // Use default user ID for now - will be extracted from cookie in the future
       const result = await userToolsService.getUserTools('default-user');
-      res.json(result);
+
+      // Also include custom tools in the main response
+      const customTools = await userToolsService.getCustomTools('default-user');
+
+      res.json({
+        ...result,
+        customTools
+      });
     } catch (error) {
       console.error('Get user tools error:', error);
       res.status(500).json({ error: 'Failed to get user tools' });
     }
   };
 
-  // Custom tool handlers
-  const saveCustomToolHandler = async (req: any, res: any) => {
+  // Create tool
+  const createToolHandler = async (req: any, res: any) => {
     try {
-      const userId = 'default-user'; // TODO: Extract from auth
-      const createToolResult = req.body;
-
-      if (!createToolResult) {
-        return res.status(400).json({ error: 'create_tool result data is required' });
-      }
-
-      const customTool = await userToolsService.saveCustomTool(userId, createToolResult);
-      res.json({
-        success: true,
-        tool: customTool,
-        message: `Custom tool '${customTool.tool.name}' saved successfully`
-      });
+      const tool = await userToolsService.saveCustomTool('default-user', req.body);
+      res.status(201).json(tool);
     } catch (error) {
-      console.error('Save custom tool error:', error);
-      res.status(500).json({ error: 'Failed to save custom tool' });
+      console.error('Create tool error:', error);
+      res.status(500).json({ error: 'Failed to create tool' });
     }
   };
 
-  const getCustomToolsHandler = async (req: any, res: any) => {
+  // Update tool
+  const updateToolHandler = async (req: any, res: any) => {
     try {
-      const userId = 'default-user'; // TODO: Extract from auth
-      const customTools = await userToolsService.getCustomTools(userId);
-      res.json({
-        tools: customTools,
-        count: customTools.length
-      });
-    } catch (error) {
-      console.error('Get custom tools error:', error);
-      res.status(500).json({ error: 'Failed to get custom tools' });
-    }
-  };
-
-  const getCustomToolHandler = async (req: any, res: any) => {
-    try {
-      const userId = 'default-user'; // TODO: Extract from auth
       const { toolId } = req.params;
-
-      const customTool = await userToolsService.getCustomTool(userId, toolId);
-      if (!customTool) {
-        return res.status(404).json({ error: 'Custom tool not found' });
-      }
-
-      res.json({ tool: customTool });
+      const tool = await userToolsService.updateCustomTool('default-user', toolId, req.body);
+      res.json(tool);
     } catch (error) {
-      console.error('Get custom tool error:', error);
-      res.status(500).json({ error: 'Failed to get custom tool' });
+      console.error('Update tool error:', error);
+      res.status(500).json({ error: 'Failed to update tool' });
     }
   };
 
-  const deleteCustomToolHandler = async (req: any, res: any) => {
+  // Delete tool
+  const deleteToolHandler = async (req: any, res: any) => {
     try {
-      const userId = 'default-user'; // TODO: Extract from auth
       const { toolId } = req.params;
-
-      const deleted = await userToolsService.deleteCustomTool(userId, toolId);
+      const deleted = await userToolsService.deleteCustomTool('default-user', toolId);
       if (!deleted) {
-        return res.status(404).json({ error: 'Custom tool not found' });
+        return res.status(404).json({ error: 'Tool not found' });
       }
-
-      res.json({
-        success: true,
-        message: 'Custom tool deleted successfully'
-      });
+      res.json({ success: true, message: 'Tool deleted successfully' });
     } catch (error) {
-      console.error('Delete custom tool error:', error);
-      res.status(500).json({ error: 'Failed to delete custom tool' });
-    }
-  };
-
-  const updateCustomToolHandler = async (req: any, res: any) => {
-    try {
-      const userId = 'default-user'; // TODO: Extract from auth
-      const { toolId } = req.params;
-      const updatePayload = req.body;
-
-      if (!updatePayload) {
-        return res.status(400).json({ error: 'Update payload is required' });
-      }
-
-      const updatedTool = await userToolsService.updateCustomTool(userId, toolId, updatePayload);
-      res.json({
-        success: true,
-        tool: updatedTool,
-        message: `Custom tool '${updatedTool.tool.name}' updated successfully`,
-      });
-    } catch (error) {
-      console.error('Update custom tool error:', error);
-      if (error instanceof Error && error.message.includes('not found')) {
-        return res.status(404).json({ error: error.message });
-      }
-      res.status(500).json({ error: 'Failed to update custom tool' });
-    }
-  };
-
-  const testCustomToolHandler = async (req: any, res: any) => {
-    try {
-      const userId = 'default-user'; // TODO: Extract from auth
-      const { toolId } = req.params;
-      const testParams = req.body || {};
-
-      const testResult = await userToolsService.testCustomTool(userId, toolId, testParams);
-      res.json(testResult);
-    } catch (error) {
-      console.error('Test custom tool error:', error);
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to test custom tool' });
+      console.error('Delete tool error:', error);
+      res.status(500).json({ error: 'Failed to delete tool' });
     }
   };
 
@@ -146,37 +79,21 @@ export function createUserRouter(deps: UserRouterDependencies, config: BaseRoute
       method: 'GET',
       handler: getUserToolsHandler
     },
-    // Custom tool routes
     {
-      path: '/tools/custom',
+      path: '/tools',
       method: 'POST',
-      handler: saveCustomToolHandler
+      handler: createToolHandler
     },
     {
-      path: '/tools/custom',
-      method: 'GET',
-      handler: getCustomToolsHandler
-    },
-    {
-      path: '/tools/custom/:toolId',
-      method: 'GET',
-      handler: getCustomToolHandler
-    },
-    {
-      path: '/tools/custom/:toolId',
-      method: 'DELETE',
-      handler: deleteCustomToolHandler
-    },
-    {
-      path: '/tools/custom/:toolId',
+      path: '/tools/:toolId',
       method: 'PUT',
-      handler: updateCustomToolHandler
+      handler: updateToolHandler
     },
     {
-      path: '/tools/custom/:toolId/test',
-      method: 'POST',
-      handler: testCustomToolHandler
-    }
+      path: '/tools/:toolId',
+      method: 'DELETE',
+      handler: deleteToolHandler
+    },
   ]);
 
   return baseRouter.getRouter();

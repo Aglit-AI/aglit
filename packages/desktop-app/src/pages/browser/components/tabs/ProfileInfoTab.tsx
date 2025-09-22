@@ -63,7 +63,7 @@ export function ProfileInfoTab({ item }: ProfileInfoTabProps) {
             </div>
             <div>
               <span className={typography.fieldLabel}>Profile ID:</span>
-              <div className={typography.codeInline}>
+              <div className="text-sm text-neutral-600 dark:text-neutral-400 font-mono">
                 {item.id}
               </div>
             </div>

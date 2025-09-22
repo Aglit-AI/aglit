@@ -45,6 +45,7 @@ export interface ActionConfig {
 // List sidebar props
 export interface ListSidebarProps<T extends BaseListItem> {
   title: string;
+  description?: string;
   items: T[];
   selectedId: string | null;
   onSelect: (id: string) => void;

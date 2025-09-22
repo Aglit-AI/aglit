@@ -9,12 +9,12 @@ import { GrokCliHandler } from './commands/grok-cli';
 
 const program = new Command();
 
-// CLI Application handlers
+// CLI Provider handlers
 const handlers: Record<string, any> = {
-  'claude-cli': ClaudeCliHandler,
-  'gemini-cli': GeminiCliHandler,
-  'codex-cli': CodexCliHandler,
-  'grok-cli': GrokCliHandler,
+  'claude': ClaudeCliHandler,
+  'gemini': GeminiCliHandler,
+  'codex': CodexCliHandler,
+  'grok': GrokCliHandler,
 };
 
 program
@@ -23,23 +23,24 @@ program
   .version('0.1.0');
 
 program
-  .requiredOption('-a, --agent <agent-id>', 'Agent ID to configure')
-  .requiredOption('-app, --application <app>', 'Application to configure (claude-cli, gemini-cli, codex-cli, grok-cli)')
+  .option('-a, --agent <agent-id>', 'Agent ID to configure (optional - if not provided, just runs the provider CLI)')
+  .requiredOption('-p, --provider <provider>', 'Provider to configure (claude, gemini, codex, grok)')
   .option('--verbose', 'Enable verbose output')
   .option('--dry-run', 'Show what would be executed without running commands')
   .option('--no-start', 'Configure the CLI but do not start it automatically')
-  .option('--args <args>', 'Additional arguments to pass through to the underlying CLI application')
+  .option('--one-shot <command>', 'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")')
+  .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
   .action(async (options) => {
-    const { agent, application, verbose, dryRun, args, start } = options;
+    const { agent, provider, verbose, dryRun, args, start, oneShot } = options;
 
     if (verbose) {
-      console.log('🔧 [Aglit CLI] Starting with options:', { agent, application, dryRun });
+      console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot });
     }
 
-    // Validate application
-    if (!handlers[application]) {
-      console.error(`❌ Unsupported application: ${application}`);
-      console.error(`   Supported applications: ${Object.keys(handlers).join(', ')}`);
+    // Validate provider
+    if (!handlers[provider]) {
+      console.error(`❌ Unsupported provider: ${provider}`);
+      console.error(`   Supported providers: ${Object.keys(handlers).join(', ')}`);
       process.exit(1);
     }
 
@@ -63,16 +64,20 @@ program
     }
 
     try {
-      const Handler = handlers[application];
-      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start });
+      const Handler = handlers[provider];
+      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot });
 
-      console.log(`🚀 [Aglit CLI] Configuring ${application} for agent: ${agent}`);
-
-      await handler.execute(agent);
-
-      console.log(`✅ [Aglit CLI] Successfully configured ${application} for agent: ${agent}`);
+      if (agent) {
+        console.log(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
+        await handler.execute(agent);
+        console.log(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
+      } else {
+        console.log(`🚀 [Aglit CLI] Starting ${provider} directly (no agent configuration)`);
+        await handler.executeDirectly();
+        console.log(`✅ [Aglit CLI] Successfully ran ${provider}`);
+      }
     } catch (error) {
-      console.error(`❌ [Aglit CLI] Failed to configure ${application}:`, error instanceof Error ? error.message : error);
+      console.error(`❌ [Aglit CLI] Failed to run ${provider}:`, error instanceof Error ? error.message : error);
       process.exit(1);
     }
   });
@@ -80,16 +85,24 @@ program
 // Help examples
 program.addHelpText('after', `
 Examples:
-  $ aglit -a agent-builder -app claude-cli
-  $ aglit -a browser-explorer -app gemini-cli
-  $ aglit -a executive-assistant-default -app codex-cli
-  $ aglit --agent my-agent --application claude-cli --verbose
-  $ aglit -a my-agent -app claude-cli --dry-run
-  $ aglit -a my-agent -app claude-cli --args "--verbose --debug"
-  $ aglit -a my-agent -app gemini-cli --args "--model gemini-pro"
-  $ aglit -a my-agent -app codex-cli --args "--temperature 0.7 --max-tokens 1000"
-  $ aglit -a my-agent -app claude-cli --no-start
-  $ aglit -a my-agent -app claude-cli --dry-run --verbose
+  # Configure agent with provider
+  $ aglit -a agent-builder -p claude
+  $ aglit -a browser-explorer -p gemini
+  $ aglit -a executive-assistant-default -p codex
+
+  # Run provider directly (no agent configuration)
+  $ aglit -p claude
+  $ aglit -p codex --one-shot "Explain React hooks"
+  $ aglit -p claude --one-shot "Summarize the files in this folder"
+
+  # Advanced usage
+  $ aglit --agent my-agent --provider claude --verbose
+  $ aglit -a my-agent -p claude --dry-run
+  $ aglit -a my-agent -p claude --one-shot "Debug this error"
+  $ aglit -a my-agent -p claude --args "--verbose --debug"
+  $ aglit -a my-agent -p gemini --args "--model gemini-pro"
+  $ aglit -a my-agent -p codex --args "--temperature 0.7 --max-tokens 1000"
+  $ aglit -a my-agent -p claude --no-start
 `);
 
 // Parse command line arguments

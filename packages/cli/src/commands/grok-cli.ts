@@ -37,4 +37,13 @@ export class GrokCliHandler extends BaseCommandHandler {
       console.log('   Check back in future releases for Grok CLI support.');
     }
   }
+
+  async executeDirectly(): Promise<void> {
+    this.log('Executing Grok CLI directly without agent configuration');
+
+    // For now, just log that Grok CLI is not yet implemented
+    console.log('\n💡 Grok CLI is not yet implemented');
+    console.log('   This provider is a placeholder for future Grok CLI support');
+    console.log('   Check back in future releases for Grok CLI integration');
+  }
 }

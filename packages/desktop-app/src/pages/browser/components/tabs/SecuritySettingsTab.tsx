@@ -4,7 +4,12 @@ import { typography } from '../../../../components/layouts';
 
 interface BrowserSecuritySettings {
   allowedOrigins?: string[];
-  blockedOrigins?: string[];
+}
+
+interface NetworkAccessControls {
+  allowAllByDefault?: boolean;
+  allowedDomains?: string[];
+  allowedURLPatterns?: string[];
 }
 
 interface BrowserProfile {
@@ -12,6 +17,7 @@ interface BrowserProfile {
   name: string;
   settings?: {
     securitySettings?: BrowserSecuritySettings;
+    networkAccessControls?: NetworkAccessControls;
   };
 }
 
@@ -21,18 +27,42 @@ interface SecuritySettingsTabProps {
 
 export function SecuritySettingsTab({ item }: SecuritySettingsTabProps) {
   const securitySettings = item.settings?.securitySettings;
+  const networkAccessControls = item.settings?.networkAccessControls;
 
-  if (!securitySettings) {
+  // Determine the effective allowed origins from either format
+  let allowedOrigins: string[] = [];
+  let hasRestrictions = false;
+
+  if (securitySettings?.allowedOrigins) {
+    allowedOrigins = securitySettings.allowedOrigins;
+    hasRestrictions = allowedOrigins.length > 0;
+  } else if (networkAccessControls) {
+    // Convert legacy format to display format
+    if (!networkAccessControls.allowAllByDefault && networkAccessControls.allowedDomains?.length) {
+      allowedOrigins = [
+        ...networkAccessControls.allowedDomains.map(domain => `http://${domain}:*`),
+        ...networkAccessControls.allowedDomains.map(domain => `https://${domain}:*`)
+      ];
+      hasRestrictions = true;
+    }
+    // Also include explicit URL patterns if available
+    if (networkAccessControls.allowedURLPatterns?.length) {
+      allowedOrigins = [...allowedOrigins, ...networkAccessControls.allowedURLPatterns];
+      hasRestrictions = true;
+    }
+  }
+
+  if (!hasRestrictions) {
     return (
       <div className={typography.container}>
         <div className={typography.emptyState.container}>
           <Shield className={typography.emptyState.icon} />
           <h3 className={typography.emptyState.title}>
-            No Security Settings
+            No Security Restrictions
           </h3>
           <p className={typography.emptyState.description}>
-            This browser profile does not have any security restrictions configured.
-            All websites and origins are allowed.
+            This browser profile allows access to all websites and origins.
+            No specific restrictions are configured.
           </p>
         </div>
       </div>
@@ -48,52 +78,21 @@ export function SecuritySettingsTab({ item }: SecuritySettingsTabProps) {
             Security Configuration
           </h3>
           <div className={typography.card}>
-
-            {securitySettings.blockedOrigins && securitySettings.blockedOrigins.length > 0 && (
-              <div className="space-y-2">
-                <h4 className={typography.fieldLabel}>
-                  Blocked Origins
-                </h4>
-                <div className={typography.infoBox.red}>
-                  <div className={typography.infoText.red}>
-                    {securitySettings.blockedOrigins.map((origin, index) => (
-                      <div key={index} className="flex items-center gap-2 mb-1 last:mb-0">
-                        <span className="text-red-500">🚫</span>
-                        <code className={typography.codeInline}>{origin}</code>
-                      </div>
-                    ))}
-                  </div>
+            <div className="space-y-2">
+              <h4 className={typography.fieldLabel}>
+                Allowed Origins
+              </h4>
+              <div className={typography.infoBox.green}>
+                <div className={typography.infoText.green}>
+                  {allowedOrigins.map((origin, index) => (
+                    <div key={index} className="flex items-center gap-2 mb-1 last:mb-0">
+                      <span className="text-green-500">✅</span>
+                      <code className={typography.codeInline}>{origin}</code>
+                    </div>
+                  ))}
                 </div>
               </div>
-            )}
-
-            {securitySettings.allowedOrigins && securitySettings.allowedOrigins.length > 0 && (
-              <div className="space-y-2">
-                <h4 className={typography.fieldLabel}>
-                  Allowed Origins
-                </h4>
-                <div className={typography.infoBox.green}>
-                  <div className={typography.infoText.green}>
-                    {securitySettings.allowedOrigins.map((origin, index) => (
-                      <div key={index} className="flex items-center gap-2 mb-1 last:mb-0">
-                        <span className="text-green-500">✅</span>
-                        <code className={typography.codeInline}>{origin}</code>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {(!securitySettings.allowedOrigins || securitySettings.allowedOrigins.length === 0) &&
-             (!securitySettings.blockedOrigins || securitySettings.blockedOrigins.length === 0) && (
-              <div className="text-center py-4">
-                <p className={typography.small}>
-                  No specific origin restrictions configured.
-                </p>
-              </div>
-            )}
-
+            </div>
           </div>
         </div>
 
@@ -105,16 +104,15 @@ export function SecuritySettingsTab({ item }: SecuritySettingsTabProps) {
             <div className={typography.infoText.blue}>
               <div className="space-y-2">
                 <p>
-                  <strong>Allowed Origins:</strong> If specified, only these origins will be permitted.
-                  All other origins will be blocked.
-                </p>
-                <p>
-                  <strong>Blocked Origins:</strong> These specific origins will be denied access,
-                  while all others are allowed.
+                  <strong>Allowed Origins:</strong> Only these origins will be permitted.
+                  All other origins will be blocked automatically.
                 </p>
                 <p>
                   <strong>Wildcards:</strong> Use patterns like <code className={typography.codeInline}>https://*.example.com</code> to
-                  match subdomains.
+                  match subdomains, or <code className={typography.codeInline}>http://localhost:*</code> to match any localhost port.
+                </p>
+                <p>
+                  <strong>Empty List:</strong> If no allowed origins are specified, all websites are accessible.
                 </p>
               </div>
             </div>

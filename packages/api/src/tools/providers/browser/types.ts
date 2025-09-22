@@ -40,6 +40,7 @@ export interface BrowserSession {
   networkLogs: NetworkLogEntry[];
   consoleLogs: ConsoleLogEntry[];
   videoRecording?: VideoRecordingState;
+  agentId?: string; // For agent-specific session isolation
 }
 
 export interface ElementSemantics {

@@ -56,7 +56,7 @@ export class RSAKeyManagerService {
   private currentKeypair: RSAKeypair | null = null;
 
   constructor(@inject('StorageManager') private readonly storageManager: StorageManager) {
-    this.keyStorageDir = path.join(this.storageManager.getPath('auth'), 'rsa');
+    this.keyStorageDir = path.join(this.storageManager.userDataPath, 'auth', 'rsa');
     void this.initializeKeyStorage();
   }
 

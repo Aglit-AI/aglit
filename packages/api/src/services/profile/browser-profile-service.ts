@@ -279,16 +279,8 @@ export class BrowserProfileService {
       throw new Error(`Profile not found: ${profileId}`);
     }
 
-    // Mark all other profiles as inactive
-    const profiles = Array.from(this.profiles.values());
-    for (const p of profiles) {
-      if (p.id !== profileId && p.isActive) {
-        p.isActive = false;
-        this.saveProfile(p);
-      }
-    }
-
     // Mark this profile as active and update last used
+    // Note: Multiple profiles can be active simultaneously to support multiple sessions
     profile.isActive = true;
     profile.lastUsed = new Date();
     profile.updatedAt = new Date();

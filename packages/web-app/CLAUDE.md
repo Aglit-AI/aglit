@@ -188,37 +188,6 @@ const testApiImport = async () => {
 };
 ```
 
-#### 3. Frontend Testing
-
-**Using Frontend Service**:
-```typescript
-// In browser console or test file
-import { chatImportService } from '/src/services/chatImport.ts';
-
-const testImport = async () => {
-  const result = await chatImportService.importChat({
-    chatHistory: [
-      {
-        role: 'user',
-        content: 'Test message from frontend',
-        timestamp: new Date().toISOString()
-      },
-      {
-        role: 'assistant',
-        content: 'Test response from frontend',
-        timestamp: new Date().toISOString()
-      }
-    ],
-    title: 'Frontend Test Import',
-    metadata: { source: 'frontend-test' }
-  });
-
-  console.log('Import result:', result);
-};
-
-testImport();
-```
-
 ## State Management
 
 ### Store Architecture
@@ -266,7 +235,7 @@ The application uses Zustand for state management with the following stores:
 
 #### 2. AgentsPage (`/src/pages/AgentsPage.tsx`)
 - **Purpose**: Agent management and configuration
-- **Features**: Agent selection, tool configuration, "Enable Locally" CLI snippets
+- **Features**: Agent selection, tool configuration, "Local Test" CLI snippets
 - **Note**: Uses relative paths for Claude CLI integration
 
 #### 3. TerminalPage (`/src/pages/TerminalPage.tsx`)

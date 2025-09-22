@@ -5,13 +5,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AgentConfig,
   AgentContextsResponse,
-  AgentMetadata,
   AgentToolContext,
-  AgentToolsListResponse,
-  AgentToolsResponse,
-  ToolName,
+  AgentToolsListResponse
 } from '../../shared/types/agent-types';
-import api from '../services/api';
+import api from './api';
 
 // Query keys for caching
 export const agentKeys = {
@@ -52,6 +49,32 @@ export function useAgents() {
       return response.agents;
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
+  });
+}
+
+// Hook to create a new agent with cache invalidation
+export function useCreateAgent() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (agentData: {
+      name: string;
+      description: string;
+      toolIds?: string[];
+      model?: string;
+    }): Promise<AgentConfig> => {
+      return await callApi<AgentConfig>('/agents', {
+        method: 'POST',
+        body: JSON.stringify(agentData),
+      });
+    },
+    onSuccess: (data) => {
+      // Invalidate the agent list to trigger a refetch
+      queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+
+      // Set the new agent in the cache
+      queryClient.setQueryData(agentKeys.detail(data.id), data);
+    },
   });
 }
 
@@ -107,7 +130,7 @@ export function useUpdateAgentTools() {
     async (
       agentId: string,
       toolIds: string[],
-      agentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {}
+      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {}
     ): Promise<AgentConfig> => {
       try {
         setLoading(true);
@@ -116,7 +139,7 @@ export function useUpdateAgentTools() {
           method: 'PUT',
           body: JSON.stringify({
             toolIds,
-            agentSpecificToolContext,
+            toolIdToAgentSpecificToolContext,
           }),
         });
         return response;

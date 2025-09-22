@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import api from '../services/api';
+import api from './api';
 
 // Hook for health checking
 export function useHealthCheck() {

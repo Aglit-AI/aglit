@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BrowserSession } from '../types';
-import { BaseBrowserTool } from '../base-browser-tool';
+import { BaseTool } from '../../../base-tool';
 
-export class ExecuteJavaScriptTool extends BaseBrowserTool {
+export class ExecuteJavaScriptTool extends BaseTool {
   get id(): string {
     return 'execute_javascript';
   }
@@ -13,6 +13,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
   get description(): string {
     return 'Execute JavaScript code in the browser context and return results';
+  }
+
+  get category(): string {
+    return 'browser';
   }
 
   get inputSchema() {

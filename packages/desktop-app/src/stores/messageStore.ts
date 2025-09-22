@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { ExtendedJSONSchema } from '../../shared/types/api';
 import { AgentId, Message, MessageType, Participant } from '../components/types';
 import { DEFAULT_MODEL, DEFAULT_MODEL_OPTIONS } from '../config/constants';
-import api from '../services/api';
+import api from '../hooks/api';
 import { useAgentStore } from './agentStore';
 import { useChatStateStore } from './chatStateStore';
 
@@ -30,9 +30,9 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
   }
 
   // Get user context and tool descriptions
-  const { userContextService } = await import('../services/user-context');
-  const userContext = await userContextService.getUserContext();
-  const contextString = userContextService.formatForSystemPrompt(userContext);
+  const { useUserContextStore } = await import('./userContextStore');
+  const userContext = await useUserContextStore.getState().getUserContext();
+  const contextString = useUserContextStore.getState().formatForSystemPrompt(userContext);
 
   // Get tool descriptions
   const getAgentToolDescriptions = async (agentId: string) => {
@@ -77,7 +77,7 @@ const buildModelRequestHelper = async (chat: any, agentId: string) => {
   };
 
   const toolDescriptions = await getAgentToolDescriptions(agentId);
-  const agentDescription = agent.description || 'You are a helpful AI assistant.';
+  const agentDescription = agent.systemPrompt || 'You are a helpful AI assistant.';
   const model = agent.model || DEFAULT_MODEL;
 
   // Build system prompt
@@ -98,7 +98,7 @@ CRITICAL: Avoid asking the user for help as much as possible. If one tool doesn'
 
 CRITICAL: The system may respond content that includes preview format like "Preview text...\\$\\{VAR_X\\}". When you see this format, the \\$\\{VAR_X\\} references variables that contain the full content. The preview is just a summary to save context space. Do not ask the user about these variables or try to expand them - they are automatically handled by the system.
 
- 
+
 
 Available tools (ONLY use these exact tool names):
 ${toolDescriptions}

@@ -2,17 +2,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Edit2, HardDrive, Plus, Search, Terminal, Trash2, Upload } from 'lucide-react';
+import { BarChart3, Clock, Edit2, HardDrive, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
+import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
 import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
+import { DetailsTab } from './AgentsPage/components/tabs/DetailsTab';
+import { ToolsTab } from './AgentsPage/components/tabs/ToolsTab';
+import { SecurityTab } from './AgentsPage/components/tabs/SecurityTab';
+import { ApiKeysTab } from './AgentsPage/components/tabs/ApiKeysTab';
+import { VersionsTab } from './AgentsPage/components/tabs/VersionsTab';
+import { EvaluationTab } from './AgentsPage/components/tabs/EvaluationTab';
+import { ActionConfig, DetailHeader, DetailPanel, TabConfig } from '../components/layouts';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
-import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
 import { API_CONFIG } from '../config/api';
-import { useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import api from '../hooks/api';
+import { useCreateAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
 import { useGemini } from '../hooks/useGemini';
 import {
@@ -26,7 +34,6 @@ import {
   useGetUserTools,
   useUserContext,
 } from '../hooks/useUser';
-import api from '../services/api';
 import { AgentScope, useAgentStore } from '../stores/agentStore';
 import { useAgentUiStore } from '../stores/agentUiStore';
 import { MCPTool } from '../types/toolTypes';
@@ -39,7 +46,7 @@ type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
 // Note: Default agents are now identified by the isDefault property and cannot be edited or deleted
 
-// Company configuration for Enable Locally modal
+// Company configuration for Local Test modal
 const COMPANY_CONFIGS = {
   anthropic: {
     id: 'anthropic',
@@ -132,8 +139,15 @@ export function AgentsPage() {
     error?: string;
   }>({ loading: true });
 
+  // Agent creation modal state
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+
+  // Agent creation mutation
+  const createAgentMutation = useCreateAgent();
+
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
+  const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
   const setAgentPicture = useAgentStore(state => state.setAgentPicture);
   const setAgentCategories = useAgentStore(state => state.setAgentCategories);
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
@@ -176,8 +190,8 @@ export function AgentsPage() {
         // Search in name
         if (agent.name.toLowerCase().includes(query)) return true;
 
-        // Search in description
-        if (agent.description?.toLowerCase().includes(query)) return true;
+        // Search in systemPrompt
+        if (agent.systemPrompt?.toLowerCase().includes(query)) return true;
 
         // Search in categories
         if (agent.categories?.some(category => category.toLowerCase().includes(query))) return true;
@@ -199,7 +213,7 @@ export function AgentsPage() {
   }, [activeAgentTab, subscription]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = agents.find(a => a.id === currentAgentId) || null;
-  const [agentSpecificToolContext, setAgentSpecificToolContext] = useState<
+  const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -219,7 +233,7 @@ export function AgentsPage() {
   // Publish modal state
   const [showPublishModal, setShowPublishModal] = useState(false);
 
-  // Enable Locally modal state
+  // Local Test modal state
   const [showEnableLocallyModal, setShowEnableLocallyModal] = useState(false);
   const [activeCompanyTab, setActiveCompanyTab] = useState<
     'anthropic' | 'openai' | 'google' | 'xai'
@@ -286,7 +300,7 @@ export function AgentsPage() {
     disableClaudeDesktop,
   } = useClaudeDesktop();
 
-  // Check status when Enable Locally modal opens or company/product changes
+  // Check status when Local Test modal opens or company/product changes
   useEffect(() => {
     if (showEnableLocallyModal && current?.id) {
       const checkCurrentProductStatus = async () => {
@@ -328,7 +342,8 @@ export function AgentsPage() {
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [detailsFormData, setDetailsFormData] = useState({
-    description: '',
+    systemPrompt: '',
+    shortDescription: '',
     picture: '',
     categories: [] as string[],
   });
@@ -542,10 +557,10 @@ export function AgentsPage() {
 
   // Enhance allTools with schema data from agent's tool contexts if available
   const enhancedTools = useMemo(() => {
-    if (!agentConfig?.agentSpecificToolContext) return allTools;
+    if (!agentConfig?.toolIdToAgentSpecificToolContext) return allTools;
 
     return allTools.map(tool => {
-      const toolContext = agentConfig.agentSpecificToolContext[tool.id as ToolName];
+      const toolContext = agentConfig.toolIdToAgentSpecificToolContext[tool.id as ToolName];
       if (toolContext?.toolMetadata) {
         // Merge the enhanced schema data from agent's tool metadata
         return {
@@ -557,7 +572,7 @@ export function AgentsPage() {
       }
       return tool;
     });
-  }, [allTools, agentConfig?.agentSpecificToolContext]);
+  }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
 
   useEffect(() => {
     if (!current || !agentConfig || agentLoading) return;
@@ -571,11 +586,12 @@ export function AgentsPage() {
     setSelected(map);
 
     // Set agent-specific tool context from consolidated field
-    setAgentSpecificToolContext(agentConfig.agentSpecificToolContext || {});
+    settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
 
     // Set details form data
     setDetailsFormData({
-      description: agentConfig.description || '',
+      systemPrompt: agentConfig.systemPrompt || '',
+      shortDescription: agentConfig.shortDescription || '',
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
     });
@@ -587,8 +603,8 @@ export function AgentsPage() {
     if (agentConfig.name) {
       renameAgent(current.id, agentConfig.name);
     }
-    if (agentConfig.description) {
-      setAgentDescription(current.id, agentConfig.description);
+    if (agentConfig.systemPrompt) {
+      setAgentDescription(current.id, agentConfig.systemPrompt);
     }
   }, [
     currentAgentId,
@@ -602,7 +618,7 @@ export function AgentsPage() {
 
   const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
   const handleToolContextChange = (toolId: string, context: Partial<AgentToolContext>) => {
-    setAgentSpecificToolContext(prev => ({
+    settoolIdToAgentSpecificToolContext(prev => ({
       ...prev,
       [toolId]: { ...prev[toolId], ...context },
     }));
@@ -617,7 +633,7 @@ export function AgentsPage() {
     try {
       // Update agent tool contexts using the consolidated structure
       names.forEach(toolId => {
-        const context = agentSpecificToolContext[toolId];
+        const context = toolIdToAgentSpecificToolContext[toolId];
         if (context) {
           setAgentToolContext(current.id, toolId, context);
         }
@@ -626,7 +642,7 @@ export function AgentsPage() {
       const contextToPersist: Partial<Record<string, AgentToolContext>> = {};
 
       names.forEach(toolId => {
-        const context = agentSpecificToolContext[toolId];
+        const context = toolIdToAgentSpecificToolContext[toolId];
         if (context) {
           contextToPersist[toolId] = {
             ...context,
@@ -635,7 +651,7 @@ export function AgentsPage() {
       });
 
       const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
-      setAgentSpecificToolContext(updatedAgent.agentSpecificToolContext || {});
+      settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {
@@ -652,7 +668,7 @@ export function AgentsPage() {
     setSelected(sel);
 
     // Revert to saved agent-specific tool context
-    setAgentSpecificToolContext(agentConfig.agentSpecificToolContext || {});
+    settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
     setSaveStatus('idle');
   };
 
@@ -662,7 +678,8 @@ export function AgentsPage() {
 
     try {
       // Save details to backend
-      setAgentDescription(current.id, detailsFormData.description);
+      setAgentDescription(current.id, detailsFormData.systemPrompt);
+      setAgentShortDescription(current.id, detailsFormData.shortDescription);
       setAgentPicture(current.id, detailsFormData.picture);
       setAgentCategories(current.id, detailsFormData.categories);
 
@@ -677,7 +694,8 @@ export function AgentsPage() {
   const handleDetailsRevert = () => {
     if (!current || !agentConfig) return;
     setDetailsFormData({
-      description: agentConfig.description || '',
+      systemPrompt: agentConfig.systemPrompt || '',
+      shortDescription: agentConfig.shortDescription || '',
       picture: agentConfig.picture || '',
       categories: agentConfig.categories || [],
     });
@@ -746,6 +764,63 @@ export function AgentsPage() {
     }
   };
 
+  // Actions for detail panel
+  const actions: ActionConfig[] = current ? [
+    {
+      id: 'enable-locally',
+      label: 'Test Locally',
+      variant: 'secondary',
+      onClick: () => setShowEnableLocallyModal(true)
+    },
+    {
+      id: 'publish',
+      label: current?.remoteAccessEnabled ? 'Published' : 'Publish',
+      variant: current?.remoteAccessEnabled ? 'secondary' : 'primary',
+      icon: <Upload size={16} />,
+      onClick: () => setShowPublishModal(true)
+    }
+  ] : [];
+
+  // Tab configuration for detail panel
+  const tabs: TabConfig[] = [
+    {
+      id: 'details',
+      label: 'Details',
+      icon: <Settings size={16} />,
+      component: DetailsTab
+    },
+    {
+      id: 'tools',
+      label: 'Tools',
+      icon: <Wrench size={16} />,
+      component: ToolsTab
+    },
+    {
+      id: 'security',
+      label: 'Security',
+      icon: <Shield size={16} />,
+      component: SecurityTab
+    },
+    {
+      id: 'api-keys',
+      label: 'API Keys',
+      icon: <Users size={16} />,
+      component: ApiKeysTab
+    },
+    {
+      id: 'versions',
+      label: 'Versions',
+      icon: <Clock size={16} />,
+      component: VersionsTab
+    },
+    {
+      id: 'evaluation',
+      label: 'Evaluation',
+      icon: <BarChart3 size={16} />,
+      component: EvaluationTab
+    }
+  ];
+
   return (
     <div className="h-full flex min-h-0">
       {/* Agents list */}
@@ -770,6 +845,9 @@ export function AgentsPage() {
             >
               <Plus size={16} /> Create
             </GradientButton>
+          </div>
+          <div className="mb-3 text-xs text-neutral-600 dark:text-neutral-400">
+            Create and manage AI agents with custom tools and configurations
           </div>
           <div className="relative">
             <Search
@@ -836,7 +914,7 @@ export function AgentsPage() {
                         className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
                           isSelected
                             ? 'sidebar-selected text-white shadow-lg'
-                            : 'glass-light border border-white/25 dark:border-slate-800/70 hover:bg-sky-50/70 dark:hover:bg-slate-800/60 text-neutral-700 dark:text-neutral-300'
+                            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
                         }`}
                         onClick={() => setCurrentAgent(agent.id)}
                       >
@@ -869,22 +947,17 @@ export function AgentsPage() {
 
                           {/* Agent Content */}
                           <div className="flex-1 min-w-0 pr-6">
-                            <div
-                              className={`font-medium text-sm truncate ${isSelected ? 'text-white' : ''}`}
-                              title={agent.name}
-                            >
+                            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
                               {agent.name}
                             </div>
-                            {agent.description && (
+                            {agent.shortDescription && (
                               <div
-                                className={`text-xs mt-0.5 line-clamp-2 ${
-                                  isSelected
-                                    ? 'text-white/70'
-                                    : 'text-neutral-500 dark:text-neutral-400'
+                                className={`text-xs leading-relaxed line-clamp-2 ${
+                                  isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
                                 }`}
-                                title={agent.description}
+                                title={agent.shortDescription}
                               >
-                                {agent.description}
+                                {agent.shortDescription || 'No description available'}
                               </div>
                             )}
 
@@ -913,15 +986,11 @@ export function AgentsPage() {
       {/* Agent detail */}
       <div className="flex-1 flex flex-col min-h-0">
         {current ? (
-          <>
-            {/* Agent Header */}
-            <div className="px-4 pt-4 pb-2 bg-white dark:bg-dark-surface-100">
-              {/* Title Row */}
-              <div className="flex items-center justify-between mb-3">
+          <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-dark-surface-100">
+            <DetailHeader
+              title={current ? (
                 <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-semibold text-warm-900 dark:text-dark-bg-800 truncate">
-                    {current.name || 'Agent'}
-                  </h1>
+                  <span>{current.name || 'Agent'}</span>
                   {!current.isDefault && (
                     <div className="flex items-center gap-1">
                       <button
@@ -929,14 +998,14 @@ export function AgentsPage() {
                           setEditingName(current.name);
                           setShowSettingsModal(true);
                         }}
-                        className="p-1.5 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors"
+                        className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
                         title="Edit agent"
                       >
                         <Edit2 size={14} />
                       </button>
                       <button
                         onClick={handleDeleteAgent}
-                        className="p-1.5 text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors"
+                        className="p-1 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
                         title="Delete agent"
                       >
                         <Trash2 size={14} />
@@ -944,36 +1013,10 @@ export function AgentsPage() {
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <GradientButton
-                    onClick={() => setShowEnableLocallyModal(true)}
-                    variant="subtle"
-                    size="md"
-                    className=""
-                  >
-                    <HardDrive size={16} />
-                    Enable Locally
-                  </GradientButton>
-                  <GradientButton
-                    onClick={() => {
-                      if (current?.remoteAccessEnabled) {
-                        // Show modal to disable remote access
-                        setShowPublishModal(true);
-                      } else {
-                        // Enable remote access
-                        setShowPublishModal(true);
-                      }
-                    }}
-                    variant={current?.remoteAccessEnabled ? "subtle" : "light"}
-                    size="md"
-                    className={current?.remoteAccessEnabled ? "" : "shine-button"}
-                  >
-                    <Upload size={18} />
-                    {current?.remoteAccessEnabled ? "Published" : "Publish"}
-                  </GradientButton>
-                </div>
-              </div>
-            </div>
+              ) : 'Agent'}
+              subtitle={current?.shortDescription || 'AI Agent Configuration'}
+              actions={actions}
+            />
 
             <AgentTabs
               agent={current}
@@ -983,7 +1026,7 @@ export function AgentsPage() {
               toolsLoading={toolsLoading}
               toolsError={toolsError}
               selectedTools={selected}
-              agentSpecificToolContext={agentSpecificToolContext}
+              toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
               onToggleTool={handleToggle}
               onToolContextChange={handleToolContextChange}
               onTestTool={handleTestTool}
@@ -1007,8 +1050,21 @@ export function AgentsPage() {
               securitySaveStatus={securitySaveStatus}
               isDevMode={isDevMode}
             />
-            {current && (
-              <SecureRemoteModal
+          </div>
+        ) : (
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="text-neutral-500 dark:text-neutral-400 mb-2">
+                Select an agent to configure
+              </div>
+              <div className="text-sm text-neutral-400 dark:text-neutral-500">
+                Choose an agent from the list to view and configure its settings
+              </div>
+            </div>
+          </div>
+        )}
+        {current && (
+          <SecureRemoteModal
                 agent={current}
                 isOpen={showPublishModal}
                 onClose={() => setShowPublishModal(false)}
@@ -1077,18 +1133,17 @@ export function AgentsPage() {
                       <div className="flex items-center justify-between">
                         <button
                           onClick={handleDeleteAgent}
-                          className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                          className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
                         >
                           Delete Agent
                         </button>
-                        <GradientButton
+                        <button
                           onClick={handleRenameAgent}
                           disabled={!editingName.trim() || editingName === current?.name}
-                          variant="light"
-                          className="px-4 py-2"
+                          className="px-4 py-2 text-sm font-medium text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
                         >
                           Save
-                        </GradientButton>
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1109,7 +1164,7 @@ export function AgentsPage() {
                     {/* Modal Header */}
                     <div className="relative pt-6 pl-6 pr-6 dark:border-neutral-700">
                       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                        Enable Locally
+                        Test Locally
                       </h2>
                       <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
                         Enables this agent locally on your favorite LLM prvoiders. This enables
@@ -1409,7 +1464,7 @@ export function AgentsPage() {
                                     <button
                                       onClick={disableForClaude}
                                       disabled={claudeConfigStatus === 'configuring'}
-                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                      className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       {claudeConfigStatus === 'configuring'
                                         ? 'Removing...'
@@ -1463,7 +1518,7 @@ export function AgentsPage() {
                                         geminiConfigStatus === 'configuring' ||
                                         !mcpStatus?.configured
                                       }
-                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                      className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       {geminiConfigStatus === 'configuring'
                                         ? 'Removing...'
@@ -1498,7 +1553,7 @@ export function AgentsPage() {
                                         /* TODO: Implement disableOpenAI */
                                       }}
                                       disabled={false}
-                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                      className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       Disable Agent
                                     </button>
@@ -1521,7 +1576,7 @@ export function AgentsPage() {
                                   <>
                                     <button
                                       disabled={true}
-                                      className="px-4 py-2 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 disabled:opacity-50 disabled:cursor-not-allowed text-red-700 dark:text-red-400 rounded-lg text-sm font-medium transition-colors"
+                                      className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       Coming Soon
                                     </button>
@@ -1547,8 +1602,6 @@ export function AgentsPage() {
                 </div>,
                 document.body
               )}
-          </>
-        ) : null}
       </div>
     </div>
   );

@@ -100,14 +100,14 @@ async function resolveAgentFromSubdomain(
 
     // Only support temporary Cloudflare URLs (*.trycloudflare.com)
     if (subdomain.includes('.')) {
-      console.log(`🔍 [Subdomain] Attempting Cloudflare URL resolution for: ${subdomain}`);
+      // console.log(`🔍 [Subdomain] Attempting Cloudflare URL resolution for: ${subdomain}`);
 
       // Use the new cloudflareURLToAgent method for direct tunnel URL lookup
       const agent = await remoteAccessService.cloudflareURLToAgent(subdomain);
-      console.log(`🔍 [Subdomain] Cloudflare URL service returned: ${agent ? agent.id : 'null'}`);
+      // console.log(`🔍 [Subdomain] Cloudflare URL service returned: ${agent ? agent.id : 'null'}`);
 
       if (agent) {
-        console.log(`✅ [Subdomain] Found Cloudflare URL mapping: ${subdomain} -> ${agent.id}`);
+        // console.log(`✅ [Subdomain] Found Cloudflare URL mapping: ${subdomain} -> ${agent.id}`);
 
         // Check if the agent is actually published for external access
         const isRemoteAccessEnabled = remoteAccessService.isRemoteAccessEnabled(agent.id);
@@ -116,7 +116,7 @@ async function resolveAgentFromSubdomain(
           return null; // Return null to indicate no valid resolution
         }
 
-        console.log(`✅ [Subdomain] Agent ${agent.id} is published and accessible via Cloudflare URL`);
+        // console.log(`✅ [Subdomain] Agent ${agent.id} is published and accessible via Cloudflare URL`);
         await remoteAccessService.updateLastUsed(agent.id);
 
         return {

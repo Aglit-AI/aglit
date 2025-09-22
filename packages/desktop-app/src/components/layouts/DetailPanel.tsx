@@ -20,7 +20,7 @@ function TabNavigation({ tabs, activeTab, onTabChange }: TabNavigationProps) {
               onClick={() => onTabChange(tab.id)}
               className={`flex items-center gap-2 py-3 px-1 border-b-2 font-medium text-sm transition-colors ${
                 isActive
-                  ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+                  ? 'border-sky-400 text-sky-600 dark:text-sky-400'
                   : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
               }`}
             >
@@ -29,7 +29,7 @@ function TabNavigation({ tabs, activeTab, onTabChange }: TabNavigationProps) {
               {tab.badge && (
                 <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
                   isActive
-                    ? 'bg-primary-100 text-primary-700 dark:bg-primary-900 dark:text-primary-300'
+                    ? 'bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300'
                     : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-400'
                 }`}>
                   {tab.badge}

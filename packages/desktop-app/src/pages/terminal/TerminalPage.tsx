@@ -1,17 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Terminal, Plus, Shield, Info, Lock } from 'lucide-react';
+import { Info, Lock, Shield, Terminal } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
-import { TwoPaneLayout, ListSidebar, DetailPanel, BaseListItem, TabConfig, ActionConfig, FilterPill } from '../../components/layouts';
-import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
-import { SecurityPresetsTab } from './components/tabs/SecurityPresetsTab';
-import { AccessControlsTab } from './components/tabs/AccessControlsTab';
-import api from '../../services/api';
 import {
   TERMINAL_SECURITY_PRESETS,
-  TerminalAccessControls,
-  TerminalProfile as BaseTerminalProfile,
-  TerminalSecurityPreset,
+  TerminalAccessControls
 } from '../../../shared/types/terminal-types';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import api from '../../hooks/api';
+import { AccessControlsTab } from './components/tabs/AccessControlsTab';
+import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
+import { SecurityPresetsTab } from './components/tabs/SecurityPresetsTab';
 
 // Terminal Profile interface extending BaseListItem
 interface TerminalProfile extends BaseListItem {
@@ -126,25 +124,23 @@ export function TerminalPage() {
       // Set loading state for this profile
       setLaunchingProfiles(prev => new Set(prev).add(profileId));
 
-      // Use the execute_command tool with the terminal profile
+      // Use the dedicated terminal profile launch API
       const response = await api.call({
         method: 'POST',
-        path: '/agents/terminal-agent/tools/execute',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
         body: {
-          tool: 'execute_command',
-          args: {
-            command: 'echo "Terminal session started"',
-            terminalProfile: profileId, // Use the terminal profile
-          }
+          command: 'echo "Terminal session started"'
         }
       });
 
-      if (!response.isError) {
+      if (response.success) {
         console.log('✅ Terminal profile launched successfully');
+        console.log('Session ID:', response.session?.sessionId);
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
-        console.error('❌ Failed to launch terminal profile:', response.content);
+        console.error('❌ Failed to launch terminal profile:', response.error || 'Unknown error');
       }
     } catch (error) {
       console.error('Failed to launch terminal profile:', error);

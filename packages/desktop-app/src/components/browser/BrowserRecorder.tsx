@@ -1,7 +1,7 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Play, Square, Save, Eye, Code, Trash2, Edit, Plus, ArrowRight, Globe, Mouse, Keyboard, Navigation, Clock, AlertCircle, ExternalLink } from 'lucide-react';
+import { Code, ExternalLink, Eye, Globe, Plus, Save, Square, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import api from '../../hooks/api';
 import { PageLayout } from './PageLayout';
-import api from '../../services/api';
 
 interface RecordedAction {
   id: string;
@@ -127,12 +127,12 @@ export function BrowserRecorder({ onNavigate }: BrowserRecorderProps) {
   // deleteTool function removed - see CustomToolBuilder component
 
   const createTool = () => {
-    // Note: Browser automation tools should now be created using the create_tool MCP command 
+    // Note: Browser automation tools should now be created using the create_tool MCP command
     // which will save them automatically to the Tools page via the UserToolsService
-    
+
     alert('To create browser automation tools, use the create_tool MCP command in Claude Desktop.\n\n' +
           'The recorded actions and data can be used as a reference for creating web_automation tools.');
-    
+
     console.log('📋 Recorded browser data for create_tool reference:', {
       toolName,
       toolDescription,

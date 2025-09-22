@@ -24,6 +24,49 @@ export class BrowserSessionManager {
   private static readonly REMOTE_DEBUG_PORT = 9222;
   private static readonly REMOTE_DEBUG_URL = `http://localhost:${BrowserSessionManager.REMOTE_DEBUG_PORT}`;
 
+  /**
+   * Check if a domain is allowed based on allowedOrigins patterns
+   * Supports wildcard patterns like https://*.company.com and port specifications like https://localhost:*
+   */
+  private isDomainAllowed(url: string, allowedOrigins?: string[]): boolean {
+    // If no allowed origins specified, allow all (default behavior)
+    if (!allowedOrigins || allowedOrigins.length === 0) {
+      return true;
+    }
+
+    try {
+      const requestUrl = new URL(url);
+      const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
+
+      for (const allowedPattern of allowedOrigins) {
+        // Handle wildcard patterns
+        if (allowedPattern.includes('*')) {
+          // Convert pattern to regex
+          const regexPattern = allowedPattern
+            .replace(/\./g, '\\.')  // Escape dots
+            .replace(/\*/g, '.*');  // Convert * to .*
+
+          const regex = new RegExp(`^${regexPattern}$`);
+
+          // Test against full origin or just the pattern part
+          if (regex.test(requestOrigin) || regex.test(url)) {
+            return true;
+          }
+        } else {
+          // Exact match for non-wildcard patterns
+          if (requestOrigin === allowedPattern || url.startsWith(allowedPattern)) {
+            return true;
+          }
+        }
+      }
+
+      return false;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserSessionManager] Invalid URL for domain validation: ${url}`);
+      return false; // Block invalid URLs
+    }
+  }
+
   constructor(browserProfileService?: BrowserProfileService) {
     this.browserProfileService = browserProfileService;
     this.storageManager = new StorageManager();
@@ -145,11 +188,14 @@ export class BrowserSessionManager {
   }
 
   /**
-   * Get the session folder path for browser captures
+   * Get the session folder path for browser captures with agent isolation
    */
-  private getSessionFolderPath(sessionId: string): string {
-    const userData = this.storageManager.getPath('userData');
-    return path.join(userData, 'browser-sessions', sessionId);
+  private getSessionFolderPath(sessionId: string, agentId?: string): string {
+    const userData = this.storageManager.userDataPath;
+    const baseDir = agentId
+      ? path.join(userData, 'browser-sessions', agentId, sessionId)
+      : path.join(userData, 'browser-sessions', 'default', sessionId);
+    return baseDir;
   }
 
   private async isChromeRunning(): Promise<boolean> {
@@ -171,26 +217,28 @@ export class BrowserSessionManager {
     return port;
   }
 
-  private getSessionProfilePath(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated'): string {
-    const sessionDir = path.join(os.tmpdir(), 'browser-sessions', sessionId);
+  private getSessionProfilePath(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): string {
+    const baseDir = agentId
+      ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
+      : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
 
     switch (profileMode) {
       case 'existing':
         // Full copy of user Chrome profile to session-specific directory
-        return path.join(sessionDir, 'chrome-profile-full');
+        return path.join(baseDir, 'chrome-profile-full');
       case 'dedicated':
         // Create dedicated automation profile for this session
-        return path.join(sessionDir, 'automation-profile');
+        return path.join(baseDir, 'automation-profile');
       case 'isolated':
         // Temporary profile specific to this session
-        return path.join(sessionDir, 'isolated-profile');
+        return path.join(baseDir, 'isolated-profile');
       default:
-        return path.join(sessionDir, 'default-profile');
+        return path.join(baseDir, 'default-profile');
     }
   }
 
-  private async prepareSessionProfile(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated'): Promise<string> {
-    const sessionProfilePath = this.getSessionProfilePath(sessionId, profileMode);
+  private async prepareSessionProfile(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): Promise<string> {
+    const sessionProfilePath = this.getSessionProfilePath(sessionId, profileMode, agentId);
 
     // Ensure session profile directory exists - Playwright will manage all profile data internally
     await fs.promises.mkdir(sessionProfilePath, { recursive: true });
@@ -205,22 +253,22 @@ export class BrowserSessionManager {
 
 
 
-  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false, browserProfileId?: string): Promise<BrowserSession> {
+  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false, browserProfileId?: string, agentId?: string): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headless: ${headless})`);
+    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headless: ${headless}) for agent: ${agentId || 'default'}`);
 
     // Always create a new independent browser instance for this session
-    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless, browserProfileId);
+    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless, browserProfileId, agentId);
   }
 
   /**
    * Create a new concurrent browser session - each session gets its own independent browser process
    */
-  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false, browserProfileId?: string): Promise<BrowserSession> {
+  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false, browserProfileId?: string, agentId?: string): Promise<BrowserSession> {
     // Validate Chrome installation
     try {
       const chromePath = this.getChromePath();
@@ -252,7 +300,7 @@ export class BrowserSessionManager {
     console.log(`🔢 [BrowserSessionManager] Allocated debugging port ${debuggingPort} for session: ${sessionId}`);
 
     // Prepare session-specific profile directory
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode);
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, agentId);
     console.log(`📂 [BrowserSessionManager] Session profile: ${sessionProfilePath}`);
 
     let browser: Browser | undefined;
@@ -331,7 +379,8 @@ export class BrowserSessionManager {
           isRecording: false,
           recordingPath: undefined,
           startTime: undefined
-        }
+        },
+        agentId
       };
 
       // Store session first so it's available in event listeners
@@ -340,6 +389,9 @@ export class BrowserSessionManager {
       // Set up network and console logging
       await this.setupNetworkLogging(session);
       await this.setupConsoleLogging(session);
+
+      // Set up network domain blocking based on browser profile settings
+      await this.setupNetworkBlocking(session, browserProfile);
 
       // Profile validation not needed - Playwright manages all profile data internally
 
@@ -527,6 +579,59 @@ export class BrowserSessionManager {
     });
   }
 
+  private async setupNetworkBlocking(session: BrowserSession, browserProfile?: BrowserProfile | null): Promise<void> {
+    const { context, sessionId } = session;
+
+    // Get security settings from browser profile
+    const securitySettings = browserProfile?.settings?.securitySettings;
+    if (!securitySettings?.allowedOrigins?.length) {
+      console.log(`🔓 [BrowserSessionManager] No domain restrictions for session: ${sessionId} (allowing all domains)`);
+      return; // No restrictions needed
+    }
+
+    const allowedOrigins = securitySettings.allowedOrigins;
+    console.log(`🔒 [BrowserSessionManager] Setting up domain blocking for session: ${sessionId}`);
+    console.log(`   Allowed domains: ${allowedOrigins.join(', ')}`);
+
+    // Set up route interception at context level (affects all pages in this session)
+    await context.route('**/*', (route) => {
+      const request = route.request();
+      const url = request.url();
+
+      // Check if domain is allowed
+      if (this.isDomainAllowed(url, allowedOrigins)) {
+        // Allow the request to continue
+        route.continue();
+      } else {
+        // Block the request
+        const domain = new URL(url).hostname;
+        console.log(`🚫 [BrowserSessionManager] Blocked request to unauthorized domain: ${domain} (${request.method()} ${url})`);
+
+        // Log blocked request for security monitoring
+        const currentSession = this.sessions.get(sessionId);
+        if (currentSession) {
+          const blockedLogEntry: NetworkLogEntry = {
+            id: `blocked_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            timestamp: Date.now(),
+            url: url,
+            method: request.method(),
+            requestHeaders: request.headers(),
+            resourceType: request.resourceType(),
+            requestBody: request.postData() || undefined,
+            error: `Blocked by domain policy - ${domain} not in allowed origins`,
+            status: 0 // Indicate blocked request
+          };
+          this.addNetworkLog(currentSession, blockedLogEntry);
+        }
+
+        // Abort the request
+        route.abort();
+      }
+    });
+
+    console.log(`✅ [BrowserSessionManager] Network domain blocking active for session: ${sessionId}`);
+  }
+
   getSession(sessionId: string = this.defaultSessionId): BrowserSession | undefined {
     return this.sessions.get(sessionId);
   }
@@ -546,8 +651,11 @@ export class BrowserSessionManager {
         this.sessions.delete(sessionId);
         this.sessionPorts.delete(sessionId);
 
-        // Clean up session profile directory
-        const sessionDir = path.join(os.tmpdir(), 'browser-sessions', sessionId);
+        // Clean up session profile directory using agentId from session
+        const agentId = session.agentId;
+        const sessionDir = agentId
+          ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
+          : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
         if (fs.existsSync(sessionDir)) {
           try {
             await fs.promises.rm(sessionDir, { recursive: true, force: true });
@@ -558,7 +666,7 @@ export class BrowserSessionManager {
         }
 
         // Clean up browser session capture folder
-        const sessionCaptureFolder = this.getSessionFolderPath(sessionId);
+        const sessionCaptureFolder = this.getSessionFolderPath(sessionId, agentId);
         if (fs.existsSync(sessionCaptureFolder)) {
           try {
             await fs.promises.rm(sessionCaptureFolder, { recursive: true, force: true });

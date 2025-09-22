@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseTool, BaseToolImplementation } from '../../base-tool.interface';
+import { BaseTool } from '../../base-tool';
 import { AppleTool, AppleScriptContext, AppleScriptResult } from './types';
 import { ERROR_MESSAGES, EXECUTION_TIMEOUTS } from './constants';
 import { exec } from 'child_process';
@@ -10,7 +10,7 @@ const execAsync = promisify(exec);
 /**
  * Base class for Apple Script tools providing common functionality
  */
-export abstract class BaseAppleTool extends BaseToolImplementation implements AppleTool {
+export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   // Abstract getters that each tool must implement
   abstract get id(): string;
   abstract get name(): string;

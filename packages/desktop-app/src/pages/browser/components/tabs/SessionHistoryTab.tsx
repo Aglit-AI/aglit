@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock, Globe } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
+import api from '../../../../hooks/api';
 
 interface BrowserProfile {
   id: string;
@@ -8,6 +9,15 @@ interface BrowserProfile {
   isActive: boolean;
   lastUsed?: string;
   createdAt: string;
+}
+
+interface SessionHistoryEntry {
+  id: string;
+  status: 'active' | 'completed';
+  startTime: string;
+  url: string;
+  duration: string;
+  profileId: string;
 }
 
 interface SessionHistoryTabProps {
@@ -29,23 +39,76 @@ function formatRelativeTime(dateString: string): string {
 }
 
 export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
-  // Mock session data - in a real implementation, this would come from the backend
-  const sessions = [
-    ...(item.isActive ? [{
-      id: 'current',
-      status: 'active' as const,
-      startTime: new Date().toISOString(),
-      url: 'https://example.com',
-      duration: 'Current session'
-    }] : []),
-    ...(item.lastUsed ? [{
-      id: 'last',
-      status: 'completed' as const,
-      startTime: item.lastUsed,
-      url: 'https://google.com',
-      duration: '2h 15m'
-    }] : [])
-  ];
+  const [sessions, setSessions] = useState<SessionHistoryEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadSessionHistory();
+  }, [item.id, item.isActive]); // Reload when profile changes or becomes active
+
+  const loadSessionHistory = async () => {
+    try {
+      setLoading(true);
+
+      // Try to get real browser session data from the browser service
+      try {
+        const response = await api.call<{ sessions: any[] }>({
+          method: 'GET',
+          path: `/browser-profiles/${item.id}/sessions`
+        });
+
+        if (response.sessions) {
+          const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => ({
+            id: session.sessionId || session.id,
+            status: session.isActive ? 'active' : 'completed',
+            startTime: session.createdAt || session.startTime,
+            url: session.currentUrl || session.url || 'https://google.com',
+            duration: session.isActive ? 'Current session' : 'Completed',
+            profileId: item.id
+          }));
+
+          setSessions(sessionEntries);
+          return;
+        }
+      } catch (error) {
+        console.log('Browser session endpoint not available, using fallback data');
+      }
+
+      // Fallback: create session entries based on profile state
+      const sessionEntries: SessionHistoryEntry[] = [];
+
+      // Add active session if profile is active
+      if (item.isActive) {
+        sessionEntries.push({
+          id: `${item.id}-current`,
+          status: 'active',
+          startTime: item.lastUsed || new Date().toISOString(),
+          url: 'https://google.com', // Default URL from launch
+          duration: 'Active session',
+          profileId: item.id
+        });
+      }
+
+      // Add last used session if available and profile is not currently active
+      if (item.lastUsed && !item.isActive) {
+        sessionEntries.push({
+          id: `${item.id}-last`,
+          status: 'completed',
+          startTime: item.lastUsed,
+          url: 'Previously visited site',
+          duration: 'Session completed',
+          profileId: item.id
+        });
+      }
+
+      setSessions(sessionEntries);
+    } catch (error) {
+      console.error('Failed to load session history:', error);
+      setSessions([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div className={typography.container}>
@@ -56,7 +119,12 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             Session History
           </h3>
 
-          {sessions.length === 0 ? (
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="w-5 h-5 border-2 border-purple-500 border-t-transparent rounded-full animate-spin"></div>
+              <span className="ml-2 text-neutral-600 dark:text-neutral-400">Loading sessions...</span>
+            </div>
+          ) : sessions.length === 0 ? (
             <div className={typography.emptyState.container}>
               <Clock className={typography.emptyState.icon} />
               <h4 className={typography.emptyState.title}>
@@ -100,7 +168,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                       <div className={`${typography.small} mt-1`}>
                         Started {formatRelativeTime(session.startTime)}
                       </div>
-                      <div className={`${typography.codeInline} mt-1`}>
+                      <div className="mt-1 text-sm text-blue-600 dark:text-blue-400 font-mono">
                         {session.url}
                       </div>
                     </div>
