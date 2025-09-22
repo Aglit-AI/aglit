@@ -304,16 +304,8 @@ async function handleRefreshToken(req: any, res: any, refresh_token: string, cli
   const newAccessToken = crypto.randomBytes(32).toString('hex');
   const newRefreshToken = crypto.randomBytes(32).toString('hex');
 
-  // Build audience for the new token
-  const baseUrl = req.get('host') || 'localhost:8081';
-  const audience = [
-    `${req.protocol || 'http'}://${baseUrl}/mcp`,
-    `${req.protocol || 'http'}://${baseUrl}/tools`,
-    `${req.protocol || 'http'}://${baseUrl}/`
-  ];
-  if (refreshData.resource) {
-    audience.push(refreshData.resource);
-  }
+  // Build audience for the new token - only use resource if provided
+  const audience = refreshData.resource ? [refreshData.resource] : [];
 
   const tokenData: AccessToken = {
     token: newAccessToken,
@@ -2146,19 +2138,9 @@ export async function createMCPHttpRouter(config: MCPRouterConfig) {
       const refreshToken = crypto.randomBytes(32).toString('hex');
 
       // Build audience array for token validation (RFC 8707)
-      const audience: string[] = [];
+      // Only use resource parameter if provided, otherwise omit audience for maximum flexibility
       const finalResource = resource || codeData.resource;
-      if (finalResource) {
-        audience.push(finalResource);
-      }
-      // Always include the agent's MCP endpoints as audience
-      const baseUrl = req.get('host') || 'localhost:8081';
-      const mcpEndpoint = `${req.protocol || 'http'}://${baseUrl}/mcp`;
-      const toolsEndpoint = `${req.protocol || 'http'}://${baseUrl}/tools`;
-      const rootEndpoint = `${req.protocol || 'http'}://${baseUrl}/`;
-      audience.push(mcpEndpoint);
-      audience.push(toolsEndpoint);
-      audience.push(rootEndpoint);
+      const audience = finalResource ? [finalResource] : [];
 
       const tokenData: AccessToken = {
         token: accessToken,
