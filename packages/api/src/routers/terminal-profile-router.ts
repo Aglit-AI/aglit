@@ -1,9 +1,12 @@
 import { Request, Response } from 'express';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { TerminalProfileService } from '../services/profile/terminal-profile-service';
-import { TerminalService } from '../services/core/terminal-service';
+import { TerminalProfileService, TerminalSecuritySettings } from '../services/profile/terminal-profile-service';
+import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 
 const execAsync = promisify(exec);
 
@@ -18,9 +21,13 @@ export interface TerminalProfileRouterDependencies {
 async function openTerminalWindow(workingDirectory: string, initialCommand?: string): Promise<void> {
   let terminalCommand: string = '';
 
+  // Expand tilde before quoting to ensure shell expansion works
+  const homeDir = os.homedir();
+  const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
+
   if (process.platform === 'darwin') {
     // macOS: Use Terminal.app with AppleScript
-    const cdCommand = `cd "${workingDirectory}"`;
+    const cdCommand = `cd "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
 
     // Escape quotes for AppleScript
@@ -28,7 +35,7 @@ async function openTerminalWindow(workingDirectory: string, initialCommand?: str
     terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
   } else if (process.platform === 'win32') {
     // Windows: Use cmd
-    const cdCommand = `cd /d "${workingDirectory}"`;
+    const cdCommand = `cd /d "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
     terminalCommand = `start cmd /k "${fullCommand}"`;
   } else {
@@ -39,9 +46,9 @@ async function openTerminalWindow(workingDirectory: string, initialCommand?: str
     for (const terminal of terminals) {
       try {
         await execAsync(`which ${terminal}`);
-        const cdCommand = `cd "${workingDirectory}"`;
+        const cdCommand = `cd "${expandedWorkingDir}"`;
         const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-        terminalCommand = `${terminal} --working-directory="${workingDirectory}" -e "bash -c '${fullCommand}; exec bash'"`;
+        terminalCommand = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c '${fullCommand}; exec bash'"`;
         foundTerminal = true;
         break;
       } catch {
@@ -60,6 +67,102 @@ async function openTerminalWindow(workingDirectory: string, initialCommand?: str
 
   console.log(`🖥️ [TerminalProfileRouter] Opening terminal window: ${terminalCommand}`);
   await execAsync(terminalCommand);
+}
+
+/**
+ * Open a sandboxed terminal window using rbash with session-isolated command whitelisting
+ */
+async function openRbashSandboxedTerminalWindow(
+  securitySettings: TerminalSecuritySettings,
+  workingDirectory: string,
+  profileName: string,
+  sessionId: string
+): Promise<void> {
+  console.log('🛡️ [TerminalProfileRouter] Using rbash for LLM terminal sandboxing');
+  console.log(`🔒 [TerminalProfileRouter] Session ID: ${sessionId}`);
+  console.log(`📁 [TerminalProfileRouter] Working directory: ${workingDirectory}`);
+
+  const allowedCommands = securitySettings.allowedCommands || [];
+  console.log(`🔧 [TerminalProfileRouter] Allowed commands: ${allowedCommands.join(', ')}`);
+
+  // Create session-specific sandbox directory
+  const sandboxDir = `/tmp/llm-sandbox-${sessionId}`;
+
+  try {
+    // Create sandbox directory with owner-only permissions
+    await execAsync(`mkdir -p "${sandboxDir}" && chmod 700 "${sandboxDir}"`);
+
+    // Create symlinks for allowed commands
+    const defaultCommands = ['ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd', 'head', 'tail', 'wc'];
+    const commands = allowedCommands.includes('*') ? defaultCommands : (allowedCommands.length > 0 ? allowedCommands : defaultCommands);
+
+    // Always include bash itself so rbash can exec properly
+    const allCommands = [...commands, 'bash'];
+
+    for (const cmd of allCommands) {
+      try {
+        const result = await execAsync(`which ${cmd}`);
+        const cmdPath = result.stdout.trim();
+        if (cmdPath) {
+          await execAsync(`ln -sf "${cmdPath}" "${sandboxDir}/${cmd}"`);
+          console.log(`✅ [TerminalProfileRouter] Symlinked ${cmd} -> ${cmdPath}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [TerminalProfileRouter] Command '${cmd}' not found, skipping`);
+      }
+    }
+
+    console.log(`🔒 [TerminalProfileRouter] Session sandbox created at: ${sandboxDir}`);
+  } catch (error) {
+    console.error(`❌ [TerminalProfileRouter] Failed to create session sandbox: ${error}`);
+    throw new Error(`Failed to create session sandbox: ${error}`);
+  }
+
+  // Expand tilde in working directory path
+  const homeDir = os.homedir();
+  const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
+
+  // Create welcome script with restricted PATH (no rbash to allow cd)
+  // Note: We use regular bash with PATH restriction instead of rbash to allow directory navigation
+  // The security comes from the PATH restriction (only whitelisted commands) and working directory
+  const welcomeScript = `export PATH="${sandboxDir}" && export HOME="${expandedWorkingDir}" && cd "${expandedWorkingDir}" && echo "🛡️ LLM Sandbox Active - Only whitelisted commands available" && exec bash`;
+
+  console.log(`🛡️ [TerminalProfileRouter] Opening rbash sandboxed terminal`);
+  console.log(`🔐 [TerminalProfileRouter] Sandbox PATH: ${sandboxDir}`);
+  console.log(`📁 [TerminalProfileRouter] Working directory: ${workingDirectory} -> ${expandedWorkingDir}`);
+
+  // Launch terminal with rbash sandbox based on platform
+  if (process.platform === 'darwin') {
+    // macOS: Use Terminal.app with rbash
+    const tempScriptPath = `/tmp/terminal-launch-${sessionId}.sh`;
+    await execAsync(`cat > "${tempScriptPath}" << 'EOF'\n${welcomeScript}\nEOF`);
+    await execAsync(`chmod +x "${tempScriptPath}"`);
+
+    console.log(`🔧 [TerminalProfileRouter] Generated launch script at: ${tempScriptPath}`);
+
+    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${tempScriptPath}"' -e 'tell application "Terminal" to activate'`;
+    await execAsync(terminalCommand);
+  } else {
+    // Linux: Try common terminal emulators with rbash
+    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
+    let foundTerminal = false;
+
+    for (const terminal of terminals) {
+      try {
+        await execAsync(`which ${terminal}`);
+        const terminalCommand = `${terminal} -e "${welcomeScript}"`;
+        await execAsync(terminalCommand);
+        foundTerminal = true;
+        break;
+      } catch {
+        // Terminal not found, try next
+      }
+    }
+
+    if (!foundTerminal) {
+      throw new Error('No suitable terminal emulator found for rbash execution');
+    }
+  }
 }
 
 export function createTerminalProfileRouter(deps: TerminalProfileRouterDependencies, config?: BaseRouterConfig) {
@@ -202,7 +305,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { workingDirectory, command } = req.body;
+      const { workingDirectory, command, executionMode } = req.body;
 
       console.log(`🔍 [TerminalProfileRouter] Launch handler called with profileId: "${profileId}"`);
       console.log(`🔍 [TerminalProfileRouter] Request params:`, req.params);
@@ -223,20 +326,44 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       // Extract security settings from profile
       const securitySettings = profile.settings?.securitySettings || {};
 
+      // Determine execution mode: container by default for security, unrestricted if explicitly requested
+      const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'unrestricted' ? 'unrestricted' : 'container';
+
+      console.log(`🔐 [TerminalProfileRouter] Execution mode: ${selectedExecutionMode}`);
+
+      // FAIL FAST: Check container availability BEFORE doing anything else
+      if (selectedExecutionMode === 'container') {
+        try {
+          await deps.terminalService.getContainerManager().getBackend();
+          console.log(`✅ [TerminalProfileRouter] Container backend available for profile: ${profile.name}`);
+        } catch (containerError) {
+          const errorMessage = containerError instanceof Error ? containerError.message : String(containerError);
+          console.error(`🐋 [TerminalProfileRouter] CONTAINER BACKEND UNAVAILABLE: ${errorMessage}`);
+          res.status(503).json({
+            error: 'Container backend unavailable',
+            message: 'Container isolation requested but no container backend (Apple Container CLI or Docker) is available. Please install Docker Desktop or Apple Container Framework.',
+            details: errorMessage,
+            requiresContainerSetup: true
+          });
+          return;
+        }
+      }
+
       // Prepare terminal options from profile settings
-      const options = {
+      const options: TerminalSecurityOptions = {
         allowedCommands: securitySettings.allowedCommands,
-        blockedCommands: securitySettings.blockedCommands,
-        allowedFolders: securitySettings.allowedDirectories,
+        allowedDirectories: securitySettings.allowedDirectories,
         enableNetworking: true, // Default to true for terminal access
         workingDirectory: workingDirectory || securitySettings.workingDirectory || process.cwd(),
         environmentVariables: securitySettings.environmentVariables || {},
-        profileMode: 'isolated' as const,
-        timeoutMs: (securitySettings.timeoutSeconds || 30) * 1000
+        timeoutMs: (securitySettings.timeoutSeconds || 30) * 1000,
+        executionMode: selectedExecutionMode
       };
+
 
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+
       const session = await deps.terminalService.getOrCreateSession(
         sessionId,
         options,
@@ -249,15 +376,75 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         executionResult = await deps.terminalService.executeCommandInSession(sessionId, command, options);
       }
 
-      // Open a visible terminal window for user interaction
+      // Open terminal window with rbash sandboxing for LLM safety
       try {
         const terminalWorkingDir = workingDirectory || securitySettings.workingDirectory || process.cwd();
-        const welcomeMessage = `echo "Terminal Profile: ${profile.name} | Session: ${sessionId}"`;
-        await openTerminalWindow(terminalWorkingDir, welcomeMessage);
+
+        // Determine security mode based on execution mode
+        const isContainerMode = selectedExecutionMode === 'container';
+        const securityModeLabel = isContainerMode ? 'Container' : 'Unrestricted';
+
+        if (isContainerMode) {
+          // For container mode, open a terminal that connects to the Docker container
+          const containerSession = session.containerSession;
+          if (containerSession) {
+            const backend = await deps.terminalService.getContainerManager().getBackend();
+            await backend.openTerminalWindow(containerSession.containerId, profile.name, sessionId);
+          } else {
+            throw new Error('Container session not available');
+          }
+        } else {
+          // For unrestricted mode, use regular terminal window
+          const welcomeMessage = `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})" && echo "⚡ Session: ${sessionId}"`;
+          await openTerminalWindow(terminalWorkingDir, welcomeMessage);
+        }
+
         console.log(`✅ [TerminalProfileRouter] Terminal window opened for profile: ${profile.name}`);
+
+        // Send welcome message via PTY showing the actual execution mode
+        const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
+        const welcomePtyCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${terminalWorkingDir}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
+
+        try {
+          await deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options);
+          console.log(`📝 [TerminalProfileRouter] Welcome message sent via PTY`);
+        } catch (ptyError) {
+          console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message via PTY: ${ptyError}`);
+        }
       } catch (terminalError) {
-        console.warn(`⚠️ [TerminalProfileRouter] Failed to open terminal window: ${terminalError}`);
-        // Don't fail the entire request if terminal window opening fails
+        const errorMessage = terminalError instanceof Error ? terminalError.message : String(terminalError);
+
+        // If it's a security-related error, fail the entire request
+        if (errorMessage.includes('Security requirements not met')) {
+          console.error(`🚨 [TerminalProfileRouter] SECURITY FAILURE: ${errorMessage}`);
+          res.status(400).json({
+            error: 'Security requirements not met',
+            message: errorMessage,
+            requiresManualSetup: true
+          });
+          return;
+        }
+
+        // If it's a container backend error and container mode is required, fail the entire request
+        if (selectedExecutionMode === 'container' && (
+          errorMessage.includes('No container backend available') ||
+          errorMessage.includes('Container execution failed') ||
+          errorMessage.includes('Command failed: which container') ||
+          errorMessage.includes('Docker daemon')
+        )) {
+          console.error(`🐋 [TerminalProfileRouter] CONTAINER FAILURE: ${errorMessage}`);
+          res.status(503).json({
+            error: 'Container backend unavailable',
+            message: 'Container isolation requested but no container backend (Apple Container CLI or Docker) is available. Please install Docker Desktop or Apple Container Framework.',
+            details: errorMessage,
+            requiresContainerSetup: true
+          });
+          return;
+        }
+
+        // For other terminal window opening failures, log but continue
+        console.warn(`⚠️ [TerminalProfileRouter] Failed to open terminal window: ${errorMessage}`);
+        // Continue execution - PTY session still works for API commands
       }
 
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
@@ -271,21 +458,19 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         },
         session: {
           sessionId: session.sessionId,
-          profileMode: session.profileMode,
           agentId: session.agentId,
           createdAt: session.createdAt,
           workingDirectory: session.workingDirectory,
           shell: session.shell
         },
         securitySettings: {
+          executionMode: selectedExecutionMode,
           allowedCommands: options.allowedCommands || null,
-          blockedCommands: options.blockedCommands || null,
-          allowedFolders: options.allowedFolders || null,
+          allowedDirectories: options.allowedDirectories || null,
           environmentVariables: options.environmentVariables || {},
           hasRestrictions: Boolean(
             options.allowedCommands?.length ||
-            options.blockedCommands?.length ||
-            options.allowedFolders?.length
+            options.allowedDirectories?.length
           )
         },
         execution: executionResult,

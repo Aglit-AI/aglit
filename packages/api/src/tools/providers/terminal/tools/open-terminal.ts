@@ -32,8 +32,8 @@ export class OpenTerminalTool {
         },
         shell: {
           type: 'string',
-          description: 'Optional shell to use (bash, zsh, rbash, etc.). Defaults to profile setting or system shell.',
-          enum: ['bash', 'zsh', 'rbash', 'sh']
+          description: 'Optional shell to use (bash, zsh, etc.). Defaults to profile setting or system shell.',
+          enum: ['bash', 'zsh', 'sh']
         },
         terminalApp: {
           type: 'string',

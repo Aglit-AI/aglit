@@ -104,10 +104,8 @@ export class TerminalSessionManager {
           return securitySettings.shell;
         }
 
-        // Use restricted shell if configured
-        if (securitySettings?.useRestrictedShell) {
-          return 'rbash';
-        }
+        // Use configured shell or default to bash
+        return securitySettings?.shell || 'bash';
       } catch (error) {
         console.warn(`⚠️ [TerminalSessionManager] Failed to get profile shell: ${error}`);
       }

@@ -53,7 +53,7 @@ describe('MCP OAuth Flow E2E Test', () => {
         authorization_endpoint: expect.stringContaining('/oauth/authorize'),
         token_endpoint: expect.stringContaining('/oauth/token'),
         registration_endpoint: expect.stringContaining('/oauth/register'),
-        scopes_supported: ['mcp:read', 'mcp:execute'],
+        scopes_supported: ['mcp:read', 'mcp:execute', 'openid', 'profile', 'email'],
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code'],
         code_challenge_methods_supported: ['S256']
@@ -70,7 +70,7 @@ describe('MCP OAuth Flow E2E Test', () => {
 
       expect(body).toMatchObject({
         resource: expect.stringContaining(TEST_HOST),
-        scopes_supported: ['mcp:read', 'mcp:execute'],
+        scopes_supported: ['mcp:read', 'mcp:execute', 'openid', 'profile', 'email'],
         bearer_methods_supported: ['header'],
         authorization_servers: [expect.stringContaining(TEST_HOST)]
       });

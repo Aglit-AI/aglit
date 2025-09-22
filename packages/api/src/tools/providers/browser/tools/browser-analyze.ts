@@ -91,7 +91,7 @@ export class BrowserAnalyzeTool extends BaseTool {
 
       // Build security options for sandboxed execution
       const securityOptions: TerminalSecurityOptions = {
-        allowedFolders: [sessionFolderPath], // Only allow access to the session data folder
+        allowedDirectories: [sessionFolderPath], // Only allow access to the session data folder
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Essential commands for aglit execution
         timeoutMs: 60000, // 60 second timeout
         enableNetworking: false, // Always disable networking for security

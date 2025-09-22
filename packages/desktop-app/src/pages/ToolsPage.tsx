@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap, FileText, SlidersHorizontal, KeyRound } from 'lucide-react';
+import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap, FileText, SlidersHorizontal, KeyRound, Terminal } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../components/layouts';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
@@ -27,19 +27,19 @@ import {
   validateFormState,
 } from './tools/utils';
 
-type ToolFilter = 'all' | 'code' | 'browser';
+type ToolFilter = 'all' | 'code' | 'browser' | 'terminal';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 // Extend ToolListItem to match BaseListItem interface
 interface ExtendedToolListItem extends ToolListItem, Omit<BaseListItem, 'id' | 'name' | 'description'> {}
 
 const getToolIcon = (tool: ToolListItem) => {
-  if (tool.type === 'browser')
+  if (tool.type === 'browser' || tool.category === 'Browser Automation' || tool.providerId?.includes('browser'))
     return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
+  if (tool.category === 'Terminal' || tool.providerId?.includes('terminal'))
+    return <Terminal className="w-5 h-5 text-green-600" aria-hidden="true" />;
   if (tool.providerId?.includes('google'))
     return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
-  if (tool.providerId?.includes('browser') || tool.providerId?.includes('playwright'))
-    return <Globe className="w-5 h-5 text-orange-600" aria-hidden="true" />;
   if (tool.category === 'system')
     return <Shield className="w-5 h-5 text-purple-600" aria-hidden="true" />;
   if (tool.category === 'agent-builder')
@@ -49,8 +49,10 @@ const getToolIcon = (tool: ToolListItem) => {
 
 const getProviderName = (tool: ToolListItem) => {
   if (tool.providerId?.includes('google')) return 'Google Workspace';
-  if (tool.providerId?.includes('browser') || tool.providerId?.includes('playwright'))
-    return 'Browser Automation';
+  if (tool.category === 'Browser Automation' || tool.providerId?.includes('browser'))
+    return 'Browser';
+  if (tool.category === 'Terminal' || tool.providerId?.includes('terminal'))
+    return 'Terminal';
   if (tool.category === 'system') return 'System Tools';
   if (tool.category === 'agent-builder') return 'Agent Builder';
   return 'User Tool';
@@ -201,9 +203,24 @@ export function ToolsPage() {
     let filtered = [...tools];
 
     if (filter === 'code') {
-      filtered = filtered.filter(tool => (tool.type || 'code') === 'code');
+      filtered = filtered.filter(tool =>
+        (tool.type || 'code') === 'code' &&
+        tool.category !== 'Browser Automation' &&
+        tool.category !== 'Terminal' &&
+        !tool.providerId?.includes('browser') &&
+        !tool.providerId?.includes('terminal')
+      );
     } else if (filter === 'browser') {
-      filtered = filtered.filter(tool => tool.type === 'browser');
+      filtered = filtered.filter(tool =>
+        tool.type === 'browser' ||
+        tool.category === 'Browser Automation' ||
+        tool.providerId?.includes('browser')
+      );
+    } else if (filter === 'terminal') {
+      filtered = filtered.filter(tool =>
+        tool.category === 'Terminal' ||
+        tool.providerId?.includes('terminal')
+      );
     }
 
     const query = searchQuery.trim().toLowerCase();
@@ -222,9 +239,23 @@ export function ToolsPage() {
 
   const counts = useMemo(() => {
     const all = tools.length;
-    const code = tools.filter(tool => (tool.type || 'code') === 'code').length;
-    const browser = tools.filter(tool => tool.type === 'browser').length;
-    return { all, code, browser };
+    const code = tools.filter(tool =>
+      (tool.type || 'code') === 'code' &&
+      tool.category !== 'Browser Automation' &&
+      tool.category !== 'Terminal' &&
+      !tool.providerId?.includes('browser') &&
+      !tool.providerId?.includes('terminal')
+    ).length;
+    const browser = tools.filter(tool =>
+      tool.type === 'browser' ||
+      tool.category === 'Browser Automation' ||
+      tool.providerId?.includes('browser')
+    ).length;
+    const terminal = tools.filter(tool =>
+      tool.category === 'Terminal' ||
+      tool.providerId?.includes('terminal')
+    ).length;
+    return { all, code, browser, terminal };
   }, [tools]);
 
   const hasChanges = useMemo(() => {
@@ -446,6 +477,7 @@ export function ToolsPage() {
     { id: 'all', label: 'All Tools', count: counts.all },
     { id: 'code', label: 'Code', count: counts.code },
     { id: 'browser', label: 'Browser', count: counts.browser },
+    { id: 'terminal', label: 'Terminal', count: counts.terminal },
   ];
 
   // Actions for detail panel

@@ -178,7 +178,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   background-color: #ffffff;
-  color: #171717;
+  color: #171717; /* Dark text for light mode */
   font-feature-settings:
     'liga' 1,
     'kern' 1;
@@ -186,7 +186,37 @@ body {
 
 .dark body {
   background-color: #05070b;
-  color: #fafafa;
+  color: #fafafa; /* Light text for dark mode */
+}
+
+/* Global text color defaults - dark text on light background by default */
+* {
+  color: inherit;
+}
+
+/* Ensure all text elements inherit proper colors */
+p, span, div, label, button, input, textarea, select, option {
+  color: inherit;
+}
+
+/* Override browser defaults that might cause visibility issues */
+button {
+  color: inherit;
+}
+
+input, textarea, select {
+  color: inherit;
+}
+
+/* Specific overrides for form elements */
+input::placeholder,
+textarea::placeholder {
+  color: rgba(107, 114, 128, 0.7); /* Light mode placeholder */
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: rgba(156, 163, 175, 0.7); /* Dark mode placeholder */
 }
 
 .dark {

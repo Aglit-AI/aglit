@@ -33,7 +33,25 @@ export class ApiKeyService {
       const agentApiKeys = await this.storageManager.get<ApiKey[]>(this.DATABASE_NAME, agentId);
       const keys = agentApiKeys || [];
 
-      console.log(`🔑 [ApiKeyService] Found ${keys.length} API keys for agent ${agentId}`);
+      console.log(`🔑 [ApiKeyService] Storage result for agent ${agentId}:`, {
+        rawResult: agentApiKeys ? 'found' : 'null/undefined',
+        resultType: typeof agentApiKeys,
+        isArray: Array.isArray(agentApiKeys),
+        keysCount: keys.length
+      });
+
+      if (keys.length > 0) {
+        console.log(`🔑 [ApiKeyService] Keys summary for agent ${agentId}:`, keys.map(key => ({
+          id: key.id,
+          name: key.name,
+          hasKey: !!key.key,
+          keyLength: key.key?.length,
+          keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none'
+        })));
+      } else {
+        console.log(`🔑 [ApiKeyService] No API keys found in storage for agent ${agentId}`);
+      }
+
       return keys;
     } catch (error) {
       console.error(`❌ [ApiKeyService] Failed to get API keys for agent ${agentId}:`, error);
@@ -149,13 +167,44 @@ export class ApiKeyService {
    */
   async validateApiKey(agentId: string, apiKey: string): Promise<boolean> {
     try {
+      console.log(`🔍 [ApiKeyService] Validating API key for agent: ${agentId}`, {
+        apiKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
+        apiKeyLength: apiKey?.length
+      });
+
       const keys = await this.getApiKeys(agentId);
-      const keyExists = keys.some(key => key.key === apiKey);
+      console.log(`🔍 [ApiKeyService] Found ${keys.length} stored API keys for agent ${agentId}`);
+
+      if (keys.length > 0) {
+        console.log(`🔍 [ApiKeyService] Stored keys info:`, keys.map(key => ({
+          id: key.id,
+          name: key.name,
+          keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
+          keyLength: key.key?.length,
+          createdAt: key.createdAt
+        })));
+      }
+
+      const keyExists = keys.some(key => {
+        const matches = key.key === apiKey;
+        console.log(`🔍 [ApiKeyService] Comparing stored key ${key.id}:`, {
+          storedKeyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
+          providedKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
+          matches
+        });
+        return matches;
+      });
+
+      console.log(`🔍 [ApiKeyService] Validation result for agent ${agentId}:`, {
+        keyExists,
+        totalKeysChecked: keys.length
+      });
 
       if (keyExists) {
         // Update last used timestamp asynchronously
         const keyId = keys.find(key => key.key === apiKey)?.id;
         if (keyId) {
+          console.log(`🔍 [ApiKeyService] Updating last used for key ${keyId}`);
           this.updateLastUsed(agentId, keyId).catch(error =>
             console.warn(`Failed to update last used for key ${keyId}:`, error)
           );

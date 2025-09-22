@@ -49,13 +49,15 @@ npm run type-check
 npm run lint
 ```
 
-### ⚠️ CRITICAL: DO NOT START THE SERVER
-**THE DEVELOPMENT SERVER IS ALWAYS ALREADY RUNNING**
+### ⚠️ CRITICAL: DO NOT START OR RESTART THE SERVER
+**THE DEVELOPMENT SERVER IS ALWAYS ALREADY RUNNING WITH HMR**
 - **NEVER** run `npm run dev`, `npm run dev:web`, or `npm run dev:electron`
 - **NEVER** try to start port 8081 or 5173 - they're persistent
-- **ALWAYS** check logs instead: `node scripts/view-logs.js list` or `node scripts/view-logs.js tail`
+- **NEVER** restart the server - HMR (Hot Module Reloading) automatically applies code changes
+- **ALWAYS** check logs instead: `tail logs/dev-watch/app.log.$(ls logs/dev-watch/app.log.* | sort -V | tail -1 | grep -o '[0-9]*$')` or find the highest numbered log file with `ls -la logs/dev-watch/`
 - **KILL PORTS FIRST**: If needed, use `lsof -ti :8081 | xargs kill -9` and `lsof -ti :5173 | xargs kill -9`
-- Server runs persistently for optimal development experience
+- Server runs persistently for optimal development experience with instant code reloading
+- HMR automatically detects and applies changes without server restarts
 - Starting additional servers causes port conflicts and system instability
 - **Multiple Claude instances**: If running multiple Claude instances, only ONE should manage the dev server
 

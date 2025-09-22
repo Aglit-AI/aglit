@@ -126,33 +126,57 @@ export default {
             const targetHost = registration.mcpServerInfo.trycloudflareUrl.replace(/^https?:\/\//i, '');
 
             if (targetHost) {
-              try {
-                const upstreamUrl = new URL(request.url);
-                upstreamUrl.hostname = targetHost;
-                upstreamUrl.protocol = 'https:';
-                upstreamUrl.port = '';
+              // Retry logic for trycloudflare.com proxy failures
+              const maxRetries = 3;
+              const retryDelays = [500, 1000, 2000]; // Progressive backoff in ms
 
-                const proxiedRequest = new Request(upstreamUrl.toString(), request);
-                const upstreamResponse = await fetch(proxiedRequest, {
-                  redirect: 'manual'
-                });
+              for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                  const upstreamUrl = new URL(request.url);
+                  upstreamUrl.hostname = targetHost;
+                  upstreamUrl.protocol = 'https:';
+                  upstreamUrl.port = '';
 
-                const responseHeaders = new Headers(upstreamResponse.headers);
-                Object.entries(CORS_HEADERS).forEach(([key, value]) => {
-                  responseHeaders.set(key, value);
-                });
+                  const proxiedRequest = new Request(upstreamUrl.toString(), request);
+                  const upstreamResponse = await fetch(proxiedRequest, {
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(10000) // 10 second timeout
+                  });
 
-                return new Response(upstreamResponse.body, {
-                  status: upstreamResponse.status,
-                  statusText: upstreamResponse.statusText,
-                  headers: responseHeaders
-                });
-              } catch (error) {
-                console.error('Proxy error for subdomain:', subdomain, error);
-                return jsonResponse({
-                  error: 'ProxyFailure',
-                  message: error instanceof Error ? error.message : 'Unknown proxy error'
-                }, 502);
+                  // Check if response indicates tunnel is not ready
+                  if (upstreamResponse.status === 530 ||
+                      upstreamResponse.status === 502 ||
+                      upstreamResponse.status === 503) {
+                    throw new Error(`Upstream returned ${upstreamResponse.status}: tunnel not ready`);
+                  }
+
+                  const responseHeaders = new Headers(upstreamResponse.headers);
+                  Object.entries(CORS_HEADERS).forEach(([key, value]) => {
+                    responseHeaders.set(key, value);
+                  });
+
+                  return new Response(upstreamResponse.body, {
+                    status: upstreamResponse.status,
+                    statusText: upstreamResponse.statusText,
+                    headers: responseHeaders
+                  });
+                } catch (error) {
+                  const isLastAttempt = attempt === maxRetries - 1;
+                  console.error(`Proxy attempt ${attempt + 1}/${maxRetries} failed for subdomain:`, subdomain, error);
+
+                  if (isLastAttempt) {
+                    // Final attempt failed, return error
+                    return jsonResponse({
+                      error: 'ProxyFailure',
+                      message: error instanceof Error ? error.message : 'Unknown proxy error',
+                      attempts: maxRetries,
+                      suggestion: 'Tunnel may be starting up, please retry in a few seconds'
+                    }, 502);
+                  }
+
+                  // Wait before retrying
+                  await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
+                }
               }
             }
           }

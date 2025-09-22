@@ -9,6 +9,7 @@
 
 const pino = require('pino');
 const path = require('path');
+const fs = require('fs');
 
 function createLogger(packageName) {
   // Auto-detect package name if not provided
@@ -24,6 +25,25 @@ function createLogger(packageName) {
   }
 
   const logDir = path.join(process.cwd().includes('/packages/') ? '../../logs' : './logs', packageName);
+  const logFile = path.join(logDir, 'app.log');
+
+  // Ensure log directory exists
+  if (!fs.existsSync(logDir)) {
+    fs.mkdirSync(logDir, { recursive: true });
+  }
+
+  // Simple rotation: if current log > 10MB, rotate it before starting
+  try {
+    const stats = fs.statSync(logFile);
+    if (stats.size > 10 * 1024 * 1024) { // 10MB
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const rotatedFile = path.join(logDir, `app.log.${timestamp}`);
+      fs.renameSync(logFile, rotatedFile);
+      console.log(`📁 Rotated log: ${rotatedFile}`);
+    }
+  } catch (err) {
+    // File doesn't exist yet, which is fine
+  }
 
   return pino({
     name: packageName,
@@ -42,14 +62,11 @@ function createLogger(packageName) {
         }
       },
       {
-        // File logging with rotation
-        target: 'pino-roll',
+        // File logging - writes immediately to current app.log
+        target: 'pino/file',
         level: 'debug',
         options: {
-          file: path.join(logDir, 'app.log'),
-          frequency: 'daily',   // Rotate daily
-          size: '10m',          // Rotate at 10MB
-          mkdir: true,          // Create directory if missing
+          destination: logFile,
         }
       }
     ]

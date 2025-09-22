@@ -88,7 +88,7 @@ export class TerminalFileAndFolderAnalysisTool {
 
               // Build security options from terminal profile exactly as configured
               securityOptions = {
-                allowedFolders: security.allowedDirectories ? [...security.allowedDirectories] : undefined,
+                allowedDirectories: security.allowedDirectories ? [...security.allowedDirectories] : undefined,
                 allowedCommands: [
                   'aglit', 'node', 'bash', 'sh', // Required for aglit execution
                   ...(security.allowedCommands || []) // Add profile allowed commands
