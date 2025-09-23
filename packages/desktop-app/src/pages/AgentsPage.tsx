@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { BarChart3, Clock, Edit2, HardDrive, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
@@ -20,7 +20,7 @@ import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
 import { API_CONFIG } from '../config/api';
 import api from '../hooks/api';
-import { useCreateAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import { useAgents, useCreateAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
 import { useGemini } from '../hooks/useGemini';
 import {
@@ -142,7 +142,11 @@ export function AgentsPage() {
   // Agent creation modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
-  // Agent creation mutation
+  // Ref for auto-scrolling to newly created agents
+  const agentListRef = useRef<HTMLDivElement>(null);
+
+  // Agent data fetching and creation
+  const { data: backendAgents, isLoading: agentsLoading, error: agentsError } = useAgents();
   const createAgentMutation = useCreateAgent();
 
   // Get additional methods from the store
@@ -162,13 +166,14 @@ export function AgentsPage() {
       organization: 0,
     };
 
-    agents.forEach(agent => {
+    const agentsToCount = backendAgents || [];
+    agentsToCount.forEach(agent => {
       const scope = agent.scope || 'local';
       counts[scope]++;
     });
 
     return counts;
-  }, [agents]);
+  }, [backendAgents]);
 
   // Define agent scope pills with counts
   const agentScopePills = [
@@ -180,8 +185,9 @@ export function AgentsPage() {
 
   // Filter agents based on active tab, user permissions, and search query
   const filteredAgents = useMemo(() => {
+    const agentsToFilter = backendAgents || [];
     const scopeToFilter: AgentScope = activeAgentTab as AgentScope;
-    let filtered = agents.filter(agent => (agent.scope || 'local') === scopeToFilter);
+    let filtered = agentsToFilter.filter(agent => (agent.scope || 'local') === scopeToFilter);
 
     // Apply search filter
     if (searchQuery.trim()) {
@@ -201,7 +207,7 @@ export function AgentsPage() {
     }
 
     return filtered;
-  }, [agents, activeAgentTab, searchQuery]);
+  }, [backendAgents, activeAgentTab, searchQuery]);
 
   // Check if user has full access to current tab (not just promotional access)
   const hasFullTabAccess = useMemo(() => {
@@ -212,7 +218,7 @@ export function AgentsPage() {
     return false;
   }, [activeAgentTab, subscription]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const current = agents.find(a => a.id === currentAgentId) || null;
+  const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
   const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
@@ -776,7 +782,7 @@ export function AgentsPage() {
       id: 'publish',
       label: current?.remoteAccessEnabled ? 'Published' : 'Publish',
       variant: 'primary',
-      size: 'lg',
+      size: 'md',
       icon: <Upload size={16} />,
       onClick: () => setShowPublishModal(true)
     }
@@ -838,8 +844,26 @@ export function AgentsPage() {
             </div>
             <GradientButton
               onClick={() => {
-                const newAgent = createAgent(undefined, activeAgentTab as AgentScope);
-                setCurrentAgent(newAgent.id);
+                createAgentMutation.mutate({
+                  name: 'New Agent',
+                  systemPrompt: 'You are a helpful AI assistant.',
+                  toolIds: [],
+                }, {
+                  onSuccess: (newAgent) => {
+                    setCurrentAgent(newAgent.id);
+
+                    // Auto-scroll to the new agent after a short delay to allow for re-render
+                    setTimeout(() => {
+                      const agentElement = document.querySelector(`[data-agent-id="${newAgent.id}"]`);
+                      if (agentElement) {
+                        agentElement.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest'
+                        });
+                      }
+                    }, 300);
+                  }
+                });
               }}
               variant="subtle"
               className=""
@@ -912,6 +936,7 @@ export function AgentsPage() {
                   return (
                     <div key={agent.id}>
                       <div
+                        data-agent-id={agent.id}
                         className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
                           isSelected
                             ? 'sidebar-selected text-white shadow-lg'

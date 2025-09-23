@@ -59,7 +59,7 @@ export function useCreateAgent() {
   return useMutation({
     mutationFn: async (agentData: {
       name: string;
-      description: string;
+      systemPrompt: string;
       toolIds?: string[];
       model?: string;
     }): Promise<AgentConfig> => {

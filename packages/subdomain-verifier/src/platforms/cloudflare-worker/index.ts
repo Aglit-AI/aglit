@@ -108,12 +108,6 @@ async function parseJSON(request: Request): Promise<any> {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      // Handle CORS preflight
-      const corsResponse = handleCORS(request);
-      if (corsResponse) {
-        return corsResponse;
-      }
-
       // Initialize storage and service
       const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_REGISTRY');
       const verificationService = new VerificationService(storage, {
@@ -207,6 +201,7 @@ export default {
           }
         }
       }
+
 
       // Health check endpoint
       if (path === '/health' && method === 'GET') {

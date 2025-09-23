@@ -400,14 +400,13 @@ export class AgentManagementService {
       cleanupInterval: 600000 // 10 minutes cleanup interval
     });
 
-    // Load existing data from storage (async initialization)
-    this.initializeAsync();
+    // Note: initializeAsync() must be called explicitly after construction
 
     // Initialize version history for default agents
     this.initializeDefaultAgentVersions().catch(err => console.error('Failed to initialize default agent versions:', err));
   }
 
-  private async initializeAsync(): Promise<void> {
+  async initializeAsync(): Promise<void> {
     await this.loadAgentsFromDisk();
     await this.loadVersionsFromDisk();
   }
