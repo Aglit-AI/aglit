@@ -43,6 +43,8 @@ export interface RemoteAccessMapping {
   createdAt: string;
   updatedAt: string;
   lastUsed?: string;
+  // Agent-specific Express app configuration
+  expressPort?: number;  // Port for agent's dedicated Express app
 }
 
 export interface TunnelInfo {
@@ -117,6 +119,10 @@ export class RemoteAccessService extends EventEmitter {
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
 
+  // Agent-specific Express app management
+  private agentExpressApps: Map<string, any> = new Map(); // agentId -> Express app instance
+  private nextAvailablePort: number = 49117; // Start from 49117 to avoid conflicts
+
 
   constructor(
     @inject('StorageManager') private storageManager: StorageManager,
@@ -180,9 +186,14 @@ export class RemoteAccessService extends EventEmitter {
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
       this.enabledAgents.add(agentId);
 
-      // Step 5: Store mapping and register with status service
+      // Step 5: Start agent-specific Express app with OAuth configuration
+      const subdomainUrl = `https://${domain}`;
+      const expressPort = await this.startAgentExpressApp(agentId, subdomainUrl);
+      mapping.expressPort = expressPort;
+
+      // Step 6: Store mapping and register with status service
       await this.saveMapping(mapping);
-      console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain}`);
+      console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain} (Express port: ${expressPort})`);
 
       // Register agent with status service for heartbeat monitoring
       if (this.agentStatusService) {
@@ -231,6 +242,9 @@ export class RemoteAccessService extends EventEmitter {
       this.enabledAgents.delete(agentId);
       this.stopAgentHeartbeat(agentId);
 
+      // Stop the agent-specific Express app
+      await this.stopAgentExpressApp(agentId);
+
       // Stop the agent-specific tunnel
       console.log(`🛑 [RemoteAccess] Stopping tunnel for agent: ${agentId}`);
       void this.cleanupAgentTunnel(agentId);
@@ -268,6 +282,290 @@ export class RemoteAccessService extends EventEmitter {
   async getRemoteAccessMapping(agentId: string): Promise<RemoteAccessMapping | null> {
     const mappings = await this.readMappings();
     return mappings.find(m => m.agentId === agentId) || null;
+  }
+
+  /**
+   * Get stable subdomain URL directly from agent ID
+   */
+  async getSubdomainURLFromAgentId(agentId: string): Promise<string> {
+    try {
+      // Get the remote access mapping for this agent
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping?.subdomainHash) {
+        const stableUrl = `https://${mapping.subdomainHash}.aglit.ai`;
+        console.log(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
+        return stableUrl;
+      }
+
+      // No stable subdomain available
+      console.log(`⚠️ [StableSubdomain] No stable subdomain for ${agentId}`);
+      throw new Error(`No stable subdomain found for agent ${agentId}`);
+
+    } catch (error) {
+      console.error(`❌ [StableSubdomain] Error resolving stable subdomain for ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get stable subdomain URL for a request (used by OAuth and MCP routing)
+   */
+  async getStableSubdomainUrl(req: any): Promise<string> {
+    try {
+      // Try to resolve agent ID from various request sources
+      let agentId = req.agentId || req.params?.agentId || req.body?.agentId;
+
+      // If no direct agentId, try to extract from URL path
+      if (!agentId && req.path) {
+        const pathMatch = req.path.match(/\/([^\/]+)/);
+        if (pathMatch) {
+          agentId = pathMatch[1];
+        }
+      }
+
+      // If no agentId found, try to extract from request URL or hostname
+      if (!agentId && req.get) {
+        const host = req.get('host') || req.get('x-forwarded-host') || req.hostname;
+        if (host && host.includes('.aglit.ai')) {
+          // Extract subdomain from stable domain
+          const subdomain = host.split('.aglit.ai')[0];
+          if (subdomain) {
+            // Find agent by subdomain hash
+            const mappings = await this.readMappings();
+            const mapping = mappings.find(m => m.subdomainHash === subdomain);
+            if (mapping) {
+              agentId = mapping.agentId;
+            }
+          }
+        }
+      }
+
+      if (!agentId) {
+        throw new Error('Unable to resolve agent ID from request');
+      }
+
+      // Get the remote access mapping for this agent
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping?.subdomainHash) {
+        const stableUrl = `https://${mapping.subdomainHash}.aglit.ai`;
+        console.log(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
+        return stableUrl;
+      }
+
+      // Fallback to current host
+      const fallbackHost = req.get?.('host') || req.hostname || 'localhost:8081';
+      const fallbackUrl = `https://${fallbackHost}`;
+      console.log(`⚠️ [StableSubdomain] No stable subdomain for ${agentId}, using fallback: ${fallbackUrl}`);
+      return fallbackUrl;
+
+    } catch (error) {
+      console.error(`❌ [StableSubdomain] Error resolving stable subdomain:`, error);
+
+      // Final fallback to current host
+      const fallbackHost = req.get?.('host') || req.hostname || 'localhost:8081';
+      const fallbackUrl = `https://${fallbackHost}`;
+      console.log(`🔄 [StableSubdomain] Using final fallback: ${fallbackUrl}`);
+      return fallbackUrl;
+    }
+  }
+
+  /**
+   * Find next available port starting from a given port
+   */
+  private async findAvailablePort(startPort: number = 49117): Promise<number> {
+    const net = require('net');
+
+    const isPortAvailable = (port: number): Promise<boolean> => {
+      return new Promise((resolve) => {
+        const server = net.createServer();
+        server.listen(port, () => {
+          server.once('close', () => resolve(true));
+          server.close();
+        });
+        server.on('error', () => resolve(false));
+      });
+    };
+
+    let port = startPort;
+    while (port < 65535) {
+      if (await isPortAvailable(port)) {
+        console.log(`🔍 [Port] Found available port: ${port}`);
+        return port;
+      }
+      port++;
+    }
+    throw new Error('No available ports found');
+  }
+
+  /**
+   * Start agent-specific Express app with OAuth configuration
+   */
+  private async startAgentExpressApp(agentId: string, subdomainUrl: string): Promise<number> {
+    try {
+      console.log(`🚀 [Agent Express] Starting Express app for agent: ${agentId} (subdomain: ${subdomainUrl})`);
+
+      // Check if app already exists
+      if (this.agentExpressApps.has(agentId)) {
+        console.log(`⚠️ [Agent Express] Express app already exists for agent: ${agentId}`);
+        const mapping = await this.getRemoteAccessMapping(agentId);
+        return mapping?.expressPort || this.nextAvailablePort;
+      }
+
+      // Import required modules
+      const express = require('express');
+      const cors = require('cors');
+      const helmet = require('helmet');
+      const { container } = await import('tsyringe');
+      const { createMCPHttpRouter } = await import('../../routers/mcp-http-router');
+      const { ApiKeyOAuthProvider } = await import('../auth/api-key-oauth-provider');
+      const { mcpAuthRouter } = await import('@modelcontextprotocol/sdk/server/auth/router.js');
+
+      // Create Express app for this agent
+      const app = express();
+      const port = await this.findAvailablePort(this.nextAvailablePort);
+      // Update next available port for efficiency
+      this.nextAvailablePort = port + 1;
+
+      // Add agent-specific request logging middleware (before all other middleware)
+      app.use((req: any, res: any, next: any) => {
+        const timestamp = new Date().toISOString();
+        const requestId = Math.random().toString(36).substr(2, 9);
+
+        console.log(`🌐 [Agent Express] [${agentId}:${port}] [${requestId}] ${req.method} ${req.url}`);
+        console.log(`🌐 [Agent Express] [${agentId}:${port}] [${requestId}] Headers:`, {
+          host: req.get('host'),
+          'user-agent': req.get('user-agent'),
+          'content-type': req.get('content-type'),
+          authorization: req.get('authorization') ? `Bearer ${req.get('authorization').slice(7, 20)}...` : 'none',
+          origin: req.get('origin'),
+          referer: req.get('referer')
+        });
+
+        req.agentId = agentId; // Ensure agentId is available for downstream middleware
+        req.requestId = requestId;
+        req.agentPort = port;
+
+        // Track response
+        const startTime = Date.now();
+        const originalSend = res.send;
+        const originalJson = res.json;
+
+        res.send = function(data: any) {
+          const duration = Date.now() - startTime;
+          console.log(`🌐 [Agent Express] [${agentId}:${port}] [${requestId}] Response sent - ${res.statusCode} (${duration}ms)`);
+          return originalSend.call(this, data);
+        };
+
+        res.json = function(data: any) {
+          const duration = Date.now() - startTime;
+          console.log(`🌐 [Agent Express] [${agentId}:${port}] [${requestId}] JSON response - ${res.statusCode} (${duration}ms)`);
+          return originalJson.call(this, data);
+        };
+
+        next();
+      });
+
+      // Basic middleware
+      app.use(helmet({ contentSecurityPolicy: false, frameguard: false }));
+      app.use(cors({ origin: '*', credentials: true }));
+      app.use(express.json({ limit: '50mb' }));
+      app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+      // Create agent-specific OAuth provider
+      const apiKeyService = container.resolve('ApiKeyService') as any;
+      const dynamicClientRegistry = container.resolve('DynamicClientRegistry') as any;
+      const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry);
+
+      // Create OAuth router with agent's specific subdomain URL
+      const authHandler = mcpAuthRouter({
+        provider: oauthProvider,
+        issuerUrl: new URL(subdomainUrl),
+        scopesSupported: ['mcp:read', 'mcp:execute'],
+        resourceName: `${agentId} MCP Server`,
+        authorizationOptions: { rateLimit: false },
+        tokenOptions: { rateLimit: false },
+        revocationOptions: { rateLimit: false },
+        clientRegistrationOptions: { rateLimit: false }
+      });
+
+      // Mount OAuth handler
+      app.use('/', authHandler);
+      console.log(`✅ [Agent Express] OAuth handler mounted for ${agentId} with issuer: ${subdomainUrl}`);
+
+      // Create agent-specific MCP router
+      const chatService = container.resolve('ChatService') as any;
+      const mcpRouter = await createMCPHttpRouter({
+        chatService,
+        enableToolExecution: true
+      });
+
+      // Mount MCP router
+      app.use('/', mcpRouter);
+      console.log(`✅ [Agent Express] MCP router mounted for agent: ${agentId}`);
+
+      // Start the server
+      const server = app.listen(port, '127.0.0.1', () => {
+        console.log(`🚀 [Agent Express] Agent ${agentId} running on http://127.0.0.1:${port}`);
+      });
+
+      // Store the app instance
+      this.agentExpressApps.set(agentId, { app, server, port });
+
+      // Update the mapping with the port
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping) {
+        mapping.expressPort = port;
+        mapping.updatedAt = new Date().toISOString();
+        await this.saveMapping(mapping);
+        console.log(`💾 [Agent Express] Updated mapping for ${agentId} with port ${port}`);
+      }
+
+      return port;
+
+    } catch (error) {
+      console.error(`❌ [Agent Express] Failed to start Express app for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Stop agent-specific Express app
+   */
+  private async stopAgentExpressApp(agentId: string): Promise<void> {
+    try {
+      console.log(`🛑 [Agent Express] Stopping Express app for agent: ${agentId}`);
+
+      const appInfo = this.agentExpressApps.get(agentId);
+      if (!appInfo) {
+        console.log(`⚠️ [Agent Express] No Express app found for agent: ${agentId}`);
+        return;
+      }
+
+      // Close the server
+      if (appInfo.server) {
+        appInfo.server.close(() => {
+          console.log(`✅ [Agent Express] Server closed for agent: ${agentId}`);
+        });
+      }
+
+      // Remove from tracking
+      this.agentExpressApps.delete(agentId);
+
+      // Update the mapping to remove port
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping) {
+        delete mapping.expressPort;
+        mapping.updatedAt = new Date().toISOString();
+        await this.saveMapping(mapping);
+        console.log(`💾 [Agent Express] Removed port from mapping for agent: ${agentId}`);
+      }
+
+      console.log(`🛑 [Agent Express] Express app stopped for agent: ${agentId}`);
+
+    } catch (error) {
+      console.error(`❌ [Agent Express] Failed to stop Express app for agent ${agentId}:`, error);
+      throw error;
+    }
   }
 
   /**
@@ -630,6 +928,20 @@ export class RemoteAccessService extends EventEmitter {
               console.log(`🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.agentId}`);
             }
 
+            // Start agent-specific Express app during recovery
+            const subdomainUrl = `https://${mapping.domain}`;
+            try {
+              const expressPort = await this.startAgentExpressApp(mapping.agentId, subdomainUrl);
+              // Update mapping with express port if not already set
+              if (!mapping.expressPort) {
+                mapping.expressPort = expressPort;
+                await this.saveMapping(mapping);
+                console.log(`🔄 [RemoteAccess] Started Express app for recovered agent ${mapping.agentId} on port ${expressPort}`);
+              }
+            } catch (error) {
+              console.error(`❌ [RemoteAccess] Failed to start Express app for recovered agent ${mapping.agentId}:`, error);
+            }
+
             // Start heartbeat for enabled agent during recovery
             this.startAgentHeartbeat(mapping.agentId);
             console.log(`🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`);
@@ -810,16 +1122,22 @@ export class RemoteAccessService extends EventEmitter {
 
     this.log(`🌐 Starting TryCloudflare tunnel for agent ${agentId}...`);
 
-    return new Promise((resolve, reject) => {
+    return new Promise(async (resolve, reject) => {
       const timeoutId = setTimeout(() => {
         void this.cleanupAgentTunnel(agentId);
         reject(new Error(`Tunnel startup timeout (30 seconds) for agent ${agentId}`));
       }, 30000);
 
+      // Get the agent's Express app port from the mapping
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      const agentPort = mapping?.expressPort || this.tunnelConfig.localPort;
+
+      console.log(`🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`);
+
       // Start cloudflared process - simple TryCloudflare tunnel
       const args = [
         'tunnel',
-        '--url', `http://localhost:${this.tunnelConfig.localPort}`
+        '--url', `http://localhost:${agentPort}`
       ];
 
       const tunnelProcess = spawn('cloudflared', args, {
@@ -842,7 +1160,7 @@ export class RemoteAccessService extends EventEmitter {
         info: {
           agentId: agentId,
           url: '',
-          localPort: this.tunnelConfig.localPort,
+          localPort: agentPort,
           startedAt: new Date().toISOString(),
           status: 'starting' as const
         },

@@ -137,7 +137,17 @@ export default {
                   upstreamUrl.protocol = 'https:';
                   upstreamUrl.port = '';
 
-                  const proxiedRequest = new Request(upstreamUrl.toString(), request);
+                  // Create headers preserving the original stable subdomain
+                  const headers = new Headers(request.headers);
+                  headers.set('X-Forwarded-Host', hostname);
+                  headers.set('X-Original-Host', hostname);
+                  headers.set('X-Forwarded-Proto', upstreamUrl.protocol.slice(0, -1));
+
+                  const proxiedRequest = new Request(upstreamUrl.toString(), {
+                    method: request.method,
+                    headers: headers,
+                    body: request.body
+                  });
                   const upstreamResponse = await fetch(proxiedRequest, {
                     redirect: 'manual',
                     signal: AbortSignal.timeout(10000) // 10 second timeout

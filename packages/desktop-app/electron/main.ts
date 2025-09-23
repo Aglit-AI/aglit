@@ -367,15 +367,10 @@ async function initializeServices() {
 
       console.log('✅ RSA, domain and agent status services initialized');
 
-      // Create MCP HTTP router directly
+      // Create MCP HTTP router with simple API key authentication
       const mcpRouterInstance = await createMCPHttpRouter({
         chatService,
-        enableToolExecution: true,
-        google: process.env.GOOGLE_CLIENT_ID ? {
-          clientId: process.env.GOOGLE_CLIENT_ID,
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-          redirectUri: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/auth/google/callback'
-        } : undefined
+        enableToolExecution: true
       });
 
       mcpRouter = mcpRouterInstance; // Store the router instance
@@ -810,21 +805,8 @@ async function initializeServices() {
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
 
-      // Mount MCP router at subdomain root for external access (NEW!)
-      // This allows OAuth discovery at /.well-known/oauth-authorization-server
-      expressApp.use('/', (req: any, res: any, next: any) => {
-        // Only handle requests that have subdomain resolution
-        // The subdomain resolver middleware already sets req.resolvedAgent if applicable
-        if (req.resolvedAgent?.agentId) {
-          req.agentId = req.resolvedAgent.agentId;
-          req.agentVersion = 'latest'; // Subdomain routing defaults to latest version
-          console.log(`🔍 [MCP Route] Matched subdomain root route for agent: ${req.agentId}`);
-          return mcpRouterInstance(req, res, next);
-        }
-
-        // If no subdomain resolution, continue to other routes
-        next();
-      });
+      // Shared subdomain app removed - each agent now has its own Express app with OAuth
+      // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
 
       // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
       expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
