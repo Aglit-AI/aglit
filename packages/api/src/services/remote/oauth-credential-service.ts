@@ -72,8 +72,8 @@ export class OAuthCredentialService {
     const credentials: OAuthCredentials = {
       clientId,
       clientSecret,
-      authorizationUrl: `${baseUrl}/oauth/authorize`,
-      tokenUrl: `${baseUrl}/oauth/token`,
+      authorizationUrl: `${baseUrl}/authorize`,
+      tokenUrl: `${baseUrl}/token`,
       generatedAt: new Date()
     };
 
@@ -393,8 +393,8 @@ export class OAuthCredentialService {
         console.log(`🔧 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with default base: ${effectiveBaseUrl}`);
       }
 
-      config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/oauth/authorize`;
-      config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/oauth/token`;
+      config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/authorize`;
+      config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/token`;
 
       this.credentials.set(agentId, config);
       this.saveCredentials();
@@ -422,8 +422,8 @@ export class OAuthCredentialService {
           console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${effectiveBaseUrl}`);
         }
 
-        config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/oauth/authorize`;
-        config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/oauth/token`;
+        config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/authorize`;
+        config.remoteAccess.oauthCredentials.tokenUrl = `${effectiveBaseUrl}/token`;
       }
     }
 

@@ -155,24 +155,14 @@ export function useDomainSetup(agentId?: string) {
         statusMessage: 'Disabling remote access and cleaning up tunnels...',
       }));
 
-      const response = await api.call({
+      const data = await api.call<{ success: boolean; message?: string }>({
         method: 'POST',
         path: '/system/unpublish-agent',
         body: { agentId }
       });
 
-      const data = await readJsonSafe(response);
-      if (!response.ok) {
-        throw new Error(parseErrorMessage(data, 'Failed to unpublish agent'));
-      }
-
-      if (!data) {
-        throw new Error('No response data received');
-      }
-
-      const { success } = data as { success: boolean };
-      if (!success) {
-        throw new Error('Unpublish operation failed');
+      if (!data.success) {
+        throw new Error(data.message || 'Unpublish operation failed');
       }
 
       setState({

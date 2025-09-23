@@ -314,7 +314,9 @@ async function initializeServices() {
 
       // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
       const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
+      await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
+      console.log('✅ Agent management service initialized and agents loaded from disk');
 
 
       // Initialize auto-updater service (only in Electron context)

@@ -8,6 +8,13 @@ compatibility_flags = ["nodejs_compat"]
 # Default deployments target the production worker so the backend URL always resolves
 workers_dev = false
 
+# Enable comprehensive logging
+[observability]
+enabled = true
+
+# Enable logpush for enhanced logging at top level
+logpush = true
+
 # KV namespace binding for persistent storage
 [[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"

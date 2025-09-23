@@ -132,8 +132,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const agentData = req.body;
 
       // Validate required fields
-      if (!agentData.name || !agentData.description) {
-        return res.status(400).json({ error: 'Name and description are required' });
+      if (!agentData.name || !agentData.systemPrompt) {
+        return res.status(400).json({ error: 'Name and systemPrompt are required' });
       }
 
       const newAgent = await agentManagementService.createAgent(agentData);

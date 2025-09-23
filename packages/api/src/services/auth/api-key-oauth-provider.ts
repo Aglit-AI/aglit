@@ -177,21 +177,12 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
       // Set resource to stable subdomain URL if not provided
       if (!params.resource) {
-        try {
-          // Get stable subdomain URL using RemoteAccessService
-          const { container } = await import('tsyringe');
-          const remoteAccessService = container.resolve('RemoteAccessService') as any;
-          const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
-          params.resource = new URL(resourceUrl);
-          console.log(`🔑 [OAuth] Set resource to stable subdomain: ${resourceUrl}`);
-        } catch (error) {
-          console.warn(`🔑 [OAuth] Could not resolve stable subdomain for agent ${agentId}, using current host`);
-          const currentProtocol = req.get('x-forwarded-proto') || req.protocol || 'https';
-          const currentHost = req.get('host');
-          const resourceUrl = `${currentProtocol}://${currentHost}/`;
-          params.resource = new URL(resourceUrl);
-          console.log(`🔑 [OAuth] Set resource to current host: ${resourceUrl}`);
-        }
+        // Get stable subdomain URL using RemoteAccessService
+        const { container } = await import('tsyringe');
+        const remoteAccessService = container.resolve('RemoteAccessService') as any;
+        const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
+        params.resource = new URL(resourceUrl + "mcp");
+        console.log(`🔑 [OAuth] Set resource to stable subdomain: ${params.resource}`);
       }
 
       // Create authorization form HTML
@@ -228,7 +219,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               Please enter your API key to authorize this MCP client to access your agent.
             </div>
 
-            <form method="POST" action="/authorize">
+            <form method="POST" action="authorize">
               <input type="hidden" name="client_id" value="${client.client_id}">
               <input type="hidden" name="state" value="${state}">
               <input type="hidden" name="response_type" value="code">
@@ -290,7 +281,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       console.log('🔍 [OAuth Debug] - authorizationCode:', authorizationCode ? `${authorizationCode.substring(0, 10)}...` : 'undefined');
       console.log('🔍 [OAuth Debug] - codeVerifier:', codeVerifier ? `${codeVerifier.substring(0, 10)}... (length: ${codeVerifier.length})` : 'undefined');
       console.log('🔍 [OAuth Debug] - redirectUri:', redirectUri);
-      console.log('🔍 [OAuth Debug] - resource:', resource?.toString());
+
       // Get authorization data first to extract agentId for resource URL
       const authData = this.authCodes.get(authorizationCode);
       if (authData && !resource) {
@@ -298,13 +289,14 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           // Get the stable subdomain URL for the resource field
           const { container } = await import('tsyringe');
           const remoteAccessService = container.resolve('RemoteAccessService') as any;
-          const resourceUrl = await remoteAccessService.getSubdomainURLFromAgentId(authData.agentId);
+          const resourceUrl = await remoteAccessService.getSubdomainURLFromAgentId(authData.agentId) + "mcp";
           resource = new URL(resourceUrl);
-          console.log(`✅ [OAuth] Set resource URL for agent ${authData.agentId}: ${resourceUrl}`);
         } catch (error) {
           console.warn(`⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`, error);
         }
       }
+
+      console.log('🔍 [OAuth Debug] - resource:', resource?.toString());
 
       if (!authData) {
         throw new Error('Invalid authorization code');
@@ -400,7 +392,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       };
 
       if (resourceUrl) {
-        response.resource = resourceUrl;
+        response.resource = `${resourceUrl}mcp`;
       }
 
       return response;

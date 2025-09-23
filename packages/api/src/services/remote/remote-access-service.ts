@@ -2,10 +2,10 @@ import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '
 import { ChildProcess, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
+import type { Application } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import type { Application, Router, RequestHandler } from 'express';
 import { getFetch } from '../../utils/fetch';
 import { StorageManager } from '../core/storage-manager';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
@@ -211,7 +211,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     // 🔍 DEBUG: Log OAuth request details before passing to MCP SDK router
-    if (req.path === '/oauth/token' && req.method === 'POST') {
+    if (req.path === '/token' && req.method === 'POST') {
       console.log('🔍 [OAuth Request Debug] Token exchange request for agent:', agentId);
       console.log('🔍 [OAuth Request Debug] Request details:', {
         method: req.method,
@@ -412,7 +412,7 @@ export class RemoteAccessService extends EventEmitter {
   async getStableSubdomainUrl(req: any): Promise<string> {
     try {
       // Try to resolve agent ID from various request sources
-      let agentId = req.agentId || req.params?.agentId || req.body?.agentId;
+      let agentId = req.agentId || req.resolvedAgent?.agentId || req.params?.agentId || req.body?.agentId;
 
       // If no direct agentId, try to extract from URL path
       if (!agentId && req.path) {

@@ -171,9 +171,9 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         console.log(`❌ [MCP Auth] No Bearer token found - Agent: ${resolvedAgentId}`);
         const remoteAccessService = container.resolve('RemoteAccessService') as any;
         const baseUrl = await remoteAccessService.getStableSubdomainUrl(req);
-        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}/.well-known/oauth-protected-resource`);
+        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}.well-known/oauth-protected-resource`);
 
-        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`);
+        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}.well-known/oauth-protected-resource"`);
         return res.status(401).json({
           error: 'authentication_required',
           message: 'Bearer token required in Authorization header'
@@ -277,7 +277,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
 
       const prm = {
-        resource: resourceUrl,
+        resource: `${resourceUrl}mcp`,
         authorization_servers: [stableAuthServer],
         scopes_supported: ["mcp:read", "mcp:execute"],
         bearer_methods_supported: ["header"]
@@ -290,7 +290,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       });
 
       console.log(`🔍 [OAuth PRM] Served Protected Resource Metadata for agent ${agentId}`);
-      console.log(`🔍 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
+      console.log(`🔍 [OAuth PRM] Resource: ${prm.resource}, Auth Server: ${stableAuthServer}`);
       res.json(prm);
     } catch (error) {
       console.error('OAuth PRM error:', error);
@@ -331,7 +331,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       console.log(`🔧 [MCP Discovery] Agent configured tools: ${(agent.toolIds || []).join(', ')}`);
 
       const agentTools = availableTools.filter((tool: any) =>
-        (agent.toolIds || []).includes(tool.name)
+        (agent.toolIds || []).includes(tool.id)
       );
       console.log(`🔧 [MCP Discovery] Filtered agent tools count: ${agentTools.length}`);
 
@@ -369,12 +369,12 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         ],
         endpoints: {
           http: {
-            url: `${baseUrl}/mcp`
+            url: `${baseUrl}mcp`
           }
         },
         links: {
-          resource_metadata: `${baseUrl}/.well-known/oauth-protected-resource`,
-          authorization_server: `${baseUrl}/.well-known/oauth-authorization-server`
+          resource_metadata: `${baseUrl}.well-known/oauth-protected-resource`,
+          authorization_server: `${baseUrl}.well-known/oauth-authorization-server`
         }
       };
 
@@ -441,7 +441,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
           const availableTools = toolRegistry.getAllTools();
           const tools = availableTools
-            .filter((tool: any) => agentTools.includes(tool.name))
+            .filter((tool: any) => agentTools.includes(tool.id))
             .map((tool: any) => ({
               name: tool.name,
               description: tool.description,
