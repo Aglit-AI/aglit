@@ -38,14 +38,17 @@ export interface Env {
 }
 
 /**
- * CORS headers for API responses
+ * Get CORS headers for API responses based on request origin
  */
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Access-Control-Max-Age': '86400',
-};
+function getCORSHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  return {
+    'Access-Control-Allow-Origin': origin || '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+  };
+}
 
 /**
  * Handle CORS preflight requests
@@ -54,7 +57,7 @@ function handleCORS(request: Request): Response | null {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
-      headers: CORS_HEADERS
+      headers: getCORSHeaders(request)
     });
   }
   return null;
@@ -63,13 +66,23 @@ function handleCORS(request: Request): Response | null {
 /**
  * Create JSON response with CORS headers
  */
-function jsonResponse(data: any, status: number = 200): Response {
+function jsonResponse(data: any, status: number = 200, request?: Request): Response {
+  const corsHeaders = request ? getCORSHeaders(request) : { 'Access-Control-Allow-Origin': '*' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...corsHeaders
+  };
+
+  // Add no-cache headers for error responses to prevent caching of failures
+  if (status >= 400) {
+    headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+    headers['Pragma'] = 'no-cache';
+    headers['Expires'] = '0';
+  }
+
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'Content-Type': 'application/json',
-      ...CORS_HEADERS
-    }
+    headers
   });
 }
 
@@ -142,6 +155,7 @@ export default {
                   headers.set('X-Forwarded-Host', hostname);
                   headers.set('X-Original-Host', hostname);
                   headers.set('X-Forwarded-Proto', upstreamUrl.protocol.slice(0, -1));
+                  headers.set('Referer', request.url);
 
                   const proxiedRequest = new Request(upstreamUrl.toString(), {
                     method: request.method,
@@ -161,7 +175,8 @@ export default {
                   }
 
                   const responseHeaders = new Headers(upstreamResponse.headers);
-                  Object.entries(CORS_HEADERS).forEach(([key, value]) => {
+                  const corsHeaders = getCORSHeaders(request);
+                  Object.entries(corsHeaders).forEach(([key, value]) => {
                     responseHeaders.set(key, value);
                   });
 
@@ -181,7 +196,7 @@ export default {
                       message: error instanceof Error ? error.message : 'Unknown proxy error',
                       attempts: maxRetries,
                       suggestion: 'Tunnel may be starting up, please retry in a few seconds'
-                    }, 502);
+                    }, 502, request);
                   }
 
                   // Wait before retrying
@@ -201,7 +216,7 @@ export default {
           healthy: isHealthy,
           timestamp: new Date().toISOString(),
           version: '1.0.0'
-        });
+        }, 200, request);
       }
 
       // API v1 routes
@@ -217,7 +232,7 @@ export default {
               // TryCloudflare generates various formats (e.g., pit-communication-rider-peterson.trycloudflare.com)
 
               const result = await verificationService.register(request_data);
-              return jsonResponse(result, result.success ? 200 : 400);
+              return jsonResponse(result, result.success ? 200 : 400, request);
             }
             break;
 
@@ -226,10 +241,10 @@ export default {
             if (method === 'POST') {
               const { subdomainHash } = await parseJSON(request);
               if (!subdomainHash) {
-                return jsonResponse({ success: false, error: 'Missing subdomainHash' }, 400);
+                return jsonResponse({ success: false, error: 'Missing subdomainHash' }, 400, request);
               }
               const result = await verificationService.revoke(subdomainHash);
-              return jsonResponse(result, result.success ? 200 : 400);
+              return jsonResponse(result, result.success ? 200 : 400, request);
             }
             break;
 
@@ -249,7 +264,7 @@ export default {
             'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
             'GET /health': 'Service health check'
           }
-        });
+        }, 200, request);
       }
 
       // 404 for unknown routes
@@ -257,14 +272,14 @@ export default {
         error: 'Not found',
         path,
         method
-      }, 404);
+      }, 404, request);
 
     } catch (error) {
       console.error('Worker error:', error);
       return jsonResponse({
         error: 'Internal server error',
         message: error instanceof Error ? error.message : 'Unknown error'
-      }, 500);
+      }, 500, request);
     }
   }
 };
