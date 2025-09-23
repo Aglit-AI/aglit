@@ -27,6 +27,8 @@ import {
   AgentRemoteStatusService,
   ApiKeyService,
   AutoUpdaterService,
+  // Utils
+  BaseRouter,
   BrowserProfileService,
   ChatService,
   // Routers
@@ -34,16 +36,17 @@ import {
   createBrowserProfileRouter,
   createChatRouter,
   createGeminiRouter,
-  createMCPHttpRouter,
   createModelRouter,
   createProxyRouter,
   createSetupRouter,
+  // Middleware
+  createSubdomainResolver,
   createSystemRouter,
   createTerminalProfileRouter,
   createUserRouter,
-  createVMRouter,
-  createVMProfileRouter,
   createVMInstallationRouter,
+  createVMProfileRouter,
+  createVMRouter,
   DynamicClientRegistry,
   // Services
   OAuthCredentialService,
@@ -52,8 +55,6 @@ import {
   OAuthManager,
   // LLM
   OllamaInstaller,
-  // Utils
-  BaseRouter,
   PathManager,
   ProxyService,
   RemoteAccessService,
@@ -61,12 +62,8 @@ import {
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
-  VMService,
   VMProfileService,
-  // Middleware
-  createSubdomainResolver,
-  createAgentSubdomainUrl,
-  getResolvedAgentId
+  VMService
 } from '@aglit-ai/api';
 
 // RSA services
@@ -309,9 +306,11 @@ async function initializeServices() {
       container.registerInstance('VMService', vmService);
       container.registerInstance('VMProfileService', vmProfileService);
 
-      // Initialize ToolRegistry with dependencies (not injectable due to Object param)
-      const toolRegistry = new ToolRegistry({ oauthManager, chatService });
+      // Initialize ToolRegistry with auto-discovery via dependency injection
+      const toolRegistry = container.resolve(ToolRegistry);
       container.registerInstance('ToolRegistry', toolRegistry);
+
+      console.log('✅ ToolRegistry with auto-discovery initialized successfully');
 
       // Initialize AgentManagementService manually (needs ToolRegistry and StorageManager)
       const agentManagementService = new AgentManagementService(toolRegistry, storageManager);
@@ -368,12 +367,9 @@ async function initializeServices() {
       console.log('✅ RSA, domain and agent status services initialized');
 
       // Create MCP HTTP router with simple API key authentication
-      const mcpRouterInstance = await createMCPHttpRouter({
-        chatService,
-        enableToolExecution: true
-      });
+      // const mcpRouterInstance = await createMCPHttpRouter({});
 
-      mcpRouter = mcpRouterInstance; // Store the router instance
+      // mcpRouter = mcpRouterInstance; // Store the router instance
 
       console.log('✅ MCP Server started successfully');
 
@@ -397,8 +393,57 @@ async function initializeServices() {
       const express = require('express');
       const cors = require('cors');
       const helmet = require('helmet');
+      const morgan = require('morgan');
 
       expressApp = express();
+
+      // Add comprehensive request/response logging middleware FIRST
+      expressApp.use((req: any, res: any, next: any) => {
+        const startTime = Date.now();
+
+        // Capture the full path immediately before any other middleware can modify it
+        const originalPath = req.originalUrl || req.url || req.path;
+        const hostHeader = req.get('Host') || '';
+
+        // Capture response data
+        const originalSend = res.send;
+        const originalJson = res.json;
+        const originalEnd = res.end;
+        let responseBody = '';
+
+        res.send = function(body: any) {
+          responseBody = typeof body === 'string' ? body : JSON.stringify(body);
+          return originalSend.call(this, body);
+        };
+
+        res.json = function(obj: any) {
+          responseBody = JSON.stringify(obj);
+          return originalJson.call(this, obj);
+        };
+
+        res.end = function(chunk?: any, encoding?: any) {
+          if (chunk && !responseBody) {
+            responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
+          }
+          return originalEnd.call(this, chunk, encoding);
+        };
+
+        // Log everything in one line when response finishes
+        res.on('finish', () => {
+          const duration = Date.now() - startTime;
+          const reqHeaders = JSON.stringify(req.headers);
+          const resHeaders = JSON.stringify(res.getHeaders());
+          const reqBody = req.body ? JSON.stringify(req.body) : '';
+
+          console.log(`📋 [FULL] ${req.method} ${req.url} ${res.statusCode} ${duration}ms | REQ_HEADERS: ${reqHeaders} | REQ_BODY: ${reqBody} | RES_HEADERS: ${resHeaders} | RES_BODY: ${responseBody}`);
+        });
+
+        next();
+      });
+
+      // Set the Express app in RemoteAccessService for router mounting
+      const remoteAccessSvc = container.resolve('RemoteAccessService') as RemoteAccessService;
+      remoteAccessSvc.setMainExpressApp(expressApp);
 
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
@@ -415,14 +460,18 @@ async function initializeServices() {
           frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
         })
       );
-      expressApp.use(
-        cors({
-          origin: ['http://localhost:5173', 'http://localhost:3000'],
-          credentials: true,
-        })
-      );
+      // Global CORS disabled - using manual CORS headers in each route handler
+      // expressApp.use(cors({...}));
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+      // Log request bodies for POST/PUT requests (after body parsing)
+      expressApp.use((req: any, res: any, next: any) => {
+        if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
+          console.log(`📥 [REQUEST BODY] ${req.method} ${req.url}:`, JSON.stringify(req.body, null, 2));
+        }
+        next();
+      });
 
       // Setup CSRF middleware for external routers that need REST access
       const { setupCSRFMiddleware } = await import('@aglit-ai/api');
@@ -436,6 +485,64 @@ async function initializeServices() {
       });
       expressApp.use(subdomainResolver);
       console.log('✅ Subdomain resolver middleware mounted at app level');
+
+      // Mount dynamic OAuth routing at root FIRST (as required by MCP SDK)
+      // This middleware will skip MCP paths and let them pass through to MCP handler below
+      expressApp.use('/', (req: any, res: any, next: any) => {
+        const agentId = req.resolvedAgent?.agentId;
+        if (!agentId) {
+          return next(); // Continue to other routes if no agent resolved
+        }
+
+
+        const handled = remoteAccessSvc.handleOAuthRequest(agentId, req, res, next);
+        if (!handled) {
+          console.log(`❌ [Dynamic OAuth] OAuth router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
+          next(); // Continue to other routes if OAuth not configured
+        }
+      });
+
+      // Mount dynamic MCP routing at /mcp AFTER OAuth (but OAuth skips /mcp paths)
+      expressApp.use('/mcp', (req: any, res: any, next: any) => {
+        const agentId = req.resolvedAgent?.agentId;
+        if (!agentId) {
+          console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} /mcp${req.path}`);
+          return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
+        }
+
+        console.log(`📨 [Dynamic MCP] Routing ${req.method} /mcp${req.path} to agent: ${agentId}`);
+        const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
+        if (handled) {
+          console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
+          return; // Request was handled by MCP router
+        }
+
+        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} /mcp${req.path} for agent: ${agentId}`);
+        res.status(404).json({ error: 'MCP endpoint not found' });
+      });
+
+      // Add robots.txt endpoint for subdomain privacy
+      expressApp.get('/robots.txt', (req: any, res: any) => {
+        const host = req.get('Host') || '';
+        const hostWithoutPort = host.split(':')[0];
+
+        // Only allow indexing on aglit.ai domain
+        if (hostWithoutPort.endsWith('.aglit.ai') || hostWithoutPort === 'aglit.ai') {
+          res.type('text/plain');
+          res.send(`User-agent: *
+Allow: /
+
+Sitemap: https://${hostWithoutPort}/sitemap.xml`);
+        } else {
+          // Block all crawlers on non-aglit.ai domains
+          res.type('text/plain');
+          res.send(`User-agent: *
+Disallow: /
+
+# This subdomain is private and should not be indexed`);
+        }
+      });
+      console.log('✅ Robots.txt endpoint added for subdomain privacy');
 
       // chatService already created above
 
@@ -634,6 +741,29 @@ async function initializeServices() {
         console.warn('⚠️ System router does not support remote MCP callbacks');
       }
 
+      // Add comprehensive 404 logging for CloudFlare routers
+      expressApp.use((req: any, res: any, next: any) => {
+        const agentId = req.resolvedAgent?.agentId;
+        const host = req.get('Host') || '';
+        const fullUrl = `${req.protocol}://${host}${req.originalUrl}`;
+
+        console.log(`🔍 [404 CATCH-ALL] Unhandled request:`);
+        console.log(`   📍 URL: ${fullUrl}`);
+        console.log(`   🎯 Method: ${req.method}`);
+        console.log(`   🏠 Host: ${host}`);
+        console.log(`   📁 Path: ${req.path}`);
+        console.log(`   🤖 Resolved Agent: ${agentId || 'none'}`);
+        console.log(`   🔧 User-Agent: ${req.get('User-Agent') || 'none'}`);
+        console.log(`   📊 Headers: ${JSON.stringify(req.headers, null, 2)}`);
+
+        if (agentId) {
+          console.log(`🔥 [POTENTIAL MISS] Request for resolved agent that wasn't handled by dynamic routing!`);
+        }
+
+        next(); // Continue to let Express handle the 404 naturally
+      });
+
+
       // Add health check endpoint
       expressApp.get('/health', (req: any, res: any) => {
         res.json({
@@ -809,21 +939,21 @@ async function initializeServices() {
       // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
 
       // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
-      expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
-        // Skip if agentId matches reserved static route names
-        const { agentId, versionId } = req.params;
-        const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
+      // expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
+      //   // Skip if agentId matches reserved static route names
+      //   const { agentId, versionId } = req.params;
+      //   const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
 
-        if (reservedNames.includes(agentId)) {
-          return next('route');
-        }
+      //   if (reservedNames.includes(agentId)) {
+      //     return next('route');
+      //   }
 
-        // Add agent and version info to request for MCP router to use
-        req.agentId = agentId;
-        req.agentVersion = versionId;
-        console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
-        next();
-      }, mcpRouterInstance);
+      //   // Add agent and version info to request for MCP router to use
+      //   req.agentId = agentId;
+      //   req.agentVersion = versionId;
+      //   console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
+      //   next();
+      // }, mcpRouterInstance);
 
 
       // Mount static routes AFTER parameterized routes
@@ -844,7 +974,7 @@ async function initializeServices() {
         }
       };
 
-      validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
+      // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/chats', chatRouter, 'Chat');
@@ -901,10 +1031,14 @@ async function initializeServices() {
       const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
       expressApp.use('/screenshots', express.static(screenshotDir, {
         maxAge: '1h', // Cache for 1 hour
-        setHeaders: (res: any) => {
-          res.set('Access-Control-Allow-Origin', '*');
+        setHeaders: (res: any, path: any, stat: any) => {
+          // Get origin from request context if available
+          const origin = res.req?.get('Origin') || res.req?.get('Referer')?.split('/').slice(0, 3).join('/') || 'http://localhost:5173';
+          res.set('Access-Control-Allow-Origin', origin);
+          res.set('Access-Control-Allow-Credentials', 'true');
           res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type');
+          res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+          res.set('Vary', 'Origin');
         }
       }));
 

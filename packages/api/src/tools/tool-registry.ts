@@ -1,4 +1,4 @@
-// Removed injectable import - ToolRegistry is manually managed
+import { container, injectable, inject } from 'tsyringe';
 import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { ChatService } from '../services/legacy/chat-service';
 import { OAuthManager } from './auth/oauth-manager';
@@ -62,7 +62,10 @@ export interface ToolRegistryDependencies {
 
 const CHAT_ID_DESCRIPTION = "Current chat ID for conversation context. This is a required field. You should have obtained it from get_sytem_prompt tool."
 
-// ToolRegistry is manually managed, not auto-injected
+// Tool provider tokens for DI registration
+export const TOOL_PROVIDERS = Symbol('TOOL_PROVIDERS');
+
+@injectable()
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
@@ -70,12 +73,62 @@ export class ToolRegistry {
   private chatService?: ChatService;
   private agentManagementService?: any;
 
-  constructor(dependencies: ToolRegistryDependencies = {}) {
-    this.oauthManager = dependencies.oauthManager;
-    this.chatService = dependencies.chatService;
-    this.agentManagementService = dependencies.agentManagementService;
+  constructor(
+    @inject('OAuthManager') oauthManager?: OAuthManager,
+    @inject('ChatService') chatService?: ChatService
+  ) {
+    this.oauthManager = oauthManager;
+    this.chatService = chatService;
 
-    console.log('🔧 ToolRegistry initialized');
+    console.log('🔧 ToolRegistry initialized with DI');
+
+    // Auto-discover and register providers from DI container
+    this.initializeProviders();
+  }
+
+  // Alternative constructor for manual initialization (backward compatibility)
+  static createWithDependencies(dependencies: ToolRegistryDependencies): ToolRegistry {
+    const registry = new ToolRegistry();
+    registry.oauthManager = dependencies.oauthManager;
+    registry.chatService = dependencies.chatService;
+    registry.agentManagementService = dependencies.agentManagementService;
+
+    // Re-initialize providers with correct dependencies
+    registry.initializeProviders();
+
+    return registry;
+  }
+
+  private async initializeProviders(): Promise<void> {
+    try {
+      console.log('🔍 Auto-discovering tool providers...');
+
+      // Import all tool providers
+      const providers = await Promise.all([
+        import('../tools/providers/browser/browser-provider').then(m => m.BrowserProvider),
+        import('../tools/providers/google/google-provider').then(m => m.GoogleProvider),
+        import('../tools/providers/github/github-provider').then(m => m.GitHubProvider),
+        import('../tools/providers/apple/apple-provider').then(m => m.AppleProvider),
+        import('../tools/providers/terminal/terminal-provider').then(m => m.TerminalProvider),
+        import('../tools/providers/agent-builder/agent-builder-provider').then(m => m.AgentBuilderProvider),
+        import('../tools/providers/codex/codex-tool-provider').then(m => m.CodexToolProvider),
+      ]);
+
+      // Register each provider with the DI container and tool registry
+      for (const ProviderClass of providers) {
+        try {
+          const providerInstance = container.resolve(ProviderClass as any) as ToolProvider;
+          await this.registerProvider(providerInstance);
+          console.log(`✅ Auto-registered provider: ${providerInstance.name}`);
+        } catch (error) {
+          console.error(`❌ Failed to register provider ${(ProviderClass as any).name}:`, error);
+        }
+      }
+
+      console.log(`✅ Auto-discovery complete: ${this.providers.length} providers registered`);
+    } catch (error) {
+      console.error('❌ Failed to auto-discover providers:', error);
+    }
   }
 
   private getUserConnection(userId: string, providerId: string) {
