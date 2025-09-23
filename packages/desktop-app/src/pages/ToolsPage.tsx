@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Code, Globe, Loader2, Plus, Search, Shield, Trash2, Zap, FileText, SlidersHorizontal, KeyRound, Terminal } from 'lucide-react';
+import { Code, FileText, Globe, KeyRound, Shield, SlidersHorizontal, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../components/layouts';
-import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { ImplementationTab } from '../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../components/tools/tabs/OutputStructureTab';
@@ -15,6 +14,7 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../components/tools/types';
+import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import api from '../hooks/api';
 import {
   CustomToolApiModel,
@@ -124,6 +124,7 @@ export function ToolsPage() {
       setError(null);
 
       const data = await api.call({ method: 'GET', path: '/user/tools' });
+      console.log(data)
 
       const builtinTools: ToolListItem[] = (data.tools || []).map(mapBuiltinTool);
       const customTools: ToolListItem[] = (data.customTools || []).map((entry: CustomToolApiModel) =>

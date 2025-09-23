@@ -65,8 +65,14 @@ export class PathManager {
     let candidatePaths: string[] = [];
 
     candidatePaths = [
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+      // From monorepo root
       path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+      // From desktop-app package directory (go up to monorepo root)
+      path.join(appPath, '../api/dist/standalone/mcp-stdio-server.js'),
+      // From desktop-app package directory (relative to parent)
+      path.join(appPath, '../../packages/api/dist/standalone/mcp-stdio-server.js'),
+      // Production paths
+      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
       path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
       path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
     ];
@@ -97,10 +103,26 @@ export class PathManager {
    * This works from the AGLIT_AI_PATH working directory in both development and production
    */
   static getMCPStandaloneRelativePath(): string {
-    // The relative path is the same for both development and production
-    // since both environments have dist-electron in their AGLIT_AI_PATH
+    const cwd = process.cwd();
+
+    // Check if we're in development environment
+    if (process.env.NODE_ENV === 'development' || cwd.includes('enterprise-desktop')) {
+      // If running from desktop-app package directory
+      if (cwd.includes('/packages/desktop-app')) {
+        const relativePath = '../api/dist/standalone/mcp-stdio-server.js';
+        console.log('🔍 [Path Detection] Using desktop-app relative MCP path for Claude Desktop:', relativePath);
+        return relativePath;
+      }
+
+      // If running from monorepo root
+      const relativePath = 'packages/api/dist/standalone/mcp-stdio-server.js';
+      console.log('🔍 [Path Detection] Using monorepo root relative MCP path for Claude Desktop:', relativePath);
+      return relativePath;
+    }
+
+    // For production environments
     const relativePath = 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
-    console.log('🔍 [Path Detection] Using relative MCP path for Claude Desktop:', relativePath);
+    console.log('🔍 [Path Detection] Using production relative MCP path for Claude Desktop:', relativePath);
     return relativePath;
   }
 

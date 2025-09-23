@@ -775,7 +775,8 @@ export function AgentsPage() {
     {
       id: 'publish',
       label: current?.remoteAccessEnabled ? 'Published' : 'Publish',
-      variant: current?.remoteAccessEnabled ? 'secondary' : 'primary',
+      variant: 'primary',
+      size: 'lg',
       icon: <Upload size={16} />,
       onClick: () => setShowPublishModal(true)
     }

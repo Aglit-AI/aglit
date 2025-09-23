@@ -46,7 +46,7 @@ export function DetailHeader({
 }
 
 function ActionButton({ action }: { action: ActionConfig }) {
-  const { variant = 'secondary', disabled = false, loading = false } = action;
+  const { variant = 'secondary', size = 'md', disabled = false, loading = false } = action;
 
   if (variant === 'primary') {
     return (
@@ -54,6 +54,7 @@ function ActionButton({ action }: { action: ActionConfig }) {
         onClick={action.onClick}
         disabled={disabled || loading}
         variant="light"
+        size={size}
       >
         {loading ? 'Loading...' : (
           <div className="flex items-center gap-2">

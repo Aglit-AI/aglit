@@ -1,4 +1,3 @@
-import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -141,6 +140,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
   // Note: OAuth endpoints (/authorize, /token, etc.) are handled by mcpAuthRouter automatically
 
+  // CORS preflight handler for OPTIONS requests
+  router.options('*', (req: any, res: any) => {
+    res.set({
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+    });
+    res.status(200).end();
+  });
+
   // OAuth token authentication middleware
   const authenticateRequest = async (req: any, res: any, next: any) => {
     const startTime = Date.now();
@@ -264,7 +273,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       // Get the stable subdomain URL using RemoteAccessService
       const remoteAccessService = container.resolve('RemoteAccessService') as any;
       const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
-      const stableAuthServer = `${resourceUrl}/oauth`;
+      const stableAuthServer = `${resourceUrl}`;
       console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
 
       const prm = {
@@ -315,10 +324,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       const remoteAccessService = container.resolve('RemoteAccessService') as any;
       const baseUrl = await remoteAccessService.getStableSubdomainUrl(req);
 
+      console.log(`🔧 [MCP Discovery] Getting available tools for agent ${agentId}`);
       const availableTools = toolRegistry.getAllTools();
+      console.log(`🔧 [MCP Discovery] Available tools count: ${availableTools.length}`);
+      console.log(`🔧 [MCP Discovery] Available tool names: ${availableTools.map(t => t.name).join(', ')}`);
+      console.log(`🔧 [MCP Discovery] Agent configured tools: ${(agent.toolIds || []).join(', ')}`);
+
       const agentTools = availableTools.filter((tool: any) =>
         (agent.toolIds || []).includes(tool.name)
       );
+      console.log(`🔧 [MCP Discovery] Filtered agent tools count: ${agentTools.length}`);
 
       const serverMetadata = {
         name: `aglit-mcp-${agentId}`,
@@ -330,14 +345,36 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
           prompts: { listChanged: false },
           logging: {}
         },
-        tools: agentTools.map((tool: any) => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema || { type: 'object', properties: {} }
-        })),
+        tools: [
+          // Temporary dummy ping tool for testing
+          {
+            name: 'ping',
+            description: 'Simple ping tool for testing MCP connectivity',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                message: {
+                  type: 'string',
+                  description: 'Optional message to include in ping response'
+                }
+              }
+            }
+          },
+          // Include actual agent tools
+          ...agentTools.map((tool: any) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema || { type: 'object', properties: {} }
+          }))
+        ],
+        endpoints: {
+          http: {
+            url: `${baseUrl}/mcp`
+          }
+        },
         links: {
           resource_metadata: `${baseUrl}/.well-known/oauth-protected-resource`,
-          authorization_server: `${baseUrl}/oauth/.well-known/oauth-authorization-server`
+          authorization_server: `${baseUrl}/.well-known/oauth-authorization-server`
         }
       };
 
@@ -363,41 +400,6 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     res.status(200).end();
   });
 
-  // MCP server info endpoint (GET /) - no auth required
-  router.get('/', async (req: any, res: any) => {
-    try {
-      const agentId = req.agentId;
-
-      // Get the stable subdomain for OAuth endpoints using RemoteAccessService
-      const remoteAccessService = container.resolve('RemoteAccessService') as any;
-      const stableBaseUrl = await remoteAccessService.getStableSubdomainUrl(req);
-
-      res.json({
-        name: `aglit-mcp-${agentId || 'server'}`,
-        version: '1.0.0',
-        description: 'MCP Server with OAuth 2.1 authentication',
-        protocol: 'mcp',
-        endpoints: {
-          mcp: `${stableBaseUrl}/`,
-          oauth_metadata: `${stableBaseUrl}/oauth/.well-known/oauth-authorization-server`,
-          resource_metadata: `${stableBaseUrl}/.well-known/oauth-protected-resource`,
-          server_info: `${stableBaseUrl}/.well-known/mcp-server`
-        },
-        authentication: {
-          type: 'oauth2',
-          required: true,
-          flows: ['authorization_code'],
-          scopes: ['mcp:read', 'mcp:execute']
-        }
-      });
-    } catch (error) {
-      console.error('MCP server info error:', error);
-      res.status(500).json({
-        error: 'server_error',
-        message: 'Failed to generate server info'
-      });
-    }
-  });
 
   // MCP protocol endpoint (POST /) - requires authentication
   router.post('/', authenticateRequest, async (req: any, res: any) => {
@@ -554,7 +556,6 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
     // Log available routes for debugging
     console.log(`❌ [MCP 404] [${requestId}] Available MCP routes:`, [
-      'GET /',
       'HEAD /',
       'GET /health',
       'GET /.well-known/mcp-server',
@@ -568,7 +569,6 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       agentId,
       requestId,
       availableRoutes: [
-        'GET / - Server info',
         'HEAD / - Reachability check',
         'GET /health - Health check',
         'GET /.well-known/mcp-server - MCP server discovery',

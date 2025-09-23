@@ -460,8 +460,12 @@ async function initializeServices() {
           frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
         })
       );
-      // Global CORS disabled - using manual CORS headers in each route handler
-      // expressApp.use(cors({...}));
+      expressApp.use(
+        cors({
+          origin: ['http://localhost:5173', 'http://localhost:3000'],
+          credentials: true,
+        })
+      );
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -1031,14 +1035,10 @@ Disallow: /
       const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
       expressApp.use('/screenshots', express.static(screenshotDir, {
         maxAge: '1h', // Cache for 1 hour
-        setHeaders: (res: any, path: any, stat: any) => {
-          // Get origin from request context if available
-          const origin = res.req?.get('Origin') || res.req?.get('Referer')?.split('/').slice(0, 3).join('/') || 'http://localhost:5173';
-          res.set('Access-Control-Allow-Origin', origin);
-          res.set('Access-Control-Allow-Credentials', 'true');
+        setHeaders: (res: any) => {
+          res.set('Access-Control-Allow-Origin', '*');
           res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-          res.set('Vary', 'Origin');
+          res.set('Access-Control-Allow-Headers', 'Content-Type');
         }
       }));
 

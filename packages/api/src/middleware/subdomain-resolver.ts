@@ -149,6 +149,20 @@ async function resolveAgentFromSubdomain(
 
 
 /**
+ * Add privacy headers for subdomain routes - only allow tracking on aglit.ai
+ */
+function addPrivacyHeaders(req: Request, res: Response, host: string) {
+  const hostWithoutPort = host.split(':')[0];
+
+  // Only allow tracking on aglit.ai domain, block all others
+  if (!hostWithoutPort.endsWith('.aglit.ai') && hostWithoutPort !== 'aglit.ai') {
+    res.setHeader('DNT', '1'); // Do Not Track
+    res.setHeader('X-Do-Not-Track', '1');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, nosnippet, noarchive, noimageindex');
+  }
+}
+
+/**
  * Subdomain resolution middleware factory
  */
 export function createSubdomainResolver(options: SubdomainResolutionOptions = {}) {
@@ -160,6 +174,9 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
         console.log('⚠️ [Subdomain] No Host header found in request');
         return next();
       }
+
+      // Add privacy headers for all subdomain requests
+      addPrivacyHeaders(req, res, host);
 
       const subdomain = extractSubdomain(host, options);
 

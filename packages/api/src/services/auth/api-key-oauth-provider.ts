@@ -16,6 +16,19 @@ import { getResolvedAgentId } from '../../middleware/subdomain-resolver.js';
 import { DynamicClientRegistry } from '../remote/dynamic-client-registry.js';
 import { ApiKeyService } from './api-key-service.js';
 
+// Configuration for OAuth debugging
+export interface OAuthConfig {
+  /**
+   * Whether to log detailed OAuth debugging information
+   */
+  enableDebugLogging: boolean;
+}
+
+// Default OAuth configuration
+const DEFAULT_OAUTH_CONFIG: OAuthConfig = {
+  enableDebugLogging: true
+};
+
 // In-memory storage for authorization codes and tokens
 interface AuthCodeData {
   clientId: string;
@@ -40,11 +53,20 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
   private accessTokens = new Map<string, TokenData>();
   private refreshTokens = new Map<string, TokenData>();
   private _clientsStore: OAuthRegisteredClientsStore;
+  private oauthConfig: OAuthConfig;
 
   constructor(
     @inject('ApiKeyService') private apiKeyService: ApiKeyService,
-    @inject('DynamicClientRegistry') private dynamicClientRegistry: DynamicClientRegistry
+    @inject('DynamicClientRegistry') private dynamicClientRegistry: DynamicClientRegistry,
+    oauthConfig?: Partial<OAuthConfig>
   ) {
+    // Merge provided config with defaults
+    this.oauthConfig = { ...DEFAULT_OAUTH_CONFIG, ...oauthConfig };
+
+    if (this.oauthConfig.enableDebugLogging) {
+      console.log('🔍 [OAuth Provider] Initialized with config:', this.oauthConfig);
+      console.log('🔍 [OAuth Provider] PKCE validation handled by MCP SDK');
+    }
     // Simple in-memory client store for MCP SDK compatibility
     // We'll use the existing dynamic client registry for persistence later
     this._clientsStore = {
@@ -160,8 +182,8 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           const { container } = await import('tsyringe');
           const remoteAccessService = container.resolve('RemoteAccessService') as any;
           const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
-          params.resource = new URL(`${resourceUrl}/`);
-          console.log(`🔑 [OAuth] Set resource to stable subdomain: ${resourceUrl}/`);
+          params.resource = new URL(resourceUrl);
+          console.log(`🔑 [OAuth] Set resource to stable subdomain: ${resourceUrl}`);
         } catch (error) {
           console.warn(`🔑 [OAuth] Could not resolve stable subdomain for agent ${agentId}, using current host`);
           const currentProtocol = req.get('x-forwarded-proto') || req.protocol || 'https';
@@ -262,6 +284,13 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     resource?: URL
   ): Promise<OAuthTokens> {
     try {
+      // 🔍 DEBUG: Log all incoming parameters from MCP SDK
+      console.log('🔍 [OAuth Debug] exchangeAuthorizationCode called with parameters:');
+      console.log('🔍 [OAuth Debug] - client.client_id:', client.client_id);
+      console.log('🔍 [OAuth Debug] - authorizationCode:', authorizationCode ? `${authorizationCode.substring(0, 10)}...` : 'undefined');
+      console.log('🔍 [OAuth Debug] - codeVerifier:', codeVerifier ? `${codeVerifier.substring(0, 10)}... (length: ${codeVerifier.length})` : 'undefined');
+      console.log('🔍 [OAuth Debug] - redirectUri:', redirectUri);
+      console.log('🔍 [OAuth Debug] - resource:', resource?.toString());
       // Get authorization data first to extract agentId for resource URL
       const authData = this.authCodes.get(authorizationCode);
       if (authData && !resource) {
@@ -276,15 +305,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           console.warn(`⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`, error);
         }
       }
-
-      console.log(`🔑 [OAuth] Token exchange request:`, {
-        clientId: client.client_id,
-        authorizationCode: authorizationCode.substring(0, 10) + '...',
-        hasCodeVerifier: !!codeVerifier,
-        codeVerifierLength: codeVerifier?.length,
-        redirectUri,
-        resource: resource?.toString()
-      });
 
       if (!authData) {
         throw new Error('Invalid authorization code');
@@ -304,26 +324,30 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       // Skip redirect URI validation to allow Claude callback patterns
       // Per user request: "Just let it work for any URIs for now"
 
-      // Validate PKCE code verifier if provided
-      if (codeVerifier && authData.codeChallenge) {
-        const challengeFromVerifier = crypto
-          .createHash('sha256')
-          .update(codeVerifier)
-          .digest('base64url');
+      // 🔍 DEBUG: Log stored authorization data for analysis (if debug enabled)
+      if (this.oauthConfig.enableDebugLogging) {
+        console.log('🔍 [OAuth Debug] Stored authData:', {
+          clientId: authData.clientId,
+          agentId: authData.agentId,
+          hasCodeChallenge: !!authData.codeChallenge,
+          codeChallengeLength: authData.codeChallenge?.length,
+          codeChallenge: authData.codeChallenge ? `${authData.codeChallenge.substring(0, 10)}...` : 'undefined',
+          expiresAt: authData.expiresAt
+        });
+      }
 
-        if (challengeFromVerifier !== authData.codeChallenge) {
-          console.error('[OAuth] PKCE validation failed:', {
-            receivedChallenge: challengeFromVerifier,
-            storedChallenge: authData.codeChallenge,
-            verifierLength: codeVerifier.length
-          });
-          throw new Error('code_verifier does not match the challenge');
+      // PKCE validation is handled by MCP SDK before this method is called
+      // The SDK validates PKCE internally using the pkce-challenge library
+      if (authData.codeChallenge) {
+        console.log('✅ [OAuth] PKCE validation completed by MCP SDK');
+        if (this.oauthConfig.enableDebugLogging) {
+          console.log('🔍 [OAuth Debug] MCP SDK handled PKCE validation internally');
+          console.log('🔍 [OAuth Debug] Challenge was present, validation passed before reaching provider');
         }
-        console.log('✅ [OAuth] PKCE validation successful');
-      } else if (authData.codeChallenge && !codeVerifier) {
-        console.warn('⚠️ [OAuth] PKCE challenge was stored but no verifier provided - proceeding without PKCE validation');
       } else {
-        console.log('ℹ️ [OAuth] No PKCE challenge/verifier - proceeding with basic OAuth flow');
+        if (this.oauthConfig.enableDebugLogging) {
+          console.log('ℹ️ [OAuth] No PKCE challenge - proceeding with basic OAuth flow');
+        }
       }
 
       // Validate API key

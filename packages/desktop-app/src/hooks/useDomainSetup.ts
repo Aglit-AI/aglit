@@ -162,8 +162,12 @@ export function useDomainSetup(agentId?: string) {
       });
 
       const data = await readJsonSafe(response);
-      if (!response.ok || !data) {
+      if (!response.ok) {
         throw new Error(parseErrorMessage(data, 'Failed to unpublish agent'));
+      }
+
+      if (!data) {
+        throw new Error('No response data received');
       }
 
       const { success } = data as { success: boolean };

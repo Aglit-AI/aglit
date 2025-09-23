@@ -63,7 +63,7 @@ export class OAuthCredentialService {
 
     if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
       // Use the proper hashed subdomain URL instead of trycloudflare proxy
-      baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+      baseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai/`;
       console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${baseUrl}`);
     } else {
       console.log(`🔧 [OAUTH-CREDS] Using default base URL for agent ${agentId}: ${baseUrl}`);
@@ -387,7 +387,7 @@ export class OAuthCredentialService {
 
       if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
         // Use the proper hashed subdomain URL instead of the default base URL
-        effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+        effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai/`;
         console.log(`🔗 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with subdomain: ${effectiveBaseUrl}`);
       } else {
         console.log(`🔧 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with default base: ${effectiveBaseUrl}`);
@@ -418,7 +418,7 @@ export class OAuthCredentialService {
 
         if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
           // Use the proper hashed subdomain URL instead of the provided base URL
-          effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai`;
+          effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai/`;
           console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${effectiveBaseUrl}`);
         }
 
