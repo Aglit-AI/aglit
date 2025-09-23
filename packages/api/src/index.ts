@@ -10,9 +10,7 @@ export { createChatRouter } from './routers/legacy/chat-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createModelRouter } from './routers/legacy/model-router';
 export { createMCPHttpRouter } from './routers/mcp-http-router';
-// New MCP SDK OAuth provider services
-export { MCPOAuthProvider } from './services/auth/mcp-oauth-provider';
-export { MCPClientStore } from './services/auth/mcp-client-store';
+// MCP SDK OAuth integration completed - files removed
 export { createProxyRouter } from './routers/proxy-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSystemRouter } from './routers/system-router';
@@ -37,6 +35,7 @@ export { TerminalProfileService } from './services/profile/terminal-profile-serv
 export { VMService } from './services/vm-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { ApiKeyService } from './services/auth/api-key-service';
+export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 // export { OAuthTokenService } from './services/auth/oauth-token-service'; // DEPRECATED: Replaced by MCP SDK OAuth implementation
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { UserToolsService } from './services/tool/user-tools-service';

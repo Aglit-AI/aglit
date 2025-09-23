@@ -211,6 +211,22 @@ export class BaseRouter {
    * Get the Express router instance
    */
   getRouter(): Router {
+    // Add 404 handler for debugging missing routes
+    this.router.use('*', (req: Request, res: Response) => {
+      console.log(`❌ [BaseRouter 404] Route not found - Prefix: ${this.prefix}, Method: ${req.method}, Path: ${req.path}, URL: ${req.url}`);
+      console.log(`❌ [BaseRouter 404] Headers:`, {
+        host: req.get('host'),
+        'user-agent': req.get('user-agent'),
+        authorization: req.get('authorization') ? 'Bearer ***' : 'none'
+      });
+
+      res.status(404).json({
+        error: 'not_found',
+        message: `Route not found: ${req.method} ${req.path}`,
+        prefix: this.prefix
+      });
+    });
+
     return this.router;
   }
 
