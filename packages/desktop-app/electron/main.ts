@@ -444,14 +444,41 @@ async function initializeServices() {
         };
 
         // Log everything in one line when response finishes
-        res.on('finish', () => {
+        res.on('finish', async () => {
           const duration = Date.now() - startTime;
-          // Headers logging temporarily disabled
-          // const reqHeaders = JSON.stringify(req.headers);
-          // const resHeaders = JSON.stringify(res.getHeaders());
           const reqBody = req.body ? JSON.stringify(req.body) : '';
+          const agentId = req.resolvedAgent?.agentId;
 
-          console.log(`📋 [FULL] ${req.method} ${req.url} ${res.statusCode} ${duration}ms | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
+          // Build full URL - prefer stable subdomain URL over tunnel URL
+          let fullUrl = originalPath;
+
+          if (agentId && remoteAccessSvc) {
+            try {
+              // Get the agent's mapping to find the stable subdomain hash
+              const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+              if (mapping?.subdomainHash) {
+                // Use the stable aglit.ai subdomain instead of tunnel URL
+                fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
+              } else {
+                // Fallback to host header
+                const protocol = req.protocol || 'http';
+                fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
+              }
+            } catch (error) {
+              // Fallback to host header on error
+              const protocol = req.protocol || 'http';
+              fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
+            }
+          } else {
+            // No agent, use host header
+            const protocol = req.protocol || 'http';
+            fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
+          }
+
+          // Add agent context if available
+          const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
+
+          console.log(`📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
         });
 
         next();
