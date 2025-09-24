@@ -26,7 +26,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
   const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
 
-  const { isOnline, lastHeartbeat, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
+  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
     setupRemoteAccess,
@@ -48,14 +48,14 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
       resetDomainSetup();
       stopMonitoring();
     } else {
-      // Determine initial step based on agent state
-      if (agent?.remoteAccessEnabled) {
+      // Determine initial step based on remote access status from the separate store
+      if (remoteAccessEnabled) {
         setCurrentStep('success');
         // Set up existing remote access result
-        if (agent.remoteAccessDomain) {
+        if (remoteAccessDomain) {
           setRemoteAccessResult({
-            domain: agent.remoteAccessDomain,
-            subdomain: agent.remoteAccessDomain.split('.')[0],
+            domain: remoteAccessDomain,
+            subdomain: remoteAccessDomain.split('.')[0],
             publicKey: '', // We don't store public key, but it's not needed for display
           });
         }
@@ -64,7 +64,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
         setCurrentStep('confirm');
       }
     }
-  }, [isOpen, agent?.remoteAccessEnabled, agent?.remoteAccessDomain, resetDomainSetup, stopMonitoring, startMonitoring]);
+  }, [isOpen, remoteAccessEnabled, remoteAccessDomain, resetDomainSetup, stopMonitoring, startMonitoring]);
 
   useEffect(() => {
     if (domainStatus === 'idle') {
@@ -158,7 +158,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
             </div>
             <div>
               <h3 className="text-lg font-semibold text-gray-900">
-                {currentStep === 'success' || agent?.remoteAccessEnabled ? 'Published Agent' : 'Publish Agent'}
+                {currentStep === 'success' || remoteAccessEnabled ? 'Published Agent' : 'Publish Agent'}
               </h3>
               <p className="text-sm text-gray-500">{agent.name || agent.id}</p>
             </div>
