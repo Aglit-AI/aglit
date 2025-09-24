@@ -109,6 +109,19 @@ async function resolveAgentFromSubdomain(
       if (agent) {
         // console.log(`✅ [Subdomain] Found Cloudflare URL mapping: ${subdomain} -> ${agent.id}`);
 
+        // Validate that the agent actually exists (hasn't been deleted)
+        try {
+          const agentManagementService = container.resolve('AgentManagementService') as any;
+          const existingAgent = await agentManagementService.getAgent(agent.id);
+          if (!existingAgent) {
+            console.log(`❌ [Subdomain] Agent ${agent.id} found in remote access mapping but agent was deleted`);
+            return null; // Return null to indicate the agent no longer exists
+          }
+        } catch (agentError) {
+          console.log(`❌ [Subdomain] Agent ${agent.id} not found in agent management service (deleted):`, agentError);
+          return null;
+        }
+
         // Check if the agent is actually published for external access
         const isRemoteAccessEnabled = remoteAccessService.isRemoteAccessEnabled(agent.id);
         if (!isRemoteAccessEnabled) {
