@@ -186,15 +186,8 @@ export class RemoteAccessService extends EventEmitter {
    * Also handles MCP discovery endpoints at root level
    */
   public handleOAuthRequest(agentId: string, req: any, res: any, next: any): boolean {
-    // Handle HEAD requests to root path
-    if (req.method === 'HEAD' && req.path === '/') {
-      console.log(`🔍 [OAuth HEAD] Handling HEAD / for agent: ${agentId}`);
-      res.status(200).end();
-      return true;
-    }
-
     // Check if this is an MCP discovery endpoint that should be served at root level
-    if (req.path === '/.well-known/mcp-server' || req.path === '/.well-known/oauth-protected-resource') {
+    if (req.path === '/.well-known/oauth-protected-resource') {
       console.log(`🔍 [MCP Discovery] Handling discovery endpoint ${req.path} for agent: ${agentId}`);
       const mcpRouter = this.getAgentMCPRouter(agentId);
       if (mcpRouter) {
@@ -316,11 +309,45 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Unregister agent DNS record from Cloudflare Worker (public method)
+   */
+  async unregisterAgentDNS(agentId: string, subdomainHash: string): Promise<RegistrationResult> {
+    try {
+      const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+      return await this.unregisterAgentFromCloudflare(agentId, appRSAKeypair, subdomainHash);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`❌ [RemoteAccess] Failed to unregister DNS for ${agentId}:`, error);
+      return {
+        success: false,
+        error: `DNS unregistration failed: ${errorMessage}`
+      };
+    }
+  }
+
+  /**
    * Disable remote access for an agent
    */
   async disableRemoteAccess(agentId: string, removeMapping: boolean = false): Promise<void> {
     const existing = await this.getRemoteAccessMapping(agentId);
     if (existing) {
+      // Attempt to unregister DNS record from Cloudflare if fully removing
+      if (removeMapping && existing.subdomainHash) {
+        try {
+          console.log(`🌐 [RemoteAccess] Attempting to unregister DNS record for ${agentId}`);
+          const unregistrationResult = await this.unregisterAgentDNS(agentId, existing.subdomainHash);
+
+          if (unregistrationResult.success) {
+            console.log(`✅ [RemoteAccess] Successfully unregistered DNS record for agent: ${agentId}`);
+          } else {
+            console.warn(`⚠️ [RemoteAccess] Failed to unregister DNS record for ${agentId}:`, unregistrationResult.error);
+          }
+        } catch (dnsError) {
+          console.warn(`⚠️ [RemoteAccess] DNS unregistration error for ${agentId}:`, dnsError);
+          // Continue with local cleanup even if DNS cleanup fails
+        }
+      }
+
       if (removeMapping) {
         // Completely remove the mapping file
         await this.deleteMapping(agentId);
@@ -813,6 +840,60 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+  /**
+   * Unregister a specific agent from Cloudflare Worker using app-level RSA key
+   */
+  private async unregisterAgentFromCloudflare(
+    agentId: string,
+    appRSAKeypair: RSAKeypairType,
+    subdomainHash: string
+  ): Promise<RegistrationResult> {
+    const timestamp = Date.now();
+
+    try {
+      this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`);
+
+      // Generate signature using app-level private key (same pattern as registration)
+      const signatureResult = RSAOperations.signForSubdomainRegistration(
+        appRSAKeypair.publicKey,
+        timestamp,
+        appRSAKeypair.privateKey
+      );
+      const signature = signatureResult.signature;
+
+      const unregistrationPayload = {
+        publicKey: appRSAKeypair.publicKey,
+        fingerprint: appRSAKeypair.fingerprint,
+        signature,
+        timestamp,
+        agentId, // Include agentId for verification
+        subdomainHash, // Include subdomain hash for deletion target
+        action: 'unregister' // Specify this is an unregistration request
+      };
+
+      const response = await this.callVerificationService<{
+        success: boolean;
+        subdomainHash: string;
+        status: string;
+        message?: string;
+      }>('api/v1/subdomain/unregister', unregistrationPayload);
+
+      this.log(`✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`);
+
+      return {
+        success: true,
+        subdomainHash: subdomainHash,
+        domain: `${subdomainHash}.aglit.ai`
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown unregistration error';
+      this.log(`❌ [RSA] Unregistration failed for agent ${agentId}: ${errorMessage}`);
+      return {
+        success: false,
+        error: `Unregistration failed for agent ${agentId}: ${errorMessage}`
+      };
+    }
+  }
 
   /**
    * Call verification service with rate limiting detection and backoff
@@ -930,11 +1011,17 @@ export class RemoteAccessService extends EventEmitter {
   private async loadMappingsFromDisk(): Promise<void> {
     try {
       const mappings = await this.readMappings();
-      if (mappings.length > 0) {
-        console.log(`📖 [RemoteAccess] ${mappings.length} remote access mappings available in storage`);
+
+      // Clean up orphaned mappings on startup
+      await this.cleanupOrphanedMappings(mappings);
+
+      // Re-read mappings after cleanup
+      const cleanMappings = await this.readMappings();
+      if (cleanMappings.length > 0) {
+        console.log(`📖 [RemoteAccess] ${cleanMappings.length} remote access mappings available in storage`);
 
         // Load enabled agents into memory and register with status service
-        const enabledMappings = mappings.filter(mapping => mapping.enabled);
+        const enabledMappings = cleanMappings.filter(mapping => mapping.enabled);
         if (enabledMappings.length > 0) {
           console.log(`🔄 [RemoteAccess] Loading ${enabledMappings.length} enabled agents into memory`);
 
@@ -1059,6 +1146,76 @@ export class RemoteAccessService extends EventEmitter {
     } catch (error) {
       console.error(`❌ [RemoteAccess] Failed to delete mapping for agent ${agentId}:`, error);
       throw error;
+    }
+  }
+
+  /**
+   * Clean up orphaned remote access mappings for deleted agents
+   */
+  private async cleanupOrphanedMappings(mappings: RemoteAccessMapping[]): Promise<void> {
+    if (mappings.length === 0) return;
+
+    try {
+      console.log(`🧹 [RemoteAccess] Checking ${mappings.length} remote access mappings for orphaned agents...`);
+
+      // Get the AgentManagementService to check which agents exist
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+
+      const allAgents = await agentManagementService.getAllAgents();
+      const existingAgentIds = new Set(allAgents.map((agent: any) => agent.id));
+
+      console.log(`🔍 [RemoteAccess] Found ${existingAgentIds.size} existing agents, checking mappings...`);
+
+      let orphanedCount = 0;
+      for (const mapping of mappings) {
+        if (!existingAgentIds.has(mapping.agentId)) {
+          console.log(`🧹 [RemoteAccess] Found orphaned mapping for deleted agent: ${mapping.agentId}`);
+
+          try {
+            // Kill any active tunnel process
+            if (mapping.tunnelPid) {
+              try {
+                process.kill(mapping.tunnelPid, 'SIGTERM');
+                console.log(`🔪 [RemoteAccess] Killed orphaned tunnel process ${mapping.tunnelPid} for deleted agent: ${mapping.agentId}`);
+              } catch (killError) {
+                console.log(`⚠️ [RemoteAccess] Could not kill process ${mapping.tunnelPid} (may already be dead): ${killError}`);
+              }
+            }
+
+            // Unregister DNS record from Cloudflare Worker
+            if (mapping.subdomainHash) {
+              try {
+                console.log(`🌐 [RemoteAccess] Attempting to unregister orphaned DNS record for ${mapping.agentId}`);
+                const unregistrationResult = await this.unregisterAgentDNS(mapping.agentId, mapping.subdomainHash);
+
+                if (unregistrationResult.success) {
+                  console.log(`✅ [RemoteAccess] Successfully unregistered orphaned DNS record for agent: ${mapping.agentId}`);
+                } else {
+                  console.warn(`⚠️ [RemoteAccess] Failed to unregister orphaned DNS record for ${mapping.agentId}:`, unregistrationResult.error);
+                }
+              } catch (dnsError) {
+                console.warn(`⚠️ [RemoteAccess] DNS unregistration error for orphaned agent ${mapping.agentId}:`, dnsError);
+                // Continue with local cleanup even if DNS cleanup fails
+              }
+            }
+
+            // Remove the mapping file
+            await this.deleteMapping(mapping.agentId);
+            orphanedCount++;
+          } catch (cleanupError) {
+            console.error(`❌ [RemoteAccess] Failed to cleanup orphaned mapping for ${mapping.agentId}:`, cleanupError);
+          }
+        }
+      }
+
+      if (orphanedCount > 0) {
+        console.log(`✅ [RemoteAccess] Cleaned up ${orphanedCount} orphaned remote access mappings`);
+      } else {
+        console.log(`✅ [RemoteAccess] No orphaned remote access mappings found`);
+      }
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to cleanup orphaned mappings:`, error);
     }
   }
 

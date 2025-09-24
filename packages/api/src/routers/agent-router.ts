@@ -98,11 +98,48 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const deleteAgentHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
+
+      // First, clean up remote access mappings if they exist
+      try {
+        const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        if (remoteMapping) {
+          console.log(`🧹 [DELETE-AGENT] Cleaning up remote access for agent: ${agentId}`);
+
+          // Clean up DNS record at Cloudflare Worker level first
+          try {
+            console.log(`🌐 [DELETE-AGENT] Attempting to unregister DNS record for ${agentId}`);
+            const unregistrationResult = await remoteAccessService.unregisterAgentDNS(
+              agentId,
+              remoteMapping.subdomainHash
+            );
+
+            if (unregistrationResult.success) {
+              console.log(`✅ [DELETE-AGENT] Successfully unregistered DNS record for agent: ${agentId}`);
+            } else {
+              console.warn(`⚠️ [DELETE-AGENT] Failed to unregister DNS record for ${agentId}:`, unregistrationResult.error);
+            }
+          } catch (dnsError) {
+            console.warn(`⚠️ [DELETE-AGENT] DNS unregistration error for ${agentId}:`, dnsError);
+            // Continue with local cleanup even if DNS cleanup fails
+          }
+
+          // Clean up local mapping and tunnels
+          await remoteAccessService.disableRemoteAccess(agentId, true); // true = remove mapping file completely
+          console.log(`✅ [DELETE-AGENT] Remote access cleaned up for agent: ${agentId}`);
+        }
+      } catch (remoteError) {
+        console.warn(`⚠️ [DELETE-AGENT] Failed to clean up remote access for ${agentId}:`, remoteError);
+        // Don't fail the deletion if remote access cleanup fails, but log the warning
+      }
+
+      // Then delete the agent itself
       const success = await agentManagementService.deleteAgent(agentId);
+      console.log(`✅ [DELETE-AGENT] Agent deleted: ${agentId}`);
+
       return res.json({ success });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to delete agent';
-      console.error('Delete agent error:', message);
+      console.error('❌ [DELETE-AGENT] Delete agent error:', message);
       return res.status(400).json({ success: false, error: message });
     }
   };
