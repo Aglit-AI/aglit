@@ -739,6 +739,14 @@ export function AgentsPage() {
   const handleRenameAgent = async () => {
     if (!current || !editingName.trim()) return;
     try {
+      // Update backend first using the unified API call pattern
+      await api.call({
+        method: 'PUT',
+        path: '/agents/:agentId',
+        params: { agentId: current.id },
+        body: { name: editingName.trim() }
+      });
+      // Update local store
       renameAgent(current.id, editingName.trim());
       setShowSettingsModal(false);
     } catch (e) {

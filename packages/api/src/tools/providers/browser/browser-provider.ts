@@ -1,5 +1,5 @@
 import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, container } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { BrowserProfileService } from '../../../services/profile/browser-profile-service';
 import { BrowserService } from '../../../services/core/browser-service';
@@ -22,8 +22,7 @@ export class BrowserProvider implements ToolProvider {
 
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
-    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
-    @inject('AgentManagementService') private agentManagementService: AgentManagementService
+    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService
   ) {
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 15000, // 15 seconds default for browser operations
@@ -60,10 +59,13 @@ export class BrowserProvider implements ToolProvider {
     }
 
     try {
-      const agent = await this.agentManagementService.getAgent(context.agentId);
+      // Lazily resolve AgentManagementService from the container
+      const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
+      const agent = await agentManagementService.getAgent(context.agentId);
       return agent?.securityConfig?.browserProfileId;
     } catch (error) {
       console.warn(`⚠️ [BrowserProvider] Failed to get agent security config for ${context.agentId}:`, error);
+      console.warn(`⚠️ [BrowserProvider] This might be because AgentManagementService is not yet registered`);
       return undefined;
     }
   }

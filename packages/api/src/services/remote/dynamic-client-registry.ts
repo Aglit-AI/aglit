@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
-import { injectable, inject } from 'tsyringe';
-import { OAuthCredentialService } from './oauth-credential-service';
+import { inject, injectable } from 'tsyringe';
 import { StorageManager } from '../core/storage-manager';
+import { OAuthCredentialService } from './oauth-credential-service';
 
 /**
  * Dynamic Client Registration Service
@@ -230,9 +230,9 @@ export class DynamicClientRegistry {
     }
 
     // Validate update request
-    if (updateRequest.redirect_uris) {
-      this.validateRedirectUris(updateRequest.redirect_uris);
-    }
+    // if (updateRequest.redirect_uris) {
+    //   this.validateRedirectUris(updateRequest.redirect_uris);
+    // }
 
     // Update client metadata
     client.registrationMetadata = { ...client.registrationMetadata, ...updateRequest };
@@ -302,11 +302,11 @@ export class DynamicClientRegistry {
    * Validate registration request per RFC 7591
    */
   private validateRegistrationRequest(request: ClientRegistrationRequest): void {
-    if (!request.redirect_uris || !Array.isArray(request.redirect_uris) || request.redirect_uris.length === 0) {
-      throw new Error('redirect_uris is required and must be a non-empty array');
-    }
+    // if (!request.redirect_uris || !Array.isArray(request.redirect_uris) || request.redirect_uris.length === 0) {
+    //   throw new Error('redirect_uris is required and must be a non-empty array');
+    // }
 
-    this.validateRedirectUris(request.redirect_uris);
+    // this.validateRedirectUris(request.redirect_uris);
 
     // Validate grant types
     if (request.grant_types) {

@@ -1,13 +1,10 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema, InitializeRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Router } from 'express';
 import { container } from 'tsyringe';
 import { getResolvedAgentId } from '../middleware/subdomain-resolver.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider.js';
-import { ApiKeyService } from '../services/auth/api-key-service.js';
-import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry.js';
 import { ToolRegistry } from '../tools/tool-registry.js';
 
 // Simple configuration interface
@@ -16,17 +13,18 @@ export interface MCPRouterConfig {
   enableToolExecution?: boolean;
 }
 
-// Session storage for MCP transports
-interface MCPSession {
+// Session-based MCP transport storage (following MCP specification)
+interface MCPSessionTransport {
   transport: StreamableHTTPServerTransport;
-  mcpServer: Server;
+  server: Server;
+  sessionId: string;
   agentId: string;
-  version?: string;
   createdAt: Date;
+  lastUsed: Date;
 }
 
-// In-memory session storage
-const mcpSessions = new Map<string, MCPSession>();
+// In-memory transport sessions
+const sessionTransports = new Map<string, MCPSessionTransport>();
 
 
 /**
@@ -36,19 +34,30 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
   console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
 
   // Resolve services from DI container
-  const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-  const dynamicClientRegistry = container.resolve<DynamicClientRegistry>('DynamicClientRegistry');
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
   const toolRegistry = container.resolve<ToolRegistry>('ToolRegistry');
 
-  // Create OAuth provider that uses API keys as underlying authentication
-  const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry);
+  // Use singleton OAuth provider from DI container
+  const oauthProvider = container.resolve('ApiKeyOAuthProvider') as any;
 
   // Get default issuer URL (will be dynamic per request)
   const defaultIssuerUrl = new URL('https://aglit.ai');
 
   // Create Express router
   const router = Router({ mergeParams: true });
+
+  // Helper function to set CORS headers on responses
+  const setCORSHeaders = (res: any, req?: any) => {
+    const origin = req?.headers.origin;
+    res.set({
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD, DELETE',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
+      'Access-Control-Allow-Credentials': 'false',
+      'Vary': 'Origin'
+    });
+  };
 
   // Note: OAuth endpoints should be mounted at app level using mcpAuthRouter
   // The authHandler is not mounted here to avoid conflicts
@@ -142,10 +151,17 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
   // CORS preflight handler for OPTIONS requests
   router.options('*', (req: any, res: any) => {
+    const origin = req.headers.origin;
+    console.log(`🌐 [CORS] OPTIONS request from origin: ${origin || 'none'}`);
+
     res.set({
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD, DELETE',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
+      'Access-Control-Max-Age': '86400',
+      'Access-Control-Allow-Credentials': 'false',
+      'Vary': 'Origin'
     });
     res.status(200).end();
   });
@@ -156,6 +172,8 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     const agentId = req.agentId || 'unknown';
 
     console.log(`🔐 [MCP Auth] Starting authentication for ${req.method} ${req.path} - Agent: ${agentId}`);
+    console.log(`🔐 [MCP Auth] Request body:`, req.body);
+    console.log(`🔐 [MCP Auth] Session ID header:`, req.headers['mcp-session-id']);
     // Log all auth request headers, but mask authorization
     const authHeaders = { ...req.headers };
     if (authHeaders.authorization) {
@@ -210,8 +228,15 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         path: req.path
       });
 
-      if (error.message?.includes('expired') || error.message?.includes('invalid')) {
+      if (error.message?.includes('expired') || error.message?.includes('invalid') || error.message?.includes('Invalid access token')) {
         console.log(`⏰ [MCP Auth] Token expired or invalid - sending 401 response`);
+
+        // Set WWW-Authenticate header to trigger re-authentication
+        const remoteAccessService = container.resolve('RemoteAccessService') as any;
+        const baseUrl = await remoteAccessService.getStableSubdomainUrl(req);
+        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}.well-known/oauth-protected-resource`);
+
+        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}.well-known/oauth-protected-resource"`);
         return res.status(401).json({
           error: 'invalid_token',
           message: error.message
@@ -250,6 +275,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
   // Health check endpoint (no auth required)
   router.get('/health', (req: any, res: any) => {
     const agentId = req.agentId || 'unknown';
+    setCORSHeaders(res, req);
     res.json({
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -277,7 +303,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
 
       const prm = {
-        resource: `${resourceUrl}mcp`,
+        resource: resourceUrl,
         authorization_servers: [stableAuthServer],
         scopes_supported: ["mcp:read", "mcp:execute"],
         bearer_methods_supported: ["header"]
@@ -346,30 +372,16 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
           logging: {}
         },
         tools: [
-          // Temporary dummy ping tool for testing
-          {
-            name: 'ping',
-            description: 'Simple ping tool for testing MCP connectivity',
-            inputSchema: {
-              type: 'object',
-              properties: {
-                message: {
-                  type: 'string',
-                  description: 'Optional message to include in ping response'
-                }
-              }
-            }
-          },
           // Include actual agent tools
           ...agentTools.map((tool: any) => ({
-            name: tool.name,
+            name: tool.id, // Use tool ID instead of display name for MCP calls
             description: tool.description,
             inputSchema: tool.inputSchema || { type: 'object', properties: {} }
           }))
         ],
         endpoints: {
           http: {
-            url: `${baseUrl}mcp`
+            url: baseUrl
           }
         },
         links: {
@@ -395,11 +407,105 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     }
   });
 
-  // HEAD / for reachability checks (no auth required)
-  router.head('/', (req: any, res: any) => {
-    res.status(200).end();
+  // HEAD / for reachability checks (no auth required) - same as GET but no body
+  router.head('/', async (req: any, res: any) => {
+    try {
+      const agentId = req.agentId;
+      if (!agentId) {
+        return res.status(400).end();
+      }
+
+      const agent = await agentService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).end();
+      }
+
+      // Set same headers as GET but no body
+      res.setHeader('Content-Type', 'application/json');
+      res.status(200).end();
+    } catch (error) {
+      console.error('MCP HEAD error:', error);
+      res.status(500).end();
+    }
   });
 
+  // GET / for discovery (no auth required)
+  router.get('/', async (req: any, res: any) => {
+    try {
+      const agentId = req.agentId;
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'agent_required',
+          message: 'Agent ID is required'
+        });
+      }
+
+      const agent = await agentService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({
+          error: 'agent_not_found',
+          message: `Agent ${agentId} not found`
+        });
+      }
+
+      // Return basic MCP server info
+      res.json({
+        name: `aglit-mcp-${agentId}`,
+        version: '1.0.0',
+        description: `MCP Server for ${agent.name}`,
+        agentId,
+        protocol: 'mcp',
+        endpoints: {
+          initialize: 'POST /',
+          tools: 'GET /.well-known/mcp-server',
+          oauth: 'GET /.well-known/oauth-protected-resource'
+        }
+      });
+    } catch (error) {
+      console.error('MCP discovery error:', error);
+      res.status(500).json({
+        error: 'server_error',
+        message: 'Failed to get server info'
+      });
+    }
+  });
+
+
+  // DELETE / for session cleanup (requires authentication)
+  router.delete('/', authenticateRequest, async (req: any, res: any) => {
+    try {
+      const agentId = req.agentId;
+      console.log(`🗑️ [MCP Session] Delete request for agent ${agentId}`);
+
+      // Clean up all sessions for this agent
+      const agentSessions = Array.from(sessionTransports.entries())
+        .filter(([_, session]) => session.agentId === agentId);
+
+      if (agentSessions.length > 0) {
+        for (const [sessionId, sessionTransport] of agentSessions) {
+          try {
+            await sessionTransport.transport.close();
+            await sessionTransport.server.close();
+          } catch (e) {
+            console.warn(`Warning: Failed to close transport/server for session ${sessionId}:`, e);
+          }
+          sessionTransports.delete(sessionId);
+        }
+        console.log(`🧹 [MCP Session] Cleaned up ${agentSessions.length} sessions for agent ${agentId}`);
+      }
+
+      res.status(200).json({
+        success: true,
+        message: `Cleaned up ${agentSessions.length} sessions for agent ${agentId}`
+      });
+    } catch (error) {
+      console.error('MCP session cleanup error:', error);
+      res.status(500).json({
+        error: 'cleanup_error',
+        message: 'Failed to cleanup sessions'
+      });
+    }
+  });
 
   // MCP protocol endpoint (POST /) - requires authentication
   router.post('/', authenticateRequest, async (req: any, res: any) => {
@@ -407,94 +513,196 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       const agentId = req.agentId;
       const mcpRequest = req.body;
 
-      console.log(`📨 [MCP Protocol] ${mcpRequest.method} for agent ${agentId}`);
-
-      // Create or get MCP session
-      const sessionKey = `${agentId}-${req.auth.token.slice(-8)}`;
-      let session = mcpSessions.get(sessionKey);
-
-      if (!session) {
-        // Create new MCP server instance
-        const mcpServer = new Server({
-          name: `aglit-mcp-${agentId}`,
-          version: '1.0.0'
-        }, {
-          capabilities: {
-            tools: {},
-            resources: {},
-            prompts: {}
-          }
-        });
-
-        // Create transport
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => sessionKey,
-          enableJsonResponse: true
-        });
-
-        await mcpServer.connect(transport);
-
-        // Register tool handlers
-        const agent = await agentService.getAgent(agentId);
-        const agentTools = agent?.toolIds || [];
-
-        mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-          const availableTools = toolRegistry.getAllTools();
-          const tools = availableTools
-            .filter((tool: any) => agentTools.includes(tool.id))
-            .map((tool: any) => ({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema || { type: 'object', properties: {} }
-            }));
-
-          return { tools };
-        });
-
-        mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
-          const { name, arguments: args } = request.params;
-
-          try {
-            const result = await toolRegistry.executeTool(name, args || {}, {
-              agentId,
-              chatId: 'mcp-session',
-              userId: 'mcp-user'
-            } as any);
-
-            return {
-              content: [{
-                type: 'text',
-                text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
-              }]
-            };
-          } catch (error) {
-            return {
-              content: [{
-                type: 'text',
-                text: `Error executing tool: ${(error as Error).message}`
-              }],
-              isError: true
-            };
-          }
-        });
-
-        session = {
-          transport,
-          mcpServer,
-          agentId,
-          version: 'latest',
-          createdAt: new Date()
-        };
-
-        mcpSessions.set(sessionKey, session);
-        console.log(`✅ [MCP Session] Created new session for agent ${agentId}`);
+      // Ensure Mcp-Session-Id header is present (required by transport)
+      if (!req.headers['mcp-session-id']) {
+        // Generate a default session ID if not provided by client
+        const crypto = require('crypto');
+        const defaultSessionId = `${agentId}-${crypto.randomBytes(8).toString('hex')}`;
+        req.headers['mcp-session-id'] = defaultSessionId;
+        console.log(`🔧 [MCP Session] Generated default session ID: ${defaultSessionId}`);
       }
 
-      // Handle the MCP request
-      await session.transport.handleRequest(req, res, mcpRequest);
+      console.log(`📨 [MCP Protocol] ${mcpRequest.method} for agent ${agentId}`);
+      console.log(`📨 [MCP Protocol] Full request body:`, JSON.stringify(mcpRequest, null, 2));
+
+      // Implement proper MCP session management following the specification
+      const sessionId = req.headers['mcp-session-id'];
+      const isInitializeRequest = mcpRequest.method === 'initialize';
+
+      console.log(`🔍 [MCP Session] Session ID: ${sessionId || 'none'}, Initialize: ${isInitializeRequest}`);
+      console.log(`🔍 [MCP Session] Current sessions: ${Array.from(sessionTransports.keys()).join(', ')}`);
+      console.log(`🔍 [MCP Session] Request headers:`, Object.keys(req.headers).filter(h => h.toLowerCase().includes('session') || h.toLowerCase().includes('mcp')));
+
+      let sessionTransport: MCPSessionTransport;
+
+      if (isInitializeRequest) {
+        // Handle all initialize request scenarios
+        let newSessionId: string;
+
+        if (sessionId && sessionTransports.has(sessionId)) {
+          // Initialize request with existing session ID - reuse existing session
+          sessionTransport = sessionTransports.get(sessionId)!;
+          sessionTransport.lastUsed = new Date();
+          console.log(`🔄 [MCP Session] Initialize request reusing existing session: ${sessionId}`);
+        } else {
+          // Initialize request with no session ID OR unknown session ID - create new session
+          const crypto = require('crypto');
+
+          if (sessionId) {
+            // Client provided session ID but it doesn't exist - create new one with different ID
+            newSessionId = `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+            console.log(`🆕 [MCP Session] Initialize with unknown session ID ${sessionId}, creating new session: ${newSessionId}`);
+          } else {
+            // No session ID provided - create new one
+            newSessionId = `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+            console.log(`🆕 [MCP Session] Initialize without session ID, creating new session: ${newSessionId}`);
+          }
+
+          const mcpServer = new Server({
+            name: `aglit-mcp-${agentId}`,
+            version: '1.0.0'
+          }, {
+            capabilities: {
+              tools: {},
+              resources: {},
+              prompts: {}
+            }
+          });
+
+          const transport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: () => newSessionId,
+            enableJsonResponse: true
+          });
+
+          // Register tool handlers BEFORE connecting
+          const agent = await agentService.getAgent(agentId);
+          const agentTools = agent?.toolIds || [];
+
+          // Add initialization handler
+          mcpServer.setRequestHandler(InitializeRequestSchema, async (request) => {
+            console.log(`🔄 [MCP Init] Initialize request received for agent ${agentId}:`, request.params);
+            return {
+              protocolVersion: "2024-11-05",
+              capabilities: {
+                tools: {},
+                resources: {},
+                prompts: {}
+              },
+              serverInfo: {
+                name: `aglit-mcp-${agentId}`,
+                version: "1.0.0"
+              }
+            };
+          });
+
+          mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+            const availableTools = toolRegistry.getAllTools();
+            console.log(`🔧 [MCP Tools] Agent ${agentId} has ${agentTools.length} configured tools: ${agentTools.join(', ')}`);
+
+            const tools = availableTools
+              .filter((tool: any) => agentTools.includes(tool.id))
+              .map((tool: any) => ({
+                name: tool.id,
+                description: tool.description,
+                inputSchema: tool.inputSchema || { type: 'object', properties: {} }
+              }));
+
+            console.log(`🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId}`);
+            return { tools };
+          });
+
+          mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+            const { name, arguments: args } = request.params;
+
+            try {
+              const result = await toolRegistry.executeTool(name, args || {}, {
+                agentId,
+                chatId: 'mcp-session',
+                userId: 'mcp-user'
+              } as any);
+
+              return {
+                content: [{
+                  type: 'text',
+                  text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
+                }]
+              };
+            } catch (error) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Error executing tool: ${(error as Error).message}`
+                }],
+                isError: true
+              };
+            }
+          });
+
+          // Connect server to transport
+          await mcpServer.connect(transport);
+
+          sessionTransport = {
+            transport,
+            server: mcpServer,
+            sessionId: newSessionId,
+            agentId,
+            createdAt: new Date(),
+            lastUsed: new Date()
+          };
+
+          sessionTransports.set(newSessionId, sessionTransport);
+          console.log(`✅ [MCP Session] Created session: ${newSessionId}`);
+
+          // Set session ID header for the response (critical for MCP spec compliance)
+          res.setHeader('Mcp-Session-Id', newSessionId);
+          res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+        }
+
+      } else if (sessionId && sessionTransports.has(sessionId)) {
+        // Use existing session
+        sessionTransport = sessionTransports.get(sessionId)!;
+        sessionTransport.lastUsed = new Date();
+        console.log(`🔍 [MCP Session] Using existing session: ${sessionId}`);
+
+      } else {
+        // Invalid request - no session and not initialize
+        console.log(`❌ [MCP Session] Invalid request: no valid session for ${mcpRequest.method}`);
+        console.log(`❌ [MCP Session] This should only happen for non-initialize requests without valid sessions`);
+        setCORSHeaders(res, req);
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          error: {
+            code: -32000,
+            message: 'Bad Request: Server not initialized'
+          },
+          id: mcpRequest.id || null
+        });
+      }
+
+      try {
+        console.log(`🚀 [MCP Session] Handling ${mcpRequest.method} with session: ${sessionTransport.sessionId}`);
+
+        // Ensure CORS headers are set before delegating to transport
+        setCORSHeaders(res, req);
+
+        await sessionTransport.transport.handleRequest(req, res, mcpRequest);
+      } catch (error: any) {
+        console.error(`❌ [MCP Server] Error handling ${mcpRequest.method} request:`, error);
+        setCORSHeaders(res, req);
+        res.status(500).json({
+          jsonrpc: '2.0',
+          id: mcpRequest.id || null,
+          error: {
+            code: -32603,
+            message: 'Internal error',
+            data: error.message
+          }
+        });
+      }
 
     } catch (error) {
       console.error('MCP protocol error:', error);
+      setCORSHeaders(res, req);
       res.status(500).json({
         jsonrpc: '2.0',
         id: req.body.id || null,
@@ -507,17 +715,31 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     }
   });
 
-  // Clean up old sessions periodically
-  setInterval(() => {
-    const now = new Date();
-    for (const [key, session] of mcpSessions.entries()) {
-      const age = now.getTime() - session.createdAt.getTime();
-      if (age > 24 * 60 * 60 * 1000) { // 24 hours
-        mcpSessions.delete(key);
-        console.log(`🧹 [MCP Session] Cleaned up old session: ${key}`);
+  // Cleanup old session transports (more than 1 hour idle)
+  const cleanupOldTransports = async () => {
+    const oneHourAgo = Date.now() - (60 * 60 * 1000);
+    for (const [sessionId, sessionTransport] of sessionTransports.entries()) {
+      if (sessionTransport.lastUsed.getTime() < oneHourAgo) {
+        console.log(`🧹 [MCP Session] Cleaning up idle session: ${sessionId}`);
+        try {
+          await sessionTransport.transport.close();
+          await sessionTransport.server.close();
+        } catch (e) {
+          console.warn(`Warning: Failed to close transport/server for session ${sessionId}:`, e);
+        }
+        sessionTransports.delete(sessionId);
       }
     }
-  }, 60 * 60 * 1000); // Check every hour
+  };
+
+  // Clean up every 30 minutes
+  setInterval(async () => {
+    try {
+      await cleanupOldTransports();
+    } catch (e) {
+      console.error('Error during session cleanup:', e);
+    }
+  }, 30 * 60 * 1000);
 
   // Add comprehensive 404 handler for debugging missing routes
   router.use('*', (req: any, res: any) => {
@@ -556,11 +778,13 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
     // Log available routes for debugging
     console.log(`❌ [MCP 404] [${requestId}] Available MCP routes:`, [
+      'GET /',
       'HEAD /',
+      'POST /',
+      'DELETE /',
       'GET /health',
       'GET /.well-known/mcp-server',
-      'GET /.well-known/oauth-protected-resource',
-      'POST /'
+      'GET /.well-known/oauth-protected-resource'
     ]);
 
     const errorResponse = {
@@ -569,11 +793,13 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       agentId,
       requestId,
       availableRoutes: [
+        'GET / - MCP server info',
         'HEAD / - Reachability check',
+        'POST / - MCP protocol endpoint (requires authentication)',
+        'DELETE / - Session cleanup (requires authentication)',
         'GET /health - Health check',
         'GET /.well-known/mcp-server - MCP server discovery',
-        'GET /.well-known/oauth-protected-resource - OAuth resource metadata',
-        'POST / - MCP protocol endpoint (requires authentication)'
+        'GET /.well-known/oauth-protected-resource - OAuth resource metadata'
       ],
       debugInfo: {
         timestamp: new Date().toISOString(),

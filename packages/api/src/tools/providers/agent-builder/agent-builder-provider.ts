@@ -3,6 +3,7 @@
  * Provides specialized tools for agent builders to discover, analyze, and create tools and agents
  */
 
+import { injectable } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
 import { UserToolsService } from '../../../services/tool/user-tools-service';
 import { Tool, ToolExecutionContext, ToolProvider, ToolRegistry } from '../../tool-registry';
@@ -18,6 +19,7 @@ import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { UpdateAgentTool } from './tools/update-agent';
 
+@injectable()
 export class AgentBuilderProvider implements ToolProvider {
   name = 'AgentBuilder';
   requiresAuth = false;
