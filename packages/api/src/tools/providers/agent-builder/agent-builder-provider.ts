@@ -3,7 +3,7 @@
  * Provides specialized tools for agent builders to discover, analyze, and create tools and agents
  */
 
-import { injectable } from 'tsyringe';
+import { injectable, delay, inject } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
 import { UserToolsService } from '../../../services/tool/user-tools-service';
 import { Tool, ToolExecutionContext, ToolProvider, ToolRegistry } from '../../tool-registry';
@@ -30,7 +30,11 @@ export class AgentBuilderProvider implements ToolProvider {
   private agentManagementService?: any;
   private userToolsService?: UserToolsService;
 
-  constructor(toolRegistry?: ToolRegistry, agentManagementService?: any, userToolsService?: UserToolsService) {
+  constructor(
+    @inject(delay(() => ToolRegistry)) toolRegistry?: ToolRegistry,
+    @inject('AgentManagementService') agentManagementService?: any,
+    @inject('UserToolsService') userToolsService?: UserToolsService
+  ) {
     this.toolRegistry = toolRegistry;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;

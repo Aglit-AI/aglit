@@ -304,6 +304,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
       const prm = {
         resource: resourceUrl,
+        resource_name: `${agentId} MCP Server`,
         authorization_servers: [stableAuthServer],
         scopes_supported: ["mcp:read", "mcp:execute"],
         bearer_methods_supported: ["header"]
@@ -597,77 +598,23 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     }
   }, 30 * 60 * 1000);
 
-  // Add comprehensive 404 handler for debugging missing routes
+  // Add simple 404 handler to match Notion's format
   router.use('*', (req: any, res: any) => {
     const agentId = req.agentId || 'unknown';
     const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
 
     console.log(`❌ [MCP 404] [${requestId}] Route not found - Agent: ${agentId}`);
-    console.log(`❌ [MCP 404] [${requestId}] Request Details:`, {
-      method: req.method,
-      path: req.path,
-      originalUrl: req.originalUrl,
-      baseUrl: req.baseUrl,
-      url: req.url,
-      protocol: req.protocol,
-      secure: req.secure
-    });
-    console.log(`❌ [MCP 404] [${requestId}] Query Parameters:`, req.query);
-    console.log(`❌ [MCP 404] [${requestId}] Headers:`, {
-      host: req.get('host'),
-      'user-agent': req.get('user-agent'),
-      'content-type': req.get('content-type'),
-      'content-length': req.get('content-length'),
-      authorization: req.get('authorization') ? `Bearer ${req.get('authorization').slice(7, 20)}...` : 'none',
-      origin: req.get('origin'),
-      referer: req.get('referer'),
-      'accept': req.get('accept'),
-      'x-forwarded-for': req.get('x-forwarded-for'),
-      'x-real-ip': req.get('x-real-ip'),
-      'cf-connecting-ip': req.get('cf-connecting-ip'),
-      'cf-ray': req.get('cf-ray')
+    console.log(`❌ [MCP 404] [${requestId}] Method: ${req.method}, Path: ${req.originalUrl || req.path}`);
+
+    // Set headers to match Notion's server exactly
+    res.set({
+      'Content-Type': 'text/plain; charset=UTF-8',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id'
     });
 
-    if (req.body && Object.keys(req.body).length > 0) {
-      console.log(`❌ [MCP 404] [${requestId}] Request Body:`, req.body);
-    }
+    console.log(`❌ [MCP 404] [${requestId}] Sending simple 404 response`);
 
-    // Log available routes for debugging
-    console.log(`❌ [MCP 404] [${requestId}] Available MCP routes:`, [
-      'GET /',
-      'HEAD /',
-      'POST /',
-      'DELETE /',
-      'GET /health',
-      'GET /.well-known/mcp-server',
-      'GET /.well-known/oauth-protected-resource'
-    ]);
-
-    const errorResponse = {
-      error: 'not_found',
-      message: `Route not found: ${req.method} ${req.path}`,
-      agentId,
-      requestId,
-      availableRoutes: [
-        'GET / - MCP server info',
-        'HEAD / - Reachability check',
-        'POST / - MCP protocol endpoint (requires authentication)',
-        'DELETE / - Session cleanup (requires authentication)',
-        'GET /health - Health check',
-        'GET /.well-known/mcp-server - MCP server discovery',
-        'GET /.well-known/oauth-protected-resource - OAuth resource metadata'
-      ],
-      debugInfo: {
-        timestamp: new Date().toISOString(),
-        path: req.path,
-        method: req.method,
-        host: req.get('host')
-      }
-    };
-
-    console.log(`❌ [MCP 404] [${requestId}] Sending 404 response:`, errorResponse);
-
-    res.status(404).json(errorResponse);
+    res.status(404).send('404 Not Found');
   });
 
   console.log('✅ [MCP Router] Clean MCP router created with API key authentication');
