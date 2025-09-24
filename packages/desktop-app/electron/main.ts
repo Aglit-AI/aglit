@@ -67,6 +67,7 @@ import {
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
+  UserToolsService,
   VMProfileService,
   VMService
 } from '@aglit-ai/api';
@@ -325,6 +326,10 @@ async function initializeServices() {
       container.registerInstance('AgentManagementService', agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
+      // Initialize UserToolsService with dependency injection
+      const userToolsService = container.resolve(UserToolsService);
+      container.registerInstance('UserToolsService', userToolsService);
+      console.log('✅ User tools service initialized');
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
