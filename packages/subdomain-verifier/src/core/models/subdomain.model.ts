@@ -85,6 +85,32 @@ export interface SubdomainRegistrationRequest {
 }
 
 /**
+ * Subdomain unregistration request payload
+ */
+export interface SubdomainUnregistrationRequest {
+  /** RSA public key */
+  publicKey: string;
+
+  /** Public key fingerprint */
+  fingerprint: string;
+
+  /** Agent ID being unregistered */
+  agentId: string;
+
+  /** Subdomain hash to unregister */
+  subdomainHash: string;
+
+  /** RSA signature of (publicKey + timestamp) for ownership verification */
+  signature: string;
+
+  /** Timestamp being signed for replay protection */
+  timestamp: number;
+
+  /** Action type for verification */
+  action: 'unregister';
+}
+
+/**
  * Subdomain status response
  */
 export interface SubdomainStatus {
