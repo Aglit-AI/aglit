@@ -2,6 +2,14 @@ import { container, injectable, inject } from 'tsyringe';
 import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { ChatService } from '../services/legacy/chat-service';
 import { OAuthManager } from './auth/oauth-manager';
+// Import all tool providers statically
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
+import { GoogleProvider } from '../tools/providers/google/google-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
+import { AppleProvider } from '../tools/providers/apple/apple-provider';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
+import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { CodexToolProvider } from '../tools/providers/codex/codex-tool-provider';
 
 export interface Tool {
   id: string;
@@ -81,9 +89,13 @@ export class ToolRegistry {
     this.chatService = chatService;
 
     console.log('🔧 ToolRegistry initialized with DI');
+  }
 
-    // Auto-discover and register providers from DI container
-    this.initializeProviders();
+  // Explicit async initialization method that can be awaited
+  async initialize(): Promise<void> {
+    console.log('🔧 ToolRegistry starting provider initialization...');
+    await this.initializeProviders();
+    console.log('✅ ToolRegistry initialization complete');
   }
 
   // Alternative constructor for manual initialization (backward compatibility)
@@ -101,33 +113,36 @@ export class ToolRegistry {
 
   private async initializeProviders(): Promise<void> {
     try {
-      console.log('🔍 Auto-discovering tool providers...');
+      console.log('🔍 Initializing tool providers with static imports...');
 
-      // Import all tool providers
-      const providers = await Promise.all([
-        import('../tools/providers/browser/browser-provider').then(m => m.BrowserProvider),
-        import('../tools/providers/google/google-provider').then(m => m.GoogleProvider),
-        import('../tools/providers/github/github-provider').then(m => m.GitHubProvider),
-        import('../tools/providers/apple/apple-provider').then(m => m.AppleProvider),
-        import('../tools/providers/terminal/terminal-provider').then(m => m.TerminalProvider),
-        import('../tools/providers/agent-builder/agent-builder-provider').then(m => m.AgentBuilderProvider),
-        import('../tools/providers/codex/codex-tool-provider').then(m => m.CodexToolProvider),
-      ]);
+      // Use static imports instead of dynamic imports
+      const providerClasses = [
+        BrowserProvider,
+        GoogleProvider,
+        GitHubProvider,
+        AppleProvider,
+        TerminalProvider,
+        AgentBuilderProvider,
+        CodexToolProvider,
+      ];
 
       // Register each provider with the DI container and tool registry
-      for (const ProviderClass of providers) {
+      for (const ProviderClass of providerClasses) {
         try {
+          console.log(`🔧 [ToolRegistry] Attempting to resolve provider: ${ProviderClass.name}`);
           const providerInstance = container.resolve(ProviderClass as any) as ToolProvider;
+          console.log(`🔧 [ToolRegistry] Successfully resolved provider: ${providerInstance.name}`);
           await this.registerProvider(providerInstance);
-          console.log(`✅ Auto-registered provider: ${providerInstance.name}`);
+          console.log(`✅ Registered provider: ${providerInstance.name} with ${providerInstance.getTools().length} tools`);
         } catch (error) {
-          console.error(`❌ Failed to register provider ${(ProviderClass as any).name}:`, error);
+          console.error(`❌ Failed to register provider ${ProviderClass.name}:`, error);
+          console.error(`❌ Error details:`, error);
         }
       }
 
-      console.log(`✅ Auto-discovery complete: ${this.providers.length} providers registered`);
+      console.log(`✅ Provider initialization complete: ${this.providers.length} providers registered`);
     } catch (error) {
-      console.error('❌ Failed to auto-discover providers:', error);
+      console.error('❌ Failed to initialize providers:', error);
     }
   }
 

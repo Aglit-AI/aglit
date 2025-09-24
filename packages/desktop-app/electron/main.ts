@@ -25,12 +25,16 @@ try {
 import {
   AgentManagementService,
   AgentRemoteStatusService,
+  ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
   // Utils
   BaseRouter,
   BrowserProfileService,
+  BrowserService,
+  ChatGPTDesktopManager,
   ChatService,
+  ClaudeDesktopManager,
   // Routers
   createAgentRouter,
   createBrowserProfileRouter,
@@ -58,6 +62,7 @@ import {
   PathManager,
   ProxyService,
   RemoteAccessService,
+  setupCSRFMiddleware,
   StorageManager,
   TerminalProfileService,
   TerminalService,
@@ -280,7 +285,6 @@ async function initializeServices() {
       container.registerInstance('StorageManager', storageManager);
 
       // Initialize and register BrowserService (depends on StorageManager)
-      const { BrowserService } = await import('@aglit-ai/api');
       const browserService = container.resolve(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
@@ -309,6 +313,9 @@ async function initializeServices() {
       // Initialize ToolRegistry with auto-discovery via dependency injection
       const toolRegistry = container.resolve(ToolRegistry);
       container.registerInstance('ToolRegistry', toolRegistry);
+
+      // Explicitly initialize providers and wait for completion
+      await toolRegistry.initialize();
 
       console.log('✅ ToolRegistry with auto-discovery initialized successfully');
 
@@ -350,6 +357,12 @@ async function initializeServices() {
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+
+      // Register OAuth provider as singleton (shared across all services)
+      const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
+      await oauthProvider.initialize();
+      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+      console.log('✅ OAuth provider registered as singleton');
 
       // Tunnel integration services removed - using TryCloudflareService directly
 
@@ -433,11 +446,12 @@ async function initializeServices() {
         // Log everything in one line when response finishes
         res.on('finish', () => {
           const duration = Date.now() - startTime;
-          const reqHeaders = JSON.stringify(req.headers);
-          const resHeaders = JSON.stringify(res.getHeaders());
+          // Headers logging temporarily disabled
+          // const reqHeaders = JSON.stringify(req.headers);
+          // const resHeaders = JSON.stringify(res.getHeaders());
           const reqBody = req.body ? JSON.stringify(req.body) : '';
 
-          console.log(`📋 [FULL] ${req.method} ${req.url} ${res.statusCode} ${duration}ms | REQ_HEADERS: ${reqHeaders} | REQ_BODY: ${reqBody} | RES_HEADERS: ${resHeaders} | RES_BODY: ${responseBody}`);
+          console.log(`📋 [FULL] ${req.method} ${req.url} ${res.statusCode} ${duration}ms | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
         });
 
         next();
@@ -449,7 +463,7 @@ async function initializeServices() {
 
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
-        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com;";
+        const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
         next();
@@ -480,7 +494,6 @@ async function initializeServices() {
       });
 
       // Setup CSRF middleware for external routers that need REST access
-      const { setupCSRFMiddleware } = await import('@aglit-ai/api');
       setupCSRFMiddleware(expressApp);
       console.log('✅ CSRF middleware setup for external REST access');
 
@@ -508,22 +521,22 @@ async function initializeServices() {
         }
       });
 
-      // Mount dynamic MCP routing at /mcp AFTER OAuth (but OAuth skips /mcp paths)
-      expressApp.use('/mcp', (req: any, res: any, next: any) => {
+      // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
+      expressApp.use('/', (req: any, res: any, next: any) => {
         const agentId = req.resolvedAgent?.agentId;
         if (!agentId) {
-          console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} /mcp${req.path}`);
+          console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} ${req.path}`);
           return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
         }
 
-        console.log(`📨 [Dynamic MCP] Routing ${req.method} /mcp${req.path} to agent: ${agentId}`);
+        console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
         const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
         if (handled) {
           console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
           return; // Request was handled by MCP router
         }
 
-        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} /mcp${req.path} for agent: ${agentId}`);
+        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
         res.status(404).json({ error: 'MCP endpoint not found' });
       });
 
@@ -891,7 +904,6 @@ Disallow: /
       // Add Claude Desktop configuration endpoint
       expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
         try {
-          const { ClaudeDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
           const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
 
@@ -916,7 +928,6 @@ Disallow: /
       // Add ChatGPT Desktop configuration endpoint
       expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
         try {
-          const { ChatGPTDesktopManager } = await import('@aglit-ai/api');
           // Use the shared AgentManagementService from MCP router
           const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
 

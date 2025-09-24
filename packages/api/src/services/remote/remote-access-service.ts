@@ -517,12 +517,8 @@ export class RemoteAccessService extends EventEmitter {
       // Create agent-specific OAuth provider
       const apiKeyService = container.resolve('ApiKeyService') as any;
       const dynamicClientRegistry = container.resolve('DynamicClientRegistry') as any;
-      // Configure OAuth debugging based on environment
-      const oauthConfig = {
-        enableDebugLogging: process.env.NODE_ENV !== 'production'
-      };
-
-      const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, oauthConfig);
+      // Use singleton OAuth provider from DI container
+      const oauthProvider = container.resolve('ApiKeyOAuthProvider') as any;
 
       // Create OAuth router with agent's specific subdomain URL
       // The baseUrl should be the subdomain root (OAuth router mounted at root)
@@ -549,7 +545,7 @@ export class RemoteAccessService extends EventEmitter {
       const routerInfo: AgentRouterInfo = {
         agentId: agentId,
         mcpRouter: mcpRouter,
-        oauthRouter: authHandler,
+        oauthRouter: authHandler, // Use the simple auth handler
         mounted: true
       };
       this.agentExpressApps.set(agentId, routerInfo);

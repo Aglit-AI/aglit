@@ -112,17 +112,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     try {
       const { agentId } = req.params;
       const updateData = req.body;
+      console.log('🔧 [UPDATE-AGENT] Updating agent:', agentId, 'with data:', JSON.stringify(updateData, null, 2));
 
       const updatedAgent = await agentManagementService.updateAgent(agentId, updateData);
 
       if (!updatedAgent) {
+        console.log('❌ [UPDATE-AGENT] Agent not found:', agentId);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
+      console.log('✅ [UPDATE-AGENT] Successfully updated agent:', agentId);
       res.json(updatedAgent);
     } catch (error) {
-      console.error('Update agent error:', error);
-      res.status(500).json({ error: 'Failed to update agent' });
+      console.error('❌ [UPDATE-AGENT] Update agent error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      res.status(500).json({ error: 'Failed to update agent', details: errorMessage });
     }
   };
 

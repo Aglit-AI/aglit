@@ -94,7 +94,7 @@ export class NavigateTool {
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${args.sessionId})`);
 
-      const waitFor = args.waitFor || 'domcontentloaded';
+      const waitFor = args.waitFor || 'load'; // Changed from 'domcontentloaded' to 'load'
       const timeoutMs = args.timeoutMs || this.suggestedTimeout;
 
       // Navigate to the URL

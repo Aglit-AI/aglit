@@ -13,6 +13,7 @@ import {
 import * as crypto from 'crypto';
 import { inject, injectable } from 'tsyringe';
 import { getResolvedAgentId } from '../../middleware/subdomain-resolver.js';
+import { StorageManager } from '../core/storage-manager.js';
 import { DynamicClientRegistry } from '../remote/dynamic-client-registry.js';
 import { ApiKeyService } from './api-key-service.js';
 
@@ -55,9 +56,11 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
   private _clientsStore: OAuthRegisteredClientsStore;
   private oauthConfig: OAuthConfig;
 
+
   constructor(
     @inject('ApiKeyService') private apiKeyService: ApiKeyService,
     @inject('DynamicClientRegistry') private dynamicClientRegistry: DynamicClientRegistry,
+    @inject('StorageManager') private storageManager: StorageManager,
     oauthConfig?: Partial<OAuthConfig>
   ) {
     // Merge provided config with defaults
@@ -69,22 +72,28 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     }
     // Simple in-memory client store for MCP SDK compatibility
     // We'll use the existing dynamic client registry for persistence later
+
     this._clientsStore = {
       getClient: async (clientId: string) => {
-        // For now, return a default client configuration
-        // Claude Desktop and ChatGPT Desktop will register their clients dynamically
+        // Return a client configuration that accepts common OAuth redirect URI patterns
+        const redirectUris = [
+          'https://playground.ai.cloudflare.com/oauth/callback',
+          'https://claude.ai/api/mcp/auth_callback',
+          'https://claude.ai/connect/mcp/callback',
+          'https://chatgpt.com/connector_platform_oauth_redirect',
+          'https://openai.com/connector_platform_oauth_redirect',
+          'http://localhost:8080/callback',
+          'http://localhost:3000/callback',
+          'http://localhost:8000/callback',
+          'http://127.0.0.1:8080/callback'
+        ];
+
+        console.log(`🔍 [OAuth] getClient(${clientId}) - redirect_uris:`, redirectUris);
+
         return {
           client_id: clientId,
           client_name: 'MCP Client',
-          redirect_uris: [
-            'http://localhost:8080/callback',
-            'com.anthropic.claude://oauth/callback',
-            'https://claude.ai/api/mcp/auth_callback',
-            // Claude MCP connector callback pattern
-            'https://claude.ai/connect/mcp/callback',
-            // Support any Claude connector name
-            'https://claude.ai/connect/*/callback'
-          ],
+          redirect_uris: redirectUris,
           scope: 'mcp:read mcp:execute',
           grant_types: ['authorization_code', 'refresh_token'],
           response_types: ['code'],
@@ -98,7 +107,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         return {
           client_id: clientId,
           client_name: clientInfo.client_name || 'MCP Client',
-          redirect_uris: clientInfo.redirect_uris || ['http://localhost:8080/callback'],
+          redirect_uris: clientInfo.redirect_uris || [], // Accept provided redirect URIs or empty array
           scope: clientInfo.scope || 'mcp:read mcp:execute',
           grant_types: clientInfo.grant_types || ['authorization_code', 'refresh_token'],
           response_types: clientInfo.response_types || ['code'],
@@ -108,9 +117,20 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     };
   }
 
+  /**
+   * Initialize the OAuth provider by loading persisted tokens
+   * Must be called after construction and awaited
+   */
+  async initialize(): Promise<void> {
+    console.log('🔄 [OAuth Provider] Initializing and loading persisted tokens...');
+    await this.loadPersistedTokens();
+    console.log('✅ [OAuth Provider] Initialization complete');
+  }
+
   get clientsStore(): OAuthRegisteredClientsStore {
     return this._clientsStore;
   }
+
 
   /**
    * Extract agent ID from request using subdomain resolution
@@ -147,20 +167,20 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
       console.log(`🔑 [OAuth] Authorization request for agent: ${agentId}, method: ${req.method}`);
 
-      // Check if this is a POST request (form submission)
-      if (req.method === 'POST' && req.body && req.body.api_key) {
+      // Check if this is a GET request with form parameters (form submission)
+      if (req.method === 'GET' && req.query && req.query.api_key) {
         console.log(`🔑 [OAuth] Processing form submission for agent: ${agentId}`);
         console.log(`🔑 [OAuth] Form data:`, {
-          client_id: req.body.client_id,
-          state: req.body.state,
-          redirect_uri: req.body.redirect_uri,
-          resource: req.body.resource,
-          scope: req.body.scope,
-          has_api_key: !!req.body.api_key
+          client_id: req.query.client_id,
+          state: req.query.state,
+          redirect_uri: req.query.redirect_uri,
+          resource: req.query.resource,
+          scope: req.query.scope,
+          has_api_key: !!req.query.api_key
         });
 
         // Process the form submission
-        const redirectUrl = await this.processAuthorizationForm(req.body, req);
+        const redirectUrl = await this.processAuthorizationForm(req.query, req);
         console.log(`🔑 [OAuth] About to redirect to: ${redirectUrl}`);
         console.log(`🔑 [OAuth] Redirect response status will be: 302`);
 
@@ -219,23 +239,46 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               Please enter your API key to authorize this MCP client to access your agent.
             </div>
 
-            <form method="POST" action="authorize">
-              <input type="hidden" name="client_id" value="${client.client_id}">
-              <input type="hidden" name="state" value="${state}">
-              <input type="hidden" name="response_type" value="code">
-              ${params.codeChallenge ? `<input type="hidden" name="code_challenge" value="${params.codeChallenge}">` : ''}
-              ${params.codeChallenge ? `<input type="hidden" name="code_challenge_method" value="S256">` : ''}
-              <input type="hidden" name="redirect_uri" value="${params.redirectUri}">
-              <input type="hidden" name="scope" value="${params.scopes?.join(' ') || 'mcp:read mcp:execute'}">
-              <input type="hidden" name="resource" value="${params.resource?.toString() || ''}">
-
+            <div id="auth-form">
               <div class="form-group">
                 <label for="api_key">API Key:</label>
-                <input type="password" id="api_key" name="api_key" required placeholder="Enter your API key">
+                <input type="text" id="api_key" required placeholder="Enter your API key">
               </div>
 
-              <button type="submit">Authorize</button>
-            </form>
+              <button type="button" onclick="authorize()">Authorize</button>
+            </div>
+
+            <script>
+              function authorize() {
+                const apiKey = document.getElementById('api_key').value;
+                if (!apiKey) {
+                  alert('Please enter your API key');
+                  return;
+                }
+
+                // Build the URL with all parameters
+                const urlParams = new URLSearchParams();
+                urlParams.set('client_id', '${client.client_id}');
+                urlParams.set('state', '${state}');
+                urlParams.set('response_type', 'code');
+                ${params.codeChallenge ? `urlParams.set('code_challenge', '${params.codeChallenge}');` : ''}
+                ${params.codeChallenge ? `urlParams.set('code_challenge_method', 'S256');` : ''}
+                urlParams.set('redirect_uri', '${params.redirectUri}');
+                urlParams.set('scope', '${params.scopes?.join(' ') || 'mcp:read mcp:execute'}');
+                urlParams.set('resource', '${params.resource?.toString() || ''}');
+                urlParams.set('api_key', apiKey);
+
+                // Navigate to the authorize endpoint with parameters
+                window.location.href = 'authorize?' + urlParams.toString();
+              }
+
+              // Allow Enter key to submit
+              document.getElementById('api_key').addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                  authorize();
+                }
+              });
+            </script>
           </div>
         </body>
         </html>
@@ -313,8 +356,11 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         throw new Error('Client mismatch');
       }
 
-      // Skip redirect URI validation to allow Claude callback patterns
-      // Per user request: "Just let it work for any URIs for now"
+      // Validate redirect URI - must match the one used during authorization
+      if (redirectUri && authData.redirectUri !== redirectUri) {
+        console.error(`❌ [OAuth] Redirect URI mismatch: auth="${authData.redirectUri}" vs token="${redirectUri}"`);
+        throw new Error('Redirect URI mismatch - must use the same URI as authorization');
+      }
 
       // 🔍 DEBUG: Log stored authorization data for analysis (if debug enabled)
       if (this.oauthConfig.enableDebugLogging) {
@@ -369,6 +415,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       // Clean up authorization code
       this.authCodes.delete(authorizationCode);
 
+      // Persist tokens to storage
+      await this.persistTokens();
+
       console.log(`✅ [OAuth] Issued access token for agent ${authData.agentId}`);
 
       // Get the stable subdomain URL for the resource field
@@ -392,7 +441,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       };
 
       if (resourceUrl) {
-        response.resource = `${resourceUrl}mcp`;
+        response.resource = resourceUrl;
       }
 
       return response;
@@ -444,6 +493,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
     this.accessTokens.set(accessToken, newTokenData);
 
+    // Persist tokens to storage
+    this.persistTokens();
+
     console.log(`✅ [OAuth] Refreshed access token for agent ${tokenData.agentId}`);
 
     return {
@@ -458,13 +510,19 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
    * Verifies access token and returns auth info
    */
   async verifyAccessToken(token: string): Promise<AuthInfo> {
+    console.log(`🔍 [OAuth Debug] Verifying token: ${token.slice(0, 20)}...`);
+    console.log(`🔍 [OAuth Debug] Currently stored tokens: ${this.accessTokens.size}`);
+    console.log(`🔍 [OAuth Debug] Stored token keys: ${Array.from(this.accessTokens.keys()).map(k => k.slice(0, 20) + '...').join(', ')}`);
+
     const tokenData = this.accessTokens.get(token);
     if (!tokenData) {
+      console.log(`❌ [OAuth Debug] Token not found in storage`);
       throw new Error('Invalid access token');
     }
 
     if (tokenData.expiresAt < new Date()) {
       this.accessTokens.delete(token);
+      await this.persistTokens(); // Persist deletion
       throw new Error('Access token expired');
     }
 
@@ -472,6 +530,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     const isValidApiKey = await this.apiKeyService.validateApiKey(tokenData.agentId, tokenData.apiKey);
     if (!isValidApiKey) {
       this.accessTokens.delete(token);
+      await this.persistTokens(); // Persist deletion
       throw new Error('Underlying API key no longer valid');
     }
 
@@ -496,6 +555,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     const accessTokenData = this.accessTokens.get(token);
     if (accessTokenData && accessTokenData.clientId === client.client_id) {
       this.accessTokens.delete(token);
+      await this.persistTokens(); // Persist deletion
       console.log(`✅ [OAuth] Revoked access token for agent ${accessTokenData.agentId}`);
       return;
     }
@@ -504,11 +564,103 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     const refreshTokenData = this.refreshTokens.get(token);
     if (refreshTokenData && refreshTokenData.clientId === client.client_id) {
       this.refreshTokens.delete(token);
+      await this.persistTokens(); // Persist deletion
       console.log(`✅ [OAuth] Revoked refresh token for agent ${refreshTokenData.agentId}`);
       return;
     }
 
     // Token not found or doesn't belong to client - silently succeed per OAuth spec
+  }
+
+  /**
+   * Load persisted tokens from storage
+   */
+  private async loadPersistedTokens(): Promise<void> {
+    try {
+      console.log('📂 [OAuth Persistence] Loading tokens from storage...');
+      const authCodesData = await this.storageManager.get('oauth', 'auth-codes');
+      const accessTokensData = await this.storageManager.get('oauth', 'access-tokens');
+      const refreshTokensData = await this.storageManager.get('oauth', 'refresh-tokens');
+
+      console.log('📂 [OAuth Persistence] Raw storage data:', {
+        authCodesExists: !!authCodesData,
+        accessTokensExists: !!accessTokensData,
+        refreshTokensExists: !!refreshTokensData
+      });
+
+      if (authCodesData) {
+        const codes = authCodesData as any;
+        for (const [key, value] of Object.entries(codes)) {
+          const data = value as any;
+          // Check if auth code hasn't expired
+          if (new Date(data.expiresAt) > new Date()) {
+            this.authCodes.set(key, {
+              ...data,
+              expiresAt: new Date(data.expiresAt)
+            });
+          }
+        }
+      }
+
+      if (accessTokensData) {
+        const tokens = accessTokensData as any;
+        console.log('📂 [OAuth Persistence] Processing access tokens:', Object.keys(tokens));
+        for (const [key, value] of Object.entries(tokens)) {
+          const data = value as any;
+          const isExpired = new Date(data.expiresAt) <= new Date();
+          console.log(`📂 [OAuth Persistence] Access token ${key.slice(0, 20)}... expired: ${isExpired}, expires: ${data.expiresAt}`);
+
+          // Check if access token hasn't expired
+          if (!isExpired) {
+            this.accessTokens.set(key, {
+              ...data,
+              expiresAt: new Date(data.expiresAt)
+            });
+            console.log(`✅ [OAuth Persistence] Loaded access token ${key.slice(0, 20)}... for agent: ${data.agentId}`);
+          } else {
+            console.log(`⏰ [OAuth Persistence] Skipped expired access token ${key.slice(0, 20)}...`);
+          }
+        }
+      }
+
+      if (refreshTokensData) {
+        const tokens = refreshTokensData as any;
+        for (const [key, value] of Object.entries(tokens)) {
+          const data = value as any;
+          // Check if refresh token hasn't expired
+          if (new Date(data.expiresAt) > new Date()) {
+            this.refreshTokens.set(key, {
+              ...data,
+              expiresAt: new Date(data.expiresAt)
+            });
+          }
+        }
+      }
+
+      console.log(`✅ [OAuth Persistence] Loaded ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`);
+    } catch (error) {
+      console.error('❌ [OAuth Persistence] Failed to load persisted tokens:', error);
+    }
+  }
+
+  /**
+   * Persist tokens to storage
+   */
+  private async persistTokens(): Promise<void> {
+    try {
+      // Convert Maps to objects for JSON serialization
+      const authCodesObj = Object.fromEntries(this.authCodes.entries());
+      const accessTokensObj = Object.fromEntries(this.accessTokens.entries());
+      const refreshTokensObj = Object.fromEntries(this.refreshTokens.entries());
+
+      await this.storageManager.put('oauth', 'auth-codes', authCodesObj);
+      await this.storageManager.put('oauth', 'access-tokens', accessTokensObj);
+      await this.storageManager.put('oauth', 'refresh-tokens', refreshTokensObj);
+
+      console.log(`💾 [OAuth Persistence] Saved ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`);
+    } catch (error) {
+      console.error('❌ [OAuth Persistence] Failed to persist tokens:', error);
+    }
   }
 
   /**
@@ -551,6 +703,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         redirectUri: formData.redirect_uri,
         expiresAt
       });
+
+      // Persist tokens to storage
+      await this.persistTokens();
 
       // Return success redirect URL
       const params = new URLSearchParams({
