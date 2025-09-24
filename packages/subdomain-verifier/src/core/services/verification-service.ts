@@ -9,6 +9,7 @@ import { StorageInterface } from '../interfaces/storage.interface';
 import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,
+  SubdomainUnregistrationRequest,
   SubdomainStatus
 } from '../models/subdomain.model';
 import {
@@ -314,6 +315,71 @@ export class VerificationService {
 
     } catch (error) {
       this.log(`❌ Revocation error: ${error}`);
+      return this.createErrorResponse('Internal server error', 500);
+    }
+  }
+
+  /**
+   * Unregister a subdomain with RSA signature verification
+   */
+  async unregister(request: SubdomainUnregistrationRequest): Promise<APIResponse> {
+    try {
+      // Validate required fields
+      if (!request.publicKey || !request.fingerprint || !request.signature || !request.timestamp || !request.subdomainHash || !request.agentId) {
+        return this.createErrorResponse('Missing required fields for unregistration', 400);
+      }
+
+      // Validate timestamp (prevent replay attacks)
+      const now = Date.now();
+      const requestTime = request.timestamp;
+      const timeDiff = Math.abs(now - requestTime);
+      const maxTimeDiff = 5 * 60 * 1000; // 5 minutes
+
+      if (timeDiff > maxTimeDiff) {
+        return this.createErrorResponse('Request timestamp is too old or too far in future', 400);
+      }
+
+      // Check if subdomain exists
+      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${request.subdomainHash}`);
+      if (!registration) {
+        return this.createErrorResponse('Subdomain not found', 404);
+      }
+
+      // Verify ownership by checking public key matches
+      if (registration.publicKey !== request.publicKey) {
+        return this.createErrorResponse('Public key does not match registered subdomain', 403);
+      }
+
+      // Verify RSA signature for authorization
+      const isValidSignature = await this.verifySignature(
+        request.publicKey,
+        request.signature,
+        request.timestamp
+      );
+
+      if (!isValidSignature) {
+        return this.createErrorResponse('Invalid signature - ownership verification failed', 401);
+      }
+
+      // Verify agent ID matches if specified in registration
+      if (registration.allowedAgents && !registration.allowedAgents.includes(request.agentId)) {
+        return this.createErrorResponse('Agent ID not authorized for this subdomain', 403);
+      }
+
+      // Delete the registration completely (unlike revoke which marks as revoked)
+      await this.storage.delete(`subdomain:${request.subdomainHash}`);
+
+      this.log(`✅ Unregistered: ${request.subdomainHash} for agent: ${request.agentId}`);
+
+      return this.createSuccessResponse({
+        subdomainHash: request.subdomainHash,
+        agentId: request.agentId,
+        status: 'unregistered',
+        unregisteredAt: new Date().toISOString()
+      });
+
+    } catch (error) {
+      this.log(`❌ Unregistration error: ${error}`);
       return this.createErrorResponse('Internal server error', 500);
     }
   }

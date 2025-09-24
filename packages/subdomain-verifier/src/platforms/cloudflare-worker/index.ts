@@ -9,6 +9,7 @@ import { VerificationService } from '../../core/services/verification-service';
 import { createCloudflareKVStorage } from '../../storage/cloudflare-kv.storage';
 import {
   SubdomainRegistrationRequest,
+  SubdomainUnregistrationRequest,
   SubdomainRegistration
 } from '../../core/models';
 
@@ -243,6 +244,14 @@ export default {
             }
             break;
 
+          case '/unregister':
+            if (method === 'POST') {
+              const request_data = await parseJSON(request) as SubdomainUnregistrationRequest;
+              const result = await verificationService.unregister(request_data);
+              return jsonResponse(result, result.success ? 200 : 400, request);
+            }
+            break;
+
           default:
             // No other endpoints supported
         }
@@ -257,6 +266,7 @@ export default {
           endpoints: {
             'POST /api/v1/subdomain/register': 'Register a new subdomain with immediate verification',
             'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
+            'POST /api/v1/subdomain/unregister': 'Unregister a subdomain with RSA signature verification',
             'GET /health': 'Service health check'
           }
         }, 200, request);
