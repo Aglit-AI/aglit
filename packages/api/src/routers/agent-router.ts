@@ -915,11 +915,18 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     try {
       const { agentId } = req.params;
 
-      // For now, return a basic status structure
-      // This should be connected to actual agent status monitoring
+      // Get remote access status from RemoteAccessService
+      const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+
+      // Get online status from AgentRemoteStatusService if available
+      // Note: AgentRemoteStatusService is not injected yet, but remote access status is what we need for unpublish bug
       const status = {
-        isOnline: false, // TODO: Connect to real agent status service
-        lastHeartbeat: null
+        isOnline: false, // TODO: Connect to AgentRemoteStatusService when available
+        lastHeartbeat: null,
+        remoteAccessEnabled: remoteAccessMapping?.enabled || false,
+        remoteAccessDomain: remoteAccessMapping?.domain || null,
+        tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
+        isActive: remoteAccessMapping?.isActive || false
       };
 
       res.json(status);
