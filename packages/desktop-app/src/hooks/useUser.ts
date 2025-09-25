@@ -9,6 +9,7 @@ import {
   ToolCategoriesResponse,
   UserToolsResponse,
 } from '../../shared/types/agent-types';
+import type { Plan } from '@aglit-ai/types';
 import { MCPTool } from '../types/toolTypes';
 import api from './api';
 
@@ -144,7 +145,38 @@ export function useAllTools() {
 // User Context Store (Subscription & Tier Management)
 // ============================================================================
 
-export type UserTier = 'free' | 'premium' | 'enterprise';
+// Map Plan enum values to lowercase for backwards compatibility
+export type UserTier = 'free' | 'pro' | 'business' | 'enterprise';
+
+// Helper function to convert Plan enum to UserTier
+function planToUserTier(plan?: Plan): UserTier {
+  if (!plan) return 'free';
+
+  switch (plan) {
+    case 'Pro':
+      return 'pro';
+    case 'Business':
+      return 'business';
+    case 'Enterprise':
+      return 'enterprise';
+    default:
+      return 'free';
+  }
+}
+
+// Helper function to convert UserTier to Plan enum
+function userTierToPlan(tier: UserTier): Plan | undefined {
+  switch (tier) {
+    case 'pro':
+      return 'Pro';
+    case 'business':
+      return 'Business';
+    case 'enterprise':
+      return 'Enterprise';
+    default:
+      return undefined;
+  }
+}
 
 export interface UserSubscription {
   tier: UserTier;
@@ -169,10 +201,16 @@ const tierFeatures: Record<UserTier, UserSubscription['features']> = {
     teamAgents: true, // Clickable but shows upgrade content
     organizationAgents: true, // Clickable but shows upgrade content
   },
-  premium: {
+  pro: {
     localAgents: true,
     personalAgents: true,
     teamAgents: true, // Clickable but shows upgrade content
+    organizationAgents: true, // Clickable but shows upgrade content
+  },
+  business: {
+    localAgents: true,
+    personalAgents: true,
+    teamAgents: true,
     organizationAgents: true, // Clickable but shows upgrade content
   },
   enterprise: {
@@ -224,11 +262,11 @@ export const canAccessOrgAgents = (subscription: UserSubscription): boolean => {
 
 // Check if user has full access (not just promotional access)
 export const hasFullPersonalAccess = (subscription: UserSubscription): boolean => {
-  return subscription.tier === 'premium' || subscription.tier === 'enterprise';
+  return subscription.tier === 'pro' || subscription.tier === 'business' || subscription.tier === 'enterprise';
 };
 
 export const hasFullTeamAccess = (subscription: UserSubscription): boolean => {
-  return subscription.tier === 'enterprise';
+  return subscription.tier === 'business' || subscription.tier === 'enterprise';
 };
 
 export const hasFullOrgAccess = (subscription: UserSubscription): boolean => {
@@ -247,3 +285,6 @@ export const getUpgradeMessage = (
     return 'Enterprise-wide agent management with governance, compliance, and centralized control. Scale AI across your entire organization.';
   }
 };
+
+// Export helper functions for working with Plan enum
+export { planToUserTier, userTierToPlan };

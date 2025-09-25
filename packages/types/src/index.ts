@@ -94,6 +94,5 @@ export {
   CreateUserResponse,
   UpdateUserResponse,
   GetUserResponse,
-  DeleteUserResponse,
-  Plan
+  DeleteUserResponse
 } from './user-types';
