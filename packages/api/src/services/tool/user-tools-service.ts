@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, delay } from 'tsyringe';
 
 import { ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
 
@@ -40,7 +40,7 @@ export class UserToolsService {
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
-    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
+    @inject(delay(() => ToolRegistry)) private toolRegistry: ToolRegistry,
     @inject('StorageManager') private storageManager: FileStorageManager,
   ) {
     this.userData = this.storageManager.userDataPath;

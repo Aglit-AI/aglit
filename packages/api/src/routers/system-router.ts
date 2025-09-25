@@ -275,9 +275,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Configure agent for remote access (unified endpoint) - converted to BaseRouter
   const configureAgentRemoteHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, userId = 'default-user' } = req.body as {
+      const { agentId, userId = 'default-user', accessToken } = req.body as {
         agentId: string;
         userId?: string;
+        accessToken?: string;
       };
 
       if (!agentId) {
@@ -303,7 +304,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Get RemoteAccessService and enable remote access
       // This handles everything: keypair generation, domain registration, tunnel setup
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(agentId);
+      const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(agentId, accessToken);
 
       console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
       console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
@@ -369,9 +370,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Unpublish agent and clean up tunnel - converted to BaseRouter
   const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, userId = 'default-user' } = req.body as {
+      const { agentId, userId = 'default-user', accessToken } = req.body as {
         agentId: string;
         userId?: string;
+        accessToken?: string;
       };
 
       if (!agentId) {
@@ -390,7 +392,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
       // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
-      await remoteAccessService.disableRemoteAccess(agentId, false);
+      await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
       console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping preserved`);
 
       // Step 3: Revoke subdomain from production API
