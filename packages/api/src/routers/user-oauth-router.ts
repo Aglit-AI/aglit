@@ -40,14 +40,76 @@ export class UserOAuthRouter {
       process.env.GOOGLE_REDIRECT_URI || 'http://localhost:49117/oauth/google/callback'
     );
 
+    // Load persisted sessions on startup
+    this.loadPersistedSessions();
+
     // Set up periodic cleanup of expired sessions (every 15 minutes)
     setInterval(() => this.cleanupExpiredSessions(), 15 * 60 * 1000);
   }
 
   /**
+   * Load persisted user sessions from disk
+   */
+  private async loadPersistedSessions() {
+    try {
+      const sessionsData = await this.storageManager.get<Record<string, AuthenticatedUserSession>>('oauth-sessions', 'user-sessions');
+      if (sessionsData) {
+        const now = new Date();
+        let loadedCount = 0;
+        let expiredCount = 0;
+
+        for (const [sessionId, sessionData] of Object.entries(sessionsData)) {
+          // Convert date strings back to Date objects
+          const session: AuthenticatedUserSession = {
+            ...sessionData,
+            createdAt: new Date(sessionData.createdAt),
+            expiresAt: new Date(sessionData.expiresAt),
+            lastActivity: new Date(sessionData.lastActivity)
+          };
+
+          // Only load non-expired sessions
+          if (session.expiresAt > now) {
+            this.authenticatedUsers.set(sessionId, session);
+            loadedCount++;
+          } else {
+            expiredCount++;
+          }
+        }
+
+        console.log(`✅ [UserOAuth] Loaded ${loadedCount} persistent sessions (${expiredCount} expired)`);
+
+        // Persist the cleaned sessions back if we removed expired ones
+        if (expiredCount > 0) {
+          await this.persistSessions();
+        }
+      }
+    } catch (error) {
+      console.log('ℹ️ [UserOAuth] No persistent sessions found:', (error as Error).message);
+    }
+  }
+
+  /**
+   * Persist user sessions to disk
+   */
+  private async persistSessions() {
+    try {
+      const sessionsToStore: Record<string, AuthenticatedUserSession> = {};
+      for (const [sessionId, session] of this.authenticatedUsers) {
+        sessionsToStore[sessionId] = session;
+      }
+
+      await this.storageManager.put('oauth-sessions', 'user-sessions', sessionsToStore);
+      console.log(`💾 [UserOAuth] Persisted ${Object.keys(sessionsToStore).length} user sessions`);
+    } catch (error) {
+      console.error('❌ [UserOAuth] Failed to persist sessions:', error);
+      // Don't throw - this shouldn't break the OAuth flow
+    }
+  }
+
+  /**
    * Clean up expired user sessions
    */
-  private cleanupExpiredSessions() {
+  private async cleanupExpiredSessions() {
     const now = new Date();
     const expiredSessions: string[] = [];
 
@@ -62,6 +124,9 @@ export class UserOAuthRouter {
       for (const sessionId of expiredSessions) {
         this.authenticatedUsers.delete(sessionId);
       }
+
+      // Persist the cleaned sessions
+      await this.persistSessions();
     }
   }
 
@@ -105,7 +170,8 @@ export class UserOAuthRouter {
           // Update in memory
           this.authenticatedUsers.set(session.sessionId, updatedSession);
 
-          // Persist new access token
+          // Persist updated session and access token
+          await this.persistSessions();
           if (tokenData.access_token) {
             await this.persistAccessToken(tokenData.access_token, session.user);
           }
@@ -133,6 +199,9 @@ export class UserOAuthRouter {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
 
+      console.log('🔐 [OAuth] Generating auth URL with state:', state);
+      console.log('🔐 [OAuth] Current sessions count:', this.sessions.size);
+
       // Store session
       this.sessions.set(state, {
         state,
@@ -140,15 +209,28 @@ export class UserOAuthRouter {
         createdAt: new Date()
       });
 
-      // Clean up old sessions (> 1 hour)
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      console.log('🔐 [OAuth] Stored session, new count:', this.sessions.size);
+      console.log('🔐 [OAuth] All stored states:', Array.from(this.sessions.keys()));
+
+      // Clean up old sessions (> 2 hours in development, 1 hour in production)
+      const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      const cutoffTime = new Date(Date.now() - maxAgeMs);
+      let cleanedCount = 0;
       for (const [key, session] of this.sessions.entries()) {
-        if (session.createdAt < oneHourAgo) {
+        if (session.createdAt < cutoffTime) {
           this.sessions.delete(key);
+          cleanedCount++;
         }
       }
 
+      if (cleanedCount > 0) {
+        console.log(`🧹 [OAuth] Cleaned up ${cleanedCount} sessions older than ${maxAgeMs / (60 * 60 * 1000)} hours`);
+      }
+
+      // Sessions stored in memory (consider persistence for production)
+
       const authUrl = this.googleAuth.getAuthUrl(state);
+      console.log('🔐 [OAuth] Generated auth URL:', authUrl);
 
       res.json({ authUrl });
     } catch (error) {
@@ -164,13 +246,30 @@ export class UserOAuthRouter {
     try {
       const { code, state } = req.query;
 
+      console.log('🔐 [OAuth] Callback received with state:', state);
+      console.log('🔐 [OAuth] Current sessions count:', this.sessions.size);
+      console.log('🔐 [OAuth] Available states:', Array.from(this.sessions.keys()));
+
       if (!code || !state) {
+        console.error('🔐 [OAuth] Missing code or state:', { code: !!code, state: !!state });
         return res.status(400).json({ error: 'Missing authorization code or state' });
       }
 
       // Verify state
       const session = this.sessions.get(state as string);
+      console.log('🔐 [OAuth] Session lookup result:', { found: !!session, state: state as string });
+
       if (!session) {
+        console.error('🔐 [OAuth] Invalid or expired state. Available sessions:', {
+          requestedState: state as string,
+          availableStates: Array.from(this.sessions.keys()),
+          sessionCount: this.sessions.size,
+          sessionDetails: Array.from(this.sessions.entries()).map(([key, sess]) => ({
+            state: key,
+            createdAt: sess.createdAt.toISOString(),
+            ageMinutes: Math.floor((Date.now() - sess.createdAt.getTime()) / 60000)
+          }))
+        });
         return res.status(400).json({ error: 'Invalid or expired state' });
       }
 
@@ -222,6 +321,9 @@ export class UserOAuthRouter {
       };
 
       this.authenticatedUsers.set(sessionId, userSession);
+
+      // Persist the new session to disk
+      await this.persistSessions();
 
       // Set session cookie
       res.cookie('session_id', sessionId, {
@@ -531,6 +633,9 @@ export class UserOAuthRouter {
 
         this.authenticatedUsers.delete(sessionId);
         console.log('🔐 [UserOAuth] User session logged out:', { sessionId: sessionId.substring(0, 5) + '...' });
+
+        // Persist the updated sessions after logout
+        await this.persistSessions();
       }
 
       res.clearCookie('session_id');
@@ -643,6 +748,9 @@ export function createUserOAuthRouter(deps: UserOAuthRouterDependencies, config?
       }
     }
   ]);
+
+  // Expose the authenticatedUsers Map so other routers can access it
+  (baseRouter.getRouter() as any).authenticatedUsers = userOAuthRouter['authenticatedUsers'];
 
   return baseRouter.getRouter();
 }
