@@ -150,6 +150,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  // OAuth event listener
+  on: (channel: string, callback: (...args: any[]) => void) => {
+    ipcRenderer.on(channel, (_event, ...args) => callback(...args));
+  },
+  removeListener: (channel: string, callback: (...args: any[]) => void) => {
+    ipcRenderer.removeListener(channel, callback);
+  },
+
   // General IPC send method for simple events
   send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args)
 })

@@ -10,18 +10,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Database,
   Download,
   Edit2,
   Globe,
   Home,
   Mail,
   MessageSquare,
-  Palette,
   Plus,
   RefreshCw,
   Settings,
-  Shield,
   Terminal,
   Trash2,
   User,
@@ -275,6 +272,31 @@ export function Sidebar({
     };
 
     checkAuthStatus();
+
+    // Listen for OAuth completion events from Electron main process
+    if (window.electronAPI) {
+      const handleOAuthCompleted = (event: any, data: { success: boolean; user?: UserType; error?: string }) => {
+        console.log('🔐 OAuth completion received:', data);
+        setIsSigningIn(false);
+
+        if (data.success && data.user) {
+          setUser(data.user);
+          console.log('✅ User signed in successfully:', data.user.email);
+        } else {
+          console.error('❌ OAuth failed:', data.error);
+          // Optionally show error to user
+        }
+      };
+
+      window.electronAPI.on('oauth-completed', handleOAuthCompleted);
+
+      // Cleanup listener on unmount
+      return () => {
+        if (window.electronAPI?.removeListener) {
+          window.electronAPI.removeListener('oauth-completed', handleOAuthCompleted);
+        }
+      };
+    }
   }, []);
 
   return (
@@ -598,76 +620,32 @@ export function Sidebar({
                 </div>
               </div>
 
-              <div className="p-6 max-h-[70vh] overflow-y-auto space-y-6">
-                {/* Profile Section */}
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <User size={16} className="text-neutral-700 dark:text-neutral-300" />
-                    <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
-                      Profile
-                    </h3>
-                  </div>
-                  <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700">
-                    <div className="flex items-center gap-3 mb-3">
-                      {user ? (
-                        // Authenticated user
-                        <>
-                          <div className="w-12 h-12 rounded-full overflow-hidden bg-primary-500 flex items-center justify-center text-white font-medium text-lg">
-                            {user.firstName?.charAt(0)}{user.lastName?.charAt(0)}
-                          </div>
-                          <div className="flex-1">
-                            <h4 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
-                              {user.firstName} {user.lastName}
-                            </h4>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400">{user.email}</p>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400">{user.membershipPlan || 'Free'} Plan</p>
-                          </div>
-                          <button
-                            onClick={handleSignOut}
-                            className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white hover:bg-neutral-50 border border-neutral-300 rounded-md transition-colors"
-                          >
-                            Sign out
-                          </button>
-                        </>
-                      ) : (
-                        // Guest user
-                        <>
-                          <div className="w-12 h-12 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-lg">
-                            G
-                          </div>
-                          <div className="flex-1">
-                            <h4 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
-                              Guest User
-                            </h4>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400">Free Plan</p>
-                          </div>
-                          <button
-                            onClick={handleGoogleSignIn}
-                            disabled={isSigningIn}
-                            className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition-colors"
-                          >
-                            {isSigningIn ? (
-                              <>
-                                <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin inline-block mr-1" />
-                                Signing in...
-                              </>
-                            ) : (
-                              <>
-                                <svg className="w-3 h-3 inline-block mr-1" viewBox="0 0 24 24">
-                                  <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                                  <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                                  <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                                  <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                                </svg>
-                                Sign in with Google
-                              </>
-                            )}
-                          </button>
-                        </>
-                      )}
+              {/* User Info Section (only when signed in) */}
+              {user && (
+                <div className="px-6 pt-4 pb-2 border-b border-neutral-200 dark:border-neutral-600">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full overflow-hidden bg-primary-500 flex items-center justify-center text-white font-medium text-sm">
+                        {user.firstName?.charAt(0)}{user.lastName?.charAt(0)}
+                      </div>
+                      <div>
+                        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                          {user.firstName} {user.lastName}
+                        </div>
+                        <div className="text-xs text-neutral-600 dark:text-neutral-400">{user.email}</div>
+                      </div>
                     </div>
+                    <button
+                      onClick={handleSignOut}
+                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white hover:bg-neutral-50 border border-neutral-300 rounded-md transition-colors"
+                    >
+                      Sign out
+                    </button>
                   </div>
-                </section>
+                </div>
+              )}
+
+              <div className="p-6 max-h-[60vh] overflow-y-auto space-y-6">
 
                 {/* Notifications Section */}
                 <section>
@@ -685,7 +663,7 @@ export function Sidebar({
                       <input
                         type="checkbox"
                         defaultChecked
-                        className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                        className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                       />
                     </label>
                     <label className="flex items-center justify-between">
@@ -695,65 +673,12 @@ export function Sidebar({
                       <input
                         type="checkbox"
                         defaultChecked={false}
-                        className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                        className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                       />
                     </label>
                   </div>
                 </section>
 
-                {/* Privacy & Security Section */}
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <Shield size={16} className="text-neutral-700 dark:text-neutral-300" />
-                    <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
-                      Privacy & Security
-                    </h3>
-                  </div>
-                  <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700 space-y-3">
-                    <label className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                        Analytics & Telemetry
-                      </span>
-                      <input
-                        type="checkbox"
-                        defaultChecked
-                        className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                        Crash Reports
-                      </span>
-                      <input
-                        type="checkbox"
-                        defaultChecked
-                        className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
-                      />
-                    </label>
-                  </div>
-                </section>
-
-                {/* Appearance Section */}
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <Palette size={16} className="text-neutral-700 dark:text-neutral-300" />
-                    <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
-                      Appearance
-                    </h3>
-                  </div>
-                  <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700">
-                    <div className="space-y-2">
-                      <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                        Theme
-                      </label>
-                      <select className="w-full px-2 py-1.5 text-sm border border-neutral-300 dark:border-neutral-500 rounded-md bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-primary-500">
-                        <option value="system">System</option>
-                        <option value="light">Light</option>
-                        <option value="dark">Dark</option>
-                      </select>
-                    </div>
-                  </div>
-                </section>
 
                 {/* Updates Section */}
                 {isElectron && (
@@ -779,12 +704,12 @@ export function Sidebar({
                           </p>
                         </div>
                         {updateStatus.updateDownloaded ? (
-                          <CheckCircle size={16} className="text-green-600" />
+                          <CheckCircle size={16} className="text-blue-600 dark:text-blue-400" />
                         ) : (
                           <button
                             onClick={handleCheckForUpdates}
                             disabled={isCheckingUpdates || updateStatus.isChecking}
-                            className="px-3 py-1.5 text-xs bg-primary-600 hover:bg-primary-700 disabled:bg-primary-400 text-white rounded-md transition-colors flex items-center gap-1.5"
+                            className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5"
                           >
                             <Download
                               size={12}
@@ -807,7 +732,7 @@ export function Sidebar({
                           <input
                             type="checkbox"
                             defaultChecked
-                            className="w-4 h-4 text-primary-600 bg-gray-100 border-gray-300 rounded focus:ring-primary-500 dark:focus:ring-primary-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                            className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
                           />
                         </label>
                         <p className="text-xs text-neutral-600 dark:text-neutral-400">
@@ -818,22 +743,37 @@ export function Sidebar({
                   </section>
                 )}
 
-                {/* Data Section */}
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <Database size={16} className="text-neutral-700 dark:text-neutral-300" />
-                    <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">Data</h3>
-                  </div>
-                  <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700 space-y-2">
-                    <button className="w-full px-3 py-1.5 text-sm bg-primary-600 hover:bg-primary-700 text-white rounded-md transition-colors">
-                      Export All Data
-                    </button>
-                    <button className="w-full px-3 py-1.5 text-sm border border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-md transition-colors">
-                      Clear All Data
-                    </button>
-                  </div>
-                </section>
               </div>
+
+              {/* Footer with Sign in (only when not signed in) */}
+              {!user && (
+                <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700">
+                  <div className="flex justify-center">
+                    <button
+                      onClick={handleGoogleSignIn}
+                      disabled={isSigningIn}
+                      className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition-colors flex items-center gap-2"
+                    >
+                      {isSigningIn ? (
+                        <>
+                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                          Signing in...
+                        </>
+                      ) : (
+                        <>
+                          <svg className="w-4 h-4" viewBox="0 0 24 24">
+                            <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                            <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                            <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                            <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                          </svg>
+                          Sign in with Google
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>,
           document.body
