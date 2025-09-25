@@ -60,6 +60,7 @@ export {
 } from './services/subdomain/subdomain-management-service';
 
 // Export tools and utilities
+export { BrowserProvider } from './tools/providers/browser/browser-provider';
 export { OAuthManager } from './tools/auth/oauth-manager';
 export { ToolRegistry } from './tools/tool-registry';
 export { BaseRouter } from './utils/base-router';

@@ -99,10 +99,10 @@ npm run lint
 ### ⚠️ CRITICAL: DO NOT START OR RESTART THE SERVER
 **THE DEVELOPMENT SERVER IS ALWAYS ALREADY RUNNING WITH HMR**
 - **NEVER** run `npm run dev`, `npm run dev:web`, or `npm run dev:electron`
-- **NEVER** try to start port 8081 or 5173 - they're persistent
+- **NEVER** try to start port 49117 or 5173 - they're persistent
 - **NEVER** restart the server - HMR (Hot Module Reloading) automatically applies code changes
 - **ALWAYS** check logs instead: `tail logs/dev-watch/app.log.$(ls logs/dev-watch/app.log.* | sort -V | tail -1 | grep -o '[0-9]*$')` or find the highest numbered log file with `ls -la logs/dev-watch/`
-- **KILL PORTS FIRST**: If needed, use `lsof -ti :8081 | xargs kill -9` and `lsof -ti :5173 | xargs kill -9`
+- **KILL PORTS FIRST**: If needed, use `lsof -ti :49117 | xargs kill -9` and `lsof -ti :5173 | xargs kill -9`
 - Server runs persistently for optimal development experience with instant code reloading
 - HMR automatically detects and applies changes without server restarts
 - Starting additional servers causes port conflicts and system instability
@@ -110,7 +110,7 @@ npm run lint
 
 ### 🔗 **Important**: Localhost Usage Policy
 - **Electron app itself does NOT use localhost** for its core functionality
-- **Localhost (port 8081) is ONLY used for remote agent Cloudflare tunnels**
+- **Localhost (port 49117) is ONLY used for remote agent Cloudflare tunnels**
 - **OAuth authentication uses app links (`aglit://`)** - no localhost dependency
 - **Frontend-backend communication uses Electron IPC** - no HTTP/localhost needed
 - This ensures the app works without network dependencies and avoids port conflicts
@@ -305,12 +305,12 @@ Each package contains its own `CLAUDE.md` file with detailed documentation:
 
 #### Common Issues
 1. **Build Errors**: Run `npm run type-check` to identify TypeScript issues
-2. **Development Server Issues**: Ensure processes are running on correct ports (5173, 8081)
+2. **Development Server Issues**: Ensure processes are running on correct ports (5173, 49117)
 3. **Cross-Package Type Issues**: Rebuild types package with `npm run build --workspace=@enterprise/types`
 
 #### Development Server Status
 - **Frontend**: http://localhost:5173 (Vite/React)
-- **Backend**: http://localhost:8081 (Express in Electron)
+- **Backend**: http://localhost:49117 (Express in Electron)
 - **Status**: Both maintain persistent operation during development
 
 ## Process Logs
