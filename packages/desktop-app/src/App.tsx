@@ -12,7 +12,6 @@ import { AgentsPage } from './pages/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
-import { SettingsPage } from './pages/SettingsPage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
@@ -218,11 +217,6 @@ export default function App() {
             {currentView === 'virtual-machine' && (
               <div className="absolute inset-0 animate-page-transition">
                 <VMPage />
-              </div>
-            )}
-            {currentView === 'settings' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <SettingsPage />
               </div>
             )}
             {currentView === 'chat' && currentChat && (
