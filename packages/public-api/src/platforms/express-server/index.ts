@@ -7,7 +7,7 @@
 
 import express from 'express';
 import cors from 'cors';
-import { VerificationService } from '../../core/services/verification-service';
+import { SubdomainManagementService } from '../../core/services/subdomain-management-service';
 import { MemoryStorage } from '../../storage/memory.storage';
 import { StorageInterface } from '../../core/interfaces/storage.interface';
 import {
@@ -34,7 +34,7 @@ export interface ExpressServerConfig {
 export class SubdomainVerifierServer {
   private app: express.Application;
   private server: any;
-  private verificationService: VerificationService;
+  private managementService: SubdomainManagementService;
   private config: Required<ExpressServerConfig>;
 
   constructor(config: ExpressServerConfig = {}) {
@@ -54,7 +54,7 @@ export class SubdomainVerifierServer {
     };
 
     this.app = express();
-    this.verificationService = new VerificationService(
+    this.managementService = new SubdomainManagementService(
       this.config.storage,
       this.config.verification
     );
@@ -102,26 +102,26 @@ export class SubdomainVerifierServer {
     });
 
     // API documentation
-    this.app.get('/api/v1', (req, res) => {
+    this.app.get('/api/subdomains', (req, res) => {
       res.json({
         name: 'Subdomain Verifier API',
         version: '1.0.0',
         description: 'Cryptographic subdomain verification service',
         endpoints: {
-          'POST /api/v1/subdomain/register': 'Register a new subdomain',
-          'POST /api/v1/subdomain/challenge': 'Create verification challenge',
-          'POST /api/v1/subdomain/verify': 'Verify cryptographic signature',
-          'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
-          'GET /api/v1/subdomain/status/:hash': 'Get subdomain status',
+          'POST /api/subdomains/register': 'Register a new subdomain',
+          'POST /api/subdomains/challenge': 'Create verification challenge',
+          'POST /api/subdomains/verify': 'Verify cryptographic signature',
+          'POST /api/subdomains/revoke': 'Revoke a subdomain',
+          'GET /api/subdomains/status/:hash': 'Get subdomain status',
           'GET /health': 'Service health check'
         }
       });
     });
 
     // Register subdomain
-    this.app.post('/api/v1/subdomain/register', async (req, res) => {
+    this.app.post('/api/subdomains/register', async (req, res) => {
       try {
-        const result = await this.verificationService.register(req.body as SubdomainRegistrationRequest);
+        const result = await this.managementService.register(req.body as SubdomainRegistrationRequest);
         res.status(result.success ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({
@@ -133,9 +133,9 @@ export class SubdomainVerifierServer {
     });
 
     // Create challenge
-    this.app.post('/api/v1/subdomain/challenge', async (req, res) => {
+    this.app.post('/api/subdomains/challenge', async (req, res) => {
       try {
-        const result = await this.verificationService.createChallenge(req.body as ChallengeRequest);
+        const result = await this.managementService.createChallenge(req.body as ChallengeRequest);
         res.status(result.success ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({
@@ -147,9 +147,9 @@ export class SubdomainVerifierServer {
     });
 
     // Verify signature
-    this.app.post('/api/v1/subdomain/verify', async (req, res) => {
+    this.app.post('/api/subdomains/verify', async (req, res) => {
       try {
-        const result = await this.verificationService.verifyOwnership(req.body);
+        const result = await this.managementService.verifyOwnership(req.body);
         res.status(result.verified ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({
@@ -160,7 +160,7 @@ export class SubdomainVerifierServer {
     });
 
     // Revoke subdomain
-    this.app.post('/api/v1/subdomain/revoke', async (req, res) => {
+    this.app.post('/api/subdomains/revoke', async (req, res) => {
       try {
         const { subdomainHash } = req.body;
         if (!subdomainHash) {
@@ -169,7 +169,7 @@ export class SubdomainVerifierServer {
             error: 'Missing subdomainHash'
           });
         }
-        const result = await this.verificationService.revoke(subdomainHash);
+        const result = await this.managementService.revoke(subdomainHash);
         res.status(result.success ? 200 : 400).json(result);
       } catch (error) {
         res.status(500).json({
@@ -181,9 +181,9 @@ export class SubdomainVerifierServer {
     });
 
     // Get subdomain status
-    this.app.get('/api/v1/subdomain/status/:hash', async (req, res) => {
+    this.app.get('/api/subdomains/status/:hash', async (req, res) => {
       try {
-        const result = await this.verificationService.getStatus(req.params.hash);
+        const result = await this.managementService.getStatus(req.params.hash);
         res.json(result);
       } catch (error) {
         res.status(500).json({
@@ -211,7 +211,7 @@ export class SubdomainVerifierServer {
       this.server = this.app.listen(this.config.port, () => {
         console.log(`🚀 Subdomain Verifier Server running on port ${this.config.port}`);
         console.log(`📊 Health check: http://localhost:${this.config.port}/health`);
-        console.log(`📚 API docs: http://localhost:${this.config.port}/api/v1`);
+        console.log(`📚 API docs: http://localhost:${this.config.port}/api/subdomains`);
         resolve();
       });
 

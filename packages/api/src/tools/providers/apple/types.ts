@@ -51,7 +51,7 @@ export interface ContactInfo {
  */
 export interface AppleToolContext {
   userId: string;
-  chatId?: string;
+  sessionId?: string;
   agentId?: string;
 }
 

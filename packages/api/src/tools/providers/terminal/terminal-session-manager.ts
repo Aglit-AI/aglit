@@ -4,16 +4,16 @@ import * as path from 'path';
 import { spawn } from 'node-pty';
 import { TerminalSession, TerminalExecutionResult } from './types';
 import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
-import { StorageManager } from '../../../services/core/storage-manager';
+import { FileStorageManager } from '../../../services/core/file-storage-manager';
 
 export class TerminalSessionManager {
   public sessions: Map<string, TerminalSession> = new Map();
-  private storageManager: StorageManager;
+  private storageManager: FileStorageManager;
   private terminalProfileService?: TerminalProfileService;
 
   constructor(terminalProfileService?: TerminalProfileService) {
     this.terminalProfileService = terminalProfileService;
-    this.storageManager = new StorageManager();
+    this.storageManager = new FileStorageManager();
     console.log('🔧 [TerminalSessionManager] Initialized with session management and history isolation');
   }
 

@@ -1,0 +1,26 @@
+name = "user-management-api"
+main = "src/worker/user-management-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+[env.production]
+name = "user-management-api"
+routes = [
+  { pattern = "aglit.ai/api/users*", zone_name = "aglit.ai" }
+]
+
+# Environment variables for production
+[env.production.vars]
+ENVIRONMENT = "production"
+GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
+
+# KV storage for user data in production
+[[env.production.kv_namespaces]]
+binding = "USER_REGISTRY"
+id = "5d7cc882e6d54b7ba1e6a108e79055e7"
+
+# KV storage for user data
+[[kv_namespaces]]
+binding = "USER_REGISTRY"
+id = "b58ad2531ad24e26981d477eb13387f1"

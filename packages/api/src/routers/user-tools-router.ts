@@ -4,12 +4,12 @@ import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
-export interface UserRouterDependencies {
+export interface UserToolsRouterDependencies {
   oauthManager: OAuthManager;
   toolRegistry: ToolRegistry;
 }
 
-export function createUserRouter(deps: UserRouterDependencies, config: BaseRouterConfig) {
+export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
 
   // Initialize services

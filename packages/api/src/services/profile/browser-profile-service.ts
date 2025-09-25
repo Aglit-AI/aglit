@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 export interface BrowserSecuritySettings {
   allowedOrigins?: string[]; // e.g., ["https://company.com", "https://*.trusted.com"] - empty = allow all
@@ -44,7 +44,7 @@ export class BrowserProfileService {
   private profiles: Map<string, BrowserProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Create browser-profiles directory structure
     this.dataDir = path.join(this.storageManager.userDataPath, 'browser-profiles');
     this.profilesDir = path.join(this.dataDir, 'profiles');

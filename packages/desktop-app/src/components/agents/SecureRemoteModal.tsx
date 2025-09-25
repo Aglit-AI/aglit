@@ -26,7 +26,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
   const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
 
-  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
+  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, trycloudflareUrl, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
     setupRemoteAccess,

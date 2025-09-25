@@ -450,7 +450,7 @@ Configuration has been applied and is ready for use.`;
 
   private getSessionConfiguration(context?: ToolExecutionContext): any {
     return {
-      sessionId: context?.chatId || 'unknown',
+      sessionId: context?.sessionId || 'unknown',
       selectedAgent: context?.selectedCodexAgent?.id || null,
       temporaryOverrides: {}
     };
@@ -495,7 +495,7 @@ Configuration has been applied and is ready for use.`;
 
   private resetSessionConfiguration(context?: ToolExecutionContext): any {
     const reset = {
-      sessionId: context?.chatId || 'unknown',
+      sessionId: context?.sessionId || 'unknown',
       selectedAgent: null,
       temporaryOverrides: {}
     };

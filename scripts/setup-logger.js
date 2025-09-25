@@ -45,26 +45,30 @@ function createLogger(packageName) {
     // File doesn't exist yet, which is fine
   }
 
+  // Create a simplified logger that reduces noise
+  const logLevel = process.env.LOG_LEVEL || 'warn'; // Default to warn to reduce noise
+
   return pino({
     name: packageName,
-    level: process.env.LOG_LEVEL || 'info',
+    level: logLevel,
   }, pino.transport({
     targets: [
       {
-        // Pretty console output for development
+        // Pretty console output for development - only show important messages
         target: 'pino-pretty',
-        level: 'info',
+        level: logLevel,
         options: {
           colorize: true,
           translateTime: 'HH:MM:ss',
-          ignore: 'pid,hostname',
-          messageFormat: '[{name}] {msg}',
+          ignore: 'pid,hostname,name',
+          messageFormat: '{msg}',
+          hideObject: true,
         }
       },
       {
-        // File logging - writes immediately to current app.log
+        // File logging - minimal JSON for errors and warnings only
         target: 'pino/file',
-        level: 'debug',
+        level: 'warn',
         options: {
           destination: logFile,
         }

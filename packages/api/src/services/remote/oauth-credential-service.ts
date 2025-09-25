@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from './remote-access-service';
 
 export interface OAuthCredentials {
@@ -34,7 +34,7 @@ export class OAuthCredentialService {
   private baseUrl: string;
 
   constructor(
-    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('RemoteAccessService') private remoteAccessService: RemoteAccessService
   ) {
     this.baseUrl = process.env.OAUTH_BASE_URL || 'https://localhost:8081';

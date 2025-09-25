@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 const RSA_KEY_SIZE = 4096;
 const RSA_PUBLIC_EXPONENT = 65537;
@@ -55,7 +55,7 @@ export class RSAKeyManagerService {
   private readonly keyStorageDir: string;
   private currentKeypair: RSAKeypair | null = null;
 
-  constructor(@inject('StorageManager') private readonly storageManager: StorageManager) {
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     this.keyStorageDir = path.join(this.storageManager.userDataPath, 'auth', 'rsa');
     void this.initializeKeyStorage();
   }

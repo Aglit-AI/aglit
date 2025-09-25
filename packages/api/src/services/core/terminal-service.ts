@@ -4,7 +4,7 @@ import * as fsSynx from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { injectable, inject } from 'tsyringe';
-import { StorageManager } from './storage-manager';
+import { FileStorageManager } from './file-storage-manager';
 import { promisify } from 'util';
 import { ContainerBackendManager, ContainerSession, ContainerExecutionResult } from './container-service';
 
@@ -61,7 +61,7 @@ export interface TerminalExecutionResult {
 @injectable()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
-  private storageManager: StorageManager;
+  private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
   private containerManager: ContainerBackendManager = new ContainerBackendManager();
@@ -75,7 +75,7 @@ export class TerminalService {
     'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
   ];
 
-  constructor(@inject('StorageManager') storageManager: StorageManager) {
+  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
     this.storageManager = storageManager;
     console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
   }

@@ -4,7 +4,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
-import { StorageManager } from '../../services/core/storage-manager';
+import { FileStorageManager } from '../../services/core/file-storage-manager';
 
 @injectable()
 export class OAuthManager extends EventEmitter {
@@ -13,7 +13,7 @@ export class OAuthManager extends EventEmitter {
   private providers: Map<string, AuthProvider> = new Map();
   private dataDir: string;
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
 
     // Use StorageManager for auth storage directory

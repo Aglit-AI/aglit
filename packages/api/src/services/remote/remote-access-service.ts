@@ -7,8 +7,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { getFetch } from '../../utils/fetch';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 
 // Custom error types for better error handling
 export class RateLimitError extends Error {
@@ -115,7 +116,7 @@ export class RemoteAccessService extends EventEmitter {
   private configFilePath: string | null = null;
 
   // Domain verification properties
-  private verificationServiceUrl: string;
+  private managementServiceUrl: string;
 
   // Simplified tunnel tracking - no complex state management
   // Track recently created tunnels to prevent premature cleanup
@@ -134,7 +135,7 @@ export class RemoteAccessService extends EventEmitter {
 
 
   constructor(
-    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('AgentRemoteStatusService') private agentStatusService?: any
   ) {
     super();
@@ -146,9 +147,9 @@ export class RemoteAccessService extends EventEmitter {
       debug: process.env.NODE_ENV === 'development'
     };
 
-    // Initialize domain verification configuration
-    this.verificationServiceUrl = process.env.SUBDOMAIN_VERIFICATION_URL ||
-      'https://subdomain-verifier.aglit-ai.workers.dev';
+    // Initialize domain verification configuration using the main domain
+    const domain = process.env.CLOUDFLARE_DOMAIN || 'aglit.ai';
+    this.managementServiceUrl = `https://${domain}`;
 
     console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     void this.loadMappingsFromDisk();
@@ -815,14 +816,14 @@ export class RemoteAccessService extends EventEmitter {
         }
       };
 
-      const response = await this.callVerificationService<{
+      const response = await this.callManagementService<{
         registrationId: string;
         subdomainHash: string;
         subdomain: string;
         status: string;
-      }>('api/v1/subdomain/register', registrationPayload);
+      }>('api/subdomains/register', registrationPayload);
 
-      this.log(`✅ [RSA] Successfully registered agent ${agentId}: ${subdomainHash}.aglit.ai with tunnel: ${tunnelUrl}`);
+      // Logging handled by caller (monitorAgentTunnel)
 
       return {
         success: true,
@@ -871,12 +872,12 @@ export class RemoteAccessService extends EventEmitter {
         action: 'unregister' // Specify this is an unregistration request
       };
 
-      const response = await this.callVerificationService<{
+      const response = await this.callManagementService<{
         success: boolean;
         subdomainHash: string;
         status: string;
         message?: string;
-      }>('api/v1/subdomain/unregister', unregistrationPayload);
+      }>('api/subdomains/unregister', unregistrationPayload);
 
       this.log(`✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`);
 
@@ -898,9 +899,9 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Call verification service with rate limiting detection and backoff
    */
-  private async callVerificationService<T>(endpoint: string, payload: any, retryCount = 0): Promise<T> {
+  private async callManagementService<T>(endpoint: string, payload: any, retryCount = 0): Promise<T> {
     const fetch = await getFetch();
-    const url = `${this.verificationServiceUrl}/${endpoint}`;
+    const url = `${this.managementServiceUrl}/${endpoint}`;
 
     console.log(`🔗 [Worker] Calling verification service: ${url}`);
     console.log(`🔗 [Worker] Payload:`, {
@@ -909,12 +910,27 @@ export class RemoteAccessService extends EventEmitter {
       trycloudflareUrl: payload.mcpServerInfo?.trycloudflareUrl
     });
 
+    // Get persisted Google access token for authentication
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'aglit-ai-desktop/1.0.0'
+    };
+
+    try {
+      const accessToken = await UserOAuthRouter.getPersistedAccessToken(this.storageManager);
+      if (accessToken) {
+        headers['Authorization'] = `Bearer ${accessToken}`;
+        console.log('✅ [Worker] Added OAuth authorization header');
+      } else {
+        console.warn('⚠️ [Worker] No persisted access token found - request may fail with 401');
+      }
+    } catch (error) {
+      console.warn('⚠️ [Worker] Failed to get persisted token:', error);
+    }
+
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'aglit-ai-desktop/1.0.0'
-      },
+      headers,
       body: JSON.stringify(payload)
     });
 
@@ -942,10 +958,26 @@ export class RemoteAccessService extends EventEmitter {
           this.log(`🔄 [Verification] Backing off for ${Math.round(totalWait)}ms (attempt ${retryCount + 1}/3)`);
           await new Promise(resolve => setTimeout(resolve, totalWait));
 
-          return this.callVerificationService<T>(endpoint, payload, retryCount + 1);
+          return this.callManagementService<T>(endpoint, payload, retryCount + 1);
         }
 
         throw new RateLimitError(`Rate limited by verification service. Try again later.`, retryAfterMs);
+      }
+
+      // Handle authentication errors (401)
+      if (response.status === 401) {
+        console.log('❌ [Worker] Authentication failed (401) - clearing persisted token');
+        try {
+          await UserOAuthRouter.clearPersistedAccessToken(this.storageManager);
+        } catch (clearError) {
+          console.warn('⚠️ [Worker] Failed to clear persisted token:', clearError);
+        }
+
+        throw new RegistrationError(
+          'Authentication failed. Please authenticate through the OAuth flow in the desktop app. ' +
+          'Go to Settings > Account to sign in again.',
+          false
+        );
       }
 
       // Handle other HTTP errors
@@ -1629,10 +1661,32 @@ export class RemoteAccessService extends EventEmitter {
           console.log(`✅ [Monitor] Updated storage for agent ${agentId}`);
         } else {
           console.error(`❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`);
+
+          // Check if this is an authentication error and automatically disable remote access
+          if (registrationResult.error && registrationResult.error.includes('Authentication failed')) {
+            console.log(`🔒 [Monitor] Authentication failed for agent ${agentId}, automatically disabling remote access`);
+            try {
+              await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
+              console.log(`✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`);
+            } catch (disableError) {
+              console.error(`❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`, disableError);
+            }
+          }
         }
       }
     } catch (error) {
       console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);
+
+      // Check if this is an authentication error and automatically disable remote access
+      if (error instanceof RegistrationError && error.message.includes('Authentication failed')) {
+        console.log(`🔒 [Monitor] Authentication error during monitoring for agent ${agentId}, automatically disabling remote access`);
+        try {
+          await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
+          console.log(`✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`);
+        } catch (disableError) {
+          console.error(`❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`, disableError);
+        }
+      }
     }
   }
 

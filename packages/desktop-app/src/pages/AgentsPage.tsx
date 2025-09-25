@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { BarChart3, Clock, Edit2, HardDrive, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
+import { BarChart3, Clock, Edit2, HardDrive, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench, Globe } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
@@ -788,10 +788,10 @@ export function AgentsPage() {
     },
     {
       id: 'publish',
-      label: current?.remoteAccessEnabled ? 'Published' : 'Publish',
-      variant: 'primary',
+      label: current?.remoteAccessEnabled ? 'Manage' : 'Publish',
+      variant: current?.remoteAccessEnabled ? 'secondary' : 'primary',
       size: 'md',
-      icon: <Upload size={16} />,
+      icon: current?.remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
       onClick: () => setShowPublishModal(true)
     }
   ] : [];

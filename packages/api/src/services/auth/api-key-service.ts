@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { inject, injectable } from 'tsyringe';
 import { ApiKey } from '@aglit-ai/types';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 /**
  * Independent API Key Management Service
@@ -18,7 +18,7 @@ export class ApiKeyService {
   private readonly DATABASE_NAME = 'api-keys';
 
   constructor(
-    @inject('StorageManager') private storageManager: StorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     console.log('🔑 [ApiKeyService] Initialized independent API key service');
   }

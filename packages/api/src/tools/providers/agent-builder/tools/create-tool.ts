@@ -242,7 +242,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
             }
           };
 
-          customTool = await this.userToolsService.saveCustomTool(context?.userId || 'default-user', createToolResult);
+          customTool = await this.userToolsService.saveCustomTool('system', createToolResult);
           this.logExecution(
             `Custom tool saved to Tools page: ${customTool.tool.name} (${customTool.id})`,
           );

@@ -3,7 +3,7 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { Chat, Message } from '@aglit-ai/types';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 @injectable()
 export class ChatService {
@@ -11,7 +11,7 @@ export class ChatService {
   private chats: Map<string, Chat> = new Map();
   private chatUpdateListeners: ((eventData: any) => void)[] = [];
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Use StorageManager for chat storage directory
     this.dataDir = path.join(this.storageManager.userDataPath, 'chats');
 

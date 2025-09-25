@@ -145,9 +145,9 @@ export class CodexExecuteTool extends BaseCodexTool {
 
       try {
         // Execute using the terminal provider
-        const executeResult = await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        const executeResult = await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command,
             workingDirectory,
             timeout: effectiveAgentConfig.securitySettings.timeout ?
@@ -155,12 +155,12 @@ export class CodexExecuteTool extends BaseCodexTool {
             streaming: true,
             codexMode: true // Flag for Codex-specific processing
           },
-          context?.userId || 'system',
-          context?.chatId,
-          undefined,
-          context?.streamUpdate,
-          context?.agentId
-        );
+          context: {
+            sessionId: context?.sessionId,
+            agentId: context?.agentId,
+            streamUpdate: context?.streamUpdate
+          }
+        });
 
         clearInterval(progressInterval);
 

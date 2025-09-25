@@ -5,7 +5,7 @@ import * as path from 'path';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
 import { BrowserProfile, BrowserProfileService } from '../../../services/profile/browser-profile-service';
-import { StorageManager } from '../../../services/core/storage-manager';
+import { FileStorageManager } from '../../../services/core/file-storage-manager';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
 const execAsync = promisify(exec);
@@ -14,7 +14,7 @@ export class BrowserSessionManager {
   public sessions: Map<string, BrowserSession> = new Map();
   private defaultSessionId = 'default';
   private browserProfileService?: BrowserProfileService;
-  private storageManager: StorageManager;
+  private storageManager: FileStorageManager;
 
   // Network logging constants - preserve logs like Chrome DevTools "Preserve log" option
   private static readonly MAX_NETWORK_LOGS = 50000; // Chrome DevTools typically shows ~1000-2000
@@ -69,7 +69,7 @@ export class BrowserSessionManager {
 
   constructor(browserProfileService?: BrowserProfileService) {
     this.browserProfileService = browserProfileService;
-    this.storageManager = new StorageManager();
+    this.storageManager = new FileStorageManager();
     console.log('🔧 [BrowserSessionManager] Initialized with persistent logging and remote debugging support');
   }
 

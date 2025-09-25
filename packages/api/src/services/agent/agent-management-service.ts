@@ -16,7 +16,7 @@ import {
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 // System tools that should be automatically available to every agent
 const SYSTEM_TOOLS: string[] = ['get_system_prompt', 'conversation_complete'];
@@ -390,7 +390,7 @@ export class AgentManagementService {
 
   constructor(
     private toolRegistry: ToolRegistry,
-    @inject('StorageManager') private storageManager: StorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
 
     // Initialize background execution manager
@@ -449,18 +449,11 @@ export class AgentManagementService {
       if (!context.securitySettings && meta.securitySettings && typeof meta.securitySettings === 'object') {
         context.securitySettings = meta.securitySettings;
       }
-      if (!context.securitySettings && meta.toolFlags && typeof meta.toolFlags === 'object') {
-        context.securitySettings = meta.toolFlags;
-      }
       return context;
     }
 
     if (meta.securitySettings && typeof meta.securitySettings === 'object') {
       return { securitySettings: meta.securitySettings };
-    }
-
-    if (meta.toolFlags && typeof meta.toolFlags === 'object') {
-      return { securitySettings: meta.toolFlags };
     }
 
     return undefined;
@@ -1134,11 +1127,10 @@ export class AgentManagementService {
     }
 
     // Execute using existing toolRegistry pattern
-    return await this.toolRegistry.executeToolTyped({
+    return await this.toolRegistry.executeTool({
       name: toolName,
       arguments: args,
       context: {
-        userId: 'default-user',
         agentId,
         toolContext: undefined
       }
@@ -1149,15 +1141,14 @@ export class AgentManagementService {
   async executeAgentToolStreaming(req: Request, res: Response) {
     try {
       const { agentId } = req.params;
-      const { toolName, arguments: args, userId, chatId } = req.body;
+      const { toolName, arguments: args } = req.body;
       const requestToolContext = this.extractToolContext({
         toolContext: req.body?.toolContext,
         securitySettings: req.body?.securitySettings,
-        toolFlags: req.body?._meta?.toolFlags || req.body?.toolFlags,
       });
 
-      if (!toolName || !userId) {
-        res.status(400).json({ error: 'toolName and userId are required' });
+      if (!toolName) {
+        res.status(400).json({ error: 'toolName is required' });
         return;
       }
 
@@ -1204,12 +1195,10 @@ export class AgentManagementService {
 
       try {
         // Execute the tool without streaming support using typed method
-        const result = await this.toolRegistry.executeToolTyped({
+        const result = await this.toolRegistry.executeTool({
           name: toolName,
           arguments: args,
           context: {
-            userId,
-            chatId,
             agentId,
             toolContext: requestToolContext
           }
@@ -1261,8 +1250,6 @@ export class AgentManagementService {
 
       const { name: toolName, arguments: args = {} } = params;
       const { _meta = {} } = req.body as any;
-      const userId = 'default-user'; // TODO: Replace with actual user ID from auth context
-      const chatId = args.chatId || _meta.chatId;
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta);
@@ -1349,12 +1336,10 @@ export class AgentManagementService {
 
         try {
           // Execute tool with streaming callback using typed method
-          const result = await this.toolRegistry.executeToolTyped({
+          const result = await this.toolRegistry.executeTool({
             name: toolName,
             arguments: args,
             context: {
-              userId,
-              chatId,
               agentId,
               toolContext: requestToolContext,
               streamUpdate: (type: string, data: any) => {
@@ -1404,12 +1389,10 @@ export class AgentManagementService {
         }
       } else {
         // Non-streaming execution using typed method
-        const result = await this.toolRegistry.executeToolTyped({
+        const result = await this.toolRegistry.executeTool({
           name: toolName,
           arguments: args,
           context: {
-            userId,
-            chatId,
             agentId,
             toolContext: requestToolContext
           }

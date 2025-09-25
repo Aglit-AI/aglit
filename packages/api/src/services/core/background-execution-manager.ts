@@ -46,8 +46,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     args: Record<string, any>,
     executeFunction: () => Promise<CallToolResult>,
     options: ToolExecutionOptions & {
-      userId: string;
-      chatId?: string;
+      sessionId?: string;
       agentId?: string;
     }
   ): Promise<BackgroundToolExecution> {
@@ -70,8 +69,8 @@ export class BackgroundExecutionManager extends EventEmitter {
       startTime: new Date(),
       timeoutMs,
       output: [],
-      userId: options.userId,
-      chatId: options.chatId,
+      userId: 'system', // Simplified - all executions use system user
+      sessionId: options.sessionId,
       agentId: options.agentId
     };
 
@@ -204,6 +203,13 @@ export class BackgroundExecutionManager extends EventEmitter {
   }
 
   /**
+   * Get all background executions (simplified model without user filtering)
+   */
+  getAllExecutions(): BackgroundToolExecution[] {
+    return Array.from(this.executions.values());
+  }
+
+  /**
    * Get all running background executions
    */
   getRunningExecutions(): BackgroundToolExecution[] {
@@ -254,17 +260,17 @@ export class BackgroundExecutionManager extends EventEmitter {
   }
 
   /**
-   * Cleanup all executions for a conversation
+   * Cleanup all executions for a session
    */
-  cleanupConversation(chatId: string): void {
+  cleanupConversation(sessionId: string): void {
     for (const [id, execution] of this.executions.entries()) {
-      if (execution.chatId === chatId) {
+      if (execution.sessionId === sessionId) {
         if (execution.status === 'running') {
           this.cancelExecution(id, 'cancelled');
         }
         this.executions.delete(id);
         this.clearTimeout(id);
-        console.log(`🧹 [BackgroundExecutionManager] Cleaned up execution for conversation ${chatId}: ${id}`);
+        console.log(`🧹 [BackgroundExecutionManager] Cleaned up execution for session ${sessionId}: ${id}`);
       }
     }
   }

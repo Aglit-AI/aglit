@@ -1,7 +1,7 @@
 {
-  "name": "@aglit-ai/subdomain-verifier",
+  "name": "@aglit-ai/public-api",
   "version": "1.0.0",
-  "description": "Cryptographic subdomain verification service for enterprise MCP remote access",
+  "description": "Public API endpoints for subdomain verification and tunnel management",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "engines": {
@@ -13,25 +13,31 @@
     "dev": "tsc --watch",
     "test": "jest",
     "lint": "eslint src/**/*.ts",
-    "deploy": "npm run build && npm run deploy:cloudflare",
-    "deploy:cloudflare": "wrangler deploy --env production",
-    "dev:cloudflare": "wrangler dev"
+    "deploy": "wrangler deploy --env production",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production": "wrangler deploy --env production",
+    "dev:worker": "wrangler dev",
+    "tail": "wrangler tail",
+    "types": "wrangler types"
   },
   "keywords": [
     "subdomain",
     "verification",
-    "cryptography",
-    "rsa",
+    "tunnel",
     "cloudflare",
-    "enterprise"
+    "worker",
+    "public-api"
   ],
   "author": "Aglit AI",
   "license": "UNLICENSED",
   "dependencies": {
-    "crypto": "*"
+    "@aglit-ai/api": "file:../api",
+    "@aglit-ai/types": "file:../types",
+    "hono": "^4.9.8",
+    "stripe": "^17.5.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250918.0",
+    "@cloudflare/workers-types": "^4.20250924.0",
     "@types/jest": "^29.0.0",
     "@types/node": "^20.0.0",
     "@typescript-eslint/eslint-plugin": "^6.0.0",
@@ -39,23 +45,13 @@
     "eslint": "^8.0.0",
     "jest": "^29.0.0",
     "typescript": "^5.0.0",
-    "wrangler": "^3.0.0"
+    "wrangler": "^3.114.14"
   },
   "exports": {
     ".": {
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "types": "./dist/index.d.ts"
-    },
-    "./storage/*": {
-      "import": "./dist/storage/*.js",
-      "require": "./dist/storage/*.js",
-      "types": "./dist/storage/*.d.ts"
-    },
-    "./platforms/*": {
-      "import": "./dist/platforms/*.js",
-      "require": "./dist/platforms/*.js",
-      "types": "./dist/platforms/*.d.ts"
     }
   }
 }

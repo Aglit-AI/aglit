@@ -186,14 +186,14 @@ export class CodexToolProvider implements ToolProvider {
       const codexCliName = process.env.CODEX_CLI_NAME || 'codex';
 
       // Execute a simple version check
-      const versionResult = await this.toolRegistry.executeTool(
-        'execute_command',
-        {
+      const versionResult = await this.toolRegistry.executeTool({
+        name: 'execute_command',
+        arguments: {
           command: `${codexCliName} --version`,
           timeout: 5000
         },
-        'system'
-      );
+        context: {}
+      });
 
       return !versionResult.isError;
     } catch (error) {
@@ -216,25 +216,25 @@ export class CodexToolProvider implements ToolProvider {
       if (isAvailable) {
         try {
           // Get version
-          const versionResult = await this.toolRegistry.executeTool(
-            'execute_command',
-            { command: `${codexCliName} --version`, timeout: 5000 },
-            'system'
-          );
+          const versionResult = await this.toolRegistry.executeTool({
+            name: 'execute_command',
+            arguments: { command: `${codexCliName} --version`, timeout: 5000 },
+            context: {}
+          });
 
           if (!versionResult.isError && versionResult.content?.[0]?.text) {
-            versionInfo = versionResult.content[0].text.trim();
+            versionInfo = (versionResult.content[0] as any).text.trim();
           }
 
           // Get available tools
-          const toolsResult = await this.toolRegistry.executeTool(
-            'execute_command',
-            { command: `${codexCliName} --list-tools`, timeout: 10000 },
-            'system'
-          );
+          const toolsResult = await this.toolRegistry.executeTool({
+            name: 'execute_command',
+            arguments: { command: `${codexCliName} --list-tools`, timeout: 10000 },
+            context: {}
+          });
 
           if (!toolsResult.isError && toolsResult.content?.[0]?.text) {
-            availableTools = toolsResult.content[0].text
+            availableTools = (toolsResult.content[0] as any).text
               .split('\n')
               .map((line: string) => line.trim())
               .filter((line: string) => line.length > 0);
@@ -530,14 +530,14 @@ I can detect your operating system and provide specific installation commands. I
       const codexCliName = process.env.CODEX_CLI_NAME || 'codex';
 
       try {
-        await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command: `${codexCliName} auth logout`,
             timeout: 10000
           },
-          'system'
-        );
+          context: {}
+        });
       } catch (error) {
         console.warn('Failed to logout from Codex CLI:', error);
         // Continue with reset even if logout fails

@@ -5,7 +5,7 @@
  * running on Cloudflare Workers with KV storage
  */
 
-import { VerificationService } from '../../core/services/verification-service';
+import { SubdomainManagementService } from '../../core/services/subdomain-management-service';
 import { createCloudflareKVStorage } from '../../storage/cloudflare-kv.storage';
 import {
   SubdomainRegistrationRequest,
@@ -111,7 +111,7 @@ export default {
     try {
       // Initialize storage and service
       const storage = createCloudflareKVStorage(env, 'SUBDOMAIN_REGISTRY');
-      const verificationService = new VerificationService(storage, {
+      const managementService = new SubdomainManagementService(storage, {
         rateLimitWindowMinutes: env.RATE_LIMIT_WINDOW_MINUTES ? parseInt(env.RATE_LIMIT_WINDOW_MINUTES) : 15,
         maxRequestsPerWindow: env.MAX_REQUESTS_PER_WINDOW ? parseInt(env.MAX_REQUESTS_PER_WINDOW) : 100,
         debug: env.DEBUG === 'true'
@@ -215,9 +215,9 @@ export default {
         }, 200, request);
       }
 
-      // API v1 routes
-      if (path.startsWith('/api/v1/subdomain')) {
-        const subPath = path.replace('/api/v1/subdomain', '');
+      // API routes
+      if (path.startsWith('/api/subdomains')) {
+        const subPath = path.replace('/api/subdomains', '');
 
         switch (subPath) {
           case '/register':
@@ -227,7 +227,7 @@ export default {
               // Note: TryCloudflare URL validation removed - accepting any format
               // TryCloudflare generates various formats (e.g., pit-communication-rider-peterson.trycloudflare.com)
 
-              const result = await verificationService.register(request_data);
+              const result = await managementService.register(request_data);
               return jsonResponse(result, result.success ? 200 : 400, request);
             }
             break;
@@ -239,7 +239,7 @@ export default {
               if (!subdomainHash) {
                 return jsonResponse({ success: false, error: 'Missing subdomainHash' }, 400, request);
               }
-              const result = await verificationService.revoke(subdomainHash);
+              const result = await managementService.revoke(subdomainHash);
               return jsonResponse(result, result.success ? 200 : 400, request);
             }
             break;
@@ -247,7 +247,7 @@ export default {
           case '/unregister':
             if (method === 'POST') {
               const request_data = await parseJSON(request) as SubdomainUnregistrationRequest;
-              const result = await verificationService.unregister(request_data);
+              const result = await managementService.unregister(request_data);
               return jsonResponse(result, result.success ? 200 : 400, request);
             }
             break;
@@ -258,15 +258,15 @@ export default {
       }
 
       // API documentation endpoint
-      if (path === '/api/v1' || path === '/api/v1/' && method === 'GET') {
+      if ((path === '/api/subdomains' || path === '/api/subdomains/') && method === 'GET') {
         return jsonResponse({
           name: 'Subdomain Verifier API',
           version: '1.0.0',
           description: 'Cryptographic subdomain verification service',
           endpoints: {
-            'POST /api/v1/subdomain/register': 'Register a new subdomain with immediate verification',
-            'POST /api/v1/subdomain/revoke': 'Revoke a subdomain',
-            'POST /api/v1/subdomain/unregister': 'Unregister a subdomain with RSA signature verification',
+            'POST /api/subdomains/register': 'Register a new subdomain with immediate verification',
+            'POST /api/subdomains/revoke': 'Revoke a subdomain',
+            'DELETE /api/subdomains/unregister': 'Unregister a subdomain with RSA signature verification',
             'GET /health': 'Service health check'
           }
         }, 200, request);

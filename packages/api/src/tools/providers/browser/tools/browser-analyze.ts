@@ -1,5 +1,5 @@
 import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
-import { StorageManager } from '../../../../services/core/storage-manager';
+import { FileStorageManager } from '../../../../services/core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
@@ -8,11 +8,11 @@ import { BrowserSession } from '../types';
 
 export class BrowserAnalyzeTool extends BaseTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
-  private storageManager: StorageManager;
+  private storageManager: FileStorageManager;
 
   constructor() {
     super();
-    this.storageManager = new StorageManager();
+    this.storageManager = new FileStorageManager();
     // Create TerminalService for the base analysis tool
     const terminalService = new TerminalService(this.storageManager);
     this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService);

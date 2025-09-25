@@ -396,8 +396,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Step 3: Revoke subdomain from production API
       if (subdomainHash) {
         try {
-          const verificationServiceUrl = process.env.SUBDOMAIN_VERIFICATION_URL || 'https://subdomain-verifier.aglit-ai.workers.dev';
-          const revokeUrl = `${verificationServiceUrl}/api/v1/subdomain/revoke`;
+          const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
+          const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
 
           console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
 

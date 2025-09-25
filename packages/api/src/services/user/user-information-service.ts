@@ -1,0 +1,227 @@
+import { inject, injectable } from 'tsyringe';
+import {
+  User,
+  CreateUserRequest,
+  UpdateUserRequest,
+  CreateUserResponse,
+  UpdateUserResponse,
+  GetUserResponse,
+  DeleteUserResponse,
+  Plan
+} from '@aglit-ai/types';
+import { StorageInterface } from '../core/storage-interface';
+
+/**
+ * User Information Service for API Package
+ *
+ * Provides CRUD operations for user data using the StorageInterface abstraction.
+ * This adapter allows the API package to work with different storage backends
+ * (file system, Cloudflare KV, etc.) while maintaining the same interface.
+ */
+@injectable()
+export class UserInformationService {
+  constructor(
+    @inject('StorageInterface') private storage: StorageInterface
+  ) {}
+
+  /**
+   * Generate a unique user ID
+   */
+  private generateUserId(): string {
+    return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Create a new user
+   */
+  async createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
+    const { email, firstName, lastName } = request;
+
+    // Check if user with email already exists
+    const existingUser = await this.getUserByEmail(email);
+    if (existingUser) {
+      throw new Error(`User with email ${email} already exists`);
+    }
+
+    const now = new Date().toISOString();
+    const user: User = {
+      id: this.generateUserId(),
+      email,
+      firstName,
+      lastName,
+      createdAt: now,
+      updatedAt: now,
+      // Initialize with Pro plan
+      membershipPlan: Plan.Pro,
+      isAutomaticRenewalDisabled: false
+    };
+
+    // Store user in storage
+    await this.storage.put('users', user.id, user);
+
+    // Store email -> user ID mapping for lookups
+    await this.storage.put('user-emails', email, user.id);
+
+    return {
+      user,
+      message: 'User created successfully'
+    };
+  }
+
+  /**
+   * Get user by ID
+   */
+  async getUser(userId: string): Promise<GetUserResponse> {
+    const user = await this.storage.get<User>('users', userId);
+
+    if (!user) {
+      throw new Error(`User with ID ${userId} not found`);
+    }
+
+    return {
+      user
+    };
+  }
+
+  /**
+   * Get user by email
+   */
+  async getUserByEmail(email: string): Promise<User | null> {
+    const userId = await this.storage.get<string>('user-emails', email);
+
+    if (!userId) {
+      return null;
+    }
+
+    const user = await this.storage.get<User>('users', userId);
+    return user || null;
+  }
+
+  /**
+   * Update an existing user
+   */
+  async updateUser(userId: string, request: UpdateUserRequest): Promise<UpdateUserResponse> {
+    // Get existing user
+    const { user: existingUser } = await this.getUser(userId);
+
+    // If email is being updated, check for conflicts
+    if (request.email && request.email !== existingUser.email) {
+      const existingUserWithEmail = await this.getUserByEmail(request.email);
+      if (existingUserWithEmail && existingUserWithEmail.id !== userId) {
+        throw new Error(`User with email ${request.email} already exists`);
+      }
+    }
+
+    // Update user data
+    const updatedUser: User = {
+      ...existingUser,
+      ...(request.email && { email: request.email }),
+      ...(request.firstName && { firstName: request.firstName }),
+      ...(request.lastName && { lastName: request.lastName }),
+      ...(request.membershipPlan && { membershipPlan: request.membershipPlan }),
+      ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
+      ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
+      ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Store updated user
+    await this.storage.put('users', userId, updatedUser);
+
+    // Update email mapping if email changed
+    if (request.email && request.email !== existingUser.email) {
+      // Delete old email mapping
+      await this.storage.delete('user-emails', existingUser.email);
+      // Create new email mapping
+      await this.storage.put('user-emails', request.email, userId);
+    }
+
+    return {
+      user: updatedUser,
+      message: 'User updated successfully'
+    };
+  }
+
+  /**
+   * Delete a user
+   */
+  async deleteUser(userId: string): Promise<DeleteUserResponse> {
+    // Get existing user to get email for cleanup
+    const { user: existingUser } = await this.getUser(userId);
+
+    // Delete user data
+    await this.storage.delete('users', userId);
+
+    // Delete email mapping
+    await this.storage.delete('user-emails', existingUser.email);
+
+    return {
+      message: 'User deleted successfully',
+      deletedUserId: userId
+    };
+  }
+
+  /**
+   * Health check
+   */
+  async health(): Promise<boolean> {
+    try {
+      // Simple test to verify storage access
+      await this.storage.health();
+      return true;
+    } catch (error) {
+      console.error('User service health check failed:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Helper method to get or create a user with default subscription info
+   * This is used by the subscription service when a user doesn't exist
+   */
+  async getOrCreateDefaultUser(userId: string, email?: string): Promise<User> {
+    try {
+      const { user } = await this.getUser(userId);
+      return user;
+    } catch (error) {
+      // User doesn't exist, create a basic user record
+      if (!email) {
+        throw new Error(`Cannot create user ${userId} without email`);
+      }
+
+      // Check if email already exists
+      const existingUser = await this.getUserByEmail(email);
+      if (existingUser) {
+        return existingUser;
+      }
+
+      // Create new user with minimal info
+      const response = await this.createUser({
+        email,
+        firstName: 'Unknown',
+        lastName: 'User'
+      });
+
+      return response.user;
+    }
+  }
+
+  /**
+   * Update user subscription information
+   * Convenience method for subscription service
+   */
+  async updateSubscriptionInfo(
+    userId: string,
+    plan: Plan,
+    subscriptionID?: string,
+    planExpirationDate?: number,
+    isAutomaticRenewalDisabled?: boolean
+  ): Promise<UpdateUserResponse> {
+    return this.updateUser(userId, {
+      membershipPlan: plan,
+      subscriptionID,
+      planExpirationDate,
+      isAutomaticRenewalDisabled
+    });
+  }
+}

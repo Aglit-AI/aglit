@@ -1,0 +1,184 @@
+/**
+ * User Information Service - CRUD operations for user data using Cloudflare KV storage
+ */
+
+import {
+  User,
+  CreateUserRequest,
+  UpdateUserRequest,
+  CreateUserResponse,
+  UpdateUserResponse,
+  GetUserResponse,
+  DeleteUserResponse,
+  Plan
+} from '@aglit-ai/types';
+
+// Import Cloudflare Workers types
+import type { KVNamespace } from '@cloudflare/workers-types';
+
+export class UserInformationService {
+  private kv: KVNamespace;
+
+  constructor(kv: KVNamespace) {
+    this.kv = kv;
+  }
+
+  /**
+   * Generate a unique user ID
+   */
+  private generateUserId(): string {
+    return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Create a new user
+   */
+  async createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
+    const { email, firstName, lastName } = request;
+
+    // Check if user with email already exists
+    const existingUser = await this.getUserByEmail(email);
+    if (existingUser) {
+      throw new Error(`User with email ${email} already exists`);
+    }
+
+    const now = new Date().toISOString();
+    const user: User = {
+      id: this.generateUserId(),
+      email,
+      firstName,
+      lastName,
+      createdAt: now,
+      updatedAt: now,
+      // Initialize with Basic plan
+      membershipPlan: Plan.Basic,
+      isAutomaticRenewalDisabled: false
+    };
+
+    // Store user in KV
+    await this.kv.put(`user:${user.id}`, JSON.stringify(user));
+
+    // Store email -> user ID mapping for lookups
+    await this.kv.put(`user_email:${email}`, user.id);
+
+    return {
+      user,
+      message: 'User created successfully'
+    };
+  }
+
+  /**
+   * Get user by ID
+   */
+  async getUser(userId: string): Promise<GetUserResponse> {
+    const userData = await this.kv.get(`user:${userId}`, 'text');
+
+    if (!userData) {
+      throw new Error(`User with ID ${userId} not found`);
+    }
+
+    const user: User = JSON.parse(userData);
+
+    return {
+      user
+    };
+  }
+
+  /**
+   * Get user by email
+   */
+  async getUserByEmail(email: string): Promise<User | null> {
+    const userId = await this.kv.get(`user_email:${email}`, 'text');
+
+    if (!userId) {
+      return null;
+    }
+
+    const userData = await this.kv.get(`user:${userId}`, 'text');
+
+    if (!userData) {
+      return null;
+    }
+
+    return JSON.parse(userData) as User;
+  }
+
+  /**
+   * Update an existing user
+   */
+  async updateUser(userId: string, request: UpdateUserRequest): Promise<UpdateUserResponse> {
+    // Get existing user
+    const { user: existingUser } = await this.getUser(userId);
+
+    // If email is being updated, check for conflicts
+    if (request.email && request.email !== existingUser.email) {
+      const existingUserWithEmail = await this.getUserByEmail(request.email);
+      if (existingUserWithEmail && existingUserWithEmail.id !== userId) {
+        throw new Error(`User with email ${request.email} already exists`);
+      }
+    }
+
+    // Update user data
+    const updatedUser: User = {
+      ...existingUser,
+      ...(request.email && { email: request.email }),
+      ...(request.firstName && { firstName: request.firstName }),
+      ...(request.lastName && { lastName: request.lastName }),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Store updated user
+    await this.kv.put(`user:${userId}`, JSON.stringify(updatedUser));
+
+    // Update email mapping if email changed
+    if (request.email && request.email !== existingUser.email) {
+      // Delete old email mapping
+      await this.kv.delete(`user_email:${existingUser.email}`);
+      // Create new email mapping
+      await this.kv.put(`user_email:${request.email}`, userId);
+    }
+
+    return {
+      user: updatedUser,
+      message: 'User updated successfully'
+    };
+  }
+
+  /**
+   * Delete a user
+   */
+  async deleteUser(userId: string): Promise<DeleteUserResponse> {
+    // Get existing user to get email for cleanup
+    const { user: existingUser } = await this.getUser(userId);
+
+    // Delete user data
+    await this.kv.delete(`user:${userId}`);
+
+    // Delete email mapping
+    await this.kv.delete(`user_email:${existingUser.email}`);
+
+    return {
+      message: 'User deleted successfully',
+      deletedUserId: userId
+    };
+  }
+
+  /**
+   * List all users (for admin purposes)
+   * Note: This is a simple implementation. For production, you'd want pagination.
+   */
+  async listUsers(): Promise<User[]> {
+    const list = await this.kv.list({ prefix: 'user:' });
+    const users: User[] = [];
+
+    for (const key of list.keys) {
+      const userData = await this.kv.get(key.name, 'text');
+      if (userData) {
+        users.push(JSON.parse(userData) as User);
+      }
+    }
+
+    return users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+}

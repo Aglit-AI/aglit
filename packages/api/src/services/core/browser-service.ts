@@ -5,7 +5,7 @@ import * as os from 'os';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
 import { inject, injectable } from 'tsyringe';
-import { StorageManager } from './storage-manager';
+import { FileStorageManager } from './file-storage-manager';
 
 const execAsync = promisify(exec);
 
@@ -63,7 +63,7 @@ export interface BrowserNavigationResult {
 @injectable()
 export class BrowserService {
   private sessions: Map<string, BrowserSession> = new Map();
-  private storageManager: StorageManager;
+  private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
 
   // Network logging constants
@@ -75,7 +75,7 @@ export class BrowserService {
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private sessionPorts: Map<string, number> = new Map();
 
-  constructor(@inject('StorageManager') storageManager: StorageManager) {
+  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
   }

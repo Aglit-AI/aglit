@@ -27,13 +27,13 @@ export interface AgentStatusEvent {
 export class AgentRemoteStatusService extends EventEmitter {
   private agentStatus: Map<string, AgentRemoteStatus> = new Map();
   private heartbeatInterval: NodeJS.Timeout | null = null;
-  private verificationServiceUrl: string;
+  private managementServiceUrl: string;
   private heartbeatIntervalMs: number = 30000; // 30 seconds
   private offlineTimeoutMs: number = 90000; // 90 seconds
 
-  constructor(verificationServiceUrl: string = 'https://subdomain-verifier.aglit-ai.workers.dev') {
+  constructor(managementServiceUrl: string = 'https://subdomain-manager.aglit-ai.workers.dev') {
     super();
-    this.verificationServiceUrl = verificationServiceUrl;
+    this.managementServiceUrl = managementServiceUrl;
     this.startHeartbeatMonitor();
   }
 
@@ -97,7 +97,8 @@ export class AgentRemoteStatusService extends EventEmitter {
 
     try {
       // Perform heartbeat check to Cloudflare Workers
-      const response = await fetch(`${this.verificationServiceUrl}/api/v1/subdomain/status`, {
+      const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || this.managementServiceUrl;
+      const response = await fetch(`${managementServiceUrl}/api/subdomains/status`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
