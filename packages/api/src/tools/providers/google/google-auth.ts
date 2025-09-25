@@ -45,6 +45,11 @@ export class GoogleAuthProvider implements AuthProvider {
 
   async exchangeCodeForToken(code: string): Promise<TokenData> {
     try {
+      console.log('🔄 [GoogleAuth] Exchanging code for token...');
+      console.log('🔧 [GoogleAuth] Client ID:', this.config.clientId?.substring(0, 20) + '...');
+      console.log('🔧 [GoogleAuth] Redirect URI:', this.config.redirectUri);
+      console.log('🔧 [GoogleAuth] Code length:', code?.length);
+
       const { tokens } = await this.oauth2Client.getToken(code);
 
       return {
@@ -53,8 +58,14 @@ export class GoogleAuthProvider implements AuthProvider {
         expiresAt: tokens.expiry_date ? new Date(tokens.expiry_date).getTime() : undefined,
         scopes: tokens.scope?.split(' ') || [],
       };
-    } catch (error) {
-      throw new Error(`Failed to exchange code for token: ${error}`);
+    } catch (error: any) {
+      console.error('❌ [GoogleAuth] Token exchange failed:', {
+        error: error.message,
+        details: error.response?.data || error.details || 'No additional details',
+        status: error.response?.status,
+        statusText: error.response?.statusText
+      });
+      throw new Error(`Failed to exchange code for token: ${error.message}`);
     }
   }
 

@@ -208,26 +208,205 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       // Create authorization form HTML
       const authFormHtml = `
         <!DOCTYPE html>
-        <html>
+        <html lang="en">
         <head>
           <title>Authorize MCP Access</title>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
           <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 40px; background: #f5f5f5; }
-            .container { max-width: 400px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-            h1 { color: #333; margin-bottom: 20px; }
-            .form-group { margin-bottom: 20px; }
-            label { display: block; margin-bottom: 8px; font-weight: 500; color: #555; }
-            input[type="password"], input[type="text"] { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 4px; font-size: 16px; }
-            button { width: 100%; background: #007AFF; color: white; padding: 12px; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
-            button:hover { background: #0051D0; }
-            .info { background: #f0f8ff; border: 1px solid #bee5eb; padding: 15px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; }
-            .client-info { background: #f8f9fa; padding: 15px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; }
+            * {
+              margin: 0;
+              padding: 0;
+              box-sizing: border-box;
+            }
+
+            body {
+              font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
+              background: linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              min-height: 100vh;
+              color: #fafafa;
+              margin: 0;
+              padding: 20px;
+            }
+
+            .container {
+              text-align: center;
+              background: rgba(37, 99, 235, 0.12);
+              backdrop-filter: blur(24px);
+              border-radius: 20px;
+              padding: 3rem 2rem;
+              box-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
+              border: 1px solid rgba(56, 189, 248, 0.25);
+              max-width: 450px;
+              width: 100%;
+            }
+
+            .auth-icon {
+              width: 80px;
+              height: 80px;
+              margin: 0 auto 1.5rem;
+              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              border-radius: 50%;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              box-shadow: 0 8px 32px rgba(37, 99, 235, 0.4);
+              font-size: 2rem;
+              animation: scaleIn 0.5s ease-out;
+            }
+
+            @keyframes scaleIn {
+              from { transform: scale(0); }
+              to { transform: scale(1); }
+            }
+
+            h1 {
+              font-size: 1.8rem;
+              font-weight: 700;
+              margin-bottom: 1rem;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 0.3s both;
+            }
+
+            .client-info {
+              background: rgba(56, 189, 248, 0.1);
+              border: 1px solid rgba(56, 189, 248, 0.2);
+              padding: 1rem;
+              border-radius: 12px;
+              margin-bottom: 1.5rem;
+              text-align: left;
+              font-size: 0.9rem;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 0.5s both;
+            }
+
+            .client-info strong {
+              color: #38bdf8;
+            }
+
+            .info {
+              background: rgba(37, 99, 235, 0.15);
+              border: 1px solid rgba(37, 99, 235, 0.3);
+              padding: 1rem;
+              border-radius: 12px;
+              margin-bottom: 1.5rem;
+              font-size: 0.9rem;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 0.7s both;
+            }
+
+            .form-group {
+              margin-bottom: 1.5rem;
+              text-align: left;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 0.9s both;
+            }
+
+            label {
+              display: block;
+              margin-bottom: 0.5rem;
+              font-weight: 600;
+              color: #e2e8f0;
+              font-size: 0.9rem;
+            }
+
+            input[type="text"] {
+              width: 100%;
+              padding: 0.875rem 1rem;
+              border: 1px solid rgba(56, 189, 248, 0.3);
+              border-radius: 12px;
+              font-size: 1rem;
+              background: rgba(15, 23, 42, 0.7);
+              color: #fafafa;
+              transition: all 0.2s ease;
+              outline: none;
+            }
+
+            input[type="text"]:focus {
+              border-color: rgba(56, 189, 248, 0.6);
+              box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+              background: rgba(15, 23, 42, 0.9);
+            }
+
+            input[type="text"]::placeholder {
+              color: rgba(148, 163, 184, 0.7);
+            }
+
+            button {
+              width: 100%;
+              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              color: white;
+              padding: 0.875rem 1.5rem;
+              border: none;
+              border-radius: 12px;
+              font-size: 1rem;
+              font-weight: 600;
+              cursor: pointer;
+              transition: all 0.2s ease;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 1.1s both;
+              box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
+            }
+
+            button:hover {
+              filter: brightness(1.08);
+              transform: translateY(-2px);
+              box-shadow: 0 8px 24px rgba(37, 99, 235, 0.4);
+            }
+
+            button:active {
+              transform: translateY(0);
+            }
+
+            .app-logo {
+              width: 32px;
+              height: 32px;
+              margin: 0 auto 1rem;
+              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              border-radius: 8px;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-weight: bold;
+              color: white;
+              font-size: 1.2rem;
+              opacity: 0;
+              animation: fadeInUp 0.6s ease-out 1.3s both;
+              box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
+            }
+
+            @keyframes fadeInUp {
+              from {
+                opacity: 0;
+                transform: translateY(20px);
+              }
+              to {
+                opacity: 1;
+                transform: translateY(0);
+              }
+            }
+
+            .error {
+              background: rgba(239, 68, 68, 0.15);
+              border: 1px solid rgba(239, 68, 68, 0.3);
+              color: #fca5a5;
+              padding: 0.75rem;
+              border-radius: 8px;
+              margin-top: 1rem;
+              font-size: 0.875rem;
+              display: none;
+            }
           </style>
         </head>
         <body>
           <div class="container">
+            <div class="auth-icon">
+              🔐
+            </div>
+
             <h1>Authorize MCP Access</h1>
 
             <div class="client-info">
@@ -245,14 +424,27 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
                 <input type="text" id="api_key" required placeholder="Enter your API key">
               </div>
 
-              <button type="button" onclick="authorize()">Authorize</button>
+              <button type="button" onclick="authorize()">Authorize Access</button>
+
+              <div class="error" id="error-message"></div>
             </div>
 
+            <div class="app-logo">A</div>
+
             <script>
+              function showError(message) {
+                const errorEl = document.getElementById('error-message');
+                errorEl.textContent = message;
+                errorEl.style.display = 'block';
+                setTimeout(() => {
+                  errorEl.style.display = 'none';
+                }, 5000);
+              }
+
               function authorize() {
-                const apiKey = document.getElementById('api_key').value;
+                const apiKey = document.getElementById('api_key').value.trim();
                 if (!apiKey) {
-                  alert('Please enter your API key');
+                  showError('Please enter your API key');
                   return;
                 }
 

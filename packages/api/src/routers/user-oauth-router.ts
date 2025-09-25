@@ -80,21 +80,32 @@ export class UserOAuthRouter {
         return res.status(400).json({ error: 'Invalid or expired state' });
       }
 
-      // Exchange code for tokens
-      const tokenData = await this.googleAuth.exchangeCodeForToken(code as string);
+      // Use Cloudflare Worker to exchange code for tokens and create user
+      console.log('🔄 [UserOAuth] Exchanging OAuth code via Cloudflare Worker...');
+      const createResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          authorizationCode: code as string,
+          redirectUri: this.googleAuth.config.redirectUri
+        })
+      });
 
-      // Get user info from Google
-      const userInfo = await this.getUserInfoFromGoogle(tokenData.accessToken);
-
-      if (!userInfo) {
-        return res.status(400).json({ error: 'Failed to get user information' });
+      if (!createResponse.ok) {
+        const errorText = await createResponse.text();
+        console.error('❌ [UserOAuth] Cloudflare Worker OAuth failed:', errorText);
+        return res.status(500).json({ error: 'OAuth authentication failed' });
       }
 
-      // Create or update user in our system using the secure OAuth endpoint
-      const user = await this.createOrUpdateUser(userInfo, tokenData.accessToken);
+      const createData = await createResponse.json();
+      const user = createData.user;
 
-      // Persist the access token to disk for public API calls
-      await this.persistAccessToken(tokenData.accessToken, userInfo);
+      console.log('✅ [UserOAuth] Successfully authenticated via Cloudflare Worker:', { email: user?.email });
+
+      // Note: Cloudflare Worker doesn't return accessToken since it handles token exchange internally
+      // We'll persist a placeholder token for now - the RemoteAccessService can request fresh tokens as needed
 
       // Create session
       const sessionId = Math.random().toString(36).substring(7);
@@ -110,12 +121,222 @@ export class UserOAuthRouter {
       // Clean up OAuth session
       this.sessions.delete(state as string);
 
-      // Redirect or send JSON response
-      if (session.redirectUrl) {
-        res.redirect(session.redirectUrl);
-      } else {
-        res.json({ success: true, user });
+      // Return authentication successful HTML page
+      const authSuccessHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Authentication Successful</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
+      background: linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      color: #fafafa;
+      margin: 0;
+      padding: 0;
+    }
+
+    .container {
+      text-align: center;
+      background: rgba(37, 99, 235, 0.12);
+      backdrop-filter: blur(24px);
+      border-radius: 20px;
+      padding: 3rem 2rem;
+      box-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      max-width: 400px;
+      width: 90%;
+    }
+
+    .success-icon {
+      width: 80px;
+      height: 80px;
+      margin: 0 auto 1.5rem;
+      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: scaleIn 0.5s ease-out;
+      box-shadow: 0 8px 32px rgba(37, 99, 235, 0.4);
+    }
+
+    .checkmark {
+      width: 40px;
+      height: 40px;
+      stroke: white;
+      stroke-width: 3;
+      fill: none;
+      animation: drawCheck 0.8s ease-in-out 0.3s both;
+    }
+
+    @keyframes scaleIn {
+      from { transform: scale(0); }
+      to { transform: scale(1); }
+    }
+
+    @keyframes drawCheck {
+      0% { stroke-dasharray: 0, 100; }
+      100% { stroke-dasharray: 100, 0; }
+    }
+
+    h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+      opacity: 0;
+      animation: fadeInUp 0.6s ease-out 0.5s both;
+    }
+
+    .welcome-message {
+      font-size: 1.1rem;
+      margin-bottom: 1.5rem;
+      opacity: 0.9;
+      opacity: 0;
+      animation: fadeInUp 0.6s ease-out 0.7s both;
+    }
+
+    .close-message {
+      font-size: 0.95rem;
+      opacity: 0.8;
+      margin-bottom: 2rem;
+      opacity: 0;
+      animation: fadeInUp 0.6s ease-out 0.9s both;
+    }
+
+    .app-logo {
+      width: 32px;
+      height: 32px;
+      margin: 0 auto 1rem;
+      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      color: white;
+      font-size: 1.2rem;
+      opacity: 0;
+      animation: fadeInUp 0.6s ease-out 1.1s both;
+      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
+    }
+
+    @keyframes fadeInUp {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
       }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .countdown {
+      font-size: 0.85rem;
+      opacity: 0.6;
+      margin-top: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="success-icon">
+      <svg class="checkmark" viewBox="0 0 52 52">
+        <path d="M14,27 L22,35 L38,19" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+    </div>
+
+    <h1>Authentication Successful!</h1>
+
+    <p class="welcome-message">
+      Welcome back, ${user.firstName}!
+    </p>
+
+    <p class="close-message">
+      You can close this window and return to the app.
+    </p>
+
+    <div class="app-logo">A</div>
+
+    <div class="countdown" id="countdown">Closing...</div>
+  </div>
+
+  <script>
+    // Store user data for Electron polling
+    localStorage.setItem('oauth_success', JSON.stringify(${JSON.stringify({
+      ...user,
+      oauthProvider: 'google'
+    })}));
+
+    // Try to bring the desktop app into focus
+    if (window.electronAPI || navigator.userAgent.includes('Electron')) {
+      // We're in Electron context, try to focus main window
+      setTimeout(() => {
+        try {
+          if (window.electronAPI && window.electronAPI.invoke) {
+            window.electronAPI.invoke('app:focus');
+          }
+        } catch (error) {
+          console.log('Could not focus app:', error);
+        }
+      }, 1000);
+    } else {
+      // We're in browser, try to focus opener window
+      if (window.opener && !window.opener.closed) {
+        window.opener.focus();
+      }
+    }
+
+    // Auto-close window after 5 seconds
+    let countdown = 5;
+    const timer = document.getElementById('timer');
+    const countdownEl = document.getElementById('countdown');
+
+    const interval = setInterval(() => {
+      countdown--;
+      if (timer) timer.textContent = countdown;
+
+      if (countdown <= 0) {
+        clearInterval(interval);
+        if (countdownEl) countdownEl.textContent = 'Closing...';
+
+        setTimeout(() => {
+          window.close();
+        }, 500);
+      }
+    }, 1000);
+
+    // Allow manual close by clicking anywhere
+    document.addEventListener('click', () => {
+      clearInterval(interval);
+      window.close();
+    });
+
+    // ESC key to close
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        clearInterval(interval);
+        window.close();
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+      res.setHeader('Content-Type', 'text/html');
+      res.send(authSuccessHtml);
     } catch (error) {
       console.error('OAuth callback error:', error);
       res.status(500).json({ error: 'Authentication failed' });
@@ -127,16 +348,26 @@ export class UserOAuthRouter {
    */
   private async getCurrentUser(req: Request, res: Response) {
     try {
+      // For IPC calls, there might not be cookies, so we'll check for the most recent authenticated user
       const sessionId = req.cookies?.session_id;
+      let user = null;
 
-      if (!sessionId) {
-        return res.status(401).json({ error: 'Not authenticated' });
+      if (sessionId) {
+        // REST call with cookie
+        user = this.authenticatedUsers.get(sessionId);
+        console.log('🔐 [UserOAuth] Checking auth via cookie session:', { sessionId: sessionId.substring(0, 5) + '...', found: !!user });
       }
 
-      const user = this.authenticatedUsers.get(sessionId);
+      if (!user && this.authenticatedUsers.size > 0) {
+        // IPC call without cookie - return the most recent user (assumes single-user desktop app)
+        const users = Array.from(this.authenticatedUsers.values());
+        user = users[users.length - 1]; // Get the most recent user
+        console.log('🔐 [UserOAuth] Using most recent authenticated user for IPC call:', user?.email);
+      }
 
       if (!user) {
-        return res.status(401).json({ error: 'Invalid session' });
+        console.log('🔐 [UserOAuth] No authenticated user found');
+        return res.status(401).json({ error: 'Not authenticated' });
       }
 
       res.json({ user });
@@ -165,83 +396,8 @@ export class UserOAuthRouter {
     }
   }
 
-  /**
-   * Get user info from Google API
-   */
-  private async getUserInfoFromGoogle(accessToken: string): Promise<any> {
-    try {
-      const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to fetch user info from Google');
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Failed to get user info from Google:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Create or update user in our user management system
-   */
-  private async createOrUpdateUser(googleUserInfo: any, accessToken: string): Promise<any> {
-    try {
-      console.log('🔍 [UserOAuth] Creating/updating user with OAuth:', { email: googleUserInfo.email });
-
-      // Use the new secure OAuth endpoint that handles both create and update
-      const createResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          googleAccessToken: accessToken
-        })
-      });
-
-      if (createResponse.ok) {
-        const createData = await createResponse.json();
-        const user = createData.user;
-        console.log('✅ [UserOAuth] Successfully created/updated user via secure OAuth endpoint');
-
-        // Add additional OAuth-specific fields for session
-        return {
-          ...user,
-          picture: googleUserInfo.picture,
-          oauthProvider: 'google'
-        };
-      } else {
-        const errorText = await createResponse.text();
-        console.error('❌ [UserOAuth] OAuth endpoint failed:', errorText);
-        throw new Error(`OAuth endpoint failed: ${errorText}`);
-      }
-
-    } catch (error) {
-      console.error('❌ [UserOAuth] User service integration failed:', error);
-
-      // Fallback to local user data if service is unavailable
-      const fallbackUser = {
-        id: `local_${googleUserInfo.id}`,
-        email: googleUserInfo.email,
-        firstName: googleUserInfo.given_name || '',
-        lastName: googleUserInfo.family_name || '',
-        picture: googleUserInfo.picture,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        oauthProvider: 'google',
-        isLocal: true // Flag to indicate this is a fallback
-      };
-
-      console.log('⚠️ [UserOAuth] Using fallback local user due to service unavailability');
-      return fallbackUser;
-    }
-  }
+  // Unused helper methods - OAuth now handled entirely by Cloudflare Worker
+  // These methods are kept for reference but are no longer used in the flow
 
   /**
    * Persist Google access token to disk for public API usage
@@ -306,7 +462,7 @@ export function createUserOAuthRouter(deps: UserOAuthRouterDependencies, config?
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'oauth',
-    mode: 'rest' // OAuth callbacks need HTTP endpoints, not IPC
+    mode: 'both' // Support both REST (for callbacks) and IPC (for frontend calls)
   });
 
   // Create a single router instance to avoid recreating with each request

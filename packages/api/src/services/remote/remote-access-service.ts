@@ -8,8 +8,8 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 
 // Custom error types for better error handling
 export class RateLimitError extends Error {
@@ -133,6 +133,9 @@ export class RemoteAccessService extends EventEmitter {
   private nextAvailablePort: number = 49117; // Start from 49117 to avoid conflicts
   private mainExpressApp?: Application; // Main Express app for router mounting
 
+  // OAuth access token for authentication
+  private accessToken?: string;
+
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -239,10 +242,43 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Set access token for authentication
+   */
+  setAccessToken(accessToken: string): void {
+    this.accessToken = accessToken;
+  }
+
+  /**
+   * Get access token from cookies (frontend-only OAuth approach)
+   */
+  private getAccessTokenFromCookies(): string | null {
+    if (typeof document !== 'undefined') {
+      const userDataCookie = document.cookie
+        .split(';')
+        .find(cookie => cookie.trim().startsWith('user_data='));
+
+      if (userDataCookie) {
+        try {
+          const cookieValue = userDataCookie.split('=')[1];
+          const userData = JSON.parse(decodeURIComponent(cookieValue));
+          return userData.access_token || null;
+        } catch (error) {
+          console.warn('⚠️ [Worker] Failed to parse user_data cookie:', error);
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
    * Enable remote access for an agent
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
    */
-  async enableRemoteAccess(agentId: string): Promise<RemoteAccessMapping> {
+  async enableRemoteAccess(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    if (accessToken) {
+      this.setAccessToken(accessToken);
+    }
     try {
       console.log(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
 
@@ -312,7 +348,10 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Unregister agent DNS record from Cloudflare Worker (public method)
    */
-  async unregisterAgentDNS(agentId: string, subdomainHash: string): Promise<RegistrationResult> {
+  async unregisterAgentDNS(agentId: string, subdomainHash: string, accessToken?: string): Promise<RegistrationResult> {
+    if (accessToken) {
+      this.setAccessToken(accessToken);
+    }
     try {
       const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
       return await this.unregisterAgentFromCloudflare(agentId, appRSAKeypair, subdomainHash);
@@ -329,7 +368,10 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Disable remote access for an agent
    */
-  async disableRemoteAccess(agentId: string, removeMapping: boolean = false): Promise<void> {
+  async disableRemoteAccess(agentId: string, removeMapping: boolean = false, accessToken?: string): Promise<void> {
+    if (accessToken) {
+      this.setAccessToken(accessToken);
+    }
     const existing = await this.getRemoteAccessMapping(agentId);
     if (existing) {
       // Attempt to unregister DNS record from Cloudflare if fully removing
@@ -910,22 +952,31 @@ export class RemoteAccessService extends EventEmitter {
       trycloudflareUrl: payload.mcpServerInfo?.trycloudflareUrl
     });
 
-    // Get persisted Google access token for authentication
+    // Use access token for authentication
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'aglit-ai-desktop/1.0.0'
     };
 
     try {
-      const accessToken = await UserOAuthRouter.getPersistedAccessToken(this.storageManager);
+      // Use instance access token if provided, otherwise try to get persisted token
+      let accessToken = this.accessToken;
+      if (!accessToken) {
+        accessToken = await UserOAuthRouter.getPersistedAccessToken(this.storageManager) || undefined;
+      }
+      if (!accessToken) {
+        // Fallback to cookie approach
+        accessToken = this.getAccessTokenFromCookies() || undefined;
+      }
+
       if (accessToken) {
         headers['Authorization'] = `Bearer ${accessToken}`;
         console.log('✅ [Worker] Added OAuth authorization header');
       } else {
-        console.warn('⚠️ [Worker] No persisted access token found - request may fail with 401');
+        console.warn('⚠️ [Worker] No access token found - request may fail with 401');
       }
     } catch (error) {
-      console.warn('⚠️ [Worker] Failed to get persisted token:', error);
+      console.warn('⚠️ [Worker] Failed to get access token:', error);
     }
 
     const response = await fetch(url, {
@@ -966,12 +1017,7 @@ export class RemoteAccessService extends EventEmitter {
 
       // Handle authentication errors (401)
       if (response.status === 401) {
-        console.log('❌ [Worker] Authentication failed (401) - clearing persisted token');
-        try {
-          await UserOAuthRouter.clearPersistedAccessToken(this.storageManager);
-        } catch (clearError) {
-          console.warn('⚠️ [Worker] Failed to clear persisted token:', clearError);
-        }
+        console.log('❌ [Worker] Authentication failed (401)');
 
         throw new RegistrationError(
           'Authentication failed. Please authenticate through the OAuth flow in the desktop app. ' +
