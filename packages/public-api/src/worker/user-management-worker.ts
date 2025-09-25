@@ -155,25 +155,48 @@ const requirePremiumPlan = async (c: any, next: any) => {
 // POST /api/users/create-with-oauth - Create user with Google OAuth
 app.post('/api/users/create-with-oauth', async (c) => {
   try {
-    const { googleAccessToken }: CreateUserWithOAuthRequest = await c.req.json();
-
-    if (!googleAccessToken) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'Google access token is required'
-      }, 400);
-    }
+    const requestBody = await c.req.json();
+    const { googleAccessToken, authorizationCode, redirectUri } = requestBody;
 
     const authService = c.get('authService');
     const userService = c.get('userService');
 
-    // Verify Google token and get user info
-    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
-    if (!googleUserInfo) {
+    let googleUserInfo;
+
+    // Support both secure (authorization code) and legacy (access token) flows
+    if (authorizationCode && redirectUri) {
+      // Secure flow: Exchange authorization code for access token (server-side with client secret)
+      const tokenResult = await authService.exchangeCodeForToken(
+        authorizationCode,
+        c.env.GOOGLE_CLIENT_ID,
+        c.env.GOOGLE_CLIENT_SECRET,
+        redirectUri
+      );
+
+      if (!tokenResult) {
+        return c.json({
+          error: 'Unauthorized',
+          message: 'Invalid authorization code or redirect URI'
+        }, 401);
+      }
+
+      googleUserInfo = tokenResult.userInfo;
+      console.log('✅ [Hono] Using secure OAuth flow with authorization code');
+    } else if (googleAccessToken) {
+      // Legacy flow: Direct access token verification
+      googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+      if (!googleUserInfo) {
+        return c.json({
+          error: 'Unauthorized',
+          message: 'Invalid Google access token'
+        }, 401);
+      }
+      console.log('⚠️ [Hono] Using legacy OAuth flow with access token');
+    } else {
       return c.json({
-        error: 'Unauthorized',
-        message: 'Invalid Google access token'
-      }, 401);
+        error: 'Bad Request',
+        message: 'Either (authorizationCode + redirectUri) or googleAccessToken is required'
+      }, 400);
     }
 
     // Check if user already exists

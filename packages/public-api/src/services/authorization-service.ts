@@ -33,6 +33,60 @@ export class AuthorizationService {
   }
 
   /**
+   * Exchange Google OAuth authorization code for access token (server-side only)
+   */
+  async exchangeCodeForToken(
+    authorizationCode: string,
+    clientId: string,
+    clientSecret: string,
+    redirectUri: string
+  ): Promise<{ accessToken: string; userInfo: GoogleUserInfo } | null> {
+    try {
+      // Exchange authorization code for access token
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          code: authorizationCode,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+
+      if (!tokenResponse.ok) {
+        const errorText = await tokenResponse.text();
+        console.error('OAuth token exchange failed:', tokenResponse.status, errorText);
+        return null;
+      }
+
+      const tokenData = await tokenResponse.json();
+      const accessToken = tokenData.access_token;
+
+      if (!accessToken) {
+        console.error('No access token received from Google');
+        return null;
+      }
+
+      // Get user info using the access token
+      const userInfo = await this.verifyGoogleToken(accessToken);
+      if (!userInfo) {
+        console.error('Failed to get user info with access token');
+        return null;
+      }
+
+      console.log('✅ [AuthService] Successfully exchanged code for token and user info');
+      return { accessToken, userInfo };
+    } catch (error) {
+      console.error('Error exchanging authorization code:', error);
+      return null;
+    }
+  }
+
+  /**
    * Verify Google OAuth access token and get user info
    */
   async verifyGoogleToken(accessToken: string): Promise<GoogleUserInfo | null> {
