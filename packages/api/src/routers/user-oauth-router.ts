@@ -27,7 +27,7 @@ export class UserOAuthRouter {
     this.googleAuth = new GoogleAuthProvider(
       process.env.GOOGLE_CLIENT_ID || '',
       process.env.GOOGLE_CLIENT_SECRET || '',
-      process.env.GOOGLE_REDIRECT_URI || 'http://localhost:8081/oauth/google/callback'
+      process.env.GOOGLE_REDIRECT_URI || 'http://localhost:49117/oauth/google/callback'
     );
   }
 
@@ -305,7 +305,8 @@ export function createUserOAuthRouter(deps: UserOAuthRouterDependencies, config?
 
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'oauth'
+    prefix: 'oauth',
+    mode: 'rest' // OAuth callbacks need HTTP endpoints, not IPC
   });
 
   // Create a single router instance to avoid recreating with each request

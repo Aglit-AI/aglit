@@ -113,7 +113,7 @@ User's Local Computer                 aglit.ai Cloud Service              AI Pla
 │  Aglit AI Desktop    │              │    OAuth Proxy Service   │         │ Claude       │
 │  ┌─────────────────┐ │              │  ┌─────────────────────┐ │         │ Desktop      │
 │  │ MCP Server      │ │◄─── tunnel ──┤  │ user123.aglit.ai    │ │◄── OAuth │              │
-│  │ :8081           │ │              │  │ /agent-456/mcp      │ │         │ - Tests      │
+│  │ :49117          │ │              │  │ /agent-456/mcp      │ │         │ - Tests      │
 │  └─────────────────┘ │              │  └─────────────────────┘ │         │   agents     │
 │  ┌─────────────────┐ │              │  ┌─────────────────────┐ │         │ - Validates  │
 │  │ Browser Tools   │ │              │  │ OAuth Server        │ │         │   with tools │
@@ -141,7 +141,7 @@ Flow:
 
 ### How It Works
 
-1. **Local MCP Server**: Your Aglit AI Desktop runs MCP servers locally on port 8081
+1. **Local MCP Server**: Your Aglit AI Desktop runs MCP servers locally on port 49117
 2. **Secure Tunnel**: Creates encrypted tunnel to your personal subdomain (e.g., `user123.aglit.ai`)
 3. **OAuth Protection**: AI platforms must authenticate via OAuth to access your agents
 4. **Agent Isolation**: Each agent gets its own URL path (`/agent-456/mcp`)

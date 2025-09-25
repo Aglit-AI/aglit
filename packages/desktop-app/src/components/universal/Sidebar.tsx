@@ -193,18 +193,27 @@ export function Sidebar({
 
     setIsSigningIn(true);
     try {
-      const authResponse = await api.call<{ authUrl: string }>({
-        method: 'GET',
-        path: '/oauth/google/auth-url'
-      });
-
-      if (authResponse?.authUrl) {
-        if (window.electronAPI) {
-          await window.electronAPI.openExternal(authResponse.authUrl);
+      if (window.electronAPI) {
+        // Use Electron-based OAuth flow
+        console.log('🔐 Starting Electron OAuth flow...');
+        const result = await window.electronAPI.invoke('oauth:electron');
+        if (result.success) {
+          console.log('✅ OAuth completed successfully');
+          // OAuth completion is handled by the main process, which will emit oauth-completed event
         } else {
-          window.open(authResponse.authUrl, '_blank');
+          console.error('❌ OAuth failed:', result.error);
         }
-        pollForAuthCompletion();
+      } else {
+        // Fallback to web-based OAuth flow
+        const authResponse = await api.call<{ authUrl: string }>({
+          method: 'GET',
+          path: '/oauth/google/auth-url'
+        });
+
+        if (authResponse?.authUrl) {
+          window.open(authResponse.authUrl, '_blank');
+          pollForAuthCompletion();
+        }
       }
     } catch (error) {
       console.error('Google sign-in failed:', error);

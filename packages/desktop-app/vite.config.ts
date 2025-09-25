@@ -20,11 +20,11 @@ export default defineConfig(({ mode }) => ({
     sourcemap: mode === 'development', // Enable sourcemaps in development
   },
   server: {
-    port: 5173,
+    port: parseInt(process.env.VITE_DESKTOP_APP_PORT || '5174'),
     strictPort: true,
     open: false, // Prevent auto-opening browser since we use Electron
     hmr: {
-      port: 5173,
+      port: parseInt(process.env.VITE_DESKTOP_APP_PORT || '5174'),
       overlay: true,
     },
     watch: {
@@ -33,27 +33,27 @@ export default defineConfig(({ mode }) => ({
     },
     proxy: {
       '/api': {
-        target: 'http://localhost:8081',
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
         secure: false,
       },
       '/system': {
-        target: 'http://localhost:8081',
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
         secure: false,
       },
       '/mcp': {
-        target: 'http://localhost:8081',
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
         secure: false,
       },
       '/agents': {
-        target: 'http://localhost:8081',
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
         secure: false,
       },
       '/domains': {
-        target: 'http://localhost:8081',
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
         secure: false,
       },
