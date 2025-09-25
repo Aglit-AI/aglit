@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/web-app",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,7 +15,13 @@
     "lint:fix": "eslint src --ext .ts,.tsx,.js,.jsx --fix --quiet",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "release": "node ../../scripts/web-release.js",
+    "release:patch": "node ../../scripts/web-release.js patch",
+    "release:minor": "node ../../scripts/web-release.js minor",
+    "release:major": "node ../../scripts/web-release.js major",
+    "release:push": "git push origin master && git push origin --tags",
+    "deploy": "npm run release:patch && npm run release:push"
   },
   "dependencies": {
     "@aglit-ai/shared-ui": "*",
