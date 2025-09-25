@@ -33,7 +33,7 @@ export const useToolsStore = create<ToolsStore>((set, get) => ({
 
   initializeFromConfig: async () => {
     try {
-      const data = await api.call({ method: 'GET', path: '/tools/available' });
+      const data = await api.call({ method: 'GET', path: '/user/tools' });
       // Use all available tools as default enabled tools
       const alltoolIds = data.tools?.map((tool: any) => tool.id) || [];
       set({ enabledTools: new Set(alltoolIds) });

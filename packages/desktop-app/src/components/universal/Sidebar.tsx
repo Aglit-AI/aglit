@@ -18,6 +18,7 @@ import {
 
 import { User as UserType } from '@aglit-ai/types';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
@@ -57,8 +58,16 @@ export function Sidebar({
   const [isSigningIn, setIsSigningIn] = React.useState(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = React.useState(false);
 
-  // Check if any agents are published
-  const hasPublishedAgents = agents.some(agent => agent.remoteAccessEnabled);
+  // Use store for centralized agent status management
+  const hasPublishedAgents = useAgentStatusStore(state => state.hasAnyPublishedAgents());
+
+  // Refresh agent statuses when agents change
+  React.useEffect(() => {
+    if (agents.length > 0) {
+      const agentIds = agents.map(agent => agent.id);
+      useAgentStatusStore.getState().refreshAllAgents(agentIds);
+    }
+  }, [agents]);
   const [showUserModal, setShowUserModal] = React.useState(false);
   const [chatToDelete, setChatToDelete] = React.useState<string | null>(null);
   const [editingChatId, setEditingChatId] = React.useState<string | null>(null);

@@ -162,6 +162,7 @@ app.post('/api/users/create-with-oauth', async (c) => {
     const userService = c.get('userService');
 
     let googleUserInfo;
+    let accessToken: string | undefined;
 
     // Support both secure (authorization code) and legacy (access token) flows
     if (authorizationCode && redirectUri) {
@@ -181,6 +182,7 @@ app.post('/api/users/create-with-oauth', async (c) => {
       }
 
       googleUserInfo = tokenResult.userInfo;
+      accessToken = tokenResult.accessToken; // Store for return to desktop app
       console.log('✅ [Hono] Using secure OAuth flow with authorization code');
     } else if (googleAccessToken) {
       // Legacy flow: Direct access token verification
@@ -191,6 +193,7 @@ app.post('/api/users/create-with-oauth', async (c) => {
           message: 'Invalid Google access token'
         }, 401);
       }
+      accessToken = googleAccessToken; // Use the provided token
       console.log('⚠️ [Hono] Using legacy OAuth flow with access token');
     } else {
       return c.json({
@@ -224,7 +227,8 @@ app.post('/api/users/create-with-oauth', async (c) => {
     const response: CreateUserWithOAuthResponse = {
       user,
       sessionId: '', // Not using sessions
-      message: 'User authenticated successfully'
+      message: 'User authenticated successfully',
+      accessToken // Include access token for desktop app
     };
 
     return c.json(response, 201);

@@ -29,36 +29,41 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return () => clearInterval(timer);
   }, []);
 
-  // Check remote configuration status for all agents
+  // Check remote configuration status for all agents using individual status endpoints
   useEffect(() => {
     const checkRemoteStatus = async () => {
       try {
-        const data = await api.call<{
-          agents?: Array<{ id?: string; remoteAccessEnabled?: boolean }>;
-        }>({
-          method: 'GET',
-          path: '/agents',
-        });
-
         const statusMap: Record<string, boolean> = {};
-        if (data.agents && Array.isArray(data.agents)) {
-          data.agents.forEach(agent => {
-            if (agent.id && agent.remoteAccessEnabled) {
-              statusMap[agent.id] = true;
-            }
-          });
-        }
+
+        // Check each agent's remote access status individually
+        await Promise.all(agents.map(async (agent) => {
+          try {
+            const status = await api.call<{
+              remoteAccessEnabled: boolean;
+            }>({
+              method: 'GET',
+              path: `/agents/${agent.id}/status`,
+            });
+            statusMap[agent.id] = status.remoteAccessEnabled;
+          } catch (error) {
+            console.error(`Failed to get status for agent ${agent.id}:`, error);
+            statusMap[agent.id] = false;
+          }
+        }));
+
         setRemoteConfigStatus(statusMap);
       } catch (error) {
         console.error('Failed to check remote status:', error);
       }
     };
 
-    checkRemoteStatus();
-    // Check status every 30 seconds
-    const interval = setInterval(checkRemoteStatus, 30000);
-    return () => clearInterval(interval);
-  }, []);
+    if (agents.length > 0) {
+      checkRemoteStatus();
+      // Check status every 30 seconds
+      const interval = setInterval(checkRemoteStatus, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [agents]);
 
   const handleCreateNewChat = async (message: string) => {
     console.log('🚀 HomePage: Starting handleCreateNewChat with message:', message);
@@ -310,7 +315,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
                         <div className="mt-auto flex items-center justify-between gap-2.5">
                           <GradientButton
-                            variant="light"
+                            variant="primary-light"
                             size="md"
                             className="shine-button"
                             onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
@@ -328,7 +333,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                             )}
                           </GradientButton>
                           <GradientButton
-                            variant="subtle"
+                            variant="secondary"
                             size="md"
                             onClick={() => handleAgentAction(agent.id, 'enableLocally')}
                           >

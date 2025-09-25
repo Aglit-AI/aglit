@@ -15,6 +15,7 @@ export { createProxyRouter } from './routers/proxy-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createSystemRouter } from './routers/system-router';
+export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } from './routers/vm-router';

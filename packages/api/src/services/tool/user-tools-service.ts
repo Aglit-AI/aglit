@@ -40,14 +40,18 @@ export class UserToolsService {
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
-    @inject(delay(() => ToolRegistry)) private toolRegistry: ToolRegistry,
+    @inject('ToolRegistry') private toolRegistry: ToolRegistry,
     @inject('StorageManager') private storageManager: FileStorageManager,
   ) {
     this.userData = this.storageManager.userDataPath;
   }
 
   async getUserTools(userId: string) {
+    console.log(`🔍 [DEBUG UserToolsService] Getting tools for user: ${userId}`);
     const allTools = this.toolRegistry.getAllTools();
+    console.log(`🔍 [DEBUG UserToolsService] ToolRegistry returned ${allTools.length} tools`);
+    console.log(`🔍 [DEBUG UserToolsService] ToolRegistry providers: ${this.toolRegistry.getProviders().length}`);
+
     const availableTools: any[] = [];
     const unavailableTools: Array<any & { reason: string }> = [];
 

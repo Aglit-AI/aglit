@@ -67,4 +67,5 @@ export interface CreateUserWithOAuthResponse {
   user: User;
   sessionId: string;
   message: string;
+  accessToken?: string; // Optional for backward compatibility
 }

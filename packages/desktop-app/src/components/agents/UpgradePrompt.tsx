@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 import { Building, Crown, User, Users, Zap } from 'lucide-react';
 
-import { UserTier, getUpgradeMessage } from '../../hooks/useUser';
+import { UserTier, getUpgradeMessage, planToUserTier } from '../../hooks/useUser';
 import { GradientButton } from '../universal/GradientButton';
+import { UpgradePlanDialog } from '../universal/UpgradePlanDialog';
 
 interface UpgradePromptProps {
   targetFeature: 'personal' | 'team' | 'organization';
@@ -12,6 +13,7 @@ interface UpgradePromptProps {
 }
 
 export function UpgradePrompt({ targetFeature, currentTier, className = '' }: UpgradePromptProps) {
+  const [showUpgradeDialog, setShowUpgradeDialog] = useState(false);
   const isPersonalFeature = targetFeature === 'personal';
   const isTeamFeature = targetFeature === 'team';
   const isOrgFeature = targetFeature === 'organization';
@@ -103,13 +105,7 @@ export function UpgradePrompt({ targetFeature, currentTier, className = '' }: Up
             variant="subtle"
             size="md"
             className="w-full shine-button"
-            onClick={() => {
-              // TODO: Implement upgrade flow - link to placeholder
-              const url = isPersonalFeature
-                ? 'https://placeholder.com/pro-plan'
-                : 'https://placeholder.com/business-plan';
-              window.open(url, '_blank');
-            }}
+            onClick={() => setShowUpgradeDialog(true)}
           >
             <Crown size={16} />
             Upgrade to {planName} Plan

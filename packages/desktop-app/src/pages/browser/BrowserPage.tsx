@@ -1,8 +1,8 @@
-import { Globe, History, Info, Shield, Edit3, Trash2 } from 'lucide-react';
+import { Edit3, Globe, History, Info, Shield, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';

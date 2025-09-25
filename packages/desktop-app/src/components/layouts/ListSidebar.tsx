@@ -1,8 +1,7 @@
-import React from 'react';
-import { Search, Plus } from 'lucide-react';
-import { ListSidebarProps, BaseListItem, DefaultListItemProps } from './types';
-import { FilterPills } from './FilterPills';
+import { Plus, Search } from 'lucide-react';
 import { GradientButton } from '../universal/GradientButton';
+import { FilterPills } from './FilterPills';
+import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 
 /**
  * Default list item renderer for basic items
@@ -136,7 +135,7 @@ export function ListSidebar<T extends BaseListItem>({
             {title}
           </div>
           {onCreateAction && (
-            <GradientButton onClick={onCreateAction} variant="subtle">
+            <GradientButton onClick={onCreateAction} variant="primary-light">
               <Plus size={16} /> {createButtonText}
             </GradientButton>
           )}
@@ -200,7 +199,7 @@ export function ListSidebar<T extends BaseListItem>({
                 {searchQuery.trim() ? noResultsDescription : emptyStateDescription}
               </div>
               {onCreateAction && !searchQuery.trim() && (
-                <GradientButton onClick={onCreateAction} variant="subtle" size="sm">
+                <GradientButton onClick={onCreateAction} variant="secondary" size="sm">
                   <Plus size={14} /> {createButtonText}
                 </GradientButton>
               )}

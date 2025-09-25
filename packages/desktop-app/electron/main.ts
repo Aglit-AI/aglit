@@ -46,6 +46,7 @@ import {
   // Middleware
   createSubdomainResolver,
   createSystemRouter,
+  createRemoteAccessRouter,
   createTerminalProfileRouter,
   createUserOAuthRouter,
   createUserRouter,
@@ -323,14 +324,17 @@ async function initializeServices() {
       container.registerInstance('AgentManagementService', agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
-      // Initialize ToolRegistry with auto-discovery via dependency injection
-      const toolRegistry = container.resolve(ToolRegistry);
+      // Initialize ToolRegistry with manual instantiation to avoid circular dependencies
+      console.log('🔧 Creating ToolRegistry instance manually...');
+      const toolRegistry = new ToolRegistry(oauthManager, chatService);
+      // Register the instance BEFORE resolving any services that depend on it
       container.registerInstance('ToolRegistry', toolRegistry);
+      console.log('✅ ToolRegistry instance registered in DI container');
 
       // Set the ToolRegistry reference in AgentManagementService after ToolRegistry is created
       (agentManagementService as any).toolRegistry = toolRegistry;
 
-      // Initialize UserToolsService with dependency injection
+      // Initialize UserToolsService with dependency injection (now ToolRegistry is already registered)
       const userToolsService = container.resolve(UserToolsService);
       container.registerInstance('UserToolsService', userToolsService);
       console.log('✅ User tools service initialized');
@@ -660,6 +664,8 @@ Disallow: /
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
+      // Create and mount the remote access router
+      const remoteAccessRouter = createRemoteAccessRouter();
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1051,6 +1057,7 @@ Disallow: /
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
+      validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');

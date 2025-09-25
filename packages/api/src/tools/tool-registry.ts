@@ -1,16 +1,16 @@
-import { container, injectable, inject } from 'tsyringe';
 import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
+import { container, inject, injectable } from 'tsyringe';
 import { ChatService } from '../services/legacy/chat-service';
 import { OAuthManager } from './auth/oauth-manager';
 // Import all tool providers statically
-import { BrowserProvider } from '../tools/providers/browser/browser-provider';
-import { GoogleProvider } from '../tools/providers/google/google-provider';
-import { GitHubProvider } from '../tools/providers/github/github-provider';
-import { AppleProvider } from '../tools/providers/apple/apple-provider';
-import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
+import { AppleProvider } from '../tools/providers/apple/apple-provider';
+import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { CodexToolProvider } from '../tools/providers/codex/codex-tool-provider';
+import { GitHubProvider } from '../tools/providers/github/github-provider';
+import { GoogleProvider } from '../tools/providers/google/google-provider';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
+import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
 
 export interface Tool {
   id: string;
@@ -92,7 +92,11 @@ export class ToolRegistry {
   // Explicit async initialization method that can be awaited
   async initialize(): Promise<void> {
     console.log('🔧 ToolRegistry starting provider initialization...');
+    console.log(`🔍 [DEBUG] ToolRegistry state before init: ${this.tools.size} tools, ${this.providers.length} providers`);
+
+
     await this.initializeProviders();
+    console.log(`🔍 [DEBUG] ToolRegistry state after init: ${this.tools.size} tools, ${this.providers.length} providers`);
     console.log('✅ ToolRegistry initialization complete');
   }
 
@@ -131,11 +135,13 @@ export class ToolRegistry {
           console.log(`🔧 [ToolRegistry] Attempting to resolve provider: ${ProviderClass.name}`);
           const providerInstance = container.resolve(ProviderClass as any) as ToolProvider;
           console.log(`🔧 [ToolRegistry] Successfully resolved provider: ${providerInstance.name}`);
+          const toolsCount = providerInstance.getTools().length;
+          console.log(`🔍 [DEBUG] Provider ${providerInstance.name} reports ${toolsCount} tools`);
           await this.registerProvider(providerInstance);
-          console.log(`✅ Registered provider: ${providerInstance.name} with ${providerInstance.getTools().length} tools`);
+          console.log(`✅ Registered provider: ${providerInstance.name} with ${toolsCount} tools`);
         } catch (error) {
           console.error(`❌ Failed to register provider ${ProviderClass.name}:`, error);
-          console.error(`❌ Error details:`, error);
+          console.error(`❌ Error stack:`, (error as any)?.stack || 'No stack trace');
         }
       }
 
@@ -169,10 +175,16 @@ export class ToolRegistry {
 
 
   async registerProvider(provider: ToolProvider): Promise<void> {
+    console.log(`🔧 [registerProvider] Starting registration for provider: ${provider.name}`);
+
     this.providers.push(provider);
+    console.log(`🔧 [registerProvider] Provider added to list. Total providers: ${this.providers.length}`);
 
     // Register all tools from the provider
+    console.log(`🔧 [registerProvider] Getting tools from provider: ${provider.name}`);
     const tools = provider.getTools();
+    console.log(`🔧 [registerProvider] Provider returned ${tools.length} tools`);
+
     for (const tool of tools) {
       // Validate that tool has a category
       if (!tool.category) {

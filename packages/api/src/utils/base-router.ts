@@ -24,8 +24,8 @@ export class BaseRouter {
 
   constructor(config: BaseRouterConfig) {
     this.router = Router();
-    // Default to IPC-only mode for all routers (MCP HTTP router serves REST independently)
-    this.mode = config.mode || 'ipc';
+    // Default to both IPC and REST mode for debugging
+    this.mode = config.mode || 'both';
     this.prefix = config.prefix;
     this.baseURL = config.baseURL || 'http://localhost:8081';
 

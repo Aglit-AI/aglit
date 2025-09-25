@@ -35,7 +35,7 @@ export function useGetUserTools() {
       setError(null);
       const response = await api.call<UserToolsResponse>({
         method: 'GET',
-        path: `/agents/users/tools?userId=${userId}`,
+        path: `/user/tools`,
       });
       return response;
     } catch (err: unknown) {
@@ -89,22 +89,6 @@ export function useAllTools() {
     }
   }, []);
 
-  const getToolCategories = useCallback(async (): Promise<
-    Array<{ category: string; count: number }>
-  > => {
-    try {
-      setError(null);
-      const response = await api.call<ToolCategoriesResponse>({
-        method: 'GET',
-        path: '/tools/categories',
-      });
-      setCategories(response.categories);
-      return response.categories;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    }
-  }, []);
 
   const getAvailableTools = useCallback(
     async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
@@ -112,7 +96,7 @@ export function useAllTools() {
         setError(null);
         const response = await api.call<AvailableToolsResponse>({
           method: 'GET',
-          path: '/tools/available',
+          path: '/user/tools',
         });
         const available = (response.tools || response.availableTools || []).map(
           normalizeToolObject
@@ -136,7 +120,6 @@ export function useAllTools() {
     loading,
     error,
     getAllTools,
-    getToolCategories,
     getAvailableTools,
   };
 }

@@ -2,20 +2,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { BarChart3, Clock, Edit2, HardDrive, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench, Globe } from 'lucide-react';
+import { BarChart3, Clock, Edit2, Globe, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
 import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
 import { UpgradePrompt } from '../components/agents/UpgradePrompt';
-import { DetailsTab } from './AgentsPage/components/tabs/DetailsTab';
-import { ToolsTab } from './AgentsPage/components/tabs/ToolsTab';
-import { SecurityTab } from './AgentsPage/components/tabs/SecurityTab';
-import { ApiKeysTab } from './AgentsPage/components/tabs/ApiKeysTab';
-import { VersionsTab } from './AgentsPage/components/tabs/VersionsTab';
-import { EvaluationTab } from './AgentsPage/components/tabs/EvaluationTab';
-import { ActionConfig, DetailHeader, DetailPanel, TabConfig } from '../components/layouts';
+import { ActionConfig, DetailHeader, TabConfig } from '../components/layouts';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
 import { API_CONFIG } from '../config/api';
@@ -35,8 +29,15 @@ import {
   useUserContext,
 } from '../hooks/useUser';
 import { AgentScope, useAgentStore } from '../stores/agentStore';
+import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentUiStore } from '../stores/agentUiStore';
 import { MCPTool } from '../types/toolTypes';
+import { ApiKeysTab } from './AgentsPage/components/tabs/ApiKeysTab';
+import { DetailsTab } from './AgentsPage/components/tabs/DetailsTab';
+import { EvaluationTab } from './AgentsPage/components/tabs/EvaluationTab';
+import { SecurityTab } from './AgentsPage/components/tabs/SecurityTab';
+import { ToolsTab } from './AgentsPage/components/tabs/ToolsTab';
+import { VersionsTab } from './AgentsPage/components/tabs/VersionsTab';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
@@ -219,6 +220,17 @@ export function AgentsPage() {
   }, [activeAgentTab, subscription]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
+  const currentAgentStatus = useAgentStatusStore(state =>
+    currentAgentId ? state.getAgentStatus(currentAgentId) : null
+  );
+  const remoteAccessEnabled = currentAgentStatus?.remoteAccessEnabled || false;
+
+  // Refresh status when current agent changes
+  useEffect(() => {
+    if (currentAgentId) {
+      useAgentStatusStore.getState().refreshAgent(currentAgentId);
+    }
+  }, [currentAgentId]);
   const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
@@ -788,10 +800,10 @@ export function AgentsPage() {
     },
     {
       id: 'publish',
-      label: current?.remoteAccessEnabled ? 'Manage' : 'Publish',
-      variant: current?.remoteAccessEnabled ? 'secondary' : 'primary',
+      label: remoteAccessEnabled ? 'Published' : 'Publish',
+      variant: remoteAccessEnabled ? 'primary-light' : 'primary',
       size: 'md',
-      icon: current?.remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
+      icon: remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
       onClick: () => setShowPublishModal(true)
     }
   ] : [];
@@ -873,7 +885,7 @@ export function AgentsPage() {
                   }
                 });
               }}
-              variant="subtle"
+              variant="primary-light"
               className=""
             >
               <Plus size={16} /> Create
@@ -955,7 +967,7 @@ export function AgentsPage() {
                         <div className="flex items-start gap-3 relative">
                           {/* Online Status Indicator - Fixed top-right */}
                           <div className="absolute top-0 right-0">
-                            <AgentStatusIndicator agentId={agent.id} size="sm" agent={agent} />
+                            <AgentStatusIndicator agentId={agent.id} size="sm" />
                           </div>
 
                           {/* Agent Avatar */}
@@ -1512,7 +1524,7 @@ export function AgentsPage() {
                                             claudeConfigStatus === 'configuring' ||
                                             !claudeStatus?.available
                                           }
-                                          variant="light"
+                                          variant="primary-light"
                                           size="md"
                                           className="shine-button"
                                         >
@@ -1532,7 +1544,7 @@ export function AgentsPage() {
                                             /* TODO: Implement startClaudeCLI */
                                           }}
                                           disabled={false}
-                                          variant="light"
+                                          variant="primary-light"
                                           size="md"
                                           className="shine-button"
                                         >
@@ -1564,7 +1576,7 @@ export function AgentsPage() {
                                         geminiConfigStatus === 'configuring' ||
                                         !mcpStatus?.available
                                       }
-                                      variant="light"
+                                      variant="primary-light"
                                       size="md"
                                       className="shine-button"
                                     >
@@ -1596,7 +1608,7 @@ export function AgentsPage() {
                                         /* TODO: Implement startCodexCLI */
                                       }}
                                       disabled={false}
-                                      variant="light"
+                                      variant="primary-light"
                                       size="md"
                                       className="shine-button"
                                     >
@@ -1619,7 +1631,7 @@ export function AgentsPage() {
                                         /* TODO: Future implementation */
                                       }}
                                       disabled={true}
-                                      variant="light"
+                                      variant="primary-light"
                                       size="md"
                                       className="shine-button"
                                     >

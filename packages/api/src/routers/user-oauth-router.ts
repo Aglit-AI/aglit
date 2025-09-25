@@ -101,11 +101,16 @@ export class UserOAuthRouter {
 
       const createData = await createResponse.json();
       const user = createData.user;
+      const accessToken = createData.accessToken;
 
-      console.log('✅ [UserOAuth] Successfully authenticated via Cloudflare Worker:', { email: user?.email });
+      console.log('✅ [UserOAuth] Successfully authenticated via Cloudflare Worker:', { email: user?.email, hasToken: !!accessToken });
 
-      // Note: Cloudflare Worker doesn't return accessToken since it handles token exchange internally
-      // We'll persist a placeholder token for now - the RemoteAccessService can request fresh tokens as needed
+      // Persist the access token to disk for public API calls
+      if (accessToken) {
+        await this.persistAccessToken(accessToken, user);
+      } else {
+        console.warn('⚠️ [UserOAuth] No access token returned from Cloudflare Worker');
+      }
 
       // Create session
       const sessionId = Math.random().toString(36).substring(7);

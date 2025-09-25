@@ -266,7 +266,7 @@ export function ToolConfigureDialog({
                     </p>
                     <p className="text-xs text-neutral-600 dark:text-neutral-400">Not connected</p>
                   </div>
-                  <GradientButton variant="light" size="sm">
+                  <GradientButton variant="primary-light" size="sm">
                     Connect
                   </GradientButton>
                 </div>
@@ -364,7 +364,7 @@ export function ToolConfigureDialog({
               >
                 Reset
               </button>
-              <GradientButton onClick={handleSave} variant="light">
+              <GradientButton onClick={handleSave} variant="primary-light">
                 Save
               </GradientButton>
             </div>
