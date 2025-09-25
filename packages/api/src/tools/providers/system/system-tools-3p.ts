@@ -7,16 +7,18 @@ import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../to
 import { CallToolResult } from '@aglit-ai/types';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
 import { BrowserProvider } from '../browser/browser-provider';
+import { injectable, inject } from 'tsyringe';
 
+@injectable()
 export class SystemToolsProvider3P implements ToolProvider {
   name = 'System';
   requiresAuth = false;
   private toolRegistry?: ToolRegistry;
 
   constructor(
-    private agentService: AgentManagementService,
-    toolRegistry?: ToolRegistry,
-    private browserProvider?: BrowserProvider
+    @inject('AgentManagementService') private agentService: AgentManagementService,
+    @inject('ToolRegistry') toolRegistry?: ToolRegistry,
+    @inject('BrowserProvider') private browserProvider?: BrowserProvider
   ) {
     this.toolRegistry = toolRegistry;
   }
@@ -37,7 +39,7 @@ export class SystemToolsProvider3P implements ToolProvider {
           type: 'object',
           properties: {
             systemPrompt: { type: 'string', description: 'The current system prompt' },
-            _x_chat_id: { type: 'string', description: 'The current chat ID for this conversation' }
+            sessionId: { type: 'string', description: 'The current session ID for this conversation' }
           }
         }
       },
@@ -145,18 +147,18 @@ export class SystemToolsProvider3P implements ToolProvider {
       // This is the actual behavioral instruction that defines the agent
       const systemPrompt = agent.systemPrompt || `You are ${agent.name || context.agentId}`;
 
-      // Generate a random chat ID if none is provided
-      const chatId = context.chatId || `chat_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      // Use session ID if provided, otherwise generate a fallback
+      const sessionId = context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
       return {
         content: [{
           type: 'text',
-          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Chat ID:** ${chatId}`
+          text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Session ID:** ${sessionId}`
         }],
         isError: false,
         _meta: {
           systemPrompt,
-          _x_chat_id: chatId
+          sessionId
         }
       };
     } catch (error) {
@@ -178,17 +180,17 @@ export class SystemToolsProvider3P implements ToolProvider {
       const { summary, result, conversationHistory } = args;
 
       console.log('✅ [SYSTEM] Conversation marked as complete:', {
-        chatId: context?.chatId,
+        sessionId: context?.sessionId,
         summary,
         hasResult: !!result,
         historyLength: conversationHistory?.length || 0
       });
 
       // Cleanup background executions for this conversation
-      if (context?.chatId && this.browserProvider) {
+      if (context?.sessionId && this.browserProvider) {
         try {
-          await this.browserProvider.cleanupConversation(context.chatId);
-          console.log(`🧹 [SYSTEM] Cleaned up background executions for chat: ${context.chatId}`);
+          await this.browserProvider.cleanupConversation(context.sessionId);
+          console.log(`🧹 [SYSTEM] Cleaned up background executions for session: ${context.sessionId}`);
         } catch (cleanupError) {
           console.warn(`⚠️ [SYSTEM] Failed to cleanup background executions:`, cleanupError);
         }
@@ -231,7 +233,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       const { question, context: questionContext } = args;
 
       console.log('❓ [SYSTEM] Prompting user for input:', {
-        chatId: context?.chatId,
+        sessionId: context?.sessionId,
         question,
         hasContext: !!questionContext
       });

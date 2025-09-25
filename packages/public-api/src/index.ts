@@ -12,7 +12,9 @@ export * from './core/models/subdomain.model';
 export * from './core/models/challenge.model';
 
 // Services
-export { VerificationService, VerificationServiceConfig } from './core/services/verification-service';
+export { SubdomainManagementService, ManagementServiceConfig } from './core/services/subdomain-management-service';
+// export { UserInformationService } from './user-information-service'; // Temporarily disabled due to missing types
+// export { SubscriptionService } from './subscription-service'; // Temporarily disabled due to missing types
 
 // Storage implementations
 export { MemoryStorage } from './storage/memory.storage';

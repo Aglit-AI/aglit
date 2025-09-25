@@ -163,6 +163,20 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     } catch (error) {
       console.error('❌ [UPDATE-AGENT] Update agent error:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+
+      // Check for specific error types
+      if (errorMessage.includes('Agent not found')) {
+        return res.status(404).json({ error: 'Agent not found', details: errorMessage });
+      }
+
+      if (errorMessage.includes('Cannot update default agent')) {
+        return res.status(403).json({ error: 'Cannot update default agent', details: errorMessage });
+      }
+
+      if (errorMessage.includes('validation failed')) {
+        return res.status(400).json({ error: 'Agent validation failed', details: errorMessage });
+      }
+
       res.status(500).json({ error: 'Failed to update agent', details: errorMessage });
     }
   };
@@ -926,7 +940,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         remoteAccessEnabled: remoteAccessMapping?.enabled || false,
         remoteAccessDomain: remoteAccessMapping?.domain || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
-        isActive: remoteAccessMapping?.isActive || false
+        isActive: remoteAccessMapping?.isActive || false,
+        // Add try.cloudflare.com URL for non-premium users
+        trycloudflareUrl: remoteAccessMapping?.tunnelUrl || null
       };
 
       res.json(status);

@@ -135,7 +135,7 @@ export class BrowserProvider implements ToolProvider {
       };
 
       // Check if should run in background
-      if (executionOptions.run_in_background && context?.userId) {
+      if (executionOptions.run_in_background) {
         const executeFunction = async () => {
           return await tool.execute(toolArgsWithContext, context);
         };
@@ -146,9 +146,8 @@ export class BrowserProvider implements ToolProvider {
           executeFunction,
           {
             ...executionOptions,
-            userId: context.userId,
-            chatId: context.chatId,
-            agentId: context.agentId,
+            sessionId: context?.sessionId,
+            agentId: context?.agentId,
             timeout_ms: executionOptions.timeout_ms || tool.suggestedTimeout || 15000
           }
         );
@@ -196,10 +195,10 @@ export class BrowserProvider implements ToolProvider {
   }
 
   /**
-   * Cleanup background executions for a specific conversation
+   * Cleanup background executions for a specific session
    */
-  async cleanupConversation(chatId: string) {
-    this.backgroundManager.cleanupConversation(chatId);
+  async cleanupConversation(sessionId: string) {
+    this.backgroundManager.cleanupConversation(sessionId);
   }
 
   /**

@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
 import { inject, injectable } from 'tsyringe';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthCredentialService } from './oauth-credential-service';
 
 /**
@@ -97,7 +97,7 @@ export class DynamicClientRegistry {
 
   constructor(
     @inject('OAuthCredentialService') private oauthCredService: OAuthCredentialService,
-    @inject('StorageManager') private storageManager: StorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     console.log('🔑 [DCR] Initialized OAuth dynamic client registry with persistence');
     // Load persisted clients asynchronously to avoid blocking constructor

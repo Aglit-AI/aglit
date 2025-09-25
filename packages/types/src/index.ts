@@ -79,3 +79,21 @@ export { PathManager } from './path-utils';
 
 // VM types
 export * from './vm-types';
+
+// User types
+export * from './user-types';
+
+// Subscription types
+export * from './subscription-types';
+
+// Worker-safe exports (no Node.js dependencies)
+export {
+  User,
+  CreateUserRequest,
+  UpdateUserRequest,
+  CreateUserResponse,
+  UpdateUserResponse,
+  GetUserResponse,
+  DeleteUserResponse,
+  Plan
+} from './user-types';

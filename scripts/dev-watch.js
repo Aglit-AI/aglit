@@ -29,11 +29,13 @@ const colors = {
   cyan: '\x1b[36m',
 };
 
-function log(message, color = colors.reset) {
+function log(message, color = colors.reset, level = 'info') {
   console.log(`${color}${message}${colors.reset}`);
-  // Only log to file without duplication
+  // Only log important messages to file
   const plainMessage = message.replace(/\x1b\[[0-9;]*m/g, ''); // Strip colors for logger
-  logger.info(plainMessage);
+  if (level === 'warn' || level === 'error') {
+    logger[level](plainMessage);
+  }
 }
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
@@ -52,10 +54,18 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     process.stdout.on('data', (data) => {
       const output = data.toString();
       stdout += output;
-      // Only show non-verbose output
-      if (!output.includes('Watching for file changes') && !output.includes('Compilation complete')) {
+      // Filter out common verbose messages
+      const verbosePatterns = [
+        'Watching for file changes',
+        'Compilation complete',
+        'webpack compiled',
+        'Local:',
+        'ready in',
+        'page reload'
+      ];
+
+      if (!verbosePatterns.some(pattern => output.includes(pattern))) {
         console.log(`${colors.cyan}[${label}]${colors.reset} ${output.trim()}`);
-        // Log to file only (avoid double logging)
       }
     });
 
@@ -71,13 +81,13 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
         log(`[${label}] Completed successfully`, colors.green);
         resolve({ stdout, stderr, code });
       } else {
-        log(`[${label}] Failed with code ${code}`, colors.red);
+        log(`[${label}] Failed with code ${code}`, colors.red, 'error');
         reject(new Error(`Process failed with code ${code}`));
       }
     });
 
     process.on('error', (error) => {
-      log(`[${label}] Error: ${error.message}`, colors.red);
+      log(`[${label}] Error: ${error.message}`, colors.red, 'error');
       reject(error);
     });
   });
@@ -95,8 +105,20 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
   process.stdout.on('data', (data) => {
     const output = data.toString().trimEnd();
     if (output.length > 0) {
-      console.log(`${colors.cyan}[${label}]${colors.reset} ${output}`);
-      // Log to file only (avoid double logging)
+      // Filter out common verbose messages
+      const verbosePatterns = [
+        'Watching for file changes',
+        'webpack compiled',
+        'Local:',
+        'ready in',
+        'page reload',
+        '> Local:',
+        '> Network:'
+      ];
+
+      if (!verbosePatterns.some(pattern => output.includes(pattern))) {
+        console.log(`${colors.cyan}[${label}]${colors.reset} ${output}`);
+      }
     }
   });
 
@@ -104,12 +126,15 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
     const output = data.toString().trimEnd();
     if (output.length > 0) {
       console.error(`${colors.red}[${label}]${colors.reset} ${output}`);
-      // Log to file only (avoid double logging)
+      logger.warn(`[${label}] ${output}`); // Log errors to file
     }
   });
 
   process.on('close', (code) => {
-    log(`[${label}] Process exited with code ${code}`, code === 0 ? colors.green : colors.red);
+    // Only log non-zero exit codes to reduce noise
+    if (code !== 0 && code !== null) {
+      log(`[${label}] Process exited with code ${code}`, colors.red, 'warn');
+    }
   });
 
   return process;
@@ -119,69 +144,45 @@ async function main() {
   log('🚀 Starting Development Watch with Dependency Management', colors.bright);
 
   try {
-    // Step 1: Initial build of types package (foundation)
-    log('\n📦 Step 1: Building types package...', colors.yellow);
+    // Build packages (reduced verbosity)
+    log('📦 Building packages...', colors.yellow);
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-BUILD');
-
-    // Step 2: Initial build of crypto package (depends on types)
-    log('\n🔐 Step 2: Building crypto package...', colors.yellow);
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-BUILD');
-
-    // Step 3: Initial build of API package (depends on types and crypto)
-    log('\n🔧 Step 3: Building API package...', colors.yellow);
     await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-BUILD');
 
-    log('\n🎯 Step 4: Starting watchers...', colors.yellow);
-
-    // Step 3: Start watchers with dependency order
+    // Start watchers with dependency order
+    log('🎯 Starting development watchers...', colors.yellow);
     const watchers = [];
 
-    // Types watcher (foundation - must be first)
-    log('Starting types watcher...', colors.green);
+    // Start watchers with reduced startup logging
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-WATCH'));
-
-    // Wait a bit for types watcher to start
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    // Crypto watcher (depends on types)
-    log('Starting crypto watcher...', colors.green);
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-WATCH'));
-
-    // Wait a bit for crypto watcher to start
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    // API watcher (depends on types and crypto)
-    log('Starting API watcher...', colors.green);
     watchers.push(runCommandBackground('npm', ['run', 'build:watch', '--workspace=@aglit-ai/api'], ROOT_DIR, 'API-WATCH'));
-
-    // Wait a bit for API watcher to start
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    // Desktop app (depends on API and types)
-    log('Starting desktop app...', colors.green);
     watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-DEV'));
-
-    // Web app (depends on types)
-    log('Starting web app...', colors.green);
     watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/web-app'], ROOT_DIR, 'WEB-DEV'));
-
-    // CLI app (depends on types)
-    log('Starting CLI app...', colors.green);
     watchers.push(runCommandBackground('npm', ['run', 'dev', '--workspace=@aglit-ai/cli'], ROOT_DIR, 'CLI-DEV'));
 
-    log('\n✅ All watchers started successfully!', colors.bright);
-    log('🔍 Monitoring file changes across all packages...', colors.cyan);
+    log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
 
-    // Keep the script running and handle graceful shutdown
+    // Handle graceful shutdown
+    let isShuttingDown = false;
     process.on('SIGINT', () => {
-      log('\n🛑 Shutting down all watchers...', colors.yellow);
+      if (isShuttingDown) return;
+      isShuttingDown = true;
+
+      log('🛑 Shutting down...', colors.yellow);
       watchers.forEach((watcher, index) => {
         try {
           watcher.kill('SIGTERM');
-          log(`Stopped watcher ${index + 1}`, colors.dim);
         } catch (error) {
-          log(`Error stopping watcher ${index + 1}: ${error.message}`, colors.red);
+          logger.warn(`Error stopping watcher ${index + 1}: ${error.message}`);
         }
       });
 

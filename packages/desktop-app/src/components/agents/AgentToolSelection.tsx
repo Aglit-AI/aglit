@@ -9,8 +9,8 @@ import { ToolCard } from './ToolCard';
 import { ToolConfigureDialog } from './ToolConfigureDialog';
 import { ToolsPagination } from './ToolsPagination';
 
-// System tools to hide from the UI
-const HIDDEN_TOOLS = ['get_system_prompt', 'conversation_complete'];
+// System tools that are mandatory and cannot be disabled
+const SYSTEM_TOOLS = ['get_system_prompt', 'conversation_complete'];
 
 interface AgentToolSelectionProps {
   tools: MCPTool[];
@@ -43,8 +43,8 @@ export function AgentToolSelection({
   const [showConfigureDialog, setShowConfigureDialog] = useState(false);
   const [selectedConfigureTool, setSelectedConfigureTool] = useState<MCPTool | null>(null);
 
-  // Hidden categories that should not appear as filters
-  const HIDDEN_CATEGORIES = new Set(['system']);
+  // Hidden categories that should not appear as filters (none now that system tools are visible)
+  const HIDDEN_CATEGORIES = new Set<string>([]);
 
   // Priority order for filter badges (these appear first)
   const PRIORITY_CATEGORIES = ['selected', 'all', 'terminal', 'filesystem', 'Browser Automation'];
@@ -112,11 +112,8 @@ export function AgentToolSelection({
     // Create category groups
     const allCategories = new Set(toolCategories);
 
-    // Filter out hidden categories and system tools for counting
-    const visibleTools = tools.filter(tool =>
-      !HIDDEN_TOOLS.includes(tool.name) &&
-      !HIDDEN_TOOLS.includes(tool.id)
-    );
+    // Include all tools for counting (system tools are now visible)
+    const visibleTools = tools;
 
     const visibleCategories = Array.from(allCategories).filter(cat => !HIDDEN_CATEGORIES.has(cat));
 
@@ -162,10 +159,7 @@ export function AgentToolSelection({
   // Filter tools based on search and filters
   const filteredTools = useMemo(() => {
     return tools.filter(tool => {
-      // Hide system tools
-      if (HIDDEN_TOOLS.includes(tool.name) || HIDDEN_TOOLS.includes(tool.id)) {
-        return false;
-      }
+      // System tools are now visible but marked as mandatory
 
       // Search filter
       if (searchQuery) {
@@ -301,6 +295,7 @@ export function AgentToolSelection({
                     onConfigureTool={() => handleConfigureTool(tool)}
                     onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
+                    isMandatory={SYSTEM_TOOLS.includes(tool.name) || SYSTEM_TOOLS.includes(tool.id)}
                   />
                 ))}
               </div>

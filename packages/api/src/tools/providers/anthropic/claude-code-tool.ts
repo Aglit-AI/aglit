@@ -184,21 +184,21 @@ export class ClaudeCodeToolProvider implements ToolProvider {
 
       try {
         // Execute Claude CLI using the execute_command tool with streaming enabled
-        const executeResult = await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        const executeResult = await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command,
             workingDirectory,
             timeout: timeout > 0 ? timeout * 1000 : 0, // Convert seconds to milliseconds
             streaming: true, // Enable streaming for real-time debugging
             claudeCliMode: true // Flag to enable Claude CLI-specific progress parsing
           },
-          context?.userId || 'system',
-          context?.chatId,
-          undefined, // chat object
-          context?.streamUpdate,
-          context?.agentId
-        );
+          context: {
+            sessionId: context?.sessionId,
+            agentId: context?.agentId,
+            streamUpdate: context?.streamUpdate
+          }
+        });
 
         // Clear the periodic updates
         clearInterval(progressInterval);
@@ -398,18 +398,18 @@ I can detect your operating system and provide specific installation commands. I
       let authStatus = false;
 
       try {
-        const versionResult = await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        const versionResult = await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command: `${claudeCliName} --version`,
             timeout: 5000
           },
-          'system'
-        );
+          context: {}
+        });
 
         if (!versionResult.isError && versionResult.content?.[0]?.text) {
           isAvailable = true;
-          version = versionResult.content[0].text.trim();
+          version = (versionResult.content[0] as any).text.trim();
         }
       } catch (error) {
         console.warn('Claude CLI version check failed:', error);
@@ -417,14 +417,14 @@ I can detect your operating system and provide specific installation commands. I
 
       if (isAvailable) {
         try {
-          const authResult = await this.toolRegistry.executeTool(
-            'execute_command',
-            {
+          const authResult = await this.toolRegistry.executeTool({
+            name: 'execute_command',
+            arguments: {
               command: `${claudeCliName} auth status`,
               timeout: 5000
             },
-            'system'
-          );
+            context: {}
+          });
 
           authStatus = !authResult.isError;
         } catch (error) {
@@ -548,14 +548,14 @@ I can detect your operating system and provide specific installation commands. I
       // Test the CLI with a simple command
       try {
         const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
-        const testResult = await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        const testResult = await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command: `echo "test" | ${claudeCliName} --print "Echo the input"`,
             timeout: 10000
           },
-          'system'
-        );
+          context: {}
+        });
 
         if (testResult.isError) {
           return {
@@ -596,14 +596,14 @@ I can detect your operating system and provide specific installation commands. I
       const claudeCliName = process.env.CLAUDE_CLI_NAME || 'claude';
 
       try {
-        await this.toolRegistry.executeTool(
-          'execute_command',
-          {
+        await this.toolRegistry.executeTool({
+          name: 'execute_command',
+          arguments: {
             command: `${claudeCliName} auth logout`,
             timeout: 5000
           },
-          'system'
-        );
+          context: {}
+        });
       } catch (error) {
         console.warn('Failed to logout from Claude CLI:', error);
         // Continue with reset even if logout fails

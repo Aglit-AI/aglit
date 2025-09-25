@@ -1,0 +1,203 @@
+/**
+ * Authorization Service - Session management and authentication
+ * Handles Google OAuth verification, session creation, and cookie validation
+ */
+
+import { User } from '../types/user-types';
+import type { KVNamespace } from '@cloudflare/workers-types';
+
+export interface AuthSession {
+  sessionId: string;
+  userId: string;
+  email: string;
+  createdAt: string;
+  expiresAt: string;
+  isValid: boolean;
+}
+
+export interface GoogleUserInfo {
+  id: string;
+  email: string;
+  verified_email: boolean;
+  given_name: string;
+  family_name: string;
+  picture: string;
+}
+
+export class AuthorizationService {
+  private sessions: KVNamespace;
+  private readonly SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
+
+  constructor(sessionsKV: KVNamespace) {
+    this.sessions = sessionsKV;
+  }
+
+  /**
+   * Verify Google OAuth access token and get user info
+   */
+  async verifyGoogleToken(accessToken: string): Promise<GoogleUserInfo | null> {
+    try {
+      const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+        },
+      });
+
+      if (!response.ok) {
+        console.error('Google token verification failed:', response.status, response.statusText);
+        return null;
+      }
+
+      const userInfo = await response.json() as GoogleUserInfo;
+
+      // Validate required fields
+      if (!userInfo.email || !userInfo.verified_email) {
+        console.error('Google user info missing required fields or email not verified');
+        return null;
+      }
+
+      return userInfo;
+    } catch (error) {
+      console.error('Error verifying Google token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Create a new session for a user
+   */
+  async createSession(user: User): Promise<AuthSession> {
+    const sessionId = this.generateSessionId();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + this.SESSION_DURATION);
+
+    const session: AuthSession = {
+      sessionId,
+      userId: user.id,
+      email: user.email,
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      isValid: true
+    };
+
+    // Store session in KV with expiration
+    const ttl = Math.floor(this.SESSION_DURATION / 1000); // Convert to seconds
+    await this.sessions.put(`session:${sessionId}`, JSON.stringify(session), {
+      expirationTtl: ttl
+    });
+
+    console.log('✅ [AuthService] Created session:', {
+      sessionId: sessionId.substring(0, 8) + '...',
+      userId: user.id,
+      expiresAt: session.expiresAt
+    });
+
+    return session;
+  }
+
+  /**
+   * Validate a session cookie and get session info
+   */
+  async validateSession(sessionId: string): Promise<AuthSession | null> {
+    if (!sessionId) {
+      return null;
+    }
+
+    try {
+      const sessionData = await this.sessions.get(`session:${sessionId}`, 'text');
+
+      if (!sessionData) {
+        console.log('❌ [AuthService] Session not found:', sessionId.substring(0, 8) + '...');
+        return null;
+      }
+
+      const session: AuthSession = JSON.parse(sessionData);
+
+      // Check if session is expired
+      const now = new Date();
+      const expiresAt = new Date(session.expiresAt);
+
+      if (now > expiresAt || !session.isValid) {
+        console.log('❌ [AuthService] Session expired or invalid:', {
+          sessionId: sessionId.substring(0, 8) + '...',
+          expired: now > expiresAt,
+          valid: session.isValid
+        });
+
+        // Clean up expired session
+        await this.sessions.delete(`session:${sessionId}`);
+        return null;
+      }
+
+      console.log('✅ [AuthService] Session validated:', {
+        sessionId: sessionId.substring(0, 8) + '...',
+        userId: session.userId
+      });
+
+      return session;
+    } catch (error) {
+      console.error('Error validating session:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Invalidate a session (logout)
+   */
+  async invalidateSession(sessionId: string): Promise<boolean> {
+    if (!sessionId) {
+      return false;
+    }
+
+    try {
+      await this.sessions.delete(`session:${sessionId}`);
+      console.log('✅ [AuthService] Session invalidated:', sessionId.substring(0, 8) + '...');
+      return true;
+    } catch (error) {
+      console.error('Error invalidating session:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Generate secure session cookie options
+   */
+  getSecureCookieOptions(domain: string = 'aglit.ai'): string {
+    const maxAge = Math.floor(this.SESSION_DURATION / 1000); // Convert to seconds
+    const secure = domain.includes('aglit.ai') ? 'Secure; ' : ''; // Only secure on HTTPS domains
+
+    return `HttpOnly; ${secure}SameSite=Lax; Max-Age=${maxAge}; Domain=${domain}; Path=/`;
+  }
+
+  /**
+   * Extract session ID from cookie string
+   */
+  extractSessionFromCookie(cookieHeader: string | null): string | null {
+    if (!cookieHeader) {
+      return null;
+    }
+
+    const match = cookieHeader.match(/(?:^|;\s*)session_id=([^;]+)/);
+    return match ? match[1] : null;
+  }
+
+  /**
+   * Clean up expired sessions (maintenance function)
+   */
+  async cleanupExpiredSessions(): Promise<number> {
+    // Note: KV automatically handles TTL expiration, but this could be used
+    // for additional cleanup logic if needed
+    console.log('🧹 [AuthService] Session cleanup completed (handled by KV TTL)');
+    return 0;
+  }
+
+  /**
+   * Generate a cryptographically secure session ID
+   */
+  private generateSessionId(): string {
+    // Generate 32 random bytes and convert to hex
+    const array = new Uint8Array(32);
+    crypto.getRandomValues(array);
+    return Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+}

@@ -90,8 +90,8 @@ class HeartbeatTestUtils {
 
     // Mock verification service to avoid real Cloudflare calls
     const registrations = new Map<string, any>();
-    (remoteAccessService as any).callVerificationService = async (endpoint: string, payload: any) => {
-      if (endpoint === 'api/v1/subdomain/register') {
+    (remoteAccessService as any).callManagementService = async (endpoint: string, payload: any) => {
+      if (endpoint === 'api/subdomains/register') {
         // Generate subdomain hash from public key
         const keyBody = payload.publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
         const crypto = require('crypto');

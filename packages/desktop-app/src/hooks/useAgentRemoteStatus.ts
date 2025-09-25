@@ -8,6 +8,7 @@ interface AgentStatus {
   remoteAccessDomain: string | null;
   tunnelStatus: string | null;
   isActive: boolean;
+  trycloudflareUrl: string | null;
 }
 
 export function useAgentRemoteStatus(agentId: string) {
@@ -17,6 +18,7 @@ export function useAgentRemoteStatus(agentId: string) {
   const [remoteAccessDomain, setRemoteAccessDomain] = useState<string | null>(null);
   const [tunnelStatus, setTunnelStatus] = useState<string | null>(null);
   const [isActive, setIsActive] = useState(false);
+  const [trycloudflareUrl, setTrycloudflareUrl] = useState<string | null>(null);
   const [isMonitoring, setIsMonitoring] = useState(false);
 
   const fetchStatus = useCallback(async () => {
@@ -31,6 +33,7 @@ export function useAgentRemoteStatus(agentId: string) {
       setRemoteAccessDomain(status.remoteAccessDomain);
       setTunnelStatus(status.tunnelStatus);
       setIsActive(status.isActive);
+      setTrycloudflareUrl(status.trycloudflareUrl);
     } catch (error) {
       console.error('Failed to fetch agent status:', error);
       setIsOnline(false);
@@ -39,6 +42,7 @@ export function useAgentRemoteStatus(agentId: string) {
       setRemoteAccessDomain(null);
       setTunnelStatus(null);
       setIsActive(false);
+      setTrycloudflareUrl(null);
     }
   }, [agentId]);
 
@@ -71,6 +75,7 @@ export function useAgentRemoteStatus(agentId: string) {
     remoteAccessDomain,
     tunnelStatus,
     isActive,
+    trycloudflareUrl,
     startMonitoring,
     stopMonitoring,
     isMonitoring

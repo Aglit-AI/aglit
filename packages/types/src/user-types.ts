@@ -1,0 +1,70 @@
+// User-related type definitions
+
+// Plan enum (duplicated here to avoid circular dependency with subscription-types)
+export enum Plan {
+  Pro = 'Pro',
+  Business = 'Business',
+  Enterprise = 'Enterprise'
+}
+
+export interface User {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  createdAt: string;
+  updatedAt: string;
+  // Subscription-related fields
+  membershipPlan?: Plan;
+  subscriptionID?: string;
+  planExpirationDate?: number; // Epoch timestamp in milliseconds
+  isAutomaticRenewalDisabled?: boolean;
+}
+
+// Request/Response types for user operations
+export interface CreateUserRequest {
+  email: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface UpdateUserRequest {
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  // Subscription-related updates
+  membershipPlan?: Plan;
+  subscriptionID?: string;
+  planExpirationDate?: number;
+  isAutomaticRenewalDisabled?: boolean;
+}
+
+export interface GetUserResponse {
+  user: User;
+}
+
+export interface CreateUserResponse {
+  user: User;
+  message: string;
+}
+
+export interface UpdateUserResponse {
+  user: User;
+  message: string;
+}
+
+export interface DeleteUserResponse {
+  message: string;
+  deletedUserId: string;
+}
+
+// Authentication-related types
+export interface CreateUserWithOAuthRequest {
+  googleAccessToken: string;
+}
+
+export interface CreateUserWithOAuthResponse {
+  user: User;
+  sessionId: string;
+  message: string;
+}

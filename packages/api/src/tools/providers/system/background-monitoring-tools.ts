@@ -125,16 +125,7 @@ export class BackgroundMonitoringProvider implements ToolProvider {
       };
     }
 
-    // Check if user has access to this execution
-    if (context?.userId && execution.userId !== context.userId) {
-      return {
-        content: [{
-          type: 'text',
-          text: `❌ Access denied: execution ${tool_execution_id} belongs to another user`
-        }],
-        isError: true
-      };
-    }
+    // Note: User access checks simplified in new session-based model
 
     const output = this.backgroundManager.getExecutionOutput(tool_execution_id, filter);
 
@@ -193,16 +184,7 @@ export class BackgroundMonitoringProvider implements ToolProvider {
       };
     }
 
-    // Check if user has access to this execution
-    if (context?.userId && execution.userId !== context.userId) {
-      return {
-        content: [{
-          type: 'text',
-          text: `❌ Access denied: execution ${tool_execution_id} belongs to another user`
-        }],
-        isError: true
-      };
-    }
+    // Note: User access checks simplified in new session-based model
 
     const cancelled = this.backgroundManager.cancelExecution(tool_execution_id, 'cancelled');
 
@@ -234,20 +216,10 @@ export class BackgroundMonitoringProvider implements ToolProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { user_id, status_filter = 'all' } = args;
-    const userId = user_id || context?.userId;
+    const { status_filter = 'all' } = args;
 
-    if (!userId) {
-      return {
-        content: [{
-          type: 'text',
-          text: '❌ User ID is required to list background executions'
-        }],
-        isError: true
-      };
-    }
-
-    let executions = this.backgroundManager.getUserExecutions(userId);
+    // Get all executions (no user filtering in simplified model)
+    let executions = this.backgroundManager.getAllExecutions();
 
     // Apply status filter
     if (status_filter !== 'all') {

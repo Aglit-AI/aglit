@@ -82,13 +82,12 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
 
       try {
         // Execute the tool with provided parameters
-        executionResult = await this.toolRegistry!.executeToolTyped({
+        executionResult = await this.toolRegistry!.executeTool({
           name: toolName,
           arguments: parameters,
           context: {
             ...context,
-            userId: context?.userId || 'agent-builder-test',
-            chatId: context?.chatId || 'test-execution',
+            sessionId: context?.sessionId || 'test-execution',
             agentId: 'agent-builder'
           }
         });

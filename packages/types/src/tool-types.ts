@@ -98,7 +98,7 @@ export interface BackgroundToolExecution {
   processId?: string;
   output?: BackgroundToolOutput[];
   userId: string;
-  chatId?: string;
+  sessionId?: string;
   agentId?: string;
 }
 

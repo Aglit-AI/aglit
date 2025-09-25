@@ -20,7 +20,7 @@ import {
   VerificationChallenge
 } from '../models/challenge.model';
 
-export interface VerificationServiceConfig {
+export interface ManagementServiceConfig {
   /** Rate limit window in minutes */
   rateLimitWindowMinutes?: number;
   /** Max requests per rate limit window */
@@ -39,12 +39,12 @@ export interface APIResponse<T = any> {
   version: string;
 }
 
-export class VerificationService {
+export class SubdomainManagementService {
   private storage: StorageInterface;
-  private config: Required<VerificationServiceConfig>;
+  private config: Required<ManagementServiceConfig>;
   private readonly challengePrefix = 'challenge:';
 
-  constructor(storage: StorageInterface, config: VerificationServiceConfig = {}) {
+  constructor(storage: StorageInterface, config: ManagementServiceConfig = {}) {
     this.storage = storage;
     this.config = {
       rateLimitWindowMinutes: config.rateLimitWindowMinutes ?? 15,
@@ -545,7 +545,7 @@ export class VerificationService {
    */
   private log(message: string): void {
     if (this.config.debug) {
-      console.log(`[VerificationService] ${message}`);
+      console.log(`[ManagementService] ${message}`);
     }
   }
 }

@@ -13,7 +13,7 @@ import {
 import * as crypto from 'crypto';
 import { inject, injectable } from 'tsyringe';
 import { getResolvedAgentId } from '../../middleware/subdomain-resolver.js';
-import { StorageManager } from '../core/storage-manager.js';
+import { FileStorageManager } from '../core/file-storage-manager.js';
 import { DynamicClientRegistry } from '../remote/dynamic-client-registry.js';
 import { ApiKeyService } from './api-key-service.js';
 
@@ -60,7 +60,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
   constructor(
     @inject('ApiKeyService') private apiKeyService: ApiKeyService,
     @inject('DynamicClientRegistry') private dynamicClientRegistry: DynamicClientRegistry,
-    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('StorageManager') private storageManager: FileStorageManager,
     oauthConfig?: Partial<OAuthConfig>
   ) {
     // Merge provided config with defaults

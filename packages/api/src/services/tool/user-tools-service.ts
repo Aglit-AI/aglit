@@ -7,7 +7,7 @@ import { ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
 
 import { OAuthManager } from '../../tools/auth/oauth-manager';
 import { ToolRegistry } from '../../tools/tool-registry';
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 interface StoredCustomToolRecord {
   id: string;
@@ -41,7 +41,7 @@ export class UserToolsService {
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('ToolRegistry') private toolRegistry: ToolRegistry,
-    @inject('StorageManager') private storageManager: StorageManager,
+    @inject('StorageManager') private storageManager: FileStorageManager,
   ) {
     this.userData = this.storageManager.userDataPath;
   }

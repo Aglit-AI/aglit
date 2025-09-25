@@ -3,14 +3,14 @@ import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { injectable } from 'tsyringe';
+import { StorageInterface } from './storage-interface';
 
 export interface StoragePaths {
   userData: string;
 }
 
-
 @injectable()
-export class StorageManager {
+export class FileStorageManager implements StorageInterface {
   private paths: StoragePaths;
   private isElectronContext: boolean;
   private isDevelopment: boolean;
@@ -26,7 +26,7 @@ export class StorageManager {
     // Ensure all directories exist
     this.ensureDirectories();
 
-    console.log('🗄️ [StorageManager] Initialized with paths:', {
+    console.log('🗄️ [FileStorageManager] Initialized with paths:', {
       isElectronContext: this.isElectronContext,
       isDevelopment: this.isDevelopment,
       userData: this.paths.userData
@@ -88,10 +88,10 @@ export class StorageManager {
     try {
       if (!fs.existsSync(this.paths.userData)) {
         fs.mkdirSync(this.paths.userData, { recursive: true });
-        console.log(`🗄️ [StorageManager] Created directory: ${this.paths.userData}`);
+        console.log(`🗄️ [FileStorageManager] Created directory: ${this.paths.userData}`);
       }
     } catch (error) {
-      console.error(`🗄️ [StorageManager] Failed to create directory ${this.paths.userData}:`, error);
+      console.error(`🗄️ [FileStorageManager] Failed to create directory ${this.paths.userData}:`, error);
     }
   }
 
@@ -130,7 +130,7 @@ export class StorageManager {
       // Return value for key, or null if key doesn't exist
       return dbContent[key] || null;
     } catch (error) {
-      console.error(`🗄️ [StorageManager] Failed to get ${database}.${key}:`, error);
+      console.error(`🗄️ [FileStorageManager] Failed to get ${database}.${key}:`, error);
       return null;
     }
   }
@@ -167,9 +167,9 @@ export class StorageManager {
       // Write directly to target file
       await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
 
-      console.log(`🗄️ [StorageManager] Saved ${database}.${key}`);
+      console.log(`🗄️ [FileStorageManager] Saved ${database}.${key}`);
     } catch (error) {
-      console.error(`🗄️ [StorageManager] Failed to put ${database}.${key}:`, error);
+      console.error(`🗄️ [FileStorageManager] Failed to put ${database}.${key}:`, error);
       throw error;
     }
   }
@@ -186,7 +186,7 @@ export class StorageManager {
 
       // Read existing database content
       if (!(await this.fileExists(dbPath))) {
-        console.log(`🗄️ [StorageManager] Database ${database} does not exist, delete is no-op`);
+        console.log(`🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`);
         return;
       }
 
@@ -195,7 +195,7 @@ export class StorageManager {
         const data = await fsPromises.readFile(dbPath, 'utf8');
         dbContent = JSON.parse(data);
       } catch (parseError) {
-        console.warn(`🗄️ [StorageManager] Failed to parse ${database}.json for delete:`, parseError);
+        console.warn(`🗄️ [FileStorageManager] Failed to parse ${database}.json for delete:`, parseError);
         return;
       }
 
@@ -205,9 +205,9 @@ export class StorageManager {
       // Write back to file
       await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
 
-      console.log(`🗄️ [StorageManager] Deleted ${database}.${key}`);
+      console.log(`🗄️ [FileStorageManager] Deleted ${database}.${key}`);
     } catch (error) {
-      console.error(`🗄️ [StorageManager] Failed to delete ${database}.${key}:`, error);
+      console.error(`🗄️ [FileStorageManager] Failed to delete ${database}.${key}:`, error);
       throw error;
     }
   }
@@ -220,6 +220,18 @@ export class StorageManager {
       await fsPromises.access(filePath);
       return true;
     } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Health check for file storage
+   */
+  async health(): Promise<boolean> {
+    try {
+      return this.fileExists(this.paths.userData);
+    } catch (error) {
+      console.error('🗄️ [FileStorageManager] Health check failed:', error);
       return false;
     }
   }

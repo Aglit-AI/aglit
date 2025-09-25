@@ -472,11 +472,14 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
             const { name, arguments: args } = request.params;
 
             try {
-              const result = await toolRegistry.executeTool(name, args || {}, {
-                agentId,
-                chatId: 'mcp-session',
-                userId: 'mcp-user'
-              } as any);
+              const result = await toolRegistry.executeTool({
+                name,
+                arguments: args || {},
+                context: {
+                  sessionId: sessionTransport.sessionId,
+                  agentId
+                }
+              });
 
               return {
                 content: [{

@@ -38,6 +38,7 @@
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "reflect-metadata": "^0.1.13",
+    "stripe": "^17.5.0",
     "tsyringe": "^4.8.0",
     "uuid": "^9.0.0",
     "ws": "^8.14.2"

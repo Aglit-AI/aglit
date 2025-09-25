@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
-import { StorageManager } from '../core/storage-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 export type LLMProvider = 'claude' | 'codex' | 'gemini' | 'grok';
 
@@ -53,7 +53,7 @@ export class TerminalProfileService {
   private profiles: Map<string, TerminalProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
 
-  constructor(@inject('StorageManager') private storageManager: StorageManager) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Create terminal-profiles directory structure
     this.dataDir = path.join(this.storageManager.userDataPath, 'terminal-profiles');
     this.profilesDir = path.join(this.dataDir, 'profiles');

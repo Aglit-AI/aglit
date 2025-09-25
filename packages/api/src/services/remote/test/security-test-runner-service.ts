@@ -162,7 +162,7 @@ export class SecurityTestRunnerService extends EventEmitter {
           publicKeyFingerprint: keypair1.fingerprint,
           userId: 'test-user',
           allowedAgents: ['test-agent'],
-          verificationService: 'cloudflare_workers' as const,
+          managementService: 'cloudflare_workers' as const,
           status: 'pending' as const,
           registeredAt: new Date().toISOString()
         };

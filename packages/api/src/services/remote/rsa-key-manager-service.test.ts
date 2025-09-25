@@ -6,7 +6,7 @@
 import { describe, beforeEach, afterEach, it, expect, jest } from '@jest/globals';
 import * as crypto from 'crypto';
 import { RSAKeyManagerService, RSAKeypair, SignatureResult, VerificationResult } from './rsa-key-manager-service';
-import { StorageManager } from './storage-manager';
+import { FileStorageManager } from './file-storage-manager';
 
 // Test configuration constants
 const RSA_KEY_SIZE = 4096;
