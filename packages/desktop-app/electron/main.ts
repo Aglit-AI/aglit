@@ -1663,7 +1663,7 @@ async function handleOAuthCallback(url: string) {
 
     // Store tokens for future use (optional)
     try {
-      const storageManager = container.resolve('StorageManager');
+      const storageManager = container.resolve('StorageManager') as any;
       await storageManager.put('oauth-tokens', 'google-access-token', {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token,
