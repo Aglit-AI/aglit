@@ -164,7 +164,8 @@ export function AgentSecurity({
               )}
             </div>
 
-            {/* Terminal Profile Section */}
+            {/* Terminal Profile Section - temporarily hidden */}
+            {false && (
             <div>
               <div className="flex items-center gap-2 mb-3">
                 <Terminal className="w-4 h-4 text-green-500" />
@@ -193,6 +194,7 @@ export function AgentSecurity({
                 </p>
               )}
             </div>
+            )}
           </div>
         </div>
       </div>

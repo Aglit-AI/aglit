@@ -91,7 +91,8 @@ export function AgentTabs({
     { id: 'security', name: 'Security', icon: <Shield size={14} /> },
     { id: 'api-keys', name: 'API Keys', icon: <Users size={14} /> },
     { id: 'versions', name: 'Versions', icon: <Clock size={14} /> },
-    { id: 'evaluation', name: 'Evaluation', icon: <BarChart3 size={14} /> },
+    // Evaluation tab temporarily hidden
+    // { id: 'evaluation', name: 'Evaluation', icon: <BarChart3 size={14} /> },
   ];
 
   return (

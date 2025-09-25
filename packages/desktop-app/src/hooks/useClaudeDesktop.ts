@@ -44,7 +44,11 @@ export function useClaudeDesktop() {
 
   const checkClaudeDesktopStatus = async (agentId: string): Promise<ClaudeDesktopStatusResult> => {
     try {
-      const result = await api.checkClaudeDesktopStatus(agentId);
+      const result = await api.call<ClaudeDesktopStatusResult>({
+        method: 'GET',
+        path: '/agents/:agentId/claude-status',
+        params: { agentId }
+      });
       setClaudeStatus(result);
       return result;
     } catch (error) {
@@ -82,7 +86,12 @@ export function useClaudeDesktop() {
     setConfigStatus('configuring');
 
     try {
-      const result = await api.configureClaudeDesktop(agentId, { autoRestart });
+      const result = await api.call<ClaudeDesktopConfigureResult>({
+        method: 'POST',
+        path: '/agents/:agentId/configure-claude',
+        params: { agentId },
+        body: { autoRestart }
+      });
 
       if (result.success) {
         setConfigStatus('success');
@@ -122,7 +131,12 @@ export function useClaudeDesktop() {
     setConfigStatus('configuring');
 
     try {
-      const result = await api.disableClaudeDesktop(agentId, { autoRestart });
+      const result = await api.call<ClaudeDesktopDisableResult>({
+        method: 'DELETE',
+        path: '/agents/:agentId/configure-claude',
+        params: { agentId },
+        body: { autoRestart }
+      });
 
       if (result.success) {
         setConfigStatus('success');

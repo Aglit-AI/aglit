@@ -7,6 +7,7 @@ import {
   CheckCircle,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Download,
   Globe,
   Home,
@@ -18,11 +19,13 @@ import {
 
 import { User as UserType } from '@aglit-ai/types';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import { useUserContext } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { ConfirmDialog } from './Dialog';
+import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -52,6 +55,7 @@ export function Sidebar({
   const { agents, currentAgentId, setCurrentAgent } = useAgentStore();
   const { isStreaming } = useMessageStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
+  const { subscription } = useUserContext();
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
   const [showDeleteAllModal, setShowDeleteAllModal] = React.useState(false);
   const [user, setUser] = React.useState<UserType | null>(null);
@@ -357,6 +361,7 @@ export function Sidebar({
             <Globe size={14} />
             {!collapsed && 'Browsers'}
           </button>
+          {/* Terminals page temporarily hidden
           <button
             onClick={() => onNavigate?.('terminal')}
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('terminal') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
@@ -365,6 +370,7 @@ export function Sidebar({
             <Terminal size={14} />
             {!collapsed && 'Terminals'}
           </button>
+          */}
           {/*
           <button
             onClick={() => onNavigate?.('virtual-machine')}
@@ -720,6 +726,46 @@ export function Sidebar({
                         <p className="text-xs text-neutral-600 dark:text-neutral-400">
                           Automatically check for and download updates in the background
                         </p>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* Subscription Section */}
+                {user && (
+                  <section>
+                    <div className="flex items-center gap-2 mb-3">
+                      <Crown size={16} className="text-neutral-700 dark:text-neutral-300" />
+                      <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
+                        Subscription
+                      </h3>
+                    </div>
+                    <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                            {subscription.tier === 'free' ? 'Free Plan' :
+                             subscription.tier === 'pro' ? 'Pro Plan' :
+                             subscription.tier === 'business' ? 'Business Plan' :
+                             subscription.tier === 'enterprise' ? 'Enterprise Plan' : 'Current Plan'}
+                          </p>
+                          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                            {subscription.tier === 'free'
+                              ? 'Upgrade to unlock premium features and agent publishing'
+                              : 'Access to premium features and agent publishing'
+                            }
+                          </p>
+                        </div>
+                        {subscription.tier !== 'enterprise' && (
+                          <UpgradePlanDialog
+                            currentTier={subscription.tier}
+                            size="sm"
+                            variant="primary-light"
+                            className="shine-button"
+                          >
+                            {subscription.tier === 'free' ? 'Upgrade' : 'Upgrade Plan'}
+                          </UpgradePlanDialog>
+                        )}
                       </div>
                     </div>
                   </section>

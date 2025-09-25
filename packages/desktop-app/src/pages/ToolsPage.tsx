@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import { Code, FileText, Globe, KeyRound, Shield, SlidersHorizontal, Terminal, Trash2, Zap } from 'lucide-react';
 
@@ -628,8 +628,8 @@ export function ToolsPage() {
     }
   ];
 
-  // Custom list item renderer
-  const renderListItem = (item: ToolListItem, isSelected: boolean, onClick: () => void) => {
+  // Custom list item renderer - Memoized for performance
+  const renderListItem = React.useCallback((item: ToolListItem, isSelected: boolean, onClick: () => void) => {
     const displayName = isSelected && formState ? formState.name || 'Untitled Tool' : item.name;
     const displayDescription = isSelected && formState ? formState.description : item.description;
 
@@ -668,7 +668,7 @@ export function ToolsPage() {
         </div>
       </div>
     );
-  };
+  }, [formState]);
 
   return (
     <div className="h-full">
