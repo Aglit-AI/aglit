@@ -1,7 +1,8 @@
 import api from '@/hooks/api';
 import { Agent } from '@/stores/agentStore';
-import { AlertTriangle, Copy, Eye, EyeOff, Key, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Copy, Eye, EyeOff, Key, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { ApiKeyGenerator } from './ApiKeyGenerator';
 
 interface ApiKey {
   id: string;
@@ -23,10 +24,8 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   const [config, setConfig] = useState<ApiKeysConfig>({
     keys: [],
   });
-  const [newKeyName, setNewKeyName] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [visibleKeys, setVisibleKeys] = useState<Set<string>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -48,45 +47,20 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     loadConfig();
   }, [agent.id]);
 
-  const generateApiKey = async () => {
-    if (!newKeyName.trim()) {
-      setError('Please enter a name for the API key');
-      return;
-    }
+  const handleKeyGenerated = (newKey: ApiKey) => {
+    setConfig(prev => ({
+      ...prev,
+      keys: [...prev.keys, newKey]
+    }));
 
-    try {
-      setGenerating(true);
-      setError(null);
-      const response = await api.call({
-        method: 'POST',
-        path: `/agents/${agent.id}/api-keys`,
-        body: { name: newKeyName.trim() }
-      });
+    // Show the key immediately
+    setVisibleKeys(prev => new Set([...prev, newKey.id]));
+    setCopiedKey(newKey.id);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
 
-      const newKey = response.data || response;
-
-      // Validate response structure
-      if (!newKey || !newKey.id || !newKey.key) {
-        console.error('Invalid API key response:', response);
-        throw new Error('Invalid response from server');
-      }
-
-      setConfig(prev => ({
-        ...prev,
-        keys: [...prev.keys, newKey]
-      }));
-      setNewKeyName('');
-
-      // Show the key immediately and copy to clipboard
-      setVisibleKeys(prev => new Set([...prev, newKey.id]));
-      await copyToClipboard(newKey.key);
-      setCopiedKey(newKey.id);
-      setTimeout(() => setCopiedKey(null), 2000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate API key');
-    } finally {
-      setGenerating(false);
-    }
+  const handleGenerationError = (errorMessage: string) => {
+    setError(errorMessage);
   };
 
   const deleteApiKey = async (keyId: string) => {
@@ -195,42 +169,12 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
         )}
 
         {/* Generate New API Key */}
-        <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <Key className="text-blue-500" size={20} />
-            <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
-              Generate New API Key
-            </h3>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="Enter a name for this key (e.g., 'Production App', 'Mobile Client')"
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && generateApiKey()}
-              className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
-            <button
-              onClick={generateApiKey}
-              disabled={!newKeyName.trim() || generating}
-              className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-              <Plus size={16} />
-              {generating ? 'Generating...' : 'Generate'}
-            </button>
-          </div>
-
-          <div className="text-sm text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
-            <div className="flex items-start gap-2">
-              <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
-              <div>
-                <strong>Important:</strong> API keys are only shown in full when first created. After that, they are permanently truncated for security. Make sure to copy and store them securely when generated.
-              </div>
-            </div>
-          </div>
-        </div>
+        <ApiKeyGenerator
+          agentId={agent.id}
+          variant="full"
+          onKeyGenerated={handleKeyGenerated}
+          onError={handleGenerationError}
+        />
 
         {/* Existing API Keys */}
         <div className="space-y-4">

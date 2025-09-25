@@ -1,12 +1,14 @@
+import React from 'react';
 import { Plus, Search } from 'lucide-react';
 import { GradientButton } from '../universal/GradientButton';
+import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 
 /**
- * Default list item renderer for basic items
+ * Default list item renderer for basic items - Memoized for performance
  */
-function DefaultListItem<T extends BaseListItem>({
+const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListItem>({
   item,
   isSelected,
   onClick,
@@ -82,7 +84,7 @@ function DefaultListItem<T extends BaseListItem>({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Standardized list sidebar component with search, filters, and item list
@@ -115,14 +117,21 @@ export function ListSidebar<T extends BaseListItem>({
   noResultsDescription = 'Try adjusting your search or filters'
 }: ListSidebarProps<T>) {
 
-  const defaultRenderItem = (item: T, isSelected: boolean, onClick: () => void) => (
+  // Infinite scroll for large item lists
+  const { visibleItems, hasMoreItems, containerRef } = useInfiniteScroll(items, {
+    itemsPerPage: 50,
+    threshold: 200,
+    enabled: items.length > 50 // Only enable for large lists
+  });
+
+  const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
     <DefaultListItem
       key={item.id}
       item={item}
       isSelected={isSelected}
       onClick={onClick}
     />
-  );
+  ), []);
 
   const itemRenderer = renderItem || defaultRenderItem;
 
@@ -189,7 +198,7 @@ export function ListSidebar<T extends BaseListItem>({
             <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
             Loading...
           </div>
-        ) : items.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <div className="flex-1 flex items-center justify-center text-center px-6">
             <div>
               <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
@@ -206,11 +215,18 @@ export function ListSidebar<T extends BaseListItem>({
             </div>
           </div>
         ) : (
-          <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
-            {items.map(item => {
+          <div ref={containerRef} className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
+            {visibleItems.map(item => {
               const isSelected = selectedId === item.id;
               return itemRenderer(item, isSelected, () => onSelect(item.id));
             })}
+            {hasMoreItems && (
+              <div className="flex justify-center py-4">
+                <div className="animate-pulse text-xs text-neutral-500 dark:text-neutral-400">
+                  Loading more items...
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

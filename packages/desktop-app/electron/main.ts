@@ -31,6 +31,8 @@ import {
   // Utils
   BaseRouter,
   BrowserProfileService,
+  // Tools
+  BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
   ChatService,
@@ -42,11 +44,12 @@ import {
   createGeminiRouter,
   createModelRouter,
   createProxyRouter,
+  createRemoteAccessRouter,
   createSetupRouter,
   // Middleware
   createSubdomainResolver,
+  createSubscriptionRouter,
   createSystemRouter,
-  createRemoteAccessRouter,
   createTerminalProfileRouter,
   createUserOAuthRouter,
   createUserRouter,
@@ -56,8 +59,6 @@ import {
   DynamicClientRegistry,
   // Services
   OAuthCredentialService,
-  // Tools
-  BrowserProvider,
   OAuthManager,
   // LLM
   OllamaInstaller,
@@ -66,9 +67,11 @@ import {
   RemoteAccessService,
   setupCSRFMiddleware,
   StorageManager,
+  SubscriptionService,
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
+  UserInformationService,
   UserToolsService,
   VMProfileService,
   VMService
@@ -287,6 +290,10 @@ async function initializeServices() {
       const storageManager = new StorageManager();
       container.registerInstance('StorageManager', storageManager);
 
+      // Also register as StorageInterface for services that expect the interface
+      container.registerInstance('StorageInterface', storageManager);
+      console.log('✅ StorageManager and StorageInterface registered');
+
       // Initialize and register BrowserService (depends on StorageManager)
       const browserService = container.resolve(BrowserService);
       container.registerInstance('BrowserService', browserService);
@@ -376,6 +383,18 @@ async function initializeServices() {
       await oauthProvider.initialize();
       container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
       console.log('✅ OAuth provider registered as singleton');
+
+      // StorageInterface already registered above with StorageManager
+
+      // Initialize and register UserInformationService (required by SubscriptionService)
+      const userInformationService = container.resolve(UserInformationService);
+      container.registerInstance('UserInformationService', userInformationService);
+      console.log('✅ User information service initialized');
+
+      // Initialize and register SubscriptionService (depends on UserInformationService)
+      const subscriptionService = container.resolve(SubscriptionService);
+      container.registerInstance('SubscriptionService', subscriptionService);
+      console.log('✅ Subscription service initialized');
 
       // Tunnel integration services removed - using TryCloudflareService directly
 
@@ -562,32 +581,32 @@ async function initializeServices() {
       });
 
       // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
-      expressApp.use('/', (req: any, res: any, next: any) => {
-        const agentId = req.resolvedAgent?.agentId;
+      // expressApp.use('/', (req: any, res: any, next: any) => {
+      //   const agentId = req.resolvedAgent?.agentId;
 
-        // Allow system routes to pass through without agent resolution
-        const systemRoutes = ['/oauth', '/system', '/setup', '/chats', '/models', '/proxy', '/user', '/browser-profiles', '/terminals', '/vms', '/vm-profiles', '/vm-installation', '/gemini'];
-        const isSystemRoute = systemRoutes.some(route => req.path.startsWith(route));
+      //   // Allow system routes to pass through without agent resolution
+      //   const systemRoutes = ['/oauth', '/system', '/setup', '/chats', '/models', '/proxy', '/user', '/browser-profiles', '/terminals', '/vms', '/vm-profiles', '/vm-installation', '/gemini'];
+      //   const isSystemRoute = systemRoutes.some(route => req.path.startsWith(route));
 
-        if (!agentId && !isSystemRoute) {
-          console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} ${req.path}`);
-          return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
-        }
+      //   if (!agentId && !isSystemRoute) {
+      //     console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} ${req.path}`);
+      //     return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
+      //   }
 
-        if (!agentId) {
-          return next(); // Continue to system routes if no agent resolved
-        }
+      //   if (!agentId) {
+      //     return next(); // Continue to system routes if no agent resolved
+      //   }
 
-        console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
-        const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
-        if (handled) {
-          console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
-          return; // Request was handled by MCP router
-        }
+      //   console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
+      //   const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
+      //   if (handled) {
+      //     console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
+      //     return; // Request was handled by MCP router
+      //   }
 
-        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
-        res.status(404).json({ error: 'MCP endpoint not found' });
-      });
+      //   console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
+      //   res.status(404).json({ error: 'MCP endpoint not found' });
+      // });
 
       // Add robots.txt endpoint for subdomain privacy
       expressApp.get('/robots.txt', (req: any, res: any) => {
@@ -641,6 +660,14 @@ Disallow: /
         storageManager: storageManager,
       });
       console.log('✅ OAuth router created');
+
+      // Create subscription router
+      console.log('🔧 Creating subscription router...');
+      const subscriptionRouter = createSubscriptionRouter({
+        subscriptionService,
+        authenticatedUsers: (oauthRouter as any).authenticatedUsers || new Map(),
+      });
+      console.log('✅ Subscription router created');
 
       // Create and mount the chat router (depends on agentRouter)
       console.log('🔧 Creating chat router...');
@@ -1053,6 +1080,7 @@ Disallow: /
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
+      validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/chats', chatRouter, 'Chat');
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');

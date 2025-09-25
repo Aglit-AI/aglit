@@ -2,16 +2,19 @@ import React, { useState } from 'react';
 
 import { X, Crown, Building, Check, Star } from 'lucide-react';
 
-import { Plan } from '@aglit-ai/types';
+// Plan type as string literals
+type Plan = 'Pro' | 'Business' | 'Enterprise';
 import { UserTier } from '../../hooks/useUser';
 import { GradientButton } from './GradientButton';
 import api from '../../hooks/api';
 
 interface UpgradePlanDialogProps {
-  isOpen: boolean;
-  onClose: () => void;
   currentTier: UserTier;
   currentPlan?: Plan;
+  className?: string;
+  size?: 'sm' | 'md' | 'lg';
+  variant?: 'primary' | 'primary-light' | 'secondary';
+  children?: React.ReactNode;
 }
 
 interface PlanOption {
@@ -28,7 +31,7 @@ interface PlanOption {
 
 const planOptions: PlanOption[] = [
   {
-    id: Plan.Pro,
+    id: 'Pro',
     name: 'Pro Plan',
     tier: 'pro',
     price: '$10/month',
@@ -44,7 +47,7 @@ const planOptions: PlanOption[] = [
     gradient: 'from-blue-400 to-indigo-500'
   },
   {
-    id: Plan.Business,
+    id: 'Business',
     name: 'Business Plan',
     tier: 'business',
     price: '$20/month',
@@ -62,7 +65,7 @@ const planOptions: PlanOption[] = [
     isPopular: true
   },
   {
-    id: Plan.Enterprise,
+    id: 'Enterprise',
     name: 'Enterprise Plan',
     tier: 'enterprise',
     price: '$100/month',
@@ -82,12 +85,31 @@ const planOptions: PlanOption[] = [
 ];
 
 export function UpgradePlanDialog({
-  isOpen,
-  onClose,
   currentTier,
-  currentPlan
+  currentPlan,
+  className = '',
+  size = 'md',
+  variant = 'primary',
+  children
 }: UpgradePlanDialogProps) {
-  if (!isOpen) return null;
+  const [isOpen, setIsOpen] = useState(false);
+
+  const openDialog = () => setIsOpen(true);
+  const closeDialog = () => setIsOpen(false);
+
+  if (!isOpen) {
+    return (
+      <GradientButton
+        variant={variant}
+        size={size}
+        className={className}
+        onClick={openDialog}
+      >
+        <Crown className="h-4 w-4" />
+        {children || 'Upgrade Plan'}
+      </GradientButton>
+    );
+  }
 
   const availablePlans = planOptions.filter(plan => {
     // Only show plans that are upgrades from current tier
@@ -100,7 +122,7 @@ export function UpgradePlanDialog({
   const canUpgradeTo = (plan: PlanOption) => {
     if (!currentPlan) return true;
 
-    const planHierarchy = [Plan.Pro, Plan.Business, Plan.Enterprise];
+    const planHierarchy = ['Pro', 'Business', 'Enterprise'];
     const currentIndex = planHierarchy.indexOf(currentPlan);
     const targetIndex = planHierarchy.indexOf(plan.id);
 
@@ -121,7 +143,7 @@ export function UpgradePlanDialog({
             </p>
           </div>
           <button
-            onClick={onClose}
+            onClick={closeDialog}
             className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
           >
             <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
@@ -195,7 +217,7 @@ export function UpgradePlanDialog({
                           if (response.url) {
                             // Open Stripe checkout in new window
                             window.open(response.url, '_blank');
-                            onClose();
+                            closeDialog();
                           } else {
                             console.error('No checkout URL returned:', response);
                           }
@@ -221,7 +243,7 @@ export function UpgradePlanDialog({
               All plans include 30-day money-back guarantee. No setup fees.
             </div>
             <button
-              onClick={onClose}
+              onClick={closeDialog}
               className="text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
             >
               Cancel
@@ -230,5 +252,69 @@ export function UpgradePlanDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+// Export just the upgrade button without dialog for use in other components
+export function UpgradeButton({
+  currentTier,
+  className = '',
+  size = 'md',
+  variant = 'primary',
+  children
+}: Omit<UpgradePlanDialogProps, 'currentPlan'>) {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <>
+      <GradientButton
+        variant={variant}
+        size={size}
+        className={className}
+        onClick={() => setIsOpen(true)}
+      >
+        <Crown className="h-4 w-4" />
+        {children || 'Upgrade Plan'}
+      </GradientButton>
+
+      <UpgradePlanDialog
+        currentTier={currentTier}
+        className=""
+        size="md"
+        variant="primary"
+      >
+        {/* Hidden - dialog will be shown programmatically */}
+      </UpgradePlanDialog>
+
+      {/* Dialog overlay when opened */}
+      {isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
+          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            {/* Reuse the dialog content from UpgradePlanDialog but with manual control */}
+            <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+                  Upgrade Your Plan
+                </h2>
+                <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                  Choose the plan that best fits your needs
+                </p>
+              </div>
+              <button
+                onClick={() => setIsOpen(false)}
+                className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              >
+                <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
+              </button>
+            </div>
+            <div className="p-6">
+              <p className="text-center text-gray-600 dark:text-gray-400">
+                Upgrade dialog content will be implemented here
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

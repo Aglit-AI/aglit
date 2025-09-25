@@ -2,21 +2,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { BarChart3, Clock, Edit2, Globe, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
+import { BarChart3, Building, Check, Clock, Edit2, Globe, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
-import { SecureRemoteModal } from '../components/agents/SecureRemoteModal';
-import { UpgradePrompt } from '../components/agents/UpgradePrompt';
+import { SecureRemoteModal } from './agent/components/SecureRemoteModal';
 import { ActionConfig, DetailHeader, TabConfig } from '../components/layouts';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
 import { GradientButton } from '../components/universal/GradientButton';
+import { UpgradePlanDialog } from '../components/universal/UpgradePlanDialog';
 import { API_CONFIG } from '../config/api';
 import api from '../hooks/api';
 import { useAgents, useCreateAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
 import { useGemini } from '../hooks/useGemini';
+import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import {
   canAccessOrgAgents,
   canAccessPersonalAgents,
@@ -28,16 +29,16 @@ import {
   useGetUserTools,
   useUserContext,
 } from '../hooks/useUser';
-import { AgentScope, useAgentStore } from '../stores/agentStore';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
+import { AgentScope, useAgentStore } from '../stores/agentStore';
 import { useAgentUiStore } from '../stores/agentUiStore';
 import { MCPTool } from '../types/toolTypes';
-import { ApiKeysTab } from './AgentsPage/components/tabs/ApiKeysTab';
-import { DetailsTab } from './AgentsPage/components/tabs/DetailsTab';
-import { EvaluationTab } from './AgentsPage/components/tabs/EvaluationTab';
-import { SecurityTab } from './AgentsPage/components/tabs/SecurityTab';
-import { ToolsTab } from './AgentsPage/components/tabs/ToolsTab';
-import { VersionsTab } from './AgentsPage/components/tabs/VersionsTab';
+import { ApiKeysTab } from './agent/components/tabs/ApiKeysTab';
+import { DetailsTab } from './agent/components/tabs/DetailsTab';
+import { EvaluationTab } from './agent/components/tabs/EvaluationTab';
+import { SecurityTab } from './agent/components/tabs/SecurityTab';
+import { ToolsTab } from './agent/components/tabs/ToolsTab';
+import { VersionsTab } from './agent/components/tabs/VersionsTab';
 
 type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 
@@ -48,6 +49,70 @@ type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
 // Note: Default agents are now identified by the isDefault property and cannot be edited or deleted
 
 // Company configuration for Local Test modal
+// Memoized Agent Card Component for performance
+const MemoizedAgentCard = React.memo(({ agent, isSelected, onSelect }: {
+  agent: any;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+}) => (
+  <div key={agent.id}>
+    <div
+      data-agent-id={agent.id}
+      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+        isSelected
+          ? 'sidebar-selected text-white shadow-lg'
+          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+      }`}
+      onClick={() => onSelect(agent.id)}
+    >
+      <div className="flex items-start gap-3 relative">
+        {/* Online Status Indicator - Fixed top-right */}
+        <div className="absolute top-0 right-0">
+          <AgentStatusIndicator agentId={agent.id} size="sm" />
+        </div>
+
+        {/* Agent Avatar */}
+        <div
+          className={`p-2 rounded-lg ${
+            isSelected
+              ? 'bg-white/15 text-white'
+              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+          }`}
+        >
+          {agent.picture ? (
+            <img
+              src={agent.picture}
+              alt={agent.name}
+              className="w-6 h-6 rounded object-cover"
+            />
+          ) : (
+            <div className="w-6 h-6 flex items-center justify-center font-semibold text-xs">
+              {agent.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+        </div>
+
+        {/* Agent Content */}
+        <div className="flex-1 min-w-0 pr-6">
+          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+            {agent.name}
+          </div>
+          {agent.shortDescription && (
+            <div
+              className={`text-xs leading-relaxed line-clamp-2 ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+              }`}
+              title={agent.shortDescription}
+            >
+              {agent.shortDescription || 'No description available'}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  </div>
+));
+
 const COMPANY_CONFIGS = {
   anthropic: {
     id: 'anthropic',
@@ -218,6 +283,14 @@ export function AgentsPage() {
     if (activeAgentTab === 'organization') return hasFullOrgAccess(subscription);
     return false;
   }, [activeAgentTab, subscription]);
+
+  // Infinite scroll for agents list
+  const { visibleItems: visibleAgents, hasMoreItems, containerRef } = useInfiniteScroll(filteredAgents, {
+    itemsPerPage: 30,
+    threshold: 150,
+    enabled: filteredAgents.length > 30 // Only enable for larger lists
+  });
+
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
   const currentAgentStatus = useAgentStatusStore(state =>
@@ -840,12 +913,13 @@ export function AgentsPage() {
       icon: <Clock size={16} />,
       component: VersionsTab
     },
-    {
-      id: 'evaluation',
-      label: 'Evaluation',
-      icon: <BarChart3 size={16} />,
-      component: EvaluationTab
-    }
+    // Evaluation tab temporarily hidden
+    // {
+    //   id: 'evaluation',
+    //   label: 'Evaluation',
+    //   icon: <BarChart3 size={16} />,
+    //   component: EvaluationTab
+    // }
   ];
 
   return (
@@ -910,7 +984,7 @@ export function AgentsPage() {
         </div>
 
         {/* Agent Scope Pills */}
-        <div className="px-4 pb-6">
+        <div className="px-4">
           <div className="overflow-x-auto">
             <div className="flex items-center gap-2 min-w-max">
               {agentScopePills.map(pill => {
@@ -946,86 +1020,109 @@ export function AgentsPage() {
         </div>
 
         {/* Tab Content */}
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="mt-3 flex-1 min-h-0 flex flex-col">
           {hasFullTabAccess ? (
             <>
               {/* Agents List */}
-              <div className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4">
-                {filteredAgents.map(agent => {
+              <div ref={containerRef} className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4">
+                {visibleAgents.map(agent => {
                   const isSelected = currentAgentId === agent.id;
                   return (
-                    <div key={agent.id}>
-                      <div
-                        data-agent-id={agent.id}
-                        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-                          isSelected
-                            ? 'sidebar-selected text-white shadow-lg'
-                            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-                        }`}
-                        onClick={() => setCurrentAgent(agent.id)}
-                      >
-                        <div className="flex items-start gap-3 relative">
-                          {/* Online Status Indicator - Fixed top-right */}
-                          <div className="absolute top-0 right-0">
-                            <AgentStatusIndicator agentId={agent.id} size="sm" />
-                          </div>
-
-                          {/* Agent Avatar */}
-                          <div
-                            className={`p-2 rounded-lg ${
-                              isSelected
-                                ? 'bg-white/15 text-white'
-                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-                            }`}
-                          >
-                            {agent.picture ? (
-                              <img
-                                src={agent.picture}
-                                alt={agent.name}
-                                className="w-6 h-6 rounded object-cover"
-                              />
-                            ) : (
-                              <div className="w-6 h-6 flex items-center justify-center font-semibold text-xs">
-                                {agent.name.charAt(0).toUpperCase()}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Agent Content */}
-                          <div className="flex-1 min-w-0 pr-6">
-                            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-                              {agent.name}
-                            </div>
-                            {agent.shortDescription && (
-                              <div
-                                className={`text-xs leading-relaxed line-clamp-2 ${
-                                  isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-                                }`}
-                                title={agent.shortDescription}
-                              >
-                                {agent.shortDescription || 'No description available'}
-                              </div>
-                            )}
-
-
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    <MemoizedAgentCard
+                      key={agent.id}
+                      agent={agent}
+                      isSelected={isSelected}
+                      onSelect={setCurrentAgent}
+                    />
                   );
                 })}
+                {hasMoreItems && (
+                  <div className="flex justify-center py-4">
+                    <div className="animate-pulse text-xs text-neutral-500 dark:text-neutral-400">
+                      Loading more agents...
+                    </div>
+                  </div>
+                )}
                 {filteredAgents.length === 0 && (
                   <div className="text-xs text-warm-600 px-4">No {activeAgentTab} agents yet</div>
                 )}
               </div>
             </>
           ) : (
-            /* Upgrade Prompt for restricted tabs */
-            <UpgradePrompt
-              targetFeature={activeAgentTab as 'personal' | 'team' | 'organization'}
-              currentTier={subscription.tier}
-              className="px-4"
-            />
+            /* Enhanced Upgrade Dialog for restricted tabs */
+            <div className="flex-1 flex flex-col items-center justify-center p-8">
+              <div className="text-center max-w-md">
+                <div className="flex items-center justify-center gap-2 mb-4">
+                  <div className="text-blue-600 dark:text-blue-400">
+                    {activeAgentTab === 'personal' ? (
+                      <Users className="h-5 w-5" />
+                    ) : activeAgentTab === 'team' ? (
+                      <Building className="h-5 w-5" />
+                    ) : (
+                      <Building className="h-5 w-5" />
+                    )}
+                  </div>
+                  <h3 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
+                    {activeAgentTab === 'personal'
+                      ? 'Personal Agents'
+                      : activeAgentTab === 'team'
+                      ? 'Team Agents'
+                      : 'Organization Agents'}
+                  </h3>
+                </div>
+
+                <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
+                  {activeAgentTab === 'personal'
+                    ? 'Create public agents accessible by external LLMs and share your AI workflows with the community.'
+                    : activeAgentTab === 'team'
+                    ? 'Collaborate with your team and share agents across your organization with advanced controls.'
+                    : 'Enterprise-wide agent governance with organization-level access controls and centralized management.'}
+                </p>
+
+                <div className="mb-8">
+                  <ul className="space-y-3 text-left">
+                    {(activeAgentTab === 'personal' ? [
+                      'Create public agents accessible by external LLMs',
+                      'Share your AI workflows with the community',
+                      'Cross-device agent synchronization',
+                      'Enhanced agent discoverability',
+                      'Community collaboration features'
+                    ] : activeAgentTab === 'team' ? [
+                      'Team agent collaboration and sharing',
+                      'Centralized team workspace',
+                      'Advanced permission controls',
+                      'Team productivity analytics',
+                      'Business-grade security & compliance'
+                    ] : [
+                      'Enterprise-wide agent governance',
+                      'Organization-level access controls',
+                      'Centralized management dashboard',
+                      'Custom deployment & integration',
+                      'Premium support & SLA guarantees'
+                    ]).map((feature, index) => (
+                      <li
+                        key={index}
+                        className="flex items-center gap-3 text-sm text-neutral-700 dark:text-neutral-300"
+                      >
+                        <div className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-900/20 flex items-center justify-center">
+                          <Check className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+                        </div>
+                        {feature}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <UpgradePlanDialog
+                  currentTier={subscription.tier}
+                  size="lg"
+                  variant="primary-light"
+                  className="w-full shine-button"
+                >
+                  Upgrade Plan
+                </UpgradePlanDialog>
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -1064,21 +1161,29 @@ export function AgentsPage() {
               actions={actions}
             />
 
-            <AgentTabs
-              agent={current}
-              activeTab={activeTab}
-              setActiveTab={setActiveTab}
-              allTools={enhancedTools}
-              toolsLoading={toolsLoading}
-              toolsError={toolsError}
-              selectedTools={selected}
-              toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
-              onToggleTool={handleToggle}
-              onToolContextChange={handleToolContextChange}
-              onTestTool={handleTestTool}
-              handleSave={handleSave}
-              handleRevert={handleRevert}
-              saveStatus={saveStatus}
+            {agentLoading ? (
+              <div className="flex-1 flex items-center justify-center">
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-600 mx-auto mb-4"></div>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400">Loading agent details...</p>
+                </div>
+              </div>
+            ) : (
+              <AgentTabs
+                agent={current}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+                allTools={enhancedTools}
+                toolsLoading={toolsLoading}
+                toolsError={toolsError}
+                selectedTools={selected}
+                toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
+                onToggleTool={handleToggle}
+                onToolContextChange={handleToolContextChange}
+                onTestTool={handleTestTool}
+                handleSave={handleSave}
+                handleRevert={handleRevert}
+                saveStatus={saveStatus}
               onSystemPromptChange={systemPrompt =>
                 useAgentStore.getState().setAgentSystemPrompt(current.id, systemPrompt)
               }
@@ -1096,6 +1201,7 @@ export function AgentsPage() {
               securitySaveStatus={securitySaveStatus}
               isDevMode={isDevMode}
             />
+            )}
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center">

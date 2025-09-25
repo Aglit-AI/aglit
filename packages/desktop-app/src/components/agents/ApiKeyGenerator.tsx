@@ -1,0 +1,364 @@
+import { AlertTriangle, Copy, Key, Plus } from 'lucide-react';
+import { useState } from 'react';
+import api from '../../hooks/api';
+
+interface ApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
+interface ApiKeyGeneratorProps {
+  agentId: string;
+  defaultKeyName?: string;
+  placeholder?: string;
+  variant?: 'full' | 'inline' | 'compact';
+  showFullForm?: boolean;
+  autoGenerateName?: boolean;
+  onKeyGenerated?: (apiKey: ApiKey) => void;
+  onError?: (error: string) => void;
+  className?: string;
+}
+
+export function ApiKeyGenerator({
+  agentId,
+  defaultKeyName,
+  placeholder = "Enter a name for this key (e.g., 'Production App', 'Mobile Client')",
+  variant = 'full',
+  showFullForm = true,
+  autoGenerateName = false,
+  onKeyGenerated,
+  onError,
+  className = ''
+}: ApiKeyGeneratorProps) {
+  const [keyName, setKeyName] = useState(defaultKeyName || '');
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [generatedKey, setGeneratedKey] = useState<ApiKey | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const generateApiKey = async () => {
+    const finalKeyName = autoGenerateName && !keyName.trim()
+      ? `API Key - ${new Date().toLocaleDateString()}`
+      : keyName.trim();
+
+    if (!finalKeyName) {
+      const errorMsg = 'Please enter a name for the API key';
+      setError(errorMsg);
+      onError?.(errorMsg);
+      return;
+    }
+
+    try {
+      setGenerating(true);
+      setError(null);
+
+      const response = await api.call({
+        method: 'POST',
+        path: `/agents/${agentId}/api-keys`,
+        body: { name: finalKeyName }
+      });
+
+      const newKey = response.data || response;
+
+      // Validate response structure
+      if (!newKey || !newKey.id || !newKey.key) {
+        console.error('Invalid API key response:', response);
+        throw new Error('Invalid response from server');
+      }
+
+      setGeneratedKey(newKey);
+      setKeyName('');
+
+      // Auto-copy to clipboard
+      await copyToClipboard(newKey.key);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+
+      // Notify parent component
+      onKeyGenerated?.(newKey);
+
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : 'Failed to generate API key';
+      setError(errorMsg);
+      onError?.(errorMsg);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      console.error('Failed to copy to clipboard:', err);
+      return false;
+    }
+  };
+
+  const handleCopyKey = async (key: string) => {
+    const success = await copyToClipboard(key);
+    if (success) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const dismissGeneratedKey = () => {
+    setGeneratedKey(null);
+    setCopied(false);
+  };
+
+  // Compact variant for inline use (like in SecureRemoteModal)
+  if (variant === 'compact') {
+    return (
+      <div className={className}>
+        {!generatedKey ? (
+          <button
+            onClick={generateApiKey}
+            disabled={generating}
+            className="flex items-center gap-1 px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
+          >
+            <Key className="h-3 w-3" />
+            {generating ? 'Generating...' : 'Generate API Key'}
+          </button>
+        ) : (
+          <div className="space-y-2">
+            <div className="p-3 bg-green-50 rounded-lg border border-green-200">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center space-x-2">
+                  <Key className="h-4 w-4 text-green-600" />
+                  <span className="text-sm font-medium text-green-900">
+                    Generated API Key
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => handleCopyKey(generatedKey.key)}
+                    className="px-2 py-1 text-xs bg-green-100 text-green-700 rounded hover:opacity-80 transition-colors"
+                    title="Copy API Key"
+                  >
+                    <Copy className="h-3 w-3 inline mr-1" />
+                    {copied ? 'Copied!' : 'Copy'}
+                  </button>
+                  <button
+                    onClick={dismissGeneratedKey}
+                    className="px-2 py-1 text-xs bg-gray-100 text-gray-700 rounded hover:opacity-80 transition-colors"
+                    title="Dismiss"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <div
+                className="px-3 py-2 rounded font-mono text-sm cursor-pointer hover:opacity-80 transition-colors bg-green-100 text-green-800"
+                onClick={() => handleCopyKey(generatedKey.key)}
+                title="Click to copy API key"
+              >
+                {generatedKey.key}
+              </div>
+              <p className="text-xs text-green-600 mt-2">
+                <strong>Important:</strong> This API key will only be shown once. Copy and store it securely.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Inline variant for smaller forms
+  if (variant === 'inline') {
+    return (
+      <div className={className}>
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-3">
+            <div className="flex items-center gap-2 text-red-800">
+              <AlertTriangle size={16} />
+              <span className="font-medium">Error</span>
+            </div>
+            <p className="text-red-700 mt-1 text-sm">{error}</p>
+          </div>
+        )}
+
+        {showFullForm && !generatedKey && (
+          <div className="flex gap-2 mb-3">
+            <input
+              type="text"
+              placeholder={placeholder}
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && generateApiKey()}
+              className="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-white text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+            />
+            <button
+              onClick={generateApiKey}
+              disabled={(!keyName.trim() && !autoGenerateName) || generating}
+              className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              <Plus size={16} />
+              {generating ? 'Generating...' : 'Generate'}
+            </button>
+          </div>
+        )}
+
+        {!showFullForm && !generatedKey && (
+          <button
+            onClick={generateApiKey}
+            disabled={generating}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50"
+          >
+            <Key size={16} />
+            {generating ? 'Generating...' : 'Generate API Key'}
+          </button>
+        )}
+
+        {generatedKey && (
+          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center space-x-2">
+                <Key className="h-4 w-4 text-green-600" />
+                <span className="text-sm font-medium text-green-900">
+                  API Key Generated: {generatedKey.name}
+                </span>
+              </div>
+              <button
+                onClick={dismissGeneratedKey}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex items-center gap-2 mb-2">
+              <code className="bg-green-100 px-2 py-1 rounded text-sm font-mono text-green-800 flex-1">
+                {generatedKey.key}
+              </code>
+              <button
+                onClick={() => handleCopyKey(generatedKey.key)}
+                className="p-1 text-green-600 hover:text-green-800"
+                title="Copy to clipboard"
+              >
+                <Copy size={16} />
+              </button>
+              {copied && (
+                <span className="text-xs text-green-600">Copied!</span>
+              )}
+            </div>
+            <p className="text-xs text-green-600">
+              <strong>Important:</strong> This key will only be shown once. Copy and store it securely.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Full variant for complete forms (like in ApiKeysPanel)
+  return (
+    <div className={className}>
+      {error && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+          <div className="flex items-center gap-2 text-red-800">
+            <AlertTriangle size={16} />
+            <span className="font-medium">Error</span>
+          </div>
+          <p className="text-red-700 mt-1">{error}</p>
+        </div>
+      )}
+
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Key className="text-blue-500" size={20} />
+          <h3 className="text-sm font-medium text-gray-900">
+            Generate New API Key
+          </h3>
+        </div>
+
+        {!generatedKey && (
+          <>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder={placeholder}
+                value={keyName}
+                onChange={(e) => setKeyName(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && generateApiKey()}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-md bg-white text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <button
+                onClick={generateApiKey}
+                disabled={(!keyName.trim() && !autoGenerateName) || generating}
+                className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                <Plus size={16} />
+                {generating ? 'Generating...' : 'Generate'}
+              </button>
+            </div>
+
+            <div className="text-sm text-amber-600 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
+                <div>
+                  <strong>Important:</strong> API keys are only shown in full when first created. After that, they are permanently truncated for security. Make sure to copy and store them securely when generated.
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {generatedKey && (
+          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center space-x-2">
+                <Key className="h-5 w-5 text-green-600" />
+                <span className="text-lg font-medium text-green-900">
+                  API Key Generated Successfully
+                </span>
+              </div>
+              <button
+                onClick={dismissGeneratedKey}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-sm font-medium text-green-800">Name:</label>
+                <p className="text-green-700">{generatedKey.name}</p>
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-green-800">API Key:</label>
+                <div className="flex items-center gap-2 mt-1">
+                  <code className="bg-green-100 px-3 py-2 rounded font-mono text-sm text-green-800 flex-1">
+                    {generatedKey.key}
+                  </code>
+                  <button
+                    onClick={() => handleCopyKey(generatedKey.key)}
+                    className="px-3 py-2 bg-green-600 text-white rounded hover:bg-green-700 flex items-center gap-1"
+                    title="Copy to clipboard"
+                  >
+                    <Copy size={16} />
+                    {copied ? 'Copied!' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <p className="text-sm text-amber-800">
+                <strong>Security Notice:</strong> This API key will only be displayed once for security reasons.
+                Make sure to copy it now and store it in a secure location. You won't be able to view the full key again.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

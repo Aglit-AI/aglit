@@ -14,11 +14,21 @@ interface UserOAuthSession {
   createdAt: Date;
 }
 
+interface AuthenticatedUserSession {
+  user: any;
+  accessToken?: string;
+  refreshToken?: string;
+  sessionId: string;
+  createdAt: Date;
+  expiresAt: Date;
+  lastActivity: Date;
+}
+
 @injectable()
 export class UserOAuthRouter {
   private googleAuth: GoogleAuthProvider;
   private sessions = new Map<string, UserOAuthSession>();
-  private authenticatedUsers = new Map<string, any>(); // In-memory user sessions
+  private authenticatedUsers = new Map<string, AuthenticatedUserSession>(); // Enhanced user sessions with expiration
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager
@@ -29,6 +39,90 @@ export class UserOAuthRouter {
       process.env.GOOGLE_CLIENT_SECRET || '',
       process.env.GOOGLE_REDIRECT_URI || 'http://localhost:49117/oauth/google/callback'
     );
+
+    // Set up periodic cleanup of expired sessions (every 15 minutes)
+    setInterval(() => this.cleanupExpiredSessions(), 15 * 60 * 1000);
+  }
+
+  /**
+   * Clean up expired user sessions
+   */
+  private cleanupExpiredSessions() {
+    const now = new Date();
+    const expiredSessions: string[] = [];
+
+    for (const [sessionId, session] of this.authenticatedUsers) {
+      if (session.expiresAt <= now) {
+        expiredSessions.push(sessionId);
+      }
+    }
+
+    if (expiredSessions.length > 0) {
+      console.log(`🧹 [UserOAuth] Cleaning up ${expiredSessions.length} expired sessions`);
+      for (const sessionId of expiredSessions) {
+        this.authenticatedUsers.delete(sessionId);
+      }
+    }
+  }
+
+  /**
+   * Check if session needs refresh (within 5 minutes of expiry)
+   */
+  private async refreshSessionIfNeeded(session: AuthenticatedUserSession): Promise<AuthenticatedUserSession> {
+    const now = new Date();
+    const fiveMinutesFromNow = new Date(now.getTime() + 5 * 60 * 1000);
+
+    // If session expires within 5 minutes, try to refresh
+    if (session.expiresAt <= fiveMinutesFromNow && session.refreshToken) {
+      console.log('🔄 [UserOAuth] Session expiring soon, attempting refresh...');
+
+      try {
+        // Attempt to refresh the access token using Google API
+        const refreshResponse = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            client_id: process.env.GOOGLE_CLIENT_ID || '',
+            client_secret: process.env.GOOGLE_CLIENT_SECRET || '',
+            refresh_token: session.refreshToken,
+            grant_type: 'refresh_token',
+          }),
+        });
+
+        if (refreshResponse.ok) {
+          const tokenData = await refreshResponse.json();
+
+          // Update session with new token and extended expiry
+          const updatedSession: AuthenticatedUserSession = {
+            ...session,
+            accessToken: tokenData.access_token,
+            expiresAt: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000), // Default 1 hour
+            lastActivity: now,
+          };
+
+          // Update in memory
+          this.authenticatedUsers.set(session.sessionId, updatedSession);
+
+          // Persist new access token
+          if (tokenData.access_token) {
+            await this.persistAccessToken(tokenData.access_token, session.user);
+          }
+
+          console.log('✅ [UserOAuth] Session refreshed successfully');
+          return updatedSession;
+        } else {
+          console.error('❌ [UserOAuth] Token refresh failed:', await refreshResponse.text());
+        }
+      } catch (error) {
+        console.error('❌ [UserOAuth] Token refresh error:', error);
+      }
+    }
+
+    // Update last activity regardless
+    session.lastActivity = now;
+    return session;
   }
 
   /**
@@ -112,9 +206,22 @@ export class UserOAuthRouter {
         console.warn('⚠️ [UserOAuth] No access token returned from Cloudflare Worker');
       }
 
-      // Create session
+      // Create enhanced session with expiration tracking
       const sessionId = Math.random().toString(36).substring(7);
-      this.authenticatedUsers.set(sessionId, user);
+      const now = new Date();
+      const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
+
+      const userSession: AuthenticatedUserSession = {
+        user,
+        accessToken: accessToken,
+        sessionId,
+        createdAt: now,
+        expiresAt: sessionExpiry,
+        lastActivity: now,
+        // Note: refreshToken would come from Google OAuth response if available
+      };
+
+      this.authenticatedUsers.set(sessionId, userSession);
 
       // Set session cookie
       res.cookie('session_id', sessionId, {
@@ -349,33 +456,49 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Get current authenticated user
+   * Get current authenticated user with automatic session refresh
    */
   private async getCurrentUser(req: Request, res: Response) {
     try {
       // For IPC calls, there might not be cookies, so we'll check for the most recent authenticated user
       const sessionId = req.cookies?.session_id;
-      let user = null;
+      let userSession: AuthenticatedUserSession | null = null;
 
       if (sessionId) {
         // REST call with cookie
-        user = this.authenticatedUsers.get(sessionId);
-        console.log('🔐 [UserOAuth] Checking auth via cookie session:', { sessionId: sessionId.substring(0, 5) + '...', found: !!user });
+        userSession = this.authenticatedUsers.get(sessionId) || null;
+        console.log('🔐 [UserOAuth] Checking auth via cookie session:', { sessionId: sessionId.substring(0, 5) + '...', found: !!userSession });
       }
 
-      if (!user && this.authenticatedUsers.size > 0) {
+      if (!userSession && this.authenticatedUsers.size > 0) {
         // IPC call without cookie - return the most recent user (assumes single-user desktop app)
-        const users = Array.from(this.authenticatedUsers.values());
-        user = users[users.length - 1]; // Get the most recent user
-        console.log('🔐 [UserOAuth] Using most recent authenticated user for IPC call:', user?.email);
+        const sessions = Array.from(this.authenticatedUsers.values());
+        userSession = sessions[sessions.length - 1]; // Get the most recent user session
+        console.log('🔐 [UserOAuth] Using most recent authenticated user for IPC call:', userSession?.user?.email);
       }
 
-      if (!user) {
+      if (!userSession) {
         console.log('🔐 [UserOAuth] No authenticated user found');
         return res.status(401).json({ error: 'Not authenticated' });
       }
 
-      res.json({ user });
+      // Check if session is expired
+      const now = new Date();
+      if (userSession.expiresAt <= now) {
+        console.log('🔐 [UserOAuth] Session expired, removing from memory');
+        this.authenticatedUsers.delete(userSession.sessionId);
+        return res.status(401).json({ error: 'Session expired' });
+      }
+
+      // Check if session needs refresh and attempt it
+      try {
+        userSession = await this.refreshSessionIfNeeded(userSession);
+      } catch (error) {
+        console.error('❌ [UserOAuth] Session refresh failed:', error);
+        // Continue with existing session if refresh fails
+      }
+
+      res.json({ user: userSession.user });
     } catch (error) {
       console.error('Get current user error:', error);
       res.status(500).json({ error: 'Failed to get user information' });
@@ -390,7 +513,24 @@ export class UserOAuthRouter {
       const sessionId = req.cookies?.session_id;
 
       if (sessionId) {
+        const userSession = this.authenticatedUsers.get(sessionId);
+        if (userSession?.refreshToken) {
+          // Optionally revoke the refresh token from Google
+          try {
+            await fetch(`https://oauth2.googleapis.com/revoke?token=${userSession.refreshToken}`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+            });
+            console.log('🔄 [UserOAuth] Refresh token revoked from Google');
+          } catch (error) {
+            console.warn('⚠️ [UserOAuth] Failed to revoke refresh token:', error);
+          }
+        }
+
         this.authenticatedUsers.delete(sessionId);
+        console.log('🔐 [UserOAuth] User session logged out:', { sessionId: sessionId.substring(0, 5) + '...' });
       }
 
       res.clearCookie('session_id');
