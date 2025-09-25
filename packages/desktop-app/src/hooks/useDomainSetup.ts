@@ -85,10 +85,10 @@ export function useDomainSetup(agentId?: string) {
         statusMessage: 'Configuring agent for remote access...',
       }));
 
-      // Use the modern unified API endpoint
+      // Use the new remote access API endpoint
       const data = await api.call({
         method: 'POST',
-        path: '/system/configure-agent-remote',
+        path: '/remote-access/configure',
         body: { agentId }
       });
 
@@ -157,7 +157,7 @@ export function useDomainSetup(agentId?: string) {
 
       const data = await api.call<{ success: boolean; message?: string }>({
         method: 'POST',
-        path: '/system/unpublish-agent',
+        path: '/remote-access/unpublish',
         body: { agentId }
       });
 

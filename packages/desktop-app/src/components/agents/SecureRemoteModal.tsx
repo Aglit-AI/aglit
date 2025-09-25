@@ -1,11 +1,12 @@
 import { AlertCircle, Check, Code, Copy, ExternalLink, Globe, Loader2, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { useAgentRemoteStatus } from '../../hooks/useAgentRemoteStatus';
+import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useUserContext } from '../../hooks/useUser';
 import { AgentConfig } from '../../shared/types/agent-types';
 import { useAgentStore } from '../../stores/agentStore';
+import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
@@ -27,11 +28,34 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
   const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
+  const [pollingTempUrl, setPollingTempUrl] = useState(false);
 
   // Get user subscription info to determine if they should see trycloudflare URL or permanent domain
   const { subscription } = useUserContext();
 
-  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, trycloudflareUrl, startMonitoring, stopMonitoring } = useAgentRemoteStatus(agent?.id || '');
+  // Get agent status from store
+  const agentStatus = useAgentStatusStore(state =>
+    agent?.id ? state.getAgentStatus(agent.id) : null
+  );
+  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, trycloudflareUrl } = agentStatus || {
+    isOnline: false,
+    lastHeartbeat: null,
+    remoteAccessEnabled: false,
+    remoteAccessDomain: null,
+    trycloudflareUrl: null
+  };
+
+  // Replace the old startMonitoring/stopMonitoring functions with store operations
+  const startMonitoring = useCallback(() => {
+    if (agent?.id) {
+      useAgentStatusStore.getState().refreshAgent(agent.id);
+    }
+  }, [agent?.id]); // Remove agentStatusStore from deps - Zustand stores are stable
+
+  const stopMonitoring = useCallback(() => {
+    // No specific action needed - the store handles its own state
+  }, []);
+
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
     setupRemoteAccess,
@@ -43,6 +67,70 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
     error,
   } = useDomainSetup(agent?.id);
 
+  // Poll for temporary cloudflare URL
+  const pollForTempUrl = useCallback(async (agentId: string) => {
+    if (pollingTempUrl) return; // Already polling
+
+    setPollingTempUrl(true);
+    console.log(`🔄 [Modal] Starting polling for temp URL for agent: ${agentId}`);
+
+    const maxAttempts = 12; // 12 attempts = ~60 seconds (12 * 5sec)
+    let attempts = 0;
+
+    const poll = async (): Promise<void> => {
+      if (attempts >= maxAttempts) {
+        console.log(`⏰ [Modal] Polling timeout for agent: ${agentId}`);
+        setPollingTempUrl(false);
+        return;
+      }
+
+      attempts++;
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          trycloudflareUrl: string | null;
+          isActive: boolean;
+          tunnelStatus: string | null;
+          message: string;
+        }>({
+          method: 'GET',
+          path: `/remote-access/agent/${agentId}/temp-url`
+        });
+
+        if (response.success && response.trycloudflareUrl) {
+          console.log(`✅ [Modal] Got temp URL for ${agentId}: ${response.trycloudflareUrl}`);
+          // Force re-render by updating the status service hook
+          if (agentId) {
+            useAgentStatusStore.getState().refreshAgent(agentId);
+          }
+          setPollingTempUrl(false);
+
+          // Transition to success state for free tier users
+          setCurrentStep('success');
+          // Update agent store with remote access state (for free tier, we may not have remoteAccessResult)
+          if (agent) {
+            // For free users, we don't have a permanent domain, but we mark as enabled
+            setAgentRemoteAccess(agent.id, true, undefined, undefined);
+          }
+          onSuccess?.();
+          return;
+        }
+
+        console.log(`⏳ [Modal] Still waiting for temp URL... attempt ${attempts}/${maxAttempts}`);
+
+        // Continue polling
+        setTimeout(poll, 5000); // Wait 5 seconds before next attempt
+      } catch (error) {
+        console.error(`❌ [Modal] Error polling for temp URL:`, error);
+        setTimeout(poll, 5000); // Continue polling even on error
+      }
+    };
+
+    // Start polling
+    poll();
+  }, [pollingTempUrl, agent, setAgentRemoteAccess, onSuccess]);
+
   // Early return if agent is not provided
   if (!agent) {
     return null;
@@ -51,7 +139,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
   useEffect(() => {
     if (!isOpen) {
       resetDomainSetup();
-      stopMonitoring();
+      // No need to explicitly stop monitoring - store handles its own state
     } else {
       // Determine initial step based on remote access status from the separate store
       if (remoteAccessEnabled) {
@@ -64,12 +152,14 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
             publicKey: '', // We don't store public key, but it's not needed for display
           });
         }
-        startMonitoring();
+        if (agent?.id) {
+          useAgentStatusStore.getState().refreshAgent(agent.id);
+        }
       } else {
         setCurrentStep('confirm');
       }
     }
-  }, [isOpen, remoteAccessEnabled, remoteAccessDomain, resetDomainSetup, stopMonitoring, startMonitoring]);
+  }, [isOpen, remoteAccessEnabled, remoteAccessDomain, resetDomainSetup]);
 
   useEffect(() => {
     if (domainStatus === 'idle') {
@@ -82,14 +172,26 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
     }
 
     if (domainStatus === 'success') {
-      startMonitoring();
+      if (agent?.id) {
+        useAgentStatusStore.getState().refreshAgent(agent.id);
+      }
       const timer = setTimeout(() => {
-        setCurrentStep('success');
-        // Update agent store with remote access state
-        if (remoteAccessResult && agent) {
-          setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain, remoteAccessResult.publicKey);
+        // For free tier users, start polling but stay in setting-up state
+        if (subscription.tier === 'free') {
+          if (agent?.id) {
+            useAgentStatusStore.getState().refreshAgent(agent.id);
+          }
+          pollForTempUrl(agent.id);
+          // Stay in setting-up state - pollForTempUrl will change to success when done
+        } else {
+          // For paid tier users, go to success immediately
+          setCurrentStep('success');
+          // Update agent store with remote access state
+          if (remoteAccessResult && agent) {
+            setAgentRemoteAccess(agent.id, true, remoteAccessResult.domain, remoteAccessResult.publicKey);
+          }
+          onSuccess?.();
         }
-        onSuccess?.();
       }, 1000);
 
       return () => {
@@ -99,9 +201,9 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
 
     if (domainStatus === 'error') {
       setCurrentStep('error');
-      stopMonitoring();
+      // No longer need polling - store fetches fresh data when needed
     }
-  }, [domainStatus, onSuccess, startMonitoring, stopMonitoring, remoteAccessResult, agent, setAgentRemoteAccess]);
+  }, [domainStatus, onSuccess, remoteAccessResult, agent, setAgentRemoteAccess, subscription.tier, pollForTempUrl]);
 
   const handleEnableRemote = useCallback(async () => {
     if (domainStatus === 'running') return;
@@ -130,7 +232,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
         await refreshAgents();
 
         // Stop monitoring since agent is no longer published
-        stopMonitoring();
+        // No longer need polling - store fetches fresh data when needed
 
         // Close the modal
         onClose();
@@ -142,7 +244,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
       console.error('Failed to disable remote access:', error);
       setCurrentStep('error');
     }
-  }, [agent.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, stopMonitoring, onClose]);
+  }, [agent.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, onClose]);
 
   const handleClose = useCallback(() => {
     if (currentStep === 'setting-up') return; // Prevent closing during setup
@@ -193,7 +295,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                       Upgrade for a permanent domain.
                     </p>
                     <GradientButton
-                      variant="subtle"
+                      variant="secondary"
                       size="sm"
                       className="text-xs"
                     >
@@ -231,7 +333,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                   disabled={domainStatus === 'running'}
                   className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Publish
+                  {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
                 </button>
               </div>
             </div>
@@ -244,7 +346,12 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                   <Loader2 className="h-8 w-8 text-blue-600 animate-spin" />
                 </div>
                 <h4 className="font-medium text-gray-900 mb-2">Publishing agent</h4>
-                <p className="text-sm text-gray-600">This may take a few moments...</p>
+                <p className="text-sm text-gray-600">
+                  {subscription.tier === 'free' && pollingTempUrl
+                    ? 'Generating temporary endpoint...'
+                    : 'This may take a few moments...'
+                  }
+                </p>
               </div>
 
               <div className="space-y-3">
@@ -268,50 +375,16 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           {currentStep === 'success' && (
             <div className="space-y-6">
               <div className="text-center">
-                <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
-                  <Check className="h-8 w-8 text-green-600" />
-                </div>
-                <h4 className="font-medium text-gray-900 mb-2">Agent Published Successfully</h4>
-                <p className="text-sm text-gray-600">
-                  Your agent is now accessible remotely with secure encryption gated by OAuth. You can control who has access to your agent in the Access tab.
+                <p className="text-sm text-gray-600 inline">
+                  Your agent is now securely published and accessible by any LLM.
                 </p>
               </div>
 
-              {isOnline && (
-                <div className="p-3 bg-green-50 rounded-lg">
-                  <div className="flex items-center space-x-2">
-                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
-                    <span className="text-sm font-medium text-green-800">Agent is online</span>
-                  </div>
-                  {lastHeartbeat && (
-                    <p className="text-xs text-green-600 mt-1">
-                      Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
-                    </p>
-                  )}
-                </div>
-              )}
-
               {/* Show endpoint information based on user plan and available data */}
-              {(remoteAccessResult || trycloudflareUrl) && (
+              {(remoteAccessResult || trycloudflareUrl || subscription.tier === 'free') && (
                 <div className="space-y-4">
                   {/* Show upgrade prompt for free users */}
-                  {subscription.tier === 'free' && (
-                    <div className="p-4 bg-yellow-50 rounded-lg border border-yellow-200">
-                      <div className="flex items-start space-x-3">
-                        <Sparkles className="h-5 w-5 text-yellow-600 mt-0.5 flex-shrink-0" />
-                        <div className="flex-1">
-                          <h4 className="font-medium text-yellow-900 mb-1">Temporary Endpoint Active</h4>
-                          <p className="text-sm text-yellow-800 mb-2">
-                            Your agent is published with a temporary endpoint. This URL will change each time your agent restarts.
-                          </p>
-                          <button className="inline-flex items-center px-3 py-1.5 bg-yellow-600 text-white text-xs font-medium rounded-md hover:bg-yellow-700 transition-colors">
-                            <Sparkles className="h-3 w-3 mr-1" />
-                            Upgrade for Permanent URL
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+
 
                   {/* Company Tabs */}
                   <FlexibleTabs
@@ -374,8 +447,12 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                       // Determine which URL to show based on user plan and available data
                       const displayUrl = subscription.tier === 'free' && trycloudflareUrl
                         ? `https://${trycloudflareUrl}`
-                        : remoteAccessResult
+                        : subscription.tier !== 'free' && remoteAccessResult
                         ? `https://${remoteAccessResult.domain}`
+                        : subscription.tier !== 'free' && remoteAccessDomain
+                        ? `https://${remoteAccessDomain}`
+                        : trycloudflareUrl
+                        ? `https://${trycloudflareUrl}`
                         : null;
 
                       const isTemporary = subscription.tier === 'free' && trycloudflareUrl;
@@ -463,7 +540,12 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                         </div>
                       ) : (
                         <div className="text-center text-gray-500">
-                          <p>No endpoint available yet. Please try publishing again.</p>
+                          <p>
+                            {subscription.tier === 'free'
+                              ? 'Generating temporary endpoint... This may take a moment.'
+                              : 'No endpoint available yet. Please try publishing again.'
+                            }
+                          </p>
                         </div>
                       );
                     })()}
@@ -472,8 +554,12 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                       // Determine which URL to show based on user plan and available data
                       const displayUrl = subscription.tier === 'free' && trycloudflareUrl
                         ? `https://${trycloudflareUrl}`
-                        : remoteAccessResult
+                        : subscription.tier !== 'free' && remoteAccessResult
                         ? `https://${remoteAccessResult.domain}`
+                        : subscription.tier !== 'free' && remoteAccessDomain
+                        ? `https://${remoteAccessDomain}`
+                        : trycloudflareUrl
+                        ? `https://${trycloudflareUrl}`
                         : null;
 
                       const isTemporary = subscription.tier === 'free' && trycloudflareUrl;
@@ -586,11 +672,30 @@ const response = await client.responses.create({
                         </div>
                       ) : (
                         <div className="text-center text-gray-500">
-                          <p>No endpoint available yet. Please try publishing again.</p>
+                          <p>
+                            {subscription.tier === 'free'
+                              ? 'Generating temporary endpoint... This may take a moment.'
+                              : 'No endpoint available yet. Please try publishing again.'
+                            }
+                          </p>
                         </div>
                       );
                     })()}
                   </div>
+                </div>
+              )}
+
+              {isOnline && (
+                <div className="p-3 bg-green-50 rounded-lg">
+                  <div className="flex items-center space-x-2">
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                    <span className="text-sm font-medium text-green-800">Agent is online</span>
+                  </div>
+                  {lastHeartbeat && (
+                    <p className="text-xs text-green-600 mt-1">
+                      Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
+                    </p>
+                  )}
                 </div>
               )}
 

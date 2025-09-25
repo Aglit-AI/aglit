@@ -36,7 +36,7 @@ export interface ActionConfig {
   id: string;
   label: string;
   icon?: React.ReactNode;
-  variant?: 'primary' | 'secondary' | 'danger';
+  variant?: 'primary' | 'secondary';
   size?: 'sm' | 'md' | 'lg';
   disabled?: boolean;
   loading?: boolean;

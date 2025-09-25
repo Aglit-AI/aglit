@@ -3,24 +3,19 @@
  * Provides core system functionality for agent operations
  */
 
-import { ToolProvider, Tool, ToolExecutionContext, ToolRegistry } from '../../tool-registry';
+import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
-import { BrowserProvider } from '../browser/browser-provider';
 import { injectable, inject } from 'tsyringe';
 
 @injectable()
 export class SystemToolsProvider3P implements ToolProvider {
   name = 'System';
   requiresAuth = false;
-  private toolRegistry?: ToolRegistry;
 
   constructor(
-    @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('ToolRegistry') toolRegistry?: ToolRegistry,
-    @inject('BrowserProvider') private browserProvider?: BrowserProvider
+    @inject('AgentManagementService') private agentService: AgentManagementService
   ) {
-    this.toolRegistry = toolRegistry;
   }
 
   getTools(): Tool[] {
@@ -186,15 +181,10 @@ export class SystemToolsProvider3P implements ToolProvider {
         historyLength: conversationHistory?.length || 0
       });
 
-      // Cleanup background executions for this conversation
-      if (context?.sessionId && this.browserProvider) {
-        try {
-          await this.browserProvider.cleanupConversation(context.sessionId);
-          console.log(`🧹 [SYSTEM] Cleaned up background executions for session: ${context.sessionId}`);
-        } catch (cleanupError) {
-          console.warn(`⚠️ [SYSTEM] Failed to cleanup background executions:`, cleanupError);
-        }
-      }
+      // TODO: Browser session cleanup moved to dedicated service
+      // if (context?.sessionId) {
+      //   // Implement browser session cleanup via service if needed
+      // }
 
       return {
         content: [{

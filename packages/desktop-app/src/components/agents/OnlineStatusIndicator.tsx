@@ -90,58 +90,33 @@ export function OnlineStatusIndicator({
 export function AgentStatusIndicator({
   agentId,
   size = 'md',
-  showLabel = false,
-  agent
+  showLabel = false
 }: {
   agentId: string;
   size?: 'sm' | 'md' | 'lg';
   showLabel?: boolean;
-  agent?: { remoteAccessEnabled?: boolean };
 }) {
-  const getAgentStatus = useAgentStatusStore(state => state.getAgentStatus);
-  const refreshAgent = useAgentStatusStore(state => state.refreshAgent);
-
-  const [isOnline, setIsOnline] = React.useState(false);
-  const [lastSeen, setLastSeen] = React.useState<Date | undefined>(undefined);
+  const status = useAgentStatusStore(state => state.getAgentStatus(agentId));
 
   React.useEffect(() => {
-    // If agent is not published, don't show online status
-    if (!agent?.remoteAccessEnabled) {
-      setIsOnline(false);
-      return;
-    }
+    if (!agentId) return;
 
-    // Get initial status
-    const updateStatus = () => {
-      const status = getAgentStatus(agentId);
-      if (status) {
-        setIsOnline(status.isOnline);
-        setLastSeen(status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined);
-      }
-    };
-
-    updateStatus();
-
-    // Set up polling for this agent
-    const interval = setInterval(() => {
-      refreshAgent(agentId).then(updateStatus);
-    }, 30000); // Poll every 30 seconds
-
-    return () => clearInterval(interval);
-  }, [agentId, agent?.remoteAccessEnabled, getAgentStatus, refreshAgent]);
+    // Refresh status when component mounts
+    useAgentStatusStore.getState().refreshAgent(agentId);
+  }, [agentId]);
 
   // Always show indicator for published agents, but only for published agents
-  if (!agent?.remoteAccessEnabled) {
+  if (!status?.remoteAccessEnabled) {
     return null;
   }
 
   return (
     <OnlineStatusIndicator
-      isOnline={isOnline}
+      isOnline={status.isOnline}
       size={size}
       showLabel={showLabel}
-      lastSeen={lastSeen}
-      isPublished={agent?.remoteAccessEnabled}
+      lastSeen={status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined}
+      isPublished={status.remoteAccessEnabled}
     />
   );
 }

@@ -932,12 +932,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       // Get remote access status from RemoteAccessService
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
 
+      // Determine if agent is published based on mapping state
+      // Published means: enabled=true AND (has domain OR has tunnelUrl for free users)
+      const isPublished = remoteAccessMapping?.enabled === true && (
+        (remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
+        (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0) // Free users with tunnel URL
+      );
+
       // Get online status from AgentRemoteStatusService if available
       // Note: AgentRemoteStatusService is not injected yet, but remote access status is what we need for unpublish bug
       const status = {
         isOnline: false, // TODO: Connect to AgentRemoteStatusService when available
         lastHeartbeat: null,
-        remoteAccessEnabled: remoteAccessMapping?.enabled || false,
+        remoteAccessEnabled: isPublished,
         remoteAccessDomain: remoteAccessMapping?.domain || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
@@ -952,30 +959,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
     }
   };
 
-  const batchAgentStatusHandler = async (req: Request, res: Response) => {
-    try {
-      const { agentIds } = req.body;
-
-      if (!Array.isArray(agentIds)) {
-        return res.status(400).json({ error: 'agentIds must be an array' });
-      }
-
-      // For now, return basic status for all agents
-      // This should be connected to actual agent status monitoring
-      const statusMap: Record<string, any> = {};
-      for (const agentId of agentIds) {
-        statusMap[agentId] = {
-          isOnline: false, // TODO: Connect to real agent status service
-          lastHeartbeat: null
-        };
-      }
-
-      res.json(statusMap);
-    } catch (error) {
-      console.error('Failed to get batch agent status:', error);
-      res.status(500).json({ error: 'Failed to get batch agent status' });
-    }
-  };
 
   // No dynamic agent management needed
 
@@ -1085,11 +1068,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       path: '/:agentId/status',
       method: 'GET',
       handler: getAgentStatusHandler
-    },
-    {
-      path: '/status/batch',
-      method: 'POST',
-      handler: batchAgentStatusHandler
     }
   ]);
 

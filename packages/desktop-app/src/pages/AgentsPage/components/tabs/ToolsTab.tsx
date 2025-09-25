@@ -62,7 +62,7 @@ export function ToolsTab({
           <GradientButton
             onClick={onSave}
             disabled={saveStatus === 'saving'}
-            variant="light"
+            variant="primary-light"
             size="sm"
           >
             {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Save Changes'}

@@ -11,6 +11,117 @@ The application implements several key architectural patterns:
 - **Unified API System**: Environment-agnostic communication layer
 - **Package-Based Organization**: Modular architecture with clear separation of concerns
 - **Persistent Development Environment**: Stable processes for efficient development
+- **Secure OAuth Integration**: Production-ready OAuth flow with Cloudflare Worker backend
+
+## OAuth Authentication Architecture
+
+### Overview
+The application implements a secure OAuth 2.0 authorization code flow that separates sensitive operations from the desktop client while maintaining seamless user experience.
+
+### Key Architectural Decisions
+
+#### 1. Cloudflare Worker as OAuth Backend
+- **Problem**: Desktop apps cannot securely store OAuth client secrets
+- **Solution**: Cloudflare Worker handles token exchange with Google's servers
+- **Benefits**:
+  - Client secrets remain secure in production environment
+  - No credential exposure in desktop application
+  - Consistent OAuth implementation across all clients
+
+#### 2. IPC/HTTP Cookie Boundary Handling
+- **Problem**: Electron IPC doesn't carry HTTP cookies, breaking authentication after OAuth
+- **Solution**: Dual authentication check in `/oauth/user` endpoint
+- **Implementation**:
+  ```typescript
+  // Check cookies first (REST calls)
+  if (sessionId) {
+    user = this.authenticatedUsers.get(sessionId);
+  }
+
+  // Fallback for IPC calls (desktop app context)
+  if (!user && this.authenticatedUsers.size > 0) {
+    const users = Array.from(this.authenticatedUsers.values());
+    user = users[users.length - 1]; // Most recent user
+  }
+  ```
+- **Insight**: Desktop apps need special handling for session persistence across different communication channels
+
+#### 3. OAuth Flow Security
+- **Authorization Code Flow**: Desktop app never handles access tokens directly
+- **Server-Side Exchange**: Cloudflare Worker exchanges authorization code for tokens
+- **Secure Redirect**: OAuth callback returns branded HTML success page, not sensitive data
+- **Session Management**: In-memory sessions for desktop app context
+
+### OAuth Flow Sequence
+
+```mermaid
+sequenceDiagram
+    participant D as Desktop App
+    participant G as Google OAuth
+    participant C as Cloudflare Worker
+    participant U as User
+
+    D->>G: Redirect to OAuth (authorization code flow)
+    G->>U: User consent & authentication
+    G->>D: Redirect with authorization code
+    D->>C: POST /api/users/create-with-oauth (code + redirectUri)
+    C->>G: Exchange code for access token (with client secret)
+    G->>C: Return access token + user info
+    C->>D: Return user data (no token exposure)
+    D->>D: Create local session + show success page
+    D->>D: Frontend polls /oauth/user via IPC
+    D->>U: Authentication complete
+```
+
+### Critical Insights Discovered
+
+#### 1. Environment Variable Management
+- **Issue**: OAuth credentials missing in development environment
+- **Root Cause**: Google client secrets only exist in production Cloudflare Worker
+- **Solution**: Never run Cloudflare Worker in dev mode - always use production for OAuth
+- **Learning**: SaaS authentication backends should always use production secrets
+
+#### 2. BaseRouter IPC Limitations
+- **Issue**: IPC mock requests don't include cookies (`headers: {}`, no `cookies` property)
+- **Impact**: Session-based authentication fails across IPC boundary
+- **Workaround**: Modified authentication logic to handle cookieless IPC calls
+- **Architecture Lesson**: IPC and REST contexts require different session management strategies
+
+#### 3. OAuth Success UX Patterns
+- **Problem**: Plain JSON responses provide poor user experience
+- **Solution**: Branded HTML success page with animations and auto-close
+- **Implementation**: Server-side template rendering in OAuth callback
+- **UX Insight**: OAuth success pages should feel like part of the application, not a technical endpoint
+
+### Development Guidelines
+
+#### OAuth Testing
+```bash
+# Never test OAuth with local Cloudflare Worker
+# ❌ Wrong: wrangler dev (missing secrets)
+# ✅ Correct: Use production worker at https://aglit.ai/api/users/create-with-oauth
+
+# Test OAuth flow end-to-end
+curl -X POST https://aglit.ai/api/users/create-with-oauth \
+  -H "Content-Type: application/json" \
+  -d '{"authorizationCode":"...", "redirectUri":"http://localhost:49117/oauth/google/callback"}'
+```
+
+#### Environment Configuration
+- **Production Secrets**: Stored in Cloudflare Worker environment
+- **Development**: Desktop app uses production OAuth backend
+- **Local Testing**: OAuth callbacks redirect to localhost:49117
+
+### Security Best Practices Implemented
+
+1. **No Client Secret Exposure**: Secrets never leave Cloudflare Worker
+2. **Authorization Code Flow**: More secure than implicit flow
+3. **State Parameter Validation**: Prevents CSRF attacks
+4. **Secure Cookie Settings**: HttpOnly, Secure in production
+5. **Session Cleanup**: Automatic cleanup of expired OAuth sessions
+6. **Error Handling**: Generic error messages prevent information disclosure
+
+This architecture ensures OAuth security while maintaining seamless desktop app integration.
 
 ## Subscription Plans
 
