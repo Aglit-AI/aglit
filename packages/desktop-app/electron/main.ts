@@ -330,15 +330,15 @@ async function initializeServices() {
       // Set the ToolRegistry reference in AgentManagementService after ToolRegistry is created
       (agentManagementService as any).toolRegistry = toolRegistry;
 
-      // Explicitly initialize providers and wait for completion
-      await toolRegistry.initialize();
-
-      console.log('✅ ToolRegistry with auto-discovery initialized successfully');
-
       // Initialize UserToolsService with dependency injection
       const userToolsService = container.resolve(UserToolsService);
       container.registerInstance('UserToolsService', userToolsService);
       console.log('✅ User tools service initialized');
+
+      // Explicitly initialize providers and wait for completion
+      await toolRegistry.initialize();
+
+      console.log('✅ ToolRegistry with auto-discovery initialized successfully');
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -631,6 +631,13 @@ Disallow: /
       });
       console.log('✅ User router created');
 
+      // Create OAuth router
+      console.log('🔧 Creating OAuth router...');
+      const oauthRouter = createUserOAuthRouter({
+        storageManager: storageManager,
+      });
+      console.log('✅ OAuth router created');
+
       // Create and mount the chat router (depends on agentRouter)
       console.log('🔧 Creating chat router...');
       const chatRouter = createChatRouter({
@@ -653,14 +660,6 @@ Disallow: /
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
-      // Create and mount the OAuth router
-      console.log('🔧 Creating OAuth router...');
-      const oauthRouter = createUserOAuthRouter({
-        storageManager: storageManager
-      }, {
-        prefix: 'oauth'
-      });
-      console.log('✅ OAuth router created');
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1047,11 +1046,11 @@ Disallow: /
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/user', userRouter, 'User');
+      validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/chats', chatRouter, 'Chat');
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
-      validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
@@ -1098,6 +1097,21 @@ Disallow: /
         }
       });
 
+      // App focus endpoint
+      expressApp.post('/app/focus', async (req: any, res: any) => {
+        try {
+          if (mainWindow) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
+            mainWindow.focus();
+            if (app) app.focus({ steal: true }); // macOS specific
+          }
+          res.json({ success: true });
+        } catch (error) {
+          res.status(500).json({ success: false, error: 'Failed to focus app' });
+        }
+      });
+
       // Serve screenshots statically
       const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
       expressApp.use('/screenshots', express.static(screenshotDir, {
@@ -1110,7 +1124,7 @@ Disallow: /
       }));
 
       // Start the Express server
-      const port = parseInt(process.env.SERVER_PORT || '8081');
+      const port = parseInt(process.env.SERVER_PORT || '49117');
       const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility
 
       await new Promise<void>((resolve, reject) => {
@@ -1180,6 +1194,35 @@ Disallow: /
             }
           });
 
+          // Add app focus handler for OAuth success page
+          ipcMain.handle('app:focus', async (event: any) => {
+            try {
+              if (mainWindow) {
+                // Show and focus the main window
+                if (mainWindow.isMinimized()) mainWindow.restore();
+                mainWindow.show();
+                mainWindow.focus();
+
+                // Bring app to front (macOS specific)
+                if (app) {
+                  app.focus({ steal: true });
+                }
+
+                console.log('✅ Main process: Successfully focused main window');
+                return { success: true };
+              } else {
+                console.log('❌ Main process: No main window to focus');
+                return { success: false, error: 'No main window available' };
+              }
+            } catch (error) {
+              console.error('❌ Main process: Failed to focus window:', error);
+              return {
+                success: false,
+                error: error instanceof Error ? error.message : 'Unknown error'
+              };
+            }
+          });
+
           // Add openExternal handler for opening URLs in browser
           ipcMain.handle('openExternal', async (event: any, url: any) => {
             try {
@@ -1194,88 +1237,6 @@ Disallow: /
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
               };
-            }
-          });
-
-          // Handle OAuth flow using native browser
-          async function handleElectronOAuth() {
-            const { shell } = require('electron');
-
-            console.log('🔐 Starting OAuth flow in native browser...');
-
-            try {
-              // Build OAuth URL using localhost redirect
-              const serverPort = parseInt(process.env.SERVER_PORT || '8081');
-              const clientId = process.env.GOOGLE_CLIENT_ID;
-              const redirectUri = encodeURIComponent(process.env.GOOGLE_REDIRECT_URI || `http://localhost:${serverPort}/oauth/google/callback`);
-              const scope = encodeURIComponent('https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email openid');
-              const state = Math.random().toString(36).substring(2, 15);
-
-              const authUrl = `https://accounts.google.com/oauth/v2/auth?` +
-                `client_id=${clientId}&` +
-                `redirect_uri=${redirectUri}&` +
-                `scope=${scope}&` +
-                `response_type=code&` +
-                `state=${state}`;
-
-              console.log('🔐 Opening OAuth URL in native browser:', authUrl);
-
-              // Open OAuth page in user's default browser
-              await shell.openExternal(authUrl);
-
-              // Poll for authentication completion
-              return new Promise((resolve, reject) => {
-                const maxAttempts = 30;
-                let attempts = 0;
-
-                const poll = async () => {
-                  if (attempts >= maxAttempts) {
-                    reject(new Error('OAuth timeout - please complete authentication in the browser and try again'));
-                    return;
-                  }
-
-                  try {
-                    console.log(`🔐 Polling for OAuth completion (attempt ${attempts + 1}/${maxAttempts})...`);
-
-                    // Check if user is authenticated by calling the user endpoint
-                    const response = await fetch(`http://localhost:${serverPort}/oauth/user`);
-
-                    if (response.ok) {
-                      const userData = await response.json();
-                      if (userData.user) {
-                        console.log('🔐 OAuth completed successfully via polling');
-                        resolve({ success: true, user: userData.user });
-                        return;
-                      }
-                    }
-                  } catch (error) {
-                    // Continue polling if user not found
-                    console.log('🔐 User not authenticated yet, continuing to poll...');
-                  }
-
-                  attempts++;
-                  setTimeout(poll, 10000); // Poll every 10 seconds
-                };
-
-                // Start polling immediately
-                poll();
-              });
-
-            } catch (error) {
-              console.error('❌ OAuth error:', error);
-              throw error;
-            }
-          }
-
-          // Add OAuth handler for Electron window-based flow
-          ipcMain.handle('oauth:electron', async (event: any) => {
-            try {
-              console.log('🔐 Main process: Starting Electron OAuth flow');
-              await handleElectronOAuth();
-              return { success: true };
-            } catch (error: any) {
-              console.error('❌ Main process: Electron OAuth error:', error);
-              return { success: false, error: error.message };
             }
           });
 
@@ -1519,7 +1480,7 @@ if (isElectronContext) {
       await initializeServices();
 
       // OAuth uses localhost callback, no custom protocol needed
-      const serverPort = parseInt(process.env.SERVER_PORT || '8081');
+      const serverPort = parseInt(process.env.SERVER_PORT || '49117');
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
 
       // Configure Cloudflare Analytics header fix for Electron

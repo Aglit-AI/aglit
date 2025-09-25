@@ -2,36 +2,25 @@ import React from 'react';
 import ReactDOM from 'react-dom';
 
 import {
-  AlertTriangle,
   Bell,
   Bot,
-  Building,
   CheckCircle,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Download,
-  Edit2,
   Globe,
   Home,
-  Mail,
-  MessageSquare,
-  Plus,
-  RefreshCw,
   Settings,
   Terminal,
-  Trash2,
   User,
-  Wrench,
-  X,
+  Wrench
 } from 'lucide-react';
 
+import { User as UserType } from '@aglit-ai/types';
+import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useAgentStore } from '../../stores/agentStore';
 import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
-import { useAutoUpdater } from '../../hooks/useAutoUpdater';
-import api from '../../hooks/api';
-import { User as UserType } from '@aglit-ai/types';
 import { ConfirmDialog } from './Dialog';
 
 interface SidebarProps {
@@ -193,31 +182,29 @@ export function Sidebar({
 
     setIsSigningIn(true);
     try {
-      if (window.electronAPI) {
-        // Use Electron-based OAuth flow
-        console.log('🔐 Starting Electron OAuth flow...');
-        const result = await window.electronAPI.invoke('oauth:electron');
-        if (result.success) {
-          console.log('✅ OAuth completed successfully');
-          // OAuth completion is handled by the main process, which will emit oauth-completed event
-        } else {
-          console.error('❌ OAuth failed:', result.error);
-        }
-      } else {
-        // Fallback to web-based OAuth flow
-        const authResponse = await api.call<{ authUrl: string }>({
-          method: 'GET',
-          path: '/oauth/google/auth-url'
-        });
+      // Get OAuth URL from the backend
+      const response = await window.electronAPI.invoke('api', {
+        method: 'GET',
+        path: '/oauth/google/auth-url',
+      });
 
-        if (authResponse?.authUrl) {
-          window.open(authResponse.authUrl, '_blank');
-          pollForAuthCompletion();
-        }
+      if (!response.authUrl) {
+        throw new Error('Failed to get OAuth URL from server');
       }
+
+      console.log('🔐 Opening OAuth URL:', response.authUrl);
+
+      // Open OAuth URL in system browser
+      if (window.electronAPI?.invoke) {
+        await window.electronAPI.invoke('openExternal', response.authUrl);
+      } else {
+        window.open(response.authUrl, '_blank');
+      }
+
+      // Poll for authentication completion
+      pollForAuthCompletion();
     } catch (error) {
       console.error('Google sign-in failed:', error);
-    } finally {
       setIsSigningIn(false);
     }
   };
@@ -227,24 +214,33 @@ export function Sidebar({
     let attempts = 0;
 
     const poll = async () => {
-      if (attempts >= maxAttempts) return;
+      if (attempts >= maxAttempts) {
+        console.log('⏰ OAuth polling timeout');
+        setIsSigningIn(false);
+        return;
+      }
 
       try {
-        const userResponse = await api.call<{ user: UserType }>({
+        // Check if user is authenticated via OAuth router
+        const response = await window.electronAPI.invoke('api', {
           method: 'GET',
-          path: '/oauth/user'
+          path: '/oauth/user',
         });
 
-        if (userResponse?.user) {
-          setUser(userResponse.user);
+        if (response.user) {
+          const user = response.user;
+
+          console.log('✅ OAuth completed - authenticated user:', user.email);
+          setUser(user);
+          setIsSigningIn(false);
           return;
         }
       } catch (error) {
-        // Continue polling if user not found
+        console.log('🔐 No user cookie found yet, continuing to poll...');
       }
 
       attempts++;
-      setTimeout(poll, 10000);
+      setTimeout(poll, 3000); // Poll every 3 seconds
     };
 
     poll();
@@ -252,11 +248,13 @@ export function Sidebar({
 
   const handleSignOut = async () => {
     try {
-      await api.call({
-        method: 'POST',
-        path: '/oauth/logout'
-      });
+      // Clear authentication cookies
+      document.cookie = 'access_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+      document.cookie = 'refresh_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+      document.cookie = 'user_data=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+
       setUser(null);
+      console.log('✅ User signed out successfully');
     } catch (error) {
       console.error('Sign out failed:', error);
       setUser(null);
@@ -267,45 +265,23 @@ export function Sidebar({
   React.useEffect(() => {
     const checkAuthStatus = async () => {
       try {
-        const userResponse = await api.call<{ user: UserType }>({
+        // Check if user is authenticated via OAuth router
+        const response = await window.electronAPI.invoke('api', {
           method: 'GET',
-          path: '/oauth/user'
+          path: '/oauth/user',
         });
 
-        if (userResponse?.user) {
-          setUser(userResponse.user);
+        if (response.user) {
+          setUser(response.user);
+          console.log('✅ Found existing user session:', response.user.email);
         }
       } catch (error) {
         // User not authenticated, stay as guest
+        console.log('🔐 No existing user session found');
       }
     };
 
     checkAuthStatus();
-
-    // Listen for OAuth completion events from Electron main process
-    if (window.electronAPI) {
-      const handleOAuthCompleted = (event: any, data: { success: boolean; user?: UserType; error?: string }) => {
-        console.log('🔐 OAuth completion received:', data);
-        setIsSigningIn(false);
-
-        if (data.success && data.user) {
-          setUser(data.user);
-          console.log('✅ User signed in successfully:', data.user.email);
-        } else {
-          console.error('❌ OAuth failed:', data.error);
-          // Optionally show error to user
-        }
-      };
-
-      window.electronAPI.on('oauth-completed', handleOAuthCompleted);
-
-      // Cleanup listener on unmount
-      return () => {
-        if (window.electronAPI?.removeListener) {
-          window.electronAPI.removeListener('oauth-completed', handleOAuthCompleted);
-        }
-      };
-    }
   }, []);
 
   return (
@@ -549,8 +525,12 @@ export function Sidebar({
             {!collapsed && (
               <>
                 <div className="flex-1 text-left min-w-0">
-                  <div className="text-xs font-medium text-white truncate">Guest</div>
-                  <div className="text-xs text-white/60 truncate">Free plan</div>
+                  <div className="text-xs font-medium text-white truncate">
+                    {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
+                  </div>
+                  <div className="text-xs text-white/60 truncate">
+                    {user?.membershipPlan ? `${user.membershipPlan} plan` : 'Free plan'}
+                  </div>
                 </div>
                 <Settings size={12} className="text-white/60" />
               </>
@@ -615,44 +595,28 @@ export function Sidebar({
                   </svg>
                 </button>
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 bg-primary-500 rounded-full flex items-center justify-center text-white font-medium text-lg">
-                    G
+                  <div className="w-12 h-12 rounded-full overflow-hidden bg-primary-500 flex items-center justify-center text-white font-medium text-lg">
+                    {user?.profilePicture ? (
+                      <img
+                        src={user.profilePicture}
+                        alt={`${user.firstName} ${user.lastName}`}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      user ? `${user.firstName?.charAt(0)}${user.lastName?.charAt(0)}` : 'G'
+                    )}
                   </div>
                   <div>
                     <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                      Guest Settings
+                      {user ? `${user.firstName} ${user.lastName}` : 'Guest Settings'}
                     </h2>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                      Guest user • Free plan
+                      {user ? `${user.membershipPlan || 'Free'} Plan • ${user.email}` : 'Not signed in'}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* User Info Section (only when signed in) */}
-              {user && (
-                <div className="px-6 pt-4 pb-2 border-b border-neutral-200 dark:border-neutral-600">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full overflow-hidden bg-primary-500 flex items-center justify-center text-white font-medium text-sm">
-                        {user.firstName?.charAt(0)}{user.lastName?.charAt(0)}
-                      </div>
-                      <div>
-                        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                          {user.firstName} {user.lastName}
-                        </div>
-                        <div className="text-xs text-neutral-600 dark:text-neutral-400">{user.email}</div>
-                      </div>
-                    </div>
-                    <button
-                      onClick={handleSignOut}
-                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white hover:bg-neutral-50 border border-neutral-300 rounded-md transition-colors"
-                    >
-                      Sign out
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="p-6 max-h-[60vh] overflow-y-auto space-y-6">
 
@@ -741,7 +705,7 @@ export function Sidebar({
                           <input
                             type="checkbox"
                             defaultChecked
-                            className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+                            className="w-4 h-4 text-neutral-900 bg-gray-100 border-gray-300 rounded focus:ring-neutral-500 dark:focus:ring-neutral-400 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600 dark:text-neutral-100"
                           />
                         </label>
                         <p className="text-xs text-neutral-600 dark:text-neutral-400">
@@ -753,6 +717,20 @@ export function Sidebar({
                 )}
 
               </div>
+
+              {/* Footer with Sign out (only when signed in) */}
+              {user && (
+                <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-700">
+                  <div className="flex justify-center">
+                    <button
+                      onClick={handleSignOut}
+                      className="px-4 py-2 text-sm font-medium text-neutral-700 bg-white hover:bg-neutral-50 border border-neutral-300 rounded-md transition-colors"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Footer with Sign in (only when not signed in) */}
               {!user && (
