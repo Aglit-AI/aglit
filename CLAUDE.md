@@ -12,6 +12,53 @@ The application implements several key architectural patterns:
 - **Package-Based Organization**: Modular architecture with clear separation of concerns
 - **Persistent Development Environment**: Stable processes for efficient development
 
+## Subscription Plans
+
+The application supports three subscription tiers configured in Stripe:
+
+### Plan Configuration
+
+- **Pro Plan**: $10/month
+  - Product ID: `prod_T7GfvVkL5IYQAs`
+  - Price ID: `price_1SB2ADEwtBHbiQVim5mSjw81`
+
+- **Business Plan**: $20/month
+  - Product ID: `prod_T7Gi6ecvGSxeLM`
+  - Price ID: `price_1SB2BhEwtBHbiQViN2io2SHr`
+
+- **Enterprise Plan**: $100/month base (customizable)
+  - Product ID: `prod_T7GjKWD9st78qh`
+  - Price ID: `price_1SB2FGEwtBHbiQViTiWibAcW`
+
+### Stripe CLI Management
+
+Plans were created using the Stripe CLI:
+
+```bash
+# Authenticate with Stripe
+stripe login
+
+# Create products and prices
+stripe products create --name="Pro Plan" --description="Pro plan for AI desktop application"
+stripe prices create --currency=usd --unit-amount=1000 --recurring.interval=month --product=prod_ID
+
+# View all products and prices
+stripe products list
+stripe prices list
+```
+
+### Type Definitions
+
+Subscription types are defined in `packages/types/src/subscription-types.ts` and `packages/types/src/user-types.ts`:
+
+```typescript
+export enum Plan {
+  Pro = 'Pro',
+  Business = 'Business',
+  Enterprise = 'Enterprise'
+}
+```
+
 ## Package Structure
 
 ```
@@ -60,6 +107,13 @@ npm run lint
 - HMR automatically detects and applies changes without server restarts
 - Starting additional servers causes port conflicts and system instability
 - **Multiple Claude instances**: If running multiple Claude instances, only ONE should manage the dev server
+
+### 🔗 **Important**: Localhost Usage Policy
+- **Electron app itself does NOT use localhost** for its core functionality
+- **Localhost (port 8081) is ONLY used for remote agent Cloudflare tunnels**
+- **OAuth authentication uses app links (`aglit://`)** - no localhost dependency
+- **Frontend-backend communication uses Electron IPC** - no HTTP/localhost needed
+- This ensures the app works without network dependencies and avoids port conflicts
 
 ### Testing
 ```bash
@@ -272,6 +326,27 @@ node scripts/view-logs.js tail [package-name]
 
 # Search logs
 node scripts/view-logs.js search [package] [term]
+```
+
+### Log Configuration
+
+The logging system has been optimized to reduce noise:
+
+- **Default Level**: `warn` - Only warnings and errors are logged to files
+- **Console Output**: Filtered to exclude verbose build messages
+- **File Rotation**: Automatic rotation at 10MB with cleanup
+
+### Environment Variables
+
+```bash
+# Increase logging verbosity for debugging
+LOG_LEVEL=info npm run dev
+
+# Enable debug logging
+LOG_LEVEL=debug npm run dev
+
+# Minimal logging (default)
+LOG_LEVEL=warn npm run dev
 ```
 
 Log files are located in `logs/<package>/app.log*` with automatic rotation and 7-day cleanup.

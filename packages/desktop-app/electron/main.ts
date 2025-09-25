@@ -47,6 +47,7 @@ import {
   createSubdomainResolver,
   createSystemRouter,
   createTerminalProfileRouter,
+  createUserOAuthRouter,
   createUserRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
@@ -54,7 +55,6 @@ import {
   DynamicClientRegistry,
   // Services
   OAuthCredentialService,
-  // OAuthTokenService, // DEPRECATED: Replaced by MCP SDK OAuth implementation
   // Tools
   OAuthManager,
   // LLM
@@ -354,11 +354,6 @@ async function initializeServices() {
       const oauthCredentialService = container.resolve(OAuthCredentialService);
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
-      // DEPRECATED: OAuth token service replaced by MCP SDK implementation
-      // const { OAuthTokenService } = await import('@aglit-ai/api');
-      // const oauthTokenService = container.resolve(OAuthTokenService);
-      // container.registerInstance('OAuthTokenService', oauthTokenService);
-
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
@@ -556,9 +551,18 @@ async function initializeServices() {
       // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
       expressApp.use('/', (req: any, res: any, next: any) => {
         const agentId = req.resolvedAgent?.agentId;
-        if (!agentId) {
+
+        // Allow system routes to pass through without agent resolution
+        const systemRoutes = ['/oauth', '/system', '/setup', '/chats', '/models', '/proxy', '/user', '/browser-profiles', '/terminals', '/vms', '/vm-profiles', '/vm-installation', '/gemini'];
+        const isSystemRoute = systemRoutes.some(route => req.path.startsWith(route));
+
+        if (!agentId && !isSystemRoute) {
           console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} ${req.path}`);
           return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
+        }
+
+        if (!agentId) {
+          return next(); // Continue to system routes if no agent resolved
         }
 
         console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
@@ -640,6 +644,14 @@ Disallow: /
       // Create and mount the system router
       const systemRouter = createSystemRouter();
 
+      // Create and mount the OAuth router
+      console.log('🔧 Creating OAuth router...');
+      const oauthRouter = createUserOAuthRouter({
+        storageManager: storageManager
+      }, {
+        prefix: 'oauth'
+      });
+      console.log('✅ OAuth router created');
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1030,6 +1042,7 @@ Disallow: /
       validateAndMountRouter('/models', modelRouter, 'Model');
       validateAndMountRouter('/proxy', proxyRouter, 'Proxy');
       validateAndMountRouter('/system', systemRouter, 'System');
+      validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
@@ -1414,6 +1427,17 @@ if (isElectronContext) {
     try {
       await initializeServices();
 
+      // Register custom protocol for OAuth callbacks
+      if (process.defaultApp) {
+        if (process.argv.length >= 2) {
+          app.setAsDefaultProtocolClient('aglit', process.execPath, [path.resolve(process.argv[1])]);
+        }
+      } else {
+        app.setAsDefaultProtocolClient('aglit');
+      }
+
+      console.log('✅ Registered aglit:// protocol for OAuth callbacks');
+
       // Configure Cloudflare Analytics header fix for Electron
       const { session } = require('electron');
 
@@ -1556,6 +1580,116 @@ if (isElectronContext) {
     });
 }
 
+// OAuth callback handler for custom protocol URLs - processes OAuth directly
+async function handleOAuthCallback(url: string) {
+  try {
+    console.log('🔐 Processing OAuth callback directly:', url);
+
+    // Parse URL parameters
+    const urlObj = new URL(url);
+    const code = urlObj.searchParams.get('code');
+    const state = urlObj.searchParams.get('state');
+    const error = urlObj.searchParams.get('error');
+
+    if (error) {
+      console.error('❌ OAuth error:', error);
+      const { dialog } = require('electron');
+      dialog.showErrorBox('OAuth Error', `Authentication failed: ${error}`);
+      return;
+    }
+
+    if (!code || !state) {
+      console.error('❌ Missing OAuth code or state in callback');
+      return;
+    }
+
+    // Exchange code for tokens directly with Google
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        client_id: process.env.GOOGLE_CLIENT_ID || '',
+        client_secret: process.env.GOOGLE_CLIENT_SECRET || '',
+        code: code,
+        grant_type: 'authorization_code',
+        redirect_uri: process.env.GOOGLE_REDIRECT_URI || 'https://aglit.ai/oauth/callback',
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      console.error('❌ Token exchange failed:', errorText);
+      if (mainWindow) {
+        mainWindow.webContents.send('oauth-completed', { success: false, error: 'Failed to exchange authorization code' });
+      }
+      return;
+    }
+
+    const tokens = await tokenResponse.json();
+    console.log('✅ Received OAuth tokens');
+
+    // Get user info from Google
+    const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: {
+        'Authorization': `Bearer ${tokens.access_token}`,
+      },
+    });
+
+    if (!userResponse.ok) {
+      console.error('❌ Failed to get user info from Google');
+      if (mainWindow) {
+        mainWindow.webContents.send('oauth-completed', { success: false, error: 'Failed to get user information' });
+      }
+      return;
+    }
+
+    const googleUserInfo = await userResponse.json();
+    console.log('✅ Retrieved user info from Google:', googleUserInfo.email);
+
+    // Create user object for frontend
+    const user = {
+      id: `google_${googleUserInfo.id}`,
+      email: googleUserInfo.email,
+      firstName: googleUserInfo.given_name || '',
+      lastName: googleUserInfo.family_name || '',
+      picture: googleUserInfo.picture,
+      membershipPlan: 'Free', // Default plan
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      oauthProvider: 'google'
+    };
+
+    // Store tokens for future use (optional)
+    try {
+      const storageManager = container.resolve('StorageManager');
+      await storageManager.put('oauth-tokens', 'google-access-token', {
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token,
+        userEmail: googleUserInfo.email,
+        userId: googleUserInfo.id,
+        persistedAt: new Date().toISOString(),
+        expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null
+      });
+      console.log('✅ Stored OAuth tokens');
+    } catch (storageError) {
+      console.warn('⚠️ Failed to store OAuth tokens:', storageError);
+    }
+
+    // Notify frontend that OAuth completed successfully
+    if (mainWindow) {
+      mainWindow.webContents.send('oauth-completed', { success: true, user });
+      console.log('✅ OAuth completed successfully for:', user.email);
+    }
+  } catch (error) {
+    console.error('❌ Error handling OAuth callback:', error);
+    if (mainWindow) {
+      mainWindow.webContents.send('oauth-completed', { success: false, error: 'OAuth processing failed' });
+    }
+  }
+}
+
 // Electron-specific event handlers (only when running in Electron context)
 if (isElectronContext) {
   app.on('window-all-closed', () => {
@@ -1565,6 +1699,33 @@ if (isElectronContext) {
   app.on('activate', () => {
     if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
       createWindow();
+    }
+  });
+
+  // Handle OAuth callback URLs (aglit://oauth/callback?code=...)
+  app.on('open-url', (event: any, url: string) => {
+    event.preventDefault();
+    console.log('🔗 Received custom protocol URL:', url);
+
+    if (url.startsWith('aglit://oauth/callback')) {
+      handleOAuthCallback(url);
+    }
+  });
+
+  // Also handle protocol URLs on Windows/Linux when app is already running
+  app.on('second-instance', (event: any, argv: string[]) => {
+    const protocolUrl = argv.find((arg: string) => arg.startsWith('aglit://'));
+    if (protocolUrl) {
+      console.log('🔗 Received protocol URL from second instance:', protocolUrl);
+      if (protocolUrl.startsWith('aglit://oauth/callback')) {
+        handleOAuthCallback(protocolUrl);
+      }
+    }
+
+    // Focus the main window
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
 

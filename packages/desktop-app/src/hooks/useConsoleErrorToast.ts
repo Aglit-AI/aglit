@@ -45,6 +45,7 @@ export const useConsoleErrorToast = () => {
         'Uncaught (in promise) AbortError: The operation was aborted',
         'Failed to execute \'removeChild\' on \'Node\'',
         'Unchecked runtime.lastError',
+        'GET /oauth/user IPC failed: Error invoking remote method \'api\': Error: HTTP 401: Not authenticated',
       ];
 
       if (skipPatterns.some(pattern => message.includes(pattern))) {
