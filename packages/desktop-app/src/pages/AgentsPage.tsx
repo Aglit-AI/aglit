@@ -666,7 +666,7 @@ export function AgentsPage() {
   }, [allTools, agentConfig?.toolIdToAgentSpecificToolContext]);
 
   useEffect(() => {
-    if (!current || !agentConfig || agentLoading) return;
+    if (!agentConfig || agentLoading || !currentAgentId) return;
 
     // Extract tool names from the agent config
     const toolIds = agentConfig.toolIds;
@@ -688,14 +688,14 @@ export function AgentsPage() {
     });
 
     // Update the agent in the store with the loaded data
-    setAgentTools(current.id, toolIds);
+    setAgentTools(currentAgentId, toolIds);
 
     // Update agent metadata if available from backend
     if (agentConfig.name) {
-      renameAgent(current.id, agentConfig.name);
+      renameAgent(currentAgentId, agentConfig.name);
     }
     if (agentConfig.systemPrompt) {
-      setAgentDescription(current.id, agentConfig.systemPrompt);
+      setAgentDescription(currentAgentId, agentConfig.systemPrompt);
     }
   }, [
     currentAgentId,
