@@ -38,69 +38,11 @@ function generatePngSizes() {
   for (const size of allSizes) {
     const outputFile = path.join(iconsDir, `icon-${size}x${size}.png`);
     try {
-      // For macOS icons, add white background with rounded corners
+      // For macOS icons, add white background and resize - let Apple handle the rounding
       if (sizes.mac.includes(size)) {
-        // Create white background with rounded corners and center the icon
-        const padding = 0; // No padding - icon fills entire space
-        const iconSize = size - (padding * 2);
-        const borderRadius = Math.round(size * 0.2237); // Apple's standard 22.37% border radius
-
-        // First create a rounded white background using Python/PIL as fallback
-        const roundedBgScript = `
-import sys
-from PIL import Image, ImageDraw
-import os
-
-size = ${size}
-radius = ${borderRadius}
-padding = ${padding}
-icon_size = ${iconSize}
-
-# Create white rounded rectangle background
-bg = Image.new('RGBA', (size, size), (255, 255, 255, 255))
-mask = Image.new('L', (size, size), 0)
-draw = ImageDraw.Draw(mask)
-draw.rounded_rectangle([0, 0, size-1, size-1], radius=radius, fill=255)
-bg.putalpha(mask)
-
-# Load and resize the star icon
-try:
-    icon = Image.open('${sourceIcon}').convert('RGBA')
-    icon = icon.resize((icon_size, icon_size), Image.LANCZOS)
-
-    # Calculate position to center the icon
-    x = (size - icon_size) // 2
-    y = (size - icon_size) // 2
-
-    # Composite the icon onto the background
-    bg.paste(icon, (x, y), icon)
-    bg.save('${outputFile}')
-    print("Success")
-except Exception as e:
-    print(f"Error: {e}")
-    sys.exit(1)
-`;
-
-        try {
-          // Try Python/PIL first for best quality rounded corners
-          const fs = require('fs');
-          const tempPythonScript = path.join(iconsDir, 'temp_rounded.py');
-          fs.writeFileSync(tempPythonScript, roundedBgScript);
-          execSync(`python3 "${tempPythonScript}"`, { stdio: 'pipe' });
-          fs.unlinkSync(tempPythonScript);
-          console.log(`✅ Generated ${size}x${size} macOS icon with rounded corners`);
-        } catch (pythonError) {
-          try {
-            // Fallback to ImageMagick - create transparent rounded rectangle with white fill and black icon
-            execSync(`magick -size ${size}x${size} xc:none -fill white -draw "roundrectangle 0,0 ${size-1},${size-1} ${borderRadius},${borderRadius}" \\( "${sourceIcon}" -resize ${iconSize}x${iconSize} \\) -gravity center -composite PNG:"${outputFile}"`, { stdio: 'pipe' });
-            console.log(`✅ Generated ${size}x${size} macOS icon with rounded corners (ImageMagick)`);
-          } catch (convertError) {
-            // Final fallback to sips with padding
-            execSync(`sips -z ${iconSize} ${iconSize} "${sourceIcon}" --out "${outputFile}"`, { stdio: 'inherit' });
-            execSync(`sips -p ${size} ${size} --padToHeightWidth ${size} ${size} --padColor FFFFFF "${outputFile}"`, { stdio: 'inherit' });
-            console.log(`✅ Generated ${size}x${size} icon with white background (square corners)`);
-          }
-        }
+        // Create square icon with white background - Apple will apply rounded corners automatically
+        execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}" --setProperty formatOptions normal --padToHeightWidth ${size} ${size} --padColor FFFFFF`, { stdio: 'inherit' });
+        console.log(`✅ Generated ${size}x${size} macOS icon (square with white background - Apple will round)`)
       } else {
         // For non-macOS, just resize normally
         execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}"`, { stdio: 'inherit' });
