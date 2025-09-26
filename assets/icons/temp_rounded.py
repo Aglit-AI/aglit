@@ -5,8 +5,8 @@ import os
 
 size = 1024
 radius = 229
-padding = 184
-icon_size = 656
+padding = 51
+icon_size = 922
 
 # Create white rounded rectangle background
 bg = Image.new('RGBA', (size, size), (255, 255, 255, 255))

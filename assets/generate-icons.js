@@ -41,7 +41,7 @@ function generatePngSizes() {
       // For macOS icons, add white background with rounded corners
       if (sizes.mac.includes(size)) {
         // Create white background with rounded corners and center the icon
-        const padding = Math.round(size * 0.18); // 18% padding (more space around icon)
+        const padding = Math.round(size * 0.05); // 5% padding (minimal space around icon)
         const iconSize = size - (padding * 2);
         const borderRadius = Math.round(size * 0.2237); // Apple's standard 22.37% border radius
 
