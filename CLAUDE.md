@@ -496,4 +496,63 @@ LOG_LEVEL=warn npm run dev
 
 Log files are located in `logs/<package>/app.log*` with automatic rotation and 7-day cleanup.
 
+## Icon Generation
+
+The project includes an automated icon generation system that creates all platform-specific app icons from a single source file.
+
+### Icon Generation Script
+
+**Location**: `assets/generate-icons.js`
+
+This script automatically generates all required icon sizes and formats for macOS, Windows, and Linux from the source icon file.
+
+#### Usage
+```bash
+# Navigate to assets directory
+cd assets
+
+# Run the icon generation script
+node generate-icons.js
+```
+
+#### What it generates:
+- **macOS**: Icon sizes with rounded corners and white backgrounds (16x16 to 1024x1024), plus `.icns` file
+- **Windows**: Standard icon sizes plus `.ico.png` file
+- **Linux**: Standard icon sizes plus `linux-icon.png`
+
+#### Source File
+- **Source**: `assets/icons/icon.png` - The base icon design
+- **Format**: PNG with transparent background
+- **Recommended Size**: 1024x1024 or larger for best quality
+
+#### Configuration
+The script includes configurable padding for macOS icons:
+```javascript
+const padding = Math.round(size * 0.05); // 5% padding (minimal space around icon)
+```
+
+#### Generated Files Structure
+```
+assets/icons/
+├── icon.png              # Source file
+├── icon-16x16.png        # Generated sizes
+├── icon-32x32.png
+├── ...
+├── icon-1024x1024.png
+├── icon.icns             # macOS bundle
+├── icon.ico.png          # Windows format
+└── linux-icon.png        # Linux format
+```
+
+#### Dependencies
+The script uses multiple fallback methods for icon generation:
+1. **Python/PIL** (preferred) - Best quality with rounded corners
+2. **ImageMagick** (fallback) - Good quality with rounded corners
+3. **sips** (macOS fallback) - Basic functionality
+
+#### Troubleshooting Icons
+- **Padding Issues**: Adjust the padding percentage in line 44 of `generate-icons.js`
+- **Quality Issues**: Ensure source icon is high resolution (1024x1024+)
+- **Missing Dependencies**: Install ImageMagick: `brew install imagemagick`
+
 For detailed package-specific information, refer to the individual CLAUDE.md files in each package directory.

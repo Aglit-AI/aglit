@@ -42,6 +42,16 @@ export class AuthorizationService {
     redirectUri: string
   ): Promise<{ accessToken: string; refreshToken?: string; userInfo: GoogleUserInfo } | null> {
     try {
+      console.log('🔍 [AuthService] Token exchange parameters:', {
+        hasCode: !!authorizationCode,
+        codeLength: authorizationCode?.length,
+        clientIdLength: clientId?.length,
+        clientIdPrefix: clientId?.substring(0, 20) + '...',
+        hasClientSecret: !!clientSecret,
+        clientSecretPrefix: clientSecret?.substring(0, 10) + '...',
+        redirectUri: redirectUri
+      });
+
       // Exchange authorization code for access token
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
