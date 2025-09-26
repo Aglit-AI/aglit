@@ -37,13 +37,17 @@ export interface StripeSessionIDToUserIDAndPlan {
 }
 
 /**
- * Mapping between subscription IDs and user information
+ * User subscription data from API/KV storage
  */
-export interface SubscriptionIDToUserID {
+export type UserSubscriptionData = {
   subscriptionID: string;
   userID: string;
   plan: Plan;
-}
+  planExpirationDate?: number;
+  isAutomaticRenewalDisabled?: boolean;
+  isActive?: boolean;
+  isExpired?: boolean;
+};
 
 /**
  * User receipt information from Stripe payments
@@ -155,3 +159,13 @@ export interface SubscriptionStatus {
   canCancel: boolean;
   renewalEnabled: boolean;
 }
+
+/**
+ * API response for subscription status endpoint
+ */
+export interface SubscriptionStatusResponse {
+  subscription: UserSubscriptionData & {
+    membershipPlan: Plan | 'Free';
+  };
+}
+

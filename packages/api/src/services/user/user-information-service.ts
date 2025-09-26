@@ -9,7 +9,7 @@ import {
   DeleteUserResponse,
   Plan
 } from '@aglit-ai/types';
-import { StorageInterface } from '../core/storage-interface';
+import { StorageInterface } from '@aglit-ai/types';
 
 /**
  * User Information Service for API Package

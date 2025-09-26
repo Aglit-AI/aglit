@@ -1,5 +1,5 @@
 import { getFetch } from '../../utils/fetch';
-import { StorageInterface, CloudflareKVConfig } from './storage-interface';
+import { StorageInterface, CloudflareKVConfig } from '@aglit-ai/types';
 
 /**
  * Cloudflare KV Storage Implementation

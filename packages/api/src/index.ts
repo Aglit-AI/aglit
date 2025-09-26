@@ -37,7 +37,7 @@ export { ProxyService } from './services/legacy/proxy-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
-export { SubscriptionService } from './services/subscription/subscription-service';
+export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { UserToolsService } from './services/tool/user-tools-service';
 export { VMProfileService } from './services/vm-profile-service';
@@ -55,13 +55,8 @@ export {
 export { CloudflareKVStorage } from './services/core/cloudflare-kv-storage';
 export { FileStorageManager, FileStorageManager as StorageManager } from './services/core/file-storage-manager';
 export { StorageFactory } from './services/core/storage-factory';
-export { CloudflareKVConfig, FileStorageConfig, StorageConfig, StorageInterface } from './services/core/storage-interface';
+// Storage interfaces now exported from @aglit-ai/types package
 
-// Export subdomain verification services
-export {
-  RSAProof, SubdomainManagementService,
-  SubdomainRegistration, TunnelRequest
-} from './services/subdomain/subdomain-management-service';
 
 // Export tools and utilities
 export { BrowserProvider } from './tools/providers/browser/browser-provider';

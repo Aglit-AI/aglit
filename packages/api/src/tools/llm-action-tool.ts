@@ -1,11 +1,22 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import * as pty from 'node-pty';
-import { CallToolResult } from '@aglit-ai/types';
+import * as path from 'path';
+import { CallToolResult, PathManager } from '@aglit-ai/types';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
 
-const execAsync = promisify(exec);
+/**
+ * Active PTY session for interactive Claude CLI communication
+ * Allows both LLM and user to send follow-up commands to the same session
+ */
+type ActivePtySession = {
+  ptyProcess: any;
+  workingDirectory: string;
+  provider: string;
+  prompt: string;
+  dataDisposable: any;
+  exitDisposable: any;
+  sendFollowUp: (prompt: string) => void;
+};
 
 /**
  * Base options for LLM action operations
@@ -27,9 +38,34 @@ export interface LLMActionOptions {
  */
 export class LLMActionTool {
   protected terminalService: TerminalService;
+  private activePtySession: ActivePtySession | null = null;
 
   constructor(terminalService: TerminalService) {
     this.terminalService = terminalService;
+  }
+
+  /**
+   * Send follow-up question to active PTY session
+   * Allows LLM to programmatically send additional commands to the same Claude session
+   */
+  async sendFollowUpToPty(followUpPrompt: string): Promise<{ success: boolean; message: string }> {
+    if (!this.activePtySession) {
+      return { success: false, message: 'No active pty session available' };
+    }
+
+    try {
+      this.activePtySession.sendFollowUp(followUpPrompt);
+      return { success: true, message: 'Follow-up sent to active session' };
+    } catch (error) {
+      return { success: false, message: `Failed to send follow-up: ${error}` };
+    }
+  }
+
+  /**
+   * Check if there's an active PTY session available for follow-ups
+   */
+  hasPtySession(): boolean {
+    return this.activePtySession !== null;
   }
 
   /**
@@ -45,7 +81,7 @@ export class LLMActionTool {
       headless = false
     } = options;
 
-    console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${provider}`);
+    console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${provider}, workingDirectory=${workingDirectory}`);
 
     try {
       // Validate inputs
@@ -71,85 +107,222 @@ export class LLMActionTool {
 
       let result;
 
+      console.log(`🔍 [LLMActionTool] Execution mode check: headless=${headless}`);
+
       if (headless) {
         // Execute in background (current behavior)
+        console.log(`💻 [LLMActionTool] Using headless mode - executing in background`);
         result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
       } else {
+        console.log(`🖥️ [LLMActionTool] Using visible mode - opening terminal window`);
         // Create a pseudo-terminal to show analysis in real-time
         console.log(`🚀 [BaseLLMActionTool] Creating pseudo-terminal for command: ${aglitCommand}`);
 
         try {
-          // Create a pseudo-terminal that opens a new terminal window
-          const shell = process.env.SHELL || '/bin/bash';
-          const terminalCommand = `cd "${workingDirectory}" && echo "🔍 Starting ${provider.toUpperCase()} Analysis..." && ${aglitCommand}`;
+          // Get workspace root once at the beginning
+          const { exec } = require('child_process');
+          const workspaceRoot = PathManager.getAppInstallationPath();
 
-          // Use osascript to open a new Terminal window with the pty command
-          const openTerminalCommand = `osascript -e 'tell application "Terminal" to do script "${terminalCommand.replace(/"/g, '\"')}"' -e 'tell application "Terminal" to activate'`;
+          // Step 1: Open terminal with simple command to avoid quote escaping issues
+          const simpleTerminalCommand = `osascript -e 'tell application "Terminal" to do script "cd \\"${workspaceRoot}\\""' -e 'tell application "Terminal" to activate'`;
 
-          console.log(`🖥️ [BaseLLMActionTool] Opening terminal with pty command: ${openTerminalCommand}`);
+          console.log(`🖥️ [BaseLLMActionTool] Opening terminal with simple cd command`);
 
-          // Execute the terminal opening command
-          const { stdout, stderr } = await execAsync(openTerminalCommand, {
-            timeout: 5000,
-            cwd: workingDirectory
-          });
-
-          console.log(`🖥️ [BaseLLMActionTool] Terminal opening result:`, {
-            stdout: stdout.trim(),
-            stderr: stderr.trim()
-          });
-
-          // Also create a pty process for monitoring the command execution
-          const ptyProcess = pty.spawn(shell, ['-c', terminalCommand], {
-            name: 'xterm-color',
-            cols: 80,
-            rows: 30,
-            cwd: workingDirectory,
-            env: process.env
-          });
-
-          let ptyOutput = '';
-
-          // Capture pty output using node-pty's IEvent pattern
-          const dataDisposable = ptyProcess.onData((data: string) => {
-            ptyOutput += data;
-            console.log(`🔍 [PTY] ${data.trim()}`);
-          });
-
-          // Wait for pty process to complete
-          await new Promise<void>((resolve, reject) => {
-            const exitDisposable = ptyProcess.onExit(({ exitCode, signal }) => {
-              console.log(`🏁 [PTY] Process exited with code: ${exitCode}, signal: ${signal}`);
-              dataDisposable.dispose();
-              exitDisposable.dispose();
-              resolve();
-            });
-
-            // Set a timeout for the pty process
-            setTimeout(() => {
-              try {
-                ptyProcess.kill();
-                dataDisposable.dispose();
-                exitDisposable.dispose();
-                resolve();
-              } catch (error) {
-                console.error(`❌ [PTY] Error killing process:`, error);
+          // Execute the simple terminal opening command
+          await new Promise((resolve, reject) => {
+            exec(simpleTerminalCommand, (error: any, stdout: string, stderr: string) => {
+              if (error) {
+                console.error(`❌ [BaseLLMActionTool] osascript error:`, error.message);
+                console.error(`❌ [BaseLLMActionTool] osascript stderr:`, stderr);
                 reject(error);
+              } else {
+                console.log(`✅ [BaseLLMActionTool] Terminal opened successfully`);
+                resolve(stdout);
               }
-            }, timeoutMs);
+            });
           });
 
-          // Create result from pty output
+          // Step 2: Small delay to let terminal window open
+          console.log(`⏳ [BaseLLMActionTool] Waiting for terminal to be ready...`);
+          await new Promise(resolve => setTimeout(resolve, 1000));
+
+          // Step 3: Create a tmux session and control it via PTY
+          const aglitCliPath = PathManager.getAglitCliPath();
+          const nodeExecutable = PathManager.getSystemNodeExecutablePath();
+          const sessionName = `aglit-session-${Date.now()}`;
+
+          console.log(`📝 [BaseLLMActionTool] Creating tmux session: ${sessionName}`);
+
+          // Create a new tmux session in the working directory
+          await new Promise((resolve, reject) => {
+            exec(`tmux new-session -d -s "${sessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
+              if (error) {
+                console.error(`❌ [BaseLLMActionTool] Failed to create tmux session:`, error.message);
+                reject(error);
+              } else {
+                console.log(`✅ [BaseLLMActionTool] tmux session created successfully`);
+                resolve(stdout);
+              }
+            });
+          });
+
+          // Open Terminal.app and attach to the tmux session (this makes it visible)
+          const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${sessionName}\\""' -e 'tell application "Terminal" to activate'`;
+
+          await new Promise((resolve, reject) => {
+            exec(attachCommand, (error: any, stdout: string, stderr: string) => {
+              if (error) {
+                console.error(`❌ [BaseLLMActionTool] Failed to attach to tmux session:`, error.message);
+                reject(error);
+              } else {
+                console.log(`✅ [BaseLLMActionTool] Terminal attached to tmux session`);
+                resolve(stdout);
+              }
+            });
+          });
+
+          // Small delay to let terminal open
+          await new Promise(resolve => setTimeout(resolve, 1000));
+
+          // Send commands to the tmux session programmatically
+          console.log(`📝 [BaseLLMActionTool] Sending aglit command to tmux session`);
+
+          // Create a temporary script file to avoid quote escaping issues
+          const os = require('os');
+          const fs = require('fs');
+          const tempScriptPath = path.join(os.tmpdir(), `aglit-command-${Date.now()}.sh`);
+          const aglitCommand = `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${prompt.replace(/"/g, '\\"')}" --verbose`;
+
+          console.log(`📝 [BaseLLMActionTool] Writing command to temp script: ${tempScriptPath}`);
+          console.log(`📝 [BaseLLMActionTool] Command: ${aglitCommand}`);
+
+          // Write the command to a temporary script file
+          fs.writeFileSync(tempScriptPath, `#!/bin/bash\ncd "${workingDirectory}"\n${aglitCommand}\n`, { mode: 0o755 });
+
+          await new Promise((resolve, reject) => {
+            exec(`tmux send-keys -t "${sessionName}" "bash ${tempScriptPath}" Enter`, (error: any, stdout: string, stderr: string) => {
+              if (error) {
+                console.error(`❌ [BaseLLMActionTool] Failed to send command to tmux:`, error.message);
+                reject(error);
+              } else {
+                console.log(`✅ [BaseLLMActionTool] Command sent to tmux session via script`);
+                // Clean up the temp script after a short delay
+                setTimeout(() => {
+                  try {
+                    fs.unlinkSync(tempScriptPath);
+                    console.log(`🧹 [BaseLLMActionTool] Cleaned up temp script: ${tempScriptPath}`);
+                  } catch (cleanupError) {
+                    console.warn(`⚠️ [BaseLLMActionTool] Failed to clean up temp script:`, cleanupError);
+                  }
+                }, 5000);
+                resolve(stdout);
+              }
+            });
+          });
+
+          // Store the active pty session for potential follow-ups
+          this.activePtySession = {
+            ptyProcess: null, // Will be set after we capture output
+            workingDirectory,
+            provider,
+            prompt,
+            dataDisposable: null,
+            exitDisposable: null,
+            sendFollowUp: (followUpPrompt: string) => {
+              console.log(`📝 [TMUX] Sending follow-up to session ${sessionName}: ${followUpPrompt}`);
+              // Send follow-up command to the tmux session
+              exec(`tmux send-keys -t "${sessionName}" "${followUpPrompt}" Enter`, (error: any) => {
+                if (error) {
+                  console.error(`❌ [TMUX] Failed to send follow-up:`, error.message);
+                } else {
+                  console.log(`✅ [TMUX] Follow-up sent successfully`);
+                }
+              });
+            }
+          };
+
+          // Wait for the command to complete with a reasonable timeout
+          const timeout = timeoutMs || 30000;
+          const startTime = Date.now();
+          let finalOutput = '';
+
+          console.log(`⏳ [BaseLLMActionTool] Waiting for Claude CLI to complete (max ${timeout}ms)...`);
+
+          // Poll the tmux session for output
+          let attemptCount = 0;
+          const maxAttempts = Math.floor(timeout / 2000); // Check every 2 seconds
+
+          while (attemptCount < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 2000)); // Wait 2 seconds
+            attemptCount++;
+
+            try {
+              // Capture current tmux session content
+              const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
+                exec(`tmux capture-pane -t "${sessionName}" -p`, (error: any, stdout: string, stderr: string) => {
+                  if (error) {
+                    reject(error);
+                  } else {
+                    resolve({ stdout });
+                  }
+                });
+              });
+
+              // Check if the Claude CLI session has ended (look for completion indicators)
+              if (stdout.includes('Claude CLI session ended successfully') ||
+                  stdout.includes('➜') ||
+                  stdout.includes('Analysis complete') ||
+                  stdout.includes('I apologize') ||
+                  stdout.includes('Based on') ||
+                  stdout.includes('In summary')) {
+
+                finalOutput = stdout;
+                console.log(`✅ [BaseLLMActionTool] Claude CLI session completed after ${Date.now() - startTime}ms`);
+                break;
+              }
+
+              console.log(`⏳ [BaseLLMActionTool] Attempt ${attemptCount}/${maxAttempts}: Claude CLI still running...`);
+
+            } catch (captureError) {
+              console.warn(`⚠️ [BaseLLMActionTool] Failed to capture tmux output:`, captureError);
+            }
+          }
+
+          // If we didn't get a completion, capture whatever is there
+          if (!finalOutput) {
+            try {
+              const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
+                exec(`tmux capture-pane -t "${sessionName}" -p`, (error: any, stdout: string, stderr: string) => {
+                  if (error) {
+                    reject(error);
+                  } else {
+                    resolve({ stdout });
+                  }
+                });
+              });
+
+              finalOutput = stdout + '\n\n[Command may still be running - view terminal for live updates]';
+              console.log(`⏰ [BaseLLMActionTool] Timeout reached, captured partial output`);
+
+            } catch (captureError) {
+              finalOutput = '[Could not capture tmux session output]';
+              console.error(`❌ [BaseLLMActionTool] Failed final capture attempt:`, captureError);
+            }
+          }
+
+          // Create result from captured output
           result = {
-            output: ptyOutput,
+            output: finalOutput,
             error: null,
-            exitCode: 0,
-            duration: timeoutMs
+            exitCode: finalOutput.includes('Claude CLI session ended successfully') ? 0 : 1,
+            duration: Date.now() - startTime
           };
 
         } catch (terminalError: any) {
-          console.warn(`⚠️ [BaseLLMActionTool] Failed to open terminal with pty:`, terminalError.message);
-          // Fallback to background execution if terminal opening fails
+          console.error(`❌ [BaseLLMActionTool] Failed to create PTY or open terminal:`, terminalError);
+          console.error(`❌ [BaseLLMActionTool] Stack trace:`, terminalError.stack);
+          console.log(`⚠️ [BaseLLMActionTool] Falling back to background execution`);
+          // Fallback to background execution if PTY fails
           result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
         }
       }
@@ -220,7 +393,13 @@ Please verify the working directory exists and Aglit CLI is properly installed.`
   private createAglitCommand(prompt: string, provider: LLMProvider): string {
     // Simple approach: escape quotes and pass directly to aglit
     const escapedPrompt = prompt.replace(/"/g, '\\"');
-    return `aglit -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
+
+    // Get the aglit CLI path and system node executable from PathManager
+    const aglitCliPath = PathManager.getAglitCliPath();
+    const nodeExecutable = PathManager.getSystemNodeExecutablePath();
+
+    // Use node to execute the aglit CLI script
+    return `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
   }
 
   /**

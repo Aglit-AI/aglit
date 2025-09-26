@@ -12,6 +12,7 @@ import { TypeTool } from './tools/type';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { BrowserAnalyzeTool } from './tools/browser-analyze';
+import { ViewTerminalTool } from './tools/view-terminal';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -38,7 +39,8 @@ export class BrowserProvider implements ToolProvider {
       TypeTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
-      BrowserAnalyzeTool
+      BrowserAnalyzeTool,
+      ViewTerminalTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);

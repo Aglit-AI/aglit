@@ -21,7 +21,7 @@
     "dist",
     "src/services/authorization-service.ts",
     "src/subscription-service.ts",
-    "src/user-information-service.ts",
+    "src/core/services/user-information-service.ts",
     "src/worker/user-management-worker.ts"
   ]
 }

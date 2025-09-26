@@ -1,0 +1,139 @@
+import { injectable } from 'tsyringe';
+import {
+  Plan,
+  CheckoutURLResponse,
+  UserIDToReceipts,
+  UpdateUserResponse
+} from '@aglit-ai/types';
+import { getFetch } from '../../utils/fetch';
+
+/**
+ * Subscription Proxy Service
+ *
+ * This service proxies subscription requests to the public API at aglit.ai
+ * instead of directly handling Stripe API keys. The desktop app should
+ * not have direct access to sensitive payment credentials.
+ */
+@injectable()
+export class SubscriptionProxyService {
+  private fetchPromise = getFetch();
+  private readonly PUBLIC_API_BASE = 'https://aglit.ai/api';
+
+  constructor() {
+    console.log('🔧 [SubscriptionProxyService] Initialized as proxy to public API');
+  }
+
+  async createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse> {
+    try {
+      console.log(`🔗 [SubscriptionProxyService] Proxying checkout request: userID=${userID}, plan=${newPlan}`);
+
+      const fetch = await this.fetchPromise;
+      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/checkout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userID, plan: newPlan }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        console.error(`❌ [SubscriptionProxyService] Public API error:`, result);
+        return result;
+      }
+
+      console.log(`✅ [SubscriptionProxyService] Checkout URL created successfully`);
+      return result;
+    } catch (error) {
+      console.error(`❌ [SubscriptionProxyService] Failed to proxy checkout request:`, error);
+      return {
+        errorCode: 'PROXY_ERROR' as any,
+      };
+    }
+  }
+
+  async upgradeMembership(userID: string): Promise<UpdateUserResponse> {
+    try {
+      console.log(`🔗 [SubscriptionProxyService] Proxying upgrade request: userID=${userID}`);
+
+      const fetch = await this.fetchPromise;
+      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/upgrade`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userID }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        console.error(`❌ [SubscriptionProxyService] Upgrade API error:`, result);
+        return result;
+      }
+
+      console.log(`✅ [SubscriptionProxyService] Upgrade completed successfully`);
+      return result;
+    } catch (error) {
+      console.error(`❌ [SubscriptionProxyService] Failed to proxy upgrade request:`, error);
+      throw new Error('Failed to proxy upgrade request');
+    }
+  }
+
+  async cancelMembershipAtEndOfPeriodForUser(userID: string): Promise<UpdateUserResponse> {
+    try {
+      console.log(`🔗 [SubscriptionProxyService] Proxying cancel request: userID=${userID}`);
+
+      const fetch = await this.fetchPromise;
+      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ userID }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        console.error(`❌ [SubscriptionProxyService] Cancel API error:`, result);
+        return result;
+      }
+
+      console.log(`✅ [SubscriptionProxyService] Cancellation completed successfully`);
+      return result;
+    } catch (error) {
+      console.error(`❌ [SubscriptionProxyService] Failed to proxy cancel request:`, error);
+      throw new Error('Failed to proxy cancel request');
+    }
+  }
+
+  async getReceipts(userID: string): Promise<UserIDToReceipts[]> {
+    try {
+      console.log(`🔗 [SubscriptionProxyService] Proxying receipts request: userID=${userID}`);
+
+      const fetch = await this.fetchPromise;
+      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/receipts`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${userID}`, // Simple auth for now
+        },
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        console.error(`❌ [SubscriptionProxyService] Receipts API error:`, result);
+        return [];
+      }
+
+      console.log(`✅ [SubscriptionProxyService] Receipts retrieved successfully`);
+      return result.receipts || [];
+    } catch (error) {
+      console.error(`❌ [SubscriptionProxyService] Failed to proxy receipts request:`, error);
+      return [];
+    }
+  }
+
+}

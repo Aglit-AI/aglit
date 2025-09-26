@@ -2,10 +2,9 @@
 require('reflect-metadata');
 
 // Set up any global test configuration here
+// Note: Don't mock console.log for integration tests - we want to see the output
 global.console = {
   ...console,
-  // Mock console.log for cleaner test output
-  log: jest.fn(),
   error: console.error,
   warn: console.warn,
   info: console.info,

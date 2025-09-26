@@ -10,6 +10,12 @@ export class GoogleAuthProvider implements AuthProvider {
   private oauth2Client: any;
 
   constructor(clientId: string, clientSecret: string, redirectUri: string) {
+    console.log('🔐 [GoogleAuthProvider] Constructor called with:', {
+      clientId: clientId || '(empty)',
+      hasSecret: !!clientSecret,
+      redirectUri
+    });
+
     this.config = {
       clientId,
       clientSecret,

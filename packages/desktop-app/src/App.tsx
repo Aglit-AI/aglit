@@ -8,6 +8,8 @@ import analyticsService from './analytics';
 import api from './hooks/api';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
+import { useAuth } from './hooks/useAuth';
+import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
@@ -49,6 +51,12 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
+  // Authentication state
+  const { isAuthenticated } = useAuth();
+
+  // Subscription sync
+  const { syncNow } = useSubscriptionSync();
+
   // Initialize analytics tracking
   useEffect(() => {
     // Track app initialization
@@ -57,6 +65,32 @@ export default function App() {
       timestamp: Date.now()
     });
   }, []);
+
+  // Sync subscription status when user is authenticated
+  useEffect(() => {
+    if (!isAuthenticated) {
+      console.log('ℹ️ [App] Subscription sync skipped (user not authenticated)');
+      return;
+    }
+
+    const syncSubscriptionStatus = async () => {
+      try {
+        // Sync subscription status with a small delay to allow authentication to settle
+        setTimeout(async () => {
+          try {
+            await syncNow();
+            console.log('✅ [App] Subscription status synced on startup');
+          } catch (error) {
+            console.warn('⚠️ [App] Failed to sync subscription status:', error);
+          }
+        }, 2000);
+      } catch (error) {
+        console.warn('⚠️ [App] Failed to sync subscription status:', error);
+      }
+    };
+
+    syncSubscriptionStatus();
+  }, [syncNow, isAuthenticated]);
 
   // Track view changes with custom analytics
   useEffect(() => {

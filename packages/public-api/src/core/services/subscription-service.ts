@@ -11,7 +11,7 @@ import {
   CheckoutErrorCode,
   CheckoutURLResponse,
   StripeSessionIDToUserIDAndPlan,
-  SubscriptionIDToUserID,
+  UserSubscriptionData,
   UserIDToReceipts,
   ISubscriptionService,
   UpdateUserResponse,
@@ -102,8 +102,8 @@ export class SubscriptionService implements ISubscriptionService {
 
     const params: Stripe.Checkout.SessionCreateParams = {
       customer_email: user.email.trim(),
-      success_url: `https://${domainName}/subscriptions?stripeSessionID={CHECKOUT_SESSION_ID}`,
-      cancel_url: `https://${domainName}/subscriptions`,
+      success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}`,
+      cancel_url: `http://localhost:5173/subscription-cancelled`,
       mode: 'subscription',
       line_items: [
         {
@@ -176,19 +176,19 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Price ID not configured for target plan: ${targetPlan}`);
     }
 
-    const subscriptionMappingData = await this.kv.get(`stripe_subscription:${user.subscriptionID}`);
-    if (!subscriptionMappingData) {
-      throw new Error(`Subscription of ${user.subscriptionID} not found.`);
+    const userSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+    if (!userSubscriptionData) {
+      throw new Error(`User subscription for ${userID} not found.`);
     }
 
-    const subscriptionMapping: SubscriptionIDToUserID = JSON.parse(subscriptionMappingData);
+    const userSubscription: UserSubscriptionData = JSON.parse(userSubscriptionData);
 
     const subscription = await this.stripe.subscriptions.retrieve(
-      subscriptionMapping.subscriptionID
+      userSubscription.subscriptionID
     );
 
     await this.stripe.subscriptions.update(
-      subscriptionMapping.subscriptionID,
+      userSubscription.subscriptionID,
       {
         cancel_at_period_end: false,
         proration_behavior: 'always_invoice',
@@ -201,10 +201,10 @@ export class SubscriptionService implements ISubscriptionService {
       }
     );
 
-    subscriptionMapping.plan = targetPlan;
+    userSubscription.plan = targetPlan;
     await this.kv.put(
-      `stripe_subscription:${user.subscriptionID}`,
-      JSON.stringify(subscriptionMapping)
+      `user_subscription:${userID}`,
+      JSON.stringify(userSubscription)
     );
 
     return await this.userService.updateUser(userID, {
@@ -235,15 +235,15 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('Session does not have an associated subscription.');
     }
 
-    const subscriptionToUserID: SubscriptionIDToUserID = {
+    const userSubscription: UserSubscriptionData = {
       subscriptionID: subscriptionID as string,
       userID: userID,
       plan: plan,
     };
 
     await this.kv.put(
-      `stripe_subscription:${subscriptionID}`,
-      JSON.stringify(subscriptionToUserID)
+      `user_subscription:${userID}`,
+      JSON.stringify(userSubscription)
     );
 
     await this.updateSubscription(subscriptionID as string, userID, plan);
@@ -283,7 +283,7 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }
 
-    const subscriptionMapping: SubscriptionIDToUserID = JSON.parse(subscriptionMappingData);
+    const subscriptionMapping: UserSubscriptionData = JSON.parse(subscriptionMappingData);
     const { userID, plan } = subscriptionMapping;
     console.log(
       `Associating user ID ${userID} derived from invoice ID ${invoiceID} with subscription ID ${subscriptionID}`
@@ -357,7 +357,7 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }
 
-    const subscriptionMapping: SubscriptionIDToUserID = JSON.parse(subscriptionMappingData);
+    const subscriptionMapping: UserSubscriptionData = JSON.parse(subscriptionMappingData);
 
     console.log(
       `Cancelling membership immediately for User ${subscriptionMapping.userID} and Subscription ${subscriptionID}`

@@ -3,7 +3,7 @@
  * Handles Google OAuth verification, session creation, and cookie validation
  */
 
-import { User } from '../types/user-types';
+import { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 export interface AuthSession {
@@ -74,9 +74,9 @@ export class AuthorizationService {
         return null;
       }
 
-      const tokenData = await tokenResponse.json();
-      const accessToken = tokenData.access_token;
-      const refreshToken = tokenData.refresh_token; // Capture refresh token
+      const tokenData = await tokenResponse.json() as any;
+      const accessToken = tokenData.access_token as string;
+      const refreshToken = tokenData.refresh_token as string | undefined; // Capture refresh token
 
       if (!accessToken) {
         console.error('No access token received from Google');
@@ -130,10 +130,10 @@ export class AuthorizationService {
         return null;
       }
 
-      const tokenData = await tokenResponse.json();
-      const accessToken = tokenData.access_token;
-      const newRefreshToken = tokenData.refresh_token; // Google may return new refresh token
-      const expiresIn = tokenData.expires_in;
+      const tokenData = await tokenResponse.json() as any;
+      const accessToken = tokenData.access_token as string;
+      const newRefreshToken = tokenData.refresh_token as string | undefined; // Google may return new refresh token
+      const expiresIn = tokenData.expires_in as number;
 
       if (!accessToken) {
         console.error('No access token received from Google refresh');

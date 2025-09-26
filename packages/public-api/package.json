@@ -4,10 +4,6 @@
   "description": "Public API endpoints for subdomain verification and tunnel management",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "engines": {
-    "node": ">=22.18.0",
-    "npm": ">=10.0.0"
-  },
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
