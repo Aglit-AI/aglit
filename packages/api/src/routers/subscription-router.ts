@@ -14,7 +14,6 @@ import {
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SubscriptionRouterDependencies {
-  subscriptionService: ISubscriptionService;
   authenticatedUsers: Map<string, any>; // Shared authenticated users from OAuth router
 }
 
@@ -67,19 +66,31 @@ export function createSubscriptionRouter(
         });
       }
 
-      const result: CheckoutURLResponse = await deps.subscriptionService.createMembershipCheckoutURL(
-        currentUser.id,
-        plan as Plan
-      );
+      console.log('🔄 [SubscriptionRouter] Proxying to public API for user:', currentUser.id, 'plan:', plan);
 
-      if (result.errorCode) {
-        return res.status(400).json({
+      // Proxy to public API instead of using local service
+      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userID: currentUser.id,
+          plan: plan
+        })
+      });
+
+      const result = await publicApiResponse.json();
+
+      if (!publicApiResponse.ok) {
+        console.error('❌ [SubscriptionRouter] Public API error:', result);
+        return res.status(publicApiResponse.status).json({
           success: false,
-          errorCode: result.errorCode,
-          error: getErrorMessage(result.errorCode)
+          error: result.error || 'Subscription service error'
         });
       }
 
+      console.log('✅ [SubscriptionRouter] Public API success:', result);
       res.json({
         success: true,
         url: result.url
@@ -105,7 +116,25 @@ export function createSubscriptionRouter(
         });
       }
 
-      const result = await deps.subscriptionService.upgradeMembership(currentUser.id);
+      // Proxy to public API
+      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/upgrade', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userID: currentUser.id
+        })
+      });
+
+      const result = await publicApiResponse.json();
+
+      if (!publicApiResponse.ok) {
+        return res.status(publicApiResponse.status).json({
+          success: false,
+          error: result.error || 'Subscription upgrade error'
+        });
+      }
 
       res.json({
         success: true,
@@ -133,7 +162,25 @@ export function createSubscriptionRouter(
         });
       }
 
-      const result = await deps.subscriptionService.cancelMembershipAtEndOfPeriodForUser(currentUser.id);
+      // Proxy to public API
+      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/cancel', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userID: currentUser.id
+        })
+      });
+
+      const result = await publicApiResponse.json();
+
+      if (!publicApiResponse.ok) {
+        return res.status(publicApiResponse.status).json({
+          success: false,
+          error: result.error || 'Subscription cancellation error'
+        });
+      }
 
       res.json({
         success: true,
@@ -161,11 +208,26 @@ export function createSubscriptionRouter(
         });
       }
 
-      const receipts = await deps.subscriptionService.getReceipts(currentUser.id);
+      // Proxy to public API
+      const publicApiResponse = await fetch(`https://aglit.ai/api/subscriptions/${currentUser.id}/receipts`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        }
+      });
+
+      const result = await publicApiResponse.json();
+
+      if (!publicApiResponse.ok) {
+        return res.status(publicApiResponse.status).json({
+          success: false,
+          error: result.error || 'Failed to get receipts'
+        });
+      }
 
       res.json({
         success: true,
-        receipts
+        receipts: result.receipts
       });
     } catch (error) {
       console.error('Get receipts error:', error);

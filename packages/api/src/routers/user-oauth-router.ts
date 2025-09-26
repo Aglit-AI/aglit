@@ -3,10 +3,10 @@
  */
 
 import { Request, Response } from 'express';
-import { injectable, inject } from 'tsyringe';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
+import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface UserOAuthSession {
   state: string;
@@ -482,9 +482,6 @@ export class UserOAuthRouter {
       You can close this window and return to the app.
     </p>
 
-    <div class="app-logo">A</div>
-
-    <div class="countdown" id="countdown">Closing...</div>
   </div>
 
   <script>

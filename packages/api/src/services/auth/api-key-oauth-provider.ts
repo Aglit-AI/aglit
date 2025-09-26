@@ -429,8 +429,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               <div class="error" id="error-message"></div>
             </div>
 
-            <div class="app-logo">A</div>
-
             <script>
               function showError(message) {
                 const errorEl = document.getElementById('error-message');

@@ -11,11 +11,15 @@ import { UserInformationService } from '../user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 import { CloudflareKVStorage } from '../storage/cloudflare-kv.storage';
+import { SubscriptionService } from '../subscription-service';
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
   UpdateUserRequest,
   Plan,
+  CreateSubscriptionRequest,
+  UpgradeSubscriptionRequest,
+  CancelSubscriptionRequest,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -25,6 +29,7 @@ type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
   subdomainService: SubdomainManagementService;
+  subscriptionService: SubscriptionService;
   authenticatedUser?: any;
 };
 
@@ -35,6 +40,11 @@ interface Env {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  STRIPE_SECRET_KEY: string;
+  STRIPE_PRO_PRICE_ID: string;
+  STRIPE_BUSINESS_PRICE_ID: string;
+  STRIPE_ENTERPRISE_PRICE_ID: string;
+  DOMAIN_NAME: string;
 }
 
 // Create Hono app with type safety

@@ -10,7 +10,9 @@ routes = [
   # User management routes
   { pattern = "aglit.ai/api/users*", zone_name = "aglit.ai" },
   # Subdomain management routes
-  { pattern = "aglit.ai/api/subdomains*", zone_name = "aglit.ai" }
+  { pattern = "aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
+  # Subscription management routes
+  { pattern = "aglit.ai/api/subscriptions*", zone_name = "aglit.ai" }
 ]
 
 # Environment variables for production
@@ -18,6 +20,11 @@ routes = [
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
+# Stripe configuration (secrets to be set via wrangler secret put)
+STRIPE_PRO_PRICE_ID = "price_1SB2ADEwtBHbiQVim5mSjw81"
+STRIPE_BUSINESS_PRICE_ID = "price_1SB2BhEwtBHbiQViN2io2SHr"
+STRIPE_ENTERPRISE_PRICE_ID = "price_1SB2FGEwtBHbiQViTiWibAcW"
+DOMAIN_NAME = "aglit.ai"
 
 # KV storage for user data in production
 [[env.production.kv_namespaces]]

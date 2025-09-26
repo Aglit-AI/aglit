@@ -1,6 +1,7 @@
 import ReactDOM from 'react-dom';
 
 import { FlexibleTabs } from '../universal/FlexibleTabs';
+import { TabContent } from '../universal/TabContent';
 import { GradientButton } from '../universal/GradientButton';
 
 interface EnableLocallyModalProps {
@@ -113,7 +114,7 @@ export function EnableLocallyModal({
         />
 
         {/* Content */}
-        <div className="p-6">
+        <TabContent className="p-6">
           {/* Claude Section */}
           {activeTab === 'claude' && (
             <div>
@@ -246,7 +247,7 @@ export function EnableLocallyModal({
                 )}
             </div>
           )}
-        </div>
+        </TabContent>
       </div>
     </div>,
     document.body

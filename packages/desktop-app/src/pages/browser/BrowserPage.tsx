@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { TabContent } from '../../components/universal/TabContent';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -319,6 +320,19 @@ export function BrowserPage() {
       variant: 'secondary',
       loading: isClosingAll,
       onClick: handleCloseAllBrowsers
+    },
+    {
+      id: 'delete',
+      label: 'Delete Profile',
+      variant: 'destructive',
+      icon: <Trash2 size={16} />,
+      onClick: () => {
+        if (confirm(`Are you sure you want to delete "${selectedProfile.name}"? This action cannot be undone.`)) {
+          // TODO: Implement delete browser profile functionality
+          console.log('Delete browser profile:', selectedProfile.id);
+        }
+      },
+      disabled: isDefaultProfile(selectedProfile)
     },
     {
       id: 'launch',

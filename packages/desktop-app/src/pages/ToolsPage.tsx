@@ -15,6 +15,7 @@ import {
   ToolMetaInfo,
 } from '../components/tools/types';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
+import { TabContent } from '../components/universal/TabContent';
 import api from '../hooks/api';
 import {
   CustomToolApiModel,
@@ -486,7 +487,7 @@ export function ToolsPage() {
     {
       id: 'delete',
       label: 'Delete',
-      variant: 'secondary',
+      variant: 'destructive',
       icon: <Trash2 size={16} />,
       onClick: handleDelete,
       disabled: !selectedTool.isCustom && !selectedTool.isDraft
@@ -607,13 +608,13 @@ export function ToolsPage() {
           onTabChange={tabId => setActiveTab(tabId as typeof activeTab)}
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <TabContent className="flex-1 min-h-0 overflow-y-auto pt-6">
           {activeTab === 'overview' && <OverviewSection />}
           {activeTab === 'implementation' && hasImplementation && <ImplementationTab tool={item} />}
           {activeTab === 'input' && <InputParametersTab tool={item} />}
           {activeTab === 'output' && <OutputStructureTab tool={item} />}
           {activeTab === 'security' && <SecuritySection />}
-        </div>
+        </TabContent>
       </div>
     );
   };

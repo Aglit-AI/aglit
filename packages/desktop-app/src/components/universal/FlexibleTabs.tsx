@@ -47,8 +47,8 @@ export function FlexibleTabs({
 
   // Pills variant for modals
   return (
-    <div className={`px-6 pt-4 border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 ${className}`}>
-      <div className="flex items-center gap-4">
+    <div className={`bg-white dark:bg-neutral-800 ${className}`}>
+      <div className="px-6 flex items-center gap-4">
         {tabs.map(tab => (
           <button
             key={tab.id}
@@ -67,6 +67,7 @@ export function FlexibleTabs({
           </button>
         ))}
       </div>
+      <div className="border-t border-neutral-200 dark:border-neutral-700 -mx-6" />
     </div>
   );
 }

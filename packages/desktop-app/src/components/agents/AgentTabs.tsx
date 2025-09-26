@@ -1,5 +1,6 @@
 import { FlexibleTabs } from '@/components/universal/FlexibleTabs';
 import { GradientButton } from '@/components/universal/GradientButton';
+import { TabContent } from '@/components/universal/TabContent';
 import { AgentToolContext } from '@/shared/types/agent-types';
 import { Agent } from '@/stores/agentStore';
 import { MCPTool } from '@/types/toolTypes';
@@ -106,10 +107,10 @@ export function AgentTabs({
       />
 
       {/* Tab Content */}
-      <div className="flex-1 min-h-0 flex flex-col">
+      <TabContent className="flex-1 min-h-0 flex flex-col">
         {activeTab === 'details' && (
           <div className="flex-1 min-h-0 flex flex-col">
-            <div className="flex-1 min-h-0 p-8 pb-0 space-y-8">
+            <div className="flex-1 min-h-0 px-8 pt-8 pb-0 space-y-8">
               <div className="max-w-4xl">
                 <div className="mb-6">
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
@@ -232,30 +233,6 @@ export function AgentTabs({
               )}
             </div>
 
-            <div className="panel-footer px-8 py-3">
-              <div className="flex justify-between">
-                <button
-                  onClick={handleDetailsRevert}
-                  disabled={detailsSaveStatus === 'saving'}
-                  className="px-3 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-lg text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
-                >
-                  Reset
-                </button>
-                <GradientButton
-                  onClick={handleDetailsSave}
-                  disabled={detailsSaveStatus === 'saving'}
-                  variant="light"
-                  size="sm"
-                >
-                  <Save size={14} />
-                  {detailsSaveStatus === 'saving'
-                    ? 'Saving...'
-                    : detailsSaveStatus === 'saved'
-                      ? 'Saved'
-                      : 'Save'}
-                </GradientButton>
-              </div>
-            </div>
           </div>
         )}
 
@@ -300,31 +277,6 @@ export function AgentTabs({
                     showTestButtons={true}
                   />
                 </div>
-
-                <div className="border-t border-neutral-200 dark:border-neutral-700 px-8 py-2">
-                  <div className="flex justify-between">
-                    <button
-                      onClick={handleRevert}
-                      disabled={saveStatus === 'saving'}
-                      className="px-3 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-lg text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
-                    >
-                      Reset
-                    </button>
-                    <GradientButton
-                      onClick={handleSave}
-                      disabled={saveStatus === 'saving'}
-                      variant="light"
-                      size="sm"
-                    >
-                      <Save size={14} />
-                      {saveStatus === 'saving'
-                        ? 'Saving...'
-                        : saveStatus === 'saved'
-                          ? 'Saved'
-                          : 'Save'}
-                    </GradientButton>
-                  </div>
-                </div>
               </>
             )}
           </div>
@@ -347,7 +299,7 @@ export function AgentTabs({
         {activeTab === 'evaluation' && <AgentEvaluation agent={agent} />}
 
         {/* No publishing tab in this component. Publishing is handled via modal in AgentsPage. */}
-      </div>
+      </TabContent>
     </>
   );
 }

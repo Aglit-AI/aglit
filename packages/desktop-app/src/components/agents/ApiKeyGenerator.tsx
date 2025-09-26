@@ -16,7 +16,6 @@ interface ApiKeyGeneratorProps {
   placeholder?: string;
   variant?: 'full' | 'inline' | 'compact';
   showFullForm?: boolean;
-  autoGenerateName?: boolean;
   onKeyGenerated?: (apiKey: ApiKey) => void;
   onError?: (error: string) => void;
   className?: string;
@@ -28,7 +27,6 @@ export function ApiKeyGenerator({
   placeholder = "Enter a name for this key (e.g., 'Production App', 'Mobile Client')",
   variant = 'full',
   showFullForm = true,
-  autoGenerateName = false,
   onKeyGenerated,
   onError,
   className = ''
@@ -40,9 +38,7 @@ export function ApiKeyGenerator({
   const [copied, setCopied] = useState(false);
 
   const generateApiKey = async () => {
-    const finalKeyName = autoGenerateName && !keyName.trim()
-      ? `API Key - ${new Date().toLocaleDateString()}`
-      : keyName.trim();
+    const finalKeyName = keyName.trim();
 
     if (!finalKeyName) {
       const errorMsg = 'Please enter a name for the API key';
@@ -112,20 +108,44 @@ export function ApiKeyGenerator({
     setCopied(false);
   };
 
-  // Compact variant for inline use (like in SecureRemoteModal)
+  // Compact variant for inline use (like in RemoteAccessModal)
   if (variant === 'compact') {
+    const [showNameDialog, setShowNameDialog] = useState(false);
+
+    const handleGenerateClick = () => {
+      // Show dialog for naming
+      if (defaultKeyName) {
+        setKeyName(defaultKeyName);
+      }
+      setError(null); // Clear any existing errors
+      setShowNameDialog(true);
+    };
+
+    const handleNameSubmit = () => {
+      generateApiKey();
+      // Don't close the dialog - let it show the generated key
+    };
+
+    const handleCancel = () => {
+      setShowNameDialog(false);
+      setKeyName('');
+      setError(null); // Clear any errors when canceling
+      setGeneratedKey(null); // Clear generated key when canceling
+    };
+
     return (
-      <div className={className}>
-        {!generatedKey ? (
-          <button
-            onClick={generateApiKey}
-            disabled={generating}
-            className="flex items-center gap-1 px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
-          >
-            <Key className="h-3 w-3" />
-            {generating ? 'Generating...' : 'Generate API Key'}
-          </button>
-        ) : (
+      <>
+        <div className={className}>
+          {!generatedKey ? (
+            <button
+              onClick={handleGenerateClick}
+              disabled={generating}
+              className="flex items-center gap-1 px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
+            >
+              <Key className="h-3 w-3" />
+              {generating ? 'Generating...' : 'Generate API Key'}
+            </button>
+          ) : (
           <div className="space-y-2">
             <div className="p-3 bg-green-50 rounded-lg border border-green-200">
               <div className="flex items-center justify-between mb-2">
@@ -166,7 +186,118 @@ export function ApiKeyGenerator({
             </div>
           </div>
         )}
-      </div>
+        </div>
+
+        {/* Dialog overlay for naming and showing generated key */}
+        {showNameDialog && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div className="bg-white rounded-lg shadow-xl p-6 w-96 max-w-md mx-4">
+              {!generatedKey ? (
+                // Naming form
+                <>
+                  <div className="flex items-center gap-2 mb-4">
+                    <Key className="h-5 w-5 text-blue-600" />
+                    <h3 className="text-lg font-medium text-gray-900">Name Your API Key</h3>
+                  </div>
+
+                  {error && (
+                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+                      <div className="text-sm text-red-800">{error}</div>
+                    </div>
+                  )}
+
+                  <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      API Key Name
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Production App, Mobile Client"
+                      value={keyName}
+                      onChange={(e) => setKeyName(e.target.value)}
+                      onKeyPress={(e) => {
+                        if (e.key === 'Enter') {
+                          handleNameSubmit();
+                        } else if (e.key === 'Escape') {
+                          handleCancel();
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      autoFocus
+                    />
+                  </div>
+
+                  <div className="flex gap-3 justify-end">
+                    <button
+                      onClick={handleCancel}
+                      className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={handleNameSubmit}
+                      disabled={!keyName.trim() || generating}
+                      className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      {generating ? 'Generating...' : 'Generate API Key'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                // Generated key display
+                <>
+                  <div className="flex items-center gap-2 mb-4">
+                    <Key className="h-5 w-5 text-green-600" />
+                    <h3 className="text-lg font-medium text-gray-900">API Key Generated</h3>
+                  </div>
+
+                  <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Name
+                    </label>
+                    <div className="text-sm text-gray-900">{generatedKey.name}</div>
+                  </div>
+
+                  <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      API Key
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 px-3 py-2 text-sm font-mono bg-gray-100 border border-gray-300 rounded-lg text-gray-800 truncate min-w-0">
+                        {generatedKey.key}
+                      </code>
+                      <button
+                        onClick={() => handleCopyKey(generatedKey.key)}
+                        className="px-3 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 flex items-center gap-1 transition-colors flex-shrink-0"
+                        title="Copy to clipboard"
+                      >
+                        <Copy size={16} />
+                        {copied ? 'Copied!' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                    <div className="text-sm text-amber-800">
+                      <strong>Important:</strong> This API key will only be displayed once for security reasons.
+                      Make sure to copy it now and store it in a secure location.
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      onClick={handleCancel}
+                      className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -196,7 +327,7 @@ export function ApiKeyGenerator({
             />
             <button
               onClick={generateApiKey}
-              disabled={(!keyName.trim() && !autoGenerateName) || generating}
+              disabled={!keyName.trim() || generating}
               className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               <Plus size={16} />
@@ -290,7 +421,7 @@ export function ApiKeyGenerator({
               />
               <button
                 onClick={generateApiKey}
-                disabled={(!keyName.trim() && !autoGenerateName) || generating}
+                disabled={!keyName.trim() || generating}
                 className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
               >
                 <Plus size={16} />

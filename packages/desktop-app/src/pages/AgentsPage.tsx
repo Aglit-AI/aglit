@@ -2,14 +2,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { BarChart3, Building, Check, Clock, Edit2, Globe, Plus, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
+import { Building, Check, Clock, Edit2, Globe, Plus, Save, Search, Settings, Shield, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../shared/types/agent-types';
 import { AgentTabs } from '../components/agents/AgentTabs';
 import { AgentStatusIndicator } from '../components/agents/OnlineStatusIndicator';
-import { SecureRemoteModal } from './agent/components/SecureRemoteModal';
 import { ActionConfig, DetailHeader, TabConfig } from '../components/layouts';
 import { FlexibleTabs } from '../components/universal/FlexibleTabs';
+import { TabContent } from '../components/universal/TabContent';
 import { GradientButton } from '../components/universal/GradientButton';
 import { UpgradePlanDialog } from '../components/universal/UpgradePlanDialog';
 import { API_CONFIG } from '../config/api';
@@ -35,7 +35,7 @@ import { useAgentUiStore } from '../stores/agentUiStore';
 import { MCPTool } from '../types/toolTypes';
 import { ApiKeysTab } from './agent/components/tabs/ApiKeysTab';
 import { DetailsTab } from './agent/components/tabs/DetailsTab';
-import { EvaluationTab } from './agent/components/tabs/EvaluationTab';
+import { RemoteAccessModal } from './agent/components/tabs/RemoteAccessModal';
 import { SecurityTab } from './agent/components/tabs/SecurityTab';
 import { ToolsTab } from './agent/components/tabs/ToolsTab';
 import { VersionsTab } from './agent/components/tabs/VersionsTab';
@@ -1202,6 +1202,76 @@ export function AgentsPage() {
               isDevMode={isDevMode}
             />
             )}
+
+            {/* Agent Footer */}
+            {current && (
+              <div className="border-t border-neutral-200 dark:border-neutral-700 p-4 bg-white dark:bg-neutral-800">
+                <div className="flex justify-between">
+                  <div className="flex gap-2">
+                    {activeTab === 'tools' && (
+                      <>
+                        <button
+                          onClick={handleRevert}
+                          disabled={saveStatus === 'saving'}
+                          className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
+                        >
+                          Reset
+                        </button>
+                        <GradientButton
+                          onClick={handleSave}
+                          disabled={saveStatus === 'saving'}
+                          variant="light"
+                          size="md"
+                        >
+                          <Save size={16} />
+                          {saveStatus === 'saving'
+                            ? 'Saving...'
+                            : saveStatus === 'saved'
+                              ? 'Saved'
+                              : 'Save'}
+                        </GradientButton>
+                      </>
+                    )}
+                    {activeTab === 'details' && (
+                      <>
+                        <button
+                          onClick={handleDetailsRevert}
+                          disabled={detailsSaveStatus === 'saving'}
+                          className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
+                        >
+                          Reset
+                        </button>
+                        <GradientButton
+                          onClick={handleDetailsSave}
+                          disabled={detailsSaveStatus === 'saving'}
+                          variant="light"
+                          size="md"
+                        >
+                          <Save size={16} />
+                          {detailsSaveStatus === 'saving'
+                            ? 'Saving...'
+                            : detailsSaveStatus === 'saved'
+                              ? 'Saved'
+                              : 'Save'}
+                        </GradientButton>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (confirm(`Are you sure you want to delete "${current.name}"? This action cannot be undone.`)) {
+                        // TODO: Implement delete agent functionality
+                        console.log('Delete agent:', current.id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors"
+                  >
+                    <Trash2 size={16} />
+                    Delete Agent
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center">
@@ -1216,7 +1286,7 @@ export function AgentsPage() {
           </div>
         )}
         {current && (
-          <SecureRemoteModal
+          <RemoteAccessModal
                 agent={current}
                 isOpen={showPublishModal}
                 onClose={() => setShowPublishModal(false)}
@@ -1361,7 +1431,7 @@ export function AgentsPage() {
                     />
 
                     {/* Content */}
-                    <div className="p-6 bg-neutral-50 dark:bg-neutral-900">
+                    <TabContent className="p-6">
                       {/* Current Company Content */}
                       {Object.entries(COMPANY_CONFIGS).map(
                         ([companyId, company]) =>
@@ -1600,7 +1670,7 @@ export function AgentsPage() {
                             </div>
                           )
                       )}
-                    </div>
+                    </TabContent>
 
                     {/* Modal Footer with Action Buttons */}
                     <div className="border-t border-neutral-200 dark:border-neutral-700 px-6 py-4">

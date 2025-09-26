@@ -390,6 +390,40 @@ const updated = await api.call({ method: 'PUT', path: '/agents/:id', params: { i
 
 This unified architecture ensures robust, secure, and maintainable API communication across the entire application ecosystem.
 
+## UI Components
+
+### TabContent Component
+
+The `TabContent` component provides consistent grey background styling for content areas below tab navigation. It should be used with `FlexibleTabs` components that use the "pills" variant.
+
+**Location**: `packages/desktop-app/src/components/universal/TabContent.tsx`
+
+**Usage**:
+```tsx
+import { FlexibleTabs } from '../components/universal/FlexibleTabs';
+import { TabContent } from '../components/universal/TabContent';
+
+// Tab navigation
+<FlexibleTabs
+  tabs={tabs}
+  activeTab={activeTab}
+  onTabChange={onTabChange}
+  variant="pills"
+/>
+
+// Content area with consistent grey background
+<TabContent className="p-6">
+  {/* Your tab content here */}
+</TabContent>
+```
+
+**Design System**:
+- **Background**: `bg-gray-100 dark:bg-neutral-800`
+- **Usage**: Only for "pills" variant tabs (modals, dialogs)
+- **Consistency**: Provides uniform styling across all tab interfaces
+
+**Migration**: All components using `FlexibleTabs` with `variant="pills"` should wrap their content with `TabContent` instead of hardcoded background classes.
+
 ## Package-Specific Documentation
 
 Each package contains its own `CLAUDE.md` file with detailed documentation:
