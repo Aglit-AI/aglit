@@ -1,4 +1,5 @@
 import { BaseCommandHandler } from './base-handler';
+import { exec } from 'child_process';
 
 export class ClaudeCliHandler extends BaseCommandHandler {
   async execute(agentId: string): Promise<void> {
@@ -28,7 +29,9 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
   private async checkClaudeCli(): Promise<void> {
     try {
-      await this.runCommand('claude --version', 'Checking Claude CLI availability');
+      // Use simple execSync without relying on base handler's runCommand
+      const { execSync } = require('child_process');
+      execSync('claude --version', { encoding: 'utf8', stdio: 'pipe' });
       this.log('Claude CLI is available');
     } catch (error) {
       throw new Error(
@@ -141,33 +144,10 @@ done`;
     console.log('  • Use Ctrl+C to exit Claude CLI when done');
     console.log('  • Your agent tools will be available during the session');
 
-    try {
-      // Use spawn to start Claude CLI interactively
-      const { spawn } = require('child_process');
-      const commandParts = command.split(' ');
-      const claudeProcess = spawn(commandParts[0], commandParts.slice(1), {
-        stdio: 'inherit',
-        cwd: this.installationInfo.appInstallationPath
-      });
-
-      claudeProcess.on('close', (code: number) => {
-        if (code === 0) {
-          console.log('\n✅ Claude CLI session ended successfully');
-        } else {
-          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-        }
-      });
-
-      claudeProcess.on('error', (error: Error) => {
-        console.error('\n❌ Failed to start Claude CLI:', error.message);
-        console.error('💡 Make sure Claude CLI is properly installed and configured');
-      });
-
-    } catch (error) {
-      console.error('\n❌ Failed to start Claude CLI:', error instanceof Error ? error.message : error);
-      console.error('💡 Alternative: Run the command manually:');
-      console.error(`   ${command}`);
-    }
+    // Just exec Claude CLI directly
+    exec(command, {
+      cwd: this.installationInfo.appInstallationPath
+    });
   }
 
   async executeDirectly(): Promise<void> {
@@ -192,54 +172,26 @@ done`;
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
-      console.log('\n🔍 [Dry Run] Would execute one-shot command with Claude CLI');
-      console.log(`   Base command: ${baseCommand}`);
-      console.log(`   User command: ${userCommand}`);
+      console.log('\n🔍 [Dry Run] Would execute: claude -p "${userCommand}"');
       return;
     }
 
-    try {
-      // Use spawn to run Claude CLI with the user's command
-      const { spawn } = require('child_process');
-      const commandParts = baseCommand.split(' ');
+    console.log('\n🚀 Starting Claude CLI...');
 
-      console.log('\n🚀 Executing command with Claude CLI...');
+    // Use spawn with stdio inherit for interactive Claude CLI
+    const { spawn } = require('child_process');
+    const claudeProcess = spawn('claude', ['-p', userCommand], {
+      stdio: 'inherit',
+      cwd: this.installationInfo.appInstallationPath
+    });
 
-      const claudeProcess = spawn(commandParts[0], commandParts.slice(1), {
-        stdio: ['pipe', 'pipe', 'inherit'],
-        cwd: this.installationInfo.appInstallationPath
-      });
-
-      // Send the user command to Claude CLI
-      claudeProcess.stdin.write(userCommand + '\n');
-      claudeProcess.stdin.end();
-
-      let output = '';
-      claudeProcess.stdout.on('data', (data: Buffer) => {
-        const text = data.toString();
-        output += text;
-        process.stdout.write(text);
-      });
-
-      await new Promise<void>((resolve, reject) => {
-        claudeProcess.on('close', (code: number) => {
-          if (code === 0) {
-            console.log('\n✅ One-shot command completed successfully');
-            resolve();
-          } else {
-            reject(new Error(`Claude CLI exited with code ${code}`));
-          }
-        });
-
-        claudeProcess.on('error', (error: Error) => {
-          reject(new Error(`Failed to execute command: ${error.message}`));
-        });
-      });
-
-    } catch (error) {
-      console.error('\n❌ Failed to execute one-shot command:', error instanceof Error ? error.message : error);
-      throw error;
-    }
+    claudeProcess.on('close', (code: number) => {
+      if (code === 0) {
+        console.log('\n✅ Claude CLI session ended successfully');
+      } else {
+        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+      }
+    });
   }
 
   private async startClaudeDirectly(): Promise<void> {
@@ -250,32 +202,19 @@ done`;
     console.log('🔍 Command to execute:');
     console.log(`   ${command}`);
 
-    try {
-      // Use spawn to start Claude CLI interactively
-      const { spawn } = require('child_process');
-      const commandParts = command.split(' ');
-      const claudeProcess = spawn(commandParts[0], commandParts.slice(1), {
-        stdio: 'inherit',
-        cwd: this.installationInfo.appInstallationPath
-      });
+    // Use exec with callback to capture output or spawn with inherit for interactive mode
+    const { spawn } = require('child_process');
+    const claudeProcess = spawn('claude', [], {
+      stdio: 'inherit',
+      cwd: this.installationInfo.appInstallationPath
+    });
 
-      claudeProcess.on('close', (code: number) => {
-        if (code === 0) {
-          console.log('\n✅ Claude CLI session ended successfully');
-        } else {
-          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-        }
-      });
-
-      claudeProcess.on('error', (error: Error) => {
-        console.error('\n❌ Failed to start Claude CLI:', error.message);
-        console.error('💡 Make sure Claude CLI is properly installed and configured');
-      });
-
-    } catch (error) {
-      console.error('\n❌ Failed to start Claude CLI:', error instanceof Error ? error.message : error);
-      console.error('💡 Alternative: Run the command manually:');
-      console.error(`   ${command}`);
-    }
+    claudeProcess.on('close', (code: number) => {
+      if (code === 0) {
+        console.log('\n✅ Claude CLI session ended successfully');
+      } else {
+        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+      }
+    });
   }
 }

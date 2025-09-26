@@ -35,6 +35,8 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
    * Execute file and folder analysis using specified LLM provider with sandboxing
    */
   async analyzeFolder(options: FileAndFolderAnalysisOptions): Promise<CallToolResult> {
+    console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] analyzeFolder called with headless=${options.headless}`);
+
     const {
       folderPath,
       query,
@@ -45,6 +47,8 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       securityOptions = {},
       headless = false
     } = options;
+
+    console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] Extracted headless=${headless} from options`);
 
 
     try {
@@ -87,7 +91,9 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
         headless
       };
 
+      console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] About to call executeLLMAction with headless=${headless}`);
       const result = await this.executeLLMAction(llmOptions);
+      console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] executeLLMAction returned, isError=${result.isError}`);
 
       // If the base execution was successful, enhance the result with folder-specific metadata
       if (!result.isError) {
@@ -166,19 +172,30 @@ Please pay special attention to: ${focusArea}` : '';
 You are analyzing the contents of a folder with ${contextDescription}.${focusGuidance}
 
 ## Analysis Instructions
-1. Use the available search and file reading tools to explore the folder contents
-2. Look for relevant files based on the query and context
-3. Provide specific findings with file references and line numbers where applicable
-4. Include relevant code snippets, data, or content as evidence
-5. Focus on answering the user's specific question
+1. **FIRST**: Use 'ls -la' to see what files and directories are available in the current directory
+2. **THEN**: Use 'find . -type f -name "*.json" -o -name "*.html" -o -name "*.txt" -o -name "*.png"' to locate data files
+3. **EXPLORE**: Use the Read tool to examine JSON files, HTML content, and any captured data
+4. **ANALYZE**: Look for page content, network responses, and metadata files
+5. **EXTRACT**: Find headlines, article content, and relevant information to answer the user's query
+6. **RESPOND**: Provide specific findings with file references and evidence
+
+## Current Directory Context
+You are analyzing browser session data. Common file types you'll find:
+- **page-content.json**: Main page data with HTML, text content, and metadata
+- **network-logs.json**: Network requests and responses
+- **screenshot-*.png**: Visual captures of the page
+- **console-logs.json**: JavaScript console output
+- **session-metadata.json**: Session information and statistics
 
 ## User Query
 ${query}
 
-## Available Tools
-- You have access to all standard Claude Code tools for reading, searching, and analyzing files
-- All files in the current directory and subdirectories are accessible
-- Use search tools to find relevant content efficiently
+## Step-by-Step Approach
+1. Start with 'ls -la' to see the directory structure
+2. Use 'find' commands to locate specific file types
+3. Read JSON files with the Read tool to access structured data
+4. Look for page content, headlines, and article data
+5. Extract and summarize the requested information
 
 Please provide a thorough analysis addressing the user's query with specific evidence from the files.`;
   }

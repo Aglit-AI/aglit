@@ -7,8 +7,8 @@ export declare class PathManager {
     /**
      * Get the full path to the MCP standalone server
      * Handles multiple deployment scenarios:
-     * 1. Development from monorepo root: /path/to/enterprise-desktop
-     * 2. Development from package dir: /path/to/enterprise-desktop/packages/desktop-app
+     * 1. Development from monorepo root: /path/to/workspace-root
+     * 2. Development from package dir: /path/to/workspace-root/packages/desktop-app
      * 3. Bundled Electron app: /Applications/AGLIT AI.app/Contents/Resources/app.asar.unpacked
      * 4. Custom installation: Via AGLIT_AI_PATH environment variable
      */

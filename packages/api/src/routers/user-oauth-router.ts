@@ -7,6 +7,7 @@ import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { GoogleAuthProvider } from '../tools/providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { SuccessTemplates } from '@aglit-ai/types';
 
 interface UserOAuthSession {
   state: string;
@@ -27,17 +28,21 @@ interface AuthenticatedUserSession {
 @injectable()
 export class UserOAuthRouter {
   private googleAuth: GoogleAuthProvider;
-  private sessions = new Map<string, UserOAuthSession>();
+  private static sessions = new Map<string, UserOAuthSession>(); // Static to persist across instances
   private authenticatedUsers = new Map<string, AuthenticatedUserSession>(); // Enhanced user sessions with expiration
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     // Initialize Google OAuth provider
+    // Note: In development, we should use production OAuth credentials from Cloudflare Worker
+    const clientId = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+    console.log('🔐 [OAuth] Initializing GoogleAuthProvider with client ID:', clientId);
+
     this.googleAuth = new GoogleAuthProvider(
-      process.env.GOOGLE_CLIENT_ID || '',
-      process.env.GOOGLE_CLIENT_SECRET || '',
-      process.env.GOOGLE_REDIRECT_URI || 'http://localhost:49117/oauth/google/callback'
+      clientId, // Production client ID
+      '', // Secret not needed in local backend
+      'http://localhost:49117/oauth/google/callback' // Local callback for desktop app
     );
 
     // Load persisted sessions on startup
@@ -52,7 +57,7 @@ export class UserOAuthRouter {
    */
   private async loadPersistedSessions() {
     try {
-      const sessionsData = await this.storageManager.get<Record<string, AuthenticatedUserSession>>('oauth-sessions', 'user-sessions');
+      const sessionsData = await this.storageManager.get<Record<string, AuthenticatedUserSession>>('oauth-session', 'user-session');
       if (sessionsData) {
         const now = new Date();
         let loadedCount = 0;
@@ -98,7 +103,7 @@ export class UserOAuthRouter {
         sessionsToStore[sessionId] = session;
       }
 
-      await this.storageManager.put('oauth-sessions', 'user-sessions', sessionsToStore);
+      await this.storageManager.put('oauth-session', 'user-session', sessionsToStore);
       console.log(`💾 [UserOAuth] Persisted ${Object.keys(sessionsToStore).length} user sessions`);
     } catch (error) {
       console.error('❌ [UserOAuth] Failed to persist sessions:', error);
@@ -192,7 +197,7 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Get Google OAuth authorization URL
+   * Get Google OAuth authorization URL (local generation, secure exchange via public API)
    */
   private async getGoogleAuthUrl(req: Request, res: Response) {
     try {
@@ -200,25 +205,25 @@ export class UserOAuthRouter {
       const redirectUrl = req.query.redirect as string;
 
       console.log('🔐 [OAuth] Generating auth URL with state:', state);
-      console.log('🔐 [OAuth] Current sessions count:', this.sessions.size);
+      console.log('🔐 [OAuth] Current sessions count:', UserOAuthRouter.sessions.size);
 
-      // Store session
-      this.sessions.set(state, {
+      // Store session for callback validation
+      UserOAuthRouter.sessions.set(state, {
         state,
         redirectUrl,
         createdAt: new Date()
       });
 
-      console.log('🔐 [OAuth] Stored session, new count:', this.sessions.size);
-      console.log('🔐 [OAuth] All stored states:', Array.from(this.sessions.keys()));
+      console.log('🔐 [OAuth] Stored session, new count:', UserOAuthRouter.sessions.size);
+      console.log('🔐 [OAuth] All stored states:', Array.from(UserOAuthRouter.sessions.keys()));
 
       // Clean up old sessions (> 2 hours in development, 1 hour in production)
       const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
       const cutoffTime = new Date(Date.now() - maxAgeMs);
       let cleanedCount = 0;
-      for (const [key, session] of this.sessions.entries()) {
+      for (const [key, session] of UserOAuthRouter.sessions.entries()) {
         if (session.createdAt < cutoffTime) {
-          this.sessions.delete(key);
+          UserOAuthRouter.sessions.delete(key);
           cleanedCount++;
         }
       }
@@ -227,8 +232,7 @@ export class UserOAuthRouter {
         console.log(`🧹 [OAuth] Cleaned up ${cleanedCount} sessions older than ${maxAgeMs / (60 * 60 * 1000)} hours`);
       }
 
-      // Sessions stored in memory (consider persistence for production)
-
+      // Generate OAuth URL locally (only needs client ID, not secret)
       const authUrl = this.googleAuth.getAuthUrl(state);
       console.log('🔐 [OAuth] Generated auth URL:', authUrl);
 
@@ -247,8 +251,8 @@ export class UserOAuthRouter {
       const { code, state } = req.query;
 
       console.log('🔐 [OAuth] Callback received with state:', state);
-      console.log('🔐 [OAuth] Current sessions count:', this.sessions.size);
-      console.log('🔐 [OAuth] Available states:', Array.from(this.sessions.keys()));
+      console.log('🔐 [OAuth] Current sessions count:', UserOAuthRouter.sessions.size);
+      console.log('🔐 [OAuth] Available states:', Array.from(UserOAuthRouter.sessions.keys()));
 
       if (!code || !state) {
         console.error('🔐 [OAuth] Missing code or state:', { code: !!code, state: !!state });
@@ -256,21 +260,25 @@ export class UserOAuthRouter {
       }
 
       // Verify state
-      const session = this.sessions.get(state as string);
+      const session = UserOAuthRouter.sessions.get(state as string);
       console.log('🔐 [OAuth] Session lookup result:', { found: !!session, state: state as string });
 
       if (!session) {
         console.error('🔐 [OAuth] Invalid or expired state. Available sessions:', {
           requestedState: state as string,
-          availableStates: Array.from(this.sessions.keys()),
-          sessionCount: this.sessions.size,
-          sessionDetails: Array.from(this.sessions.entries()).map(([key, sess]) => ({
+          availableStates: Array.from(UserOAuthRouter.sessions.keys()),
+          sessionCount: UserOAuthRouter.sessions.size,
+          sessionDetails: Array.from(UserOAuthRouter.sessions.entries()).map(([key, sess]) => ({
             state: key,
             createdAt: sess.createdAt.toISOString(),
             ageMinutes: Math.floor((Date.now() - sess.createdAt.getTime()) / 60000)
           }))
         });
-        return res.status(400).json({ error: 'Invalid or expired state' });
+        return res.status(400).json({
+          error: 'Invalid or expired state',
+          message: 'OAuth session has expired or is invalid. Please start the sign-in process again.',
+          suggestion: 'This usually happens when the authorization link is too old or the server was restarted.'
+        });
       }
 
       // Use the authorization code to get user info and tokens via Cloudflare Worker
@@ -291,7 +299,22 @@ export class UserOAuthRouter {
 
         if (!workerResponse.ok) {
           const errorText = await workerResponse.text();
-          console.error('❌ [UserOAuth] Cloudflare Worker failed:', workerResponse.status, errorText);
+          console.error('❌ [UserOAuth] Cloudflare Worker failed:', {
+            status: workerResponse.status,
+            statusText: workerResponse.statusText,
+            headers: Object.fromEntries(workerResponse.headers.entries()),
+            body: errorText
+          });
+
+          // Try to parse as JSON for better error details
+          let errorDetails;
+          try {
+            errorDetails = JSON.parse(errorText);
+            console.error('❌ [UserOAuth] Parsed error details:', errorDetails);
+          } catch (e) {
+            console.error('❌ [UserOAuth] Raw error text:', errorText);
+          }
+
           throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
         }
 
@@ -331,7 +354,7 @@ export class UserOAuthRouter {
         });
 
         // Clean up OAuth session
-        this.sessions.delete(state as string);
+        UserOAuthRouter.sessions.delete(state as string);
 
         console.log('✅ [UserOAuth] Session created for user:', user.email);
         console.log('🔍 [UserOAuth] Session has refresh token:', !!userSession.refreshToken);
@@ -344,218 +367,8 @@ export class UserOAuthRouter {
         });
       }
 
-      // Return authentication successful HTML page
-      const authSuccessHtml = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Authentication Successful</title>
-  <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    body {
-      font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-      background: linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      color: #fafafa;
-      margin: 0;
-      padding: 0;
-    }
-
-    .container {
-      text-align: center;
-      background: rgba(37, 99, 235, 0.12);
-      backdrop-filter: blur(24px);
-      border-radius: 20px;
-      padding: 3rem 2rem;
-      box-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(56, 189, 248, 0.25);
-      max-width: 400px;
-      width: 90%;
-    }
-
-    .success-icon {
-      width: 80px;
-      height: 80px;
-      margin: 0 auto 1.5rem;
-      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      animation: scaleIn 0.5s ease-out;
-      box-shadow: 0 8px 32px rgba(37, 99, 235, 0.4);
-    }
-
-    .checkmark {
-      width: 40px;
-      height: 40px;
-      stroke: white;
-      stroke-width: 3;
-      fill: none;
-      animation: drawCheck 0.8s ease-in-out 0.3s both;
-    }
-
-    @keyframes scaleIn {
-      from { transform: scale(0); }
-      to { transform: scale(1); }
-    }
-
-    @keyframes drawCheck {
-      0% { stroke-dasharray: 0, 100; }
-      100% { stroke-dasharray: 100, 0; }
-    }
-
-    h1 {
-      font-size: 2rem;
-      font-weight: 700;
-      margin-bottom: 1rem;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.5s both;
-    }
-
-    .welcome-message {
-      font-size: 1.1rem;
-      margin-bottom: 1.5rem;
-      opacity: 0.9;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.7s both;
-    }
-
-    .close-message {
-      font-size: 0.95rem;
-      opacity: 0.8;
-      margin-bottom: 2rem;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 0.9s both;
-    }
-
-    .app-logo {
-      width: 32px;
-      height: 32px;
-      margin: 0 auto 1rem;
-      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: bold;
-      color: white;
-      font-size: 1.2rem;
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out 1.1s both;
-      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
-    }
-
-    @keyframes fadeInUp {
-      from {
-        opacity: 0;
-        transform: translateY(20px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .countdown {
-      font-size: 0.85rem;
-      opacity: 0.6;
-      margin-top: 1rem;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="success-icon">
-      <svg class="checkmark" viewBox="0 0 52 52">
-        <path d="M14,27 L22,35 L38,19" stroke-linecap="round" stroke-linejoin="round"></path>
-      </svg>
-    </div>
-
-    <h1>Authentication Successful!</h1>
-
-    <p class="welcome-message">
-      Welcome back! Please complete authentication in the desktop app.
-    </p>
-
-    <p class="close-message">
-      You can close this window and return to the app.
-    </p>
-
-  </div>
-
-  <script>
-    // Store OAuth completion data for Electron polling
-    localStorage.setItem('oauth_success', JSON.stringify({
-      code: '${code}',
-      state: '${state}',
-      timestamp: new Date().toISOString(),
-      oauthProvider: 'google'
-    }));
-
-    // Try to bring the desktop app into focus
-    if (window.electronAPI || navigator.userAgent.includes('Electron')) {
-      // We're in Electron context, try to focus main window
-      setTimeout(() => {
-        try {
-          if (window.electronAPI && window.electronAPI.invoke) {
-            window.electronAPI.invoke('app:focus');
-          }
-        } catch (error) {
-          console.log('Could not focus app:', error);
-        }
-      }, 1000);
-    } else {
-      // We're in browser, try to focus opener window
-      if (window.opener && !window.opener.closed) {
-        window.opener.focus();
-      }
-    }
-
-    // Auto-close window after 5 seconds
-    let countdown = 5;
-    const timer = document.getElementById('timer');
-    const countdownEl = document.getElementById('countdown');
-
-    const interval = setInterval(() => {
-      countdown--;
-      if (timer) timer.textContent = countdown;
-
-      if (countdown <= 0) {
-        clearInterval(interval);
-        if (countdownEl) countdownEl.textContent = 'Closing...';
-
-        setTimeout(() => {
-          window.close();
-        }, 500);
-      }
-    }, 1000);
-
-    // Allow manual close by clicking anywhere
-    document.addEventListener('click', () => {
-      clearInterval(interval);
-      window.close();
-    });
-
-    // ESC key to close
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        clearInterval(interval);
-        window.close();
-      }
-    });
-  </script>
-</body>
-</html>`;
+      // Return authentication successful HTML page using standardized template
+      const authSuccessHtml = SuccessTemplates.oauth(code as string, state as string);
 
       res.setHeader('Content-Type', 'text/html');
       res.send(authSuccessHtml);
@@ -679,6 +492,63 @@ export class UserOAuthRouter {
   }
 
   /**
+   * Get access token from current OAuth session (static method for other services to use)
+   * Note: Should only be one session stored (current authenticated user)
+   */
+  static async getCurrentSessionAccessToken(storageManager: FileStorageManager): Promise<string | null> {
+    try {
+      const sessionsData = await storageManager.get<Record<string, AuthenticatedUserSession>>('oauth-session', 'user-session');
+
+      if (!sessionsData) {
+        console.log('ℹ️ [UserOAuth] No OAuth sessions found');
+        return null;
+      }
+
+      const sessions = sessionsData;
+
+      // Get the first (and should be only) session
+      const sessionIds = Object.keys(sessions);
+      if (sessionIds.length === 0) {
+        console.log('ℹ️ [UserOAuth] No valid sessions found');
+        return null;
+      }
+
+      if (sessionIds.length > 1) {
+        console.warn('⚠️ [UserOAuth] Multiple sessions found - should only be one. Using most recent.');
+        // Find the most recent session (highest lastActivity timestamp)
+        let mostRecentSession = null;
+        let mostRecentTime = 0;
+
+        for (const [sessionId, session] of Object.entries(sessions) as [string, any][]) {
+          const lastActivity = new Date(session.lastActivity || session.createdAt).getTime();
+          if (lastActivity > mostRecentTime && session.accessToken) {
+            mostRecentTime = lastActivity;
+            mostRecentSession = session;
+          }
+        }
+
+        if (mostRecentSession) {
+          console.log('✅ [UserOAuth] Using access token from most recent session for user:', mostRecentSession.user.email);
+          return mostRecentSession.accessToken;
+        }
+      } else {
+        // Single session as expected
+        const session = sessions[sessionIds[0]];
+        if (session && session.accessToken) {
+          console.log('✅ [UserOAuth] Using access token from current session for user:', session.user.email);
+          return session.accessToken;
+        }
+      }
+
+      console.log('ℹ️ [UserOAuth] No valid sessions with access tokens found');
+      return null;
+    } catch (error) {
+      console.log('ℹ️ [UserOAuth] No OAuth sessions found:', (error as Error).message);
+      return null;
+    }
+  }
+
+  /**
    * Get persisted Google access token (static method for other services to use)
    */
   static async getPersistedAccessToken(storageManager: FileStorageManager): Promise<string | null> {
@@ -712,8 +582,14 @@ export class UserOAuthRouter {
    */
   static async getAccessTokenAndRefreshIfExpired(storageManager: FileStorageManager): Promise<string | null> {
     try {
-      // First, try to get current access token
-      let accessToken = await UserOAuthRouter.getPersistedAccessToken(storageManager);
+      // First, try to get access token from current OAuth sessions (most recent)
+      let accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(storageManager);
+
+      // Fall back to persisted token if no active sessions
+      if (!accessToken) {
+        console.log('🔍 [UserOAuth] No active session found, checking persisted token...');
+        accessToken = await UserOAuthRouter.getPersistedAccessToken(storageManager);
+      }
 
       if (!accessToken) {
         console.log('ℹ️ [UserOAuth] No access token found, authentication required');
@@ -760,17 +636,15 @@ export class UserOAuthRouter {
 
       // Load authenticated sessions to find a refresh token
       try {
-        const sessionsData = await storageManager.get('oauth', 'authenticated-sessions');
+        const sessionsData = await storageManager.get<Record<string, AuthenticatedUserSession>>('oauth-session', 'user-session');
         if (!sessionsData) {
           console.log('❌ [UserOAuth] No authenticated sessions found');
           return null;
         }
 
-        const sessions = sessionsData as Record<string, any>;
-
         // Find the most recent session with a refresh token
         let sessionToRefresh = null;
-        for (const session of Object.values(sessions)) {
+        for (const session of Object.values(sessionsData)) {
           if (session.refreshToken && session.user?.email) {
             sessionToRefresh = session;
             break; // Use the first one found
@@ -814,7 +688,7 @@ export class UserOAuthRouter {
           sessionToRefresh.lastActivity = new Date();
 
           // Save updated sessions
-          await storageManager.put('oauth', 'authenticated-sessions', sessions);
+          await storageManager.put('oauth-session', 'user-session', sessionsData);
 
           // Also persist the new access token for quick retrieval
           if (sessionToRefresh.user) {

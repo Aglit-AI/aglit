@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom';
 import { Building, Check, Crown, LogIn, Star, Users, X } from 'lucide-react';
 import api from '../../hooks/api';
 import { useAuth } from '../../hooks/useAuth';
-import { UserTier } from '../../hooks/useUser';
+import { UserTier, useSubscriptionSync } from '../../hooks/useUser';
 import { GradientButton } from './GradientButton';
 
 // Plan type as string literals
@@ -85,9 +85,39 @@ export function UpgradePlanDialog({
 }: UpgradePlanDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
+  const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
 
-  const openDialog = () => setIsOpen(true);
+  const openDialog = async () => {
+    setIsOpen(true);
+    // Sync subscription status when dialog opens to ensure we have latest data
+    if (isAuthenticated) {
+      try {
+        await syncNow();
+      } catch (error: any) {
+        // Check if it's an authentication error
+        const isAuthError =
+          error?.message?.includes('ACCESS_TOKEN_EXPIRED') ||
+          error?.message?.includes('HTTP 401') ||
+          error?.message?.includes('Unauthorized');
+
+        if (isAuthError) {
+          console.log('ℹ️ [UpgradePlanDialog] Authentication required for subscription sync');
+        } else {
+          console.warn('Failed to sync subscription status:', error);
+        }
+      }
+    }
+  };
   const closeDialog = () => setIsOpen(false);
+
+  // Check if user already has an active subscription for the requested tier
+  const hasActiveSubscription = currentTier !== 'free';
+  const isMaxTier = currentTier === 'enterprise';
+
+  // Don't show upgrade button for enterprise users (max tier)
+  if (isMaxTier && !isOpen) {
+    return null;
+  }
 
   if (!isOpen) {
     return (
@@ -96,9 +126,10 @@ export function UpgradePlanDialog({
         size={size}
         className={className}
         onClick={openDialog}
+        disabled={isSyncing}
       >
         <Crown className="h-4 w-4" />
-        {children || 'Upgrade Plan'}
+        {children || (hasActiveSubscription ? 'Manage Plan' : 'Upgrade Plan')}
       </GradientButton>
     );
   }

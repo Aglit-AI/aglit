@@ -41,8 +41,8 @@ export class NavigateTool {
         },
         waitFor: {
           type: 'string',
-          description: 'Wait condition: domcontentloaded, load, or networkidle',
-          enum: ['domcontentloaded', 'load', 'networkidle'],
+          description: 'Wait condition: domcontentloaded or load',
+          enum: ['domcontentloaded', 'load'],
           default: 'load'
         },
         timeoutMs: {
@@ -75,8 +75,8 @@ export class NavigateTool {
       throw new Error('url must be a valid URL');
     }
 
-    if (args.waitFor && !['domcontentloaded', 'load', 'networkidle'].includes(args.waitFor)) {
-      throw new Error('waitFor must be one of: domcontentloaded, load, networkidle');
+    if (args.waitFor && !['domcontentloaded', 'load'].includes(args.waitFor)) {
+      throw new Error('waitFor must be one of: domcontentloaded, load');
     }
   }
 

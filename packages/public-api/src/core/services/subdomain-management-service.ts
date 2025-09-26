@@ -5,20 +5,15 @@
  * Ported from MockCloudflareWorkersService to use pluggable storage
  */
 
-import { StorageInterface } from '../interfaces/storage.interface';
+import { StorageInterface } from '@aglit-ai/api';
 import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,
   SubdomainUnregistrationRequest,
-  SubdomainStatus
-} from '../models/subdomain.model';
-import {
-  ChallengeRequest,
-  ChallengeResponse,
+  SubdomainStatus,
   SignatureVerificationRequest,
-  SignatureVerificationResponse,
-  VerificationChallenge
-} from '../models/challenge.model';
+  SignatureVerificationResponse
+} from '@aglit-ai/types';
 
 export interface ManagementServiceConfig {
   /** Rate limit window in minutes */
@@ -42,7 +37,6 @@ export interface APIResponse<T = any> {
 export class SubdomainManagementService {
   private storage: StorageInterface;
   private config: Required<ManagementServiceConfig>;
-  private readonly challengePrefix = 'challenge:';
 
   constructor(storage: StorageInterface, config: ManagementServiceConfig = {}) {
     this.storage = storage;
@@ -87,7 +81,7 @@ export class SubdomainManagementService {
       const subdomainHash = await this.generateSubdomainHash(request.publicKey, request.agentId);
 
       // Check if subdomain already exists - if so, we'll update it instead of creating new
-      const existing = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
+      const existing = await this.storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
       const isUpdate = existing && existing.status === 'active';
 
       if (isUpdate) {
@@ -126,7 +120,7 @@ export class SubdomainManagementService {
       };
 
       // Store registration
-      await this.storage.put(`subdomain:${subdomainHash}`, registration);
+      await this.storage.put('subdomain-registry', `subdomain:${subdomainHash}`, registration);
 
       this.log(`✅ ${isUpdate ? 'Updated' : 'Registered'} and verified: ${subdomainHash}.aglit.ai`);
 
@@ -145,56 +139,6 @@ export class SubdomainManagementService {
   }
 
 
-  /**
-   * Create a verification challenge for a registered subdomain.
-   */
-  async createChallenge(request: ChallengeRequest): Promise<APIResponse<ChallengeResponse>> {
-    try {
-      const subdomainHash = request.subdomainHash ?? request.subdomain;
-
-      if (!subdomainHash) {
-        return this.createErrorResponse('subdomainHash is required', 400);
-      }
-
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
-      if (!registration) {
-        return this.createErrorResponse('Subdomain not found', 404);
-      }
-
-      if (registration.status !== 'active') {
-        return this.createErrorResponse('Subdomain is not active', 403);
-      }
-
-      const crypto = await import('node:crypto');
-      const nonce = crypto.randomBytes(32).toString('hex');
-      const challengeData = `subdomain=${request.subdomainHash}&nonce=${nonce}&timestamp=${Date.now()}`;
-      const expiresAt = new Date(Date.now() + this.config.challengeExpiryMinutes * 60 * 1000).toISOString();
-
-      const challenge: VerificationChallenge = {
-        nonce,
-        subdomainHash,
-        challengeData,
-        expiresAt,
-        algorithm: 'RSA-SHA256',
-        createdAt: new Date().toISOString()
-      };
-
-      await this.storage.put(`${this.challengePrefix}${nonce}`, challenge, this.config.challengeExpiryMinutes * 60);
-
-      this.log(`🔐 Challenge generated for subdomain: ${subdomainHash}`);
-
-      return this.createSuccessResponse({
-        nonce,
-        challengeData,
-        expiresAt,
-        algorithm: challenge.algorithm
-      });
-
-    } catch (error) {
-      this.log(`❌ Challenge generation error: ${error}`);
-      return this.createErrorResponse('Challenge generation failed', 500);
-    }
-  }
 
   /**
    * Verify ownership via direct RSA signature verification.
@@ -204,7 +148,7 @@ export class SubdomainManagementService {
       this.log(`Verifying ownership for subdomain: ${request.subdomainHash}`);
 
       // Get subdomain registration
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${request.subdomainHash}`);
+      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${request.subdomainHash}`);
       if (!registration) {
         return {
           verified: false,
@@ -244,7 +188,7 @@ export class SubdomainManagementService {
       // Update registration stats
       registration.lastVerified = new Date().toISOString();
       registration.accessCount++;
-      await this.storage.put(`subdomain:${registration.subdomainHash}`, registration);
+      await this.storage.put('subdomain-registry', `subdomain:${registration.subdomainHash}`, registration);
 
       this.log(`✅ Ownership verified for: ${request.subdomainHash}`);
 
@@ -269,7 +213,7 @@ export class SubdomainManagementService {
    */
   async getStatus(subdomainHash: string): Promise<SubdomainStatus> {
     try {
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
+      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
 
       if (!registration) {
         return { exists: false };
@@ -294,7 +238,7 @@ export class SubdomainManagementService {
    */
   async revoke(subdomainHash: string): Promise<APIResponse> {
     try {
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
+      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
 
       if (!registration) {
         return this.createErrorResponse('Subdomain not found', 404);
@@ -303,7 +247,7 @@ export class SubdomainManagementService {
       // Note: Authorization now relies on cryptographic verification rather than userId
 
       registration.status = 'revoked';
-      await this.storage.put(`subdomain:${subdomainHash}`, registration);
+      await this.storage.put('subdomain-registry', `subdomain:${subdomainHash}`, registration);
 
       this.log(`✅ Revoked: ${subdomainHash}`);
 
@@ -340,7 +284,7 @@ export class SubdomainManagementService {
       }
 
       // Check if subdomain exists
-      const registration = await this.storage.get<SubdomainRegistration>(`subdomain:${request.subdomainHash}`);
+      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${request.subdomainHash}`);
       if (!registration) {
         return this.createErrorResponse('Subdomain not found', 404);
       }
@@ -367,7 +311,7 @@ export class SubdomainManagementService {
       }
 
       // Delete the registration completely (unlike revoke which marks as revoked)
-      await this.storage.delete(`subdomain:${request.subdomainHash}`);
+      await this.storage.delete('subdomain-registry', `subdomain:${request.subdomainHash}`);
 
       this.log(`✅ Unregistered: ${request.subdomainHash} for agent: ${request.agentId}`);
 

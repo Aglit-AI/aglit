@@ -11,9 +11,9 @@ import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,
   SubdomainUnregistrationRequest
-} from '../core/models';
+} from '@aglit-ai/types';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import { createCloudflareKVStorage } from '../storage/cloudflare-kv.storage';
+import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 // import { UserInformationService } from '../user-information-service'; // Temporarily disabled
 
 // Import Cloudflare Workers types
@@ -47,7 +47,12 @@ app.use('*', cors({
 
 // Initialize services middleware
 app.use('*', async (c, next) => {
-  const storage = createCloudflareKVStorage(c.env, 'SUBDOMAIN_REGISTRY');
+  const storage = new CloudflareKVStorage({
+    namespace: 'SUBDOMAIN_REGISTRY',
+    accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
+    apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+    kv: c.env.SUBDOMAIN_REGISTRY
+  });
   const managementService = new SubdomainManagementService(storage);
   // const userService = new UserInformationService(c.env.USER_REGISTRY); // Temporarily disabled
 
@@ -160,8 +165,13 @@ app.get('*', async (c) => {
   // Check if subdomain exists and is active
   try {
     const managementService = c.get('managementService');
-    const storage = createCloudflareKVStorage(c.env, 'SUBDOMAIN_REGISTRY');
-    const registration = await storage.get<SubdomainRegistration>(`subdomain:${subdomainHash}`);
+    const storage = new CloudflareKVStorage({
+      namespace: 'SUBDOMAIN_REGISTRY',
+      accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
+      apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+      kv: c.env.SUBDOMAIN_REGISTRY
+    });
+    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
 
     if (!registration || registration.status !== 'active') {
       return c.json({

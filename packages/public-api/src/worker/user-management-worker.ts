@@ -7,11 +7,12 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { UserInformationService } from '../user-information-service';
+import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
+import { CloudflareKVConfig } from '@aglit-ai/types';
+import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import { CloudflareKVStorage } from '../storage/cloudflare-kv.storage';
-import { SubscriptionService } from '../subscription-service';
+import { SubscriptionService } from '../core/services/subscription-service';
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
@@ -20,6 +21,7 @@ import {
   CreateSubscriptionRequest,
   UpgradeSubscriptionRequest,
   CancelSubscriptionRequest,
+  SuccessTemplates,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -31,6 +33,7 @@ type Variables = {
   subdomainService: SubdomainManagementService;
   subscriptionService: SubscriptionService;
   authenticatedUser?: any;
+  fullUser?: any;
 };
 
 interface Env {
@@ -40,6 +43,7 @@ interface Env {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  CLOUDFLARE_API_TOKEN?: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
   STRIPE_BUSINESS_PRICE_ID: string;
@@ -65,7 +69,9 @@ app.use('*', async (c, next) => {
   // Initialize subdomain service with proper KV storage config
   const subdomainStorage = new CloudflareKVStorage({
     namespace: 'SUBDOMAIN_REGISTRY',
-    env: c.env
+    accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
+    apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+    kv: c.env.SUBDOMAIN_REGISTRY
   });
   const subdomainService = new SubdomainManagementService(subdomainStorage);
 
@@ -130,7 +136,7 @@ const requirePremiumPlan = async (c: any, next: any) => {
     }
 
     const user = userResult.user;
-    const validPlans = [Plan.Pro, Plan.Business, Plan.Enterprise];
+    const validPlans: Plan[] = ['Pro', 'Business', 'Enterprise'];
 
     // Check if user has a valid premium plan
     if (!user.membershipPlan || !validPlans.includes(user.membershipPlan)) {
@@ -434,18 +440,38 @@ app.post('/api/subdomains/register', requireAuth, requirePremiumPlan, async (c) 
 app.post('/api/subscriptions/checkout', async (c) => {
   try {
     const subscriptionService = c.get('subscriptionService');
-    const { userID, plan }: CreateSubscriptionRequest = await c.req.json();
+    const authService = c.get('authService');
+    const { googleAccessToken, plan } = await c.req.json();
 
-    if (!userID || !plan) {
+    if (!googleAccessToken || !plan) {
       return c.json({
         error: 'Bad Request',
-        message: 'userID and plan are required'
+        message: 'googleAccessToken and plan are required'
       }, 400);
     }
 
-    console.log(`✅ [Hono] Subscription checkout request for user: ${userID}, plan: ${plan}`);
+    // Verify the access token and get user info
+    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+    if (!googleUserInfo) {
+      return c.json({
+        error: 'Unauthorized',
+        message: 'Invalid or expired Google access token'
+      }, 401);
+    }
 
-    const result = await subscriptionService.createMembershipCheckoutURL(userID, plan);
+    // Get user from database by email (the real userID is stored in the database)
+    const userService = c.get('userService');
+    const user = await userService.getUserByEmail(googleUserInfo.email);
+    if (!user) {
+      return c.json({
+        error: 'User Not Found',
+        message: 'User account not found. Please sign in first.'
+      }, 404);
+    }
+
+    console.log(`✅ [Hono] Subscription checkout request for user: ${user.id} (${user.email}), plan: ${plan}`);
+
+    const result = await subscriptionService.createMembershipCheckoutURL(user.id, plan);
 
     if (result.errorCode) {
       return c.json({
@@ -516,6 +542,48 @@ app.post('/api/subscriptions/cancel', async (c) => {
   }
 });
 
+// GET /api/subscriptions/status - Get user subscription status
+app.get('/api/subscriptions/status', requireAuth, async (c) => {
+  try {
+    const userService = c.get('userService');
+    const authenticatedUser = c.get('authenticatedUser');
+
+    console.log(`✅ [Hono] Subscription status request for user: ${authenticatedUser.email}`);
+
+    // Get full user details from database including subscription info
+    const userResult = await userService.getUser(authenticatedUser.id);
+    if (!userResult.user) {
+      return c.json({
+        error: 'User Not Found',
+        message: 'User account not found'
+      }, 404);
+    }
+
+    const user = userResult.user;
+
+    // Return subscription-specific data
+    return c.json({
+      subscription: {
+        subscriptionID: user.subscriptionID || '',
+        userID: user.id,
+        plan: user.membershipPlan || 'Free',
+        membershipPlan: user.membershipPlan || 'Free',
+        planExpirationDate: user.planExpirationDate,
+        isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled || false,
+        isActive: user.membershipPlan && user.membershipPlan !== 'Free' &&
+                 (!user.planExpirationDate || user.planExpirationDate > Date.now()),
+        isExpired: user.planExpirationDate && user.planExpirationDate < Date.now()
+      }
+    });
+  } catch (error) {
+    console.error('Get subscription status error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
 // GET /api/subscriptions/receipts - Get user receipts (from authenticated user)
 app.get('/api/subscriptions/receipts', requireAuth, async (c) => {
   try {
@@ -534,6 +602,7 @@ app.get('/api/subscriptions/receipts', requireAuth, async (c) => {
     }, 500);
   }
 });
+
 
 // 404 handler
 app.notFound((c) => {

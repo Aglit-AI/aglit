@@ -81,6 +81,32 @@ export class PathManager {
     return process.execPath;
   }
 
+  static getAglitCliPath(): string {
+    const appPath = this.getAppInstallationPath();
+
+    // Try different path patterns based on deployment scenario
+    const candidatePaths: string[] = [
+      path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'),
+      path.join(appPath, 'packages/cli/dist/index.js'),
+      path.join(appPath, 'dist-electron/cli/index.js'),
+    ];
+
+    // Try each candidate path and return the first one that exists
+    try {
+      const fs = require('fs');
+      for (const candidatePath of candidatePaths) {
+        if (fs.existsSync(candidatePath)) {
+          return candidatePath;
+        }
+      }
+    } catch (error) {
+      // Ignore file system errors
+    }
+
+    // Fallback - return the most likely path based on scenario
+    return candidatePaths[0];
+  }
+
   static createEnvironmentWithPath(): Record<string, string> {
     const appPath = this.getAppInstallationPath();
     return {

@@ -9,7 +9,7 @@ import {
   ToolCategoriesResponse,
   UserToolsResponse,
 } from '../../shared/types/agent-types';
-import type { Plan } from '@aglit-ai/types';
+import type { Plan, SubscriptionStatusResponse } from '@aglit-ai/types';
 import { MCPTool } from '../types/toolTypes';
 import api from './api';
 
@@ -174,6 +174,9 @@ export interface UserSubscription {
 interface UserContextState {
   subscription: UserSubscription;
   setUserTier: (tier: UserTier) => void;
+  syncSubscriptionStatus: () => Promise<void>;
+  isLoading: boolean;
+  lastSyncAt?: number;
 }
 
 // Define features by tier - all tabs are accessible, but show different content based on tier
@@ -211,6 +214,8 @@ export const useUserContext = create<UserContextState>()(
         tier: 'free',
         features: tierFeatures.free,
       },
+      isLoading: false,
+      lastSyncAt: undefined,
       setUserTier: (tier: UserTier) => {
         set({
           subscription: {
@@ -218,6 +223,47 @@ export const useUserContext = create<UserContextState>()(
             features: tierFeatures[tier],
           },
         });
+      },
+      syncSubscriptionStatus: async () => {
+        try {
+          set({ isLoading: true });
+
+          // Call the subscription status API (backend handles token refresh automatically)
+          const response = await api.call<SubscriptionStatusResponse>({
+            method: 'GET',
+            path: '/subscriptions/status',
+          });
+
+          // Convert Plan enum to UserTier
+          const plan = response.subscription.membershipPlan;
+          const tier = planToUserTier(plan === 'Free' ? undefined : plan as Plan);
+
+          // Update the user tier based on subscription status
+          set({
+            subscription: {
+              tier,
+              features: tierFeatures[tier],
+            },
+            lastSyncAt: Date.now(),
+          });
+
+          console.log('✅ [Subscription Sync] Updated user tier to:', tier, 'from plan:', plan);
+        } catch (error: any) {
+          // Check if it's an authentication error
+          const isAuthError =
+            error?.message?.includes('ACCESS_TOKEN_EXPIRED') ||
+            error?.message?.includes('HTTP 401') ||
+            error?.message?.includes('Unauthorized');
+
+          if (isAuthError) {
+            console.log('ℹ️ [Subscription Sync] Authentication required for subscription sync');
+          } else {
+            console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
+          }
+          // Don't update tier on error to avoid downgrading unexpectedly
+        } finally {
+          set({ isLoading: false });
+        }
       },
     }),
     {
@@ -271,3 +317,24 @@ export const getUpgradeMessage = (
 
 // Export helper functions for working with Plan enum
 export { planToUserTier, userTierToPlan };
+
+// ============================================================================
+// Subscription Sync Hook
+// ============================================================================
+
+/**
+ * Hook to sync subscription status from the API
+ */
+export function useSubscriptionSync() {
+  const { syncSubscriptionStatus, isLoading, lastSyncAt } = useUserContext();
+
+  const syncNow = useCallback(async () => {
+    await syncSubscriptionStatus();
+  }, [syncSubscriptionStatus]);
+
+  return {
+    syncNow,
+    isLoading,
+    lastSyncAt,
+  };
+}

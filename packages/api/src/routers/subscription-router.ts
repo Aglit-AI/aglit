@@ -68,24 +68,24 @@ export function createSubscriptionRouter(
         });
       }
 
-      // Log detailed request information
-      const requestPayload = {
-        userID: currentUser.id,
-        plan: plan
-      };
-
-      console.log('🔄 [SubscriptionRouter] Proxying to public API');
-      console.log('   User ID:', currentUser.id);
-      console.log('   Plan:', plan);
-      console.log('   Full current user object:', JSON.stringify(currentUser, null, 2));
-      console.log('   Request payload:', JSON.stringify(requestPayload, null, 2));
-      console.log('   Request payload size:', JSON.stringify(requestPayload).length, 'bytes');
-
       // First, ensure user exists in public API KV database by attempting to sync/create
       console.log('🔄 [SubscriptionRouter] Ensuring user exists in public API...');
 
-      // Get a valid access token (automatically refreshes if expired)
+      // Get a valid access token (automatically refreshes if expired using public API)
       const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+
+      // Log detailed request information
+      const requestPayload = {
+        plan: plan,
+        googleAccessToken: accessToken
+      };
+
+      console.log('🔄 [SubscriptionRouter] Proxying to public API');
+      console.log('   Plan:', plan);
+      console.log('   Has access token:', !!accessToken);
+      console.log('   Full current user object:', JSON.stringify(currentUser, null, 2));
+      console.log('   Request payload:', JSON.stringify(requestPayload, null, 2));
+      console.log('   Request payload size:', JSON.stringify(requestPayload).length, 'bytes');
 
       if (!accessToken) {
         console.log('❌ [SubscriptionRouter] No valid access token available, re-authentication required');
@@ -111,12 +111,12 @@ export function createSubscriptionRouter(
         });
 
         if (!syncResponse.ok) {
-          const syncResult = await syncResponse.json();
-          console.error('❌ [SubscriptionRouter] User sync failed:', syncResult);
-          return res.status(500).json({
+          const syncErrorResult = await syncResponse.json();
+          console.error('❌ [SubscriptionRouter] User sync failed:', syncErrorResult);
+          return res.status(syncResponse.status).json({
             success: false,
             error: 'USER_SYNC_FAILED',
-            message: 'Unable to verify user account. Please try signing in again.',
+            message: syncErrorResult.message || 'Unable to sync user account',
             requiresReauth: syncResponse.status === 401
           });
         }
@@ -264,6 +264,64 @@ export function createSubscriptionRouter(
     }
   };
 
+  // Get subscription status
+  const getStatusHandler = async (req: Request, res: Response) => {
+    try {
+      // Get current user from auth
+      const currentUser = getCurrentUser(req);
+      if (!currentUser) {
+        return res.status(401).json({
+          success: false,
+          error: 'Authentication required'
+        });
+      }
+
+      // Get a valid access token (automatically refreshes if expired using public API)
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+
+      if (!accessToken) {
+        console.log('❌ [SubscriptionRouter] No valid access token available for status check');
+        return res.status(401).json({
+          success: false,
+          error: 'ACCESS_TOKEN_EXPIRED',
+          message: 'Your authentication has expired. Please sign in again to continue.',
+          requiresReauth: true
+        });
+      }
+
+      // Proxy to public API with authorization header
+      const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/status', {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`
+        }
+      });
+
+      const result = await publicApiResponse.json();
+
+      if (!publicApiResponse.ok) {
+        console.error('❌ [SubscriptionRouter] Public API status error:', result);
+        return res.status(publicApiResponse.status).json({
+          success: false,
+          error: result.error || 'Failed to get subscription status'
+        });
+      }
+
+      console.log('✅ [SubscriptionRouter] Subscription status retrieved:', result);
+      res.json({
+        success: true,
+        subscription: result.subscription
+      });
+    } catch (error) {
+      console.error('Get subscription status error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Internal server error'
+      });
+    }
+  };
+
   // Get subscription receipts
   const getReceiptsHandler = async (req: Request, res: Response) => {
     try {
@@ -322,6 +380,11 @@ export function createSubscriptionRouter(
       path: '/cancel',
       method: 'POST',
       handler: cancelSubscriptionHandler
+    },
+    {
+      path: '/status',
+      method: 'GET',
+      handler: getStatusHandler
     },
     {
       path: '/receipts',

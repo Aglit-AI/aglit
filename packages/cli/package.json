@@ -7,10 +7,6 @@
   "bin": {
     "aglit": "bin/aglit.js"
   },
-  "engines": {
-    "node": ">=22.18.0",
-    "npm": ">=10.0.0"
-  },
   "scripts": {
     "build": "tsc",
     "build:watch": "tsc --watch",
@@ -26,7 +22,8 @@
     "test:all": "jest tests/cli --verbose"
   },
   "dependencies": {
-    "commander": "^12.1.0"
+    "commander": "^12.1.0",
+    "node-pty": "^1.0.0"
   },
   "devDependencies": {
     "@types/jest": "^29.0.0",

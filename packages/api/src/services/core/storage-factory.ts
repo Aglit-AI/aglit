@@ -1,4 +1,4 @@
-import { StorageInterface, StorageConfig } from './storage-interface';
+import { StorageInterface, StorageConfig } from '@aglit-ai/types';
 import { FileStorageManager } from './file-storage-manager';
 import { CloudflareKVStorage } from './cloudflare-kv-storage';
 import { injectable } from 'tsyringe';

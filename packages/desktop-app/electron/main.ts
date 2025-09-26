@@ -1172,6 +1172,20 @@ Disallow: /
         }
       }));
 
+      // Serve built frontend assets statically (images, CSS, JS) in production
+      if (!isDev) {
+        const distDir = path.join(__dirname, '../../../dist');
+        console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
+        expressApp.use('/', express.static(distDir, {
+          maxAge: '1h', // Cache for 1 hour
+          setHeaders: (res: any) => {
+            res.set('Access-Control-Allow-Origin', '*');
+            res.set('Access-Control-Allow-Methods', 'GET');
+            res.set('Access-Control-Allow-Headers', 'Content-Type');
+          }
+        }));
+      }
+
       // Start the Express server
       const port = parseInt(process.env.SERVER_PORT || '49117');
       const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility

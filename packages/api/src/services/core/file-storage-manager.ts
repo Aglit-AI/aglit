@@ -3,7 +3,7 @@ import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { injectable } from 'tsyringe';
-import { StorageInterface } from './storage-interface';
+import { StorageInterface } from '@aglit-ai/types';
 
 export interface StoragePaths {
   userData: string;

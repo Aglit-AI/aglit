@@ -6,10 +6,6 @@
   "private": true,
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
-  "engines": {
-    "node": ">=22.18.0",
-    "npm": ">=10.0.0"
-  },
   "scripts": {
     "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\"",
     "dev:electron-only": "npm run build:ui && npm run dev:electron",
@@ -22,8 +18,8 @@
     "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "bundle:node": "node scripts/bundle-node.js",
     "build": "npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run rebuild",
-    "rebuild": "electron-rebuild -f -w node-pty",
-    "rebuild:dev": "electron-rebuild -f -w node-pty",
+    "rebuild": "electron-rebuild -f -w node-pty --force-abi",
+    "rebuild:dev": "electron-rebuild -f -w node-pty --force-abi",
     "postinstall": "npm run rebuild",
     "package": "npm run build && electron-builder",
     "package:all": "npm run build && electron-builder --mac --win --linux",
@@ -97,6 +93,7 @@
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.454.0",
     "node-fetch": "^2.7.0",
+    "node-pty": "^1.0.0",
     "open": "^10.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -1,0 +1,175 @@
+import React, { useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+
+// Extend window interface for electronAPI
+declare global {
+  interface Window {
+    electronAPI?: {
+      invoke: (channel: string, ...args: any[]) => Promise<any>;
+    };
+  }
+}
+
+const SubscriptionSuccessPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const plan = searchParams.get('plan') || 'Premium';
+
+  useEffect(() => {
+    // Try to bring the desktop app into focus
+    if (window.electronAPI || navigator.userAgent.includes('Electron')) {
+      // We're in Electron context, try to focus main window
+      setTimeout(() => {
+        try {
+          if (window.electronAPI && window.electronAPI.invoke) {
+            window.electronAPI.invoke('app:focus');
+          }
+        } catch (error) {
+          console.log('Could not focus app:', error);
+        }
+      }, 1000);
+    }
+
+    // Auto-close window after 5 seconds
+    const interval = setInterval(() => {
+      try {
+        window.close();
+      } catch (error) {
+        console.log('Could not close window:', error);
+      }
+    }, 5000);
+
+    // Cleanup interval on unmount
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleClose = () => {
+    try {
+      window.close();
+    } catch (error) {
+      console.log('Could not close window:', error);
+    }
+  };
+
+  // Handle click anywhere to close
+  const handleClick = () => {
+    handleClose();
+  };
+
+  // Handle ESC key to close
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  return (
+    <div
+      className="min-h-screen flex items-center justify-center m-0 p-0 cursor-pointer"
+      style={{
+        fontFamily: "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif",
+        background: 'linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%)',
+        color: '#fafafa'
+      }}
+      onClick={handleClick}
+    >
+      <div
+        className="text-center max-w-sm w-11/12 p-12 rounded-3xl"
+        style={{
+          background: 'rgba(37, 99, 235, 0.12)',
+          backdropFilter: 'blur(24px)',
+          boxShadow: '0 12px 48px -24px rgba(15, 23, 42, 0.85)',
+          border: '1px solid rgba(56, 189, 248, 0.25)',
+          animation: 'fadeInUp 0.6s ease-out'
+        }}
+      >
+        {/* Success Icon */}
+        <div
+          className="w-20 h-20 mx-auto mb-6 rounded-full flex items-center justify-center"
+          style={{
+            background: 'linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)',
+            boxShadow: '0 8px 32px rgba(37, 99, 235, 0.4)',
+            animation: 'scaleIn 0.5s ease-out'
+          }}
+        >
+          <svg
+            className="w-10 h-10 text-white"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            style={{
+              animation: 'drawIcon 0.8s ease-in-out 0.3s both'
+            }}
+          >
+            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+                  strokeLinecap="round"
+                  strokeLinejoin="round" />
+          </svg>
+        </div>
+
+        {/* Title */}
+        <h1
+          className="text-3xl font-bold mb-4"
+          style={{
+            animation: 'fadeInUp 0.6s ease-out 0.5s both',
+            opacity: 0
+          }}
+        >
+          Subscription Activated!
+        </h1>
+
+        {/* Message */}
+        <p
+          className="text-lg mb-6"
+          style={{
+            opacity: 0.9,
+            animation: 'fadeInUp 0.6s ease-out 0.7s both'
+          }}
+        >
+          Your {plan} plan has been successfully activated. Welcome to premium!
+        </p>
+
+        {/* Close Message */}
+        <p
+          className="text-sm mb-8"
+          style={{
+            opacity: 0.8,
+            animation: 'fadeInUp 0.6s ease-out 0.9s both'
+          }}
+        >
+          You can close this window and return to the app.
+        </p>
+      </div>
+
+      <style>{`
+        @keyframes scaleIn {
+          from { transform: scale(0); }
+          to { transform: scale(1); }
+        }
+
+        @keyframes drawIcon {
+          0% { stroke-dasharray: 0, 100; }
+          100% { stroke-dasharray: 100, 0; }
+        }
+
+        @keyframes fadeInUp {
+          from {
+            opacity: 0;
+            transform: translateY(20px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+      `}</style>
+    </div>
+  );
+};
+
+export default SubscriptionSuccessPage;

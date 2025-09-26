@@ -261,15 +261,17 @@ export function Sidebar({
 
   const handleSignOut = async () => {
     try {
-      // Clear authentication cookies
-      document.cookie = 'access_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-      document.cookie = 'refresh_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-      document.cookie = 'user_data=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+      // Call the proper logout API endpoint
+      await window.electronAPI.invoke('api', {
+        method: 'POST',
+        path: '/oauth/logout',
+      });
 
       setUser(null);
       console.log('✅ User signed out successfully');
     } catch (error) {
       console.error('Sign out failed:', error);
+      // Clear local state anyway
       setUser(null);
     }
   };

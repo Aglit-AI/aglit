@@ -1010,7 +1010,7 @@ export function AgentsPage() {
                       isActive
                         ? 'sidebar-selected text-white shadow-sm'
                         : canAccess
-                          ? 'accent-scope-pill'
+                          ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
                           : 'bg-neutral-100/80 dark:bg-neutral-800/80 text-neutral-400 dark:text-neutral-500 border border-neutral-200/50 dark:border-neutral-700/50 cursor-not-allowed'
                     }`}
                   >

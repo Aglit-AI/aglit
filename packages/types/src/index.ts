@@ -83,8 +83,17 @@ export * from './vm-types';
 // User types
 export * from './user-types';
 
+// Subdomain types
+export * from './subdomain-types';
+
 // Subscription types
 export * from './subscription-types';
+
+// Storage types
+export * from './storage-types';
+
+// HTML templates
+export * from './html-templates';
 
 // Worker-safe exports (no Node.js dependencies)
 export {
