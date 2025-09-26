@@ -6,6 +6,7 @@ import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useChatStateStore } from '../../stores/chatStateStore';
 import { MCPTool } from '../../types/toolTypes';
 import api from '../../hooks/api';
+import { TabContent } from '../universal/TabContent';
 
 interface BrowserProfile {
   id: string;
@@ -128,16 +129,22 @@ export function ToolTestModal({
           pageSize: 5,
         };
       default:
-        // Generate basic examples based on schema
+        // Generate defaults based on schema
         Object.entries(tool.inputSchema.properties).forEach(([key, schema]: [string, any]) => {
-          if (schema.type === 'string') {
-            examples[key] = schema.description?.includes('email')
-              ? 'example@example.com'
-              : 'example value';
+          if (schema.default !== undefined) {
+            examples[key] = schema.default;
+          } else if (schema.type === 'string') {
+            if (schema.description?.includes('email')) {
+              examples[key] = 'example@example.com';
+            } else if (key.toLowerCase().includes('url')) {
+              examples[key] = 'https://example.com';
+            } else {
+              examples[key] = '';
+            }
           } else if (schema.type === 'number') {
-            examples[key] = 10;
+            examples[key] = 0;
           } else if (schema.type === 'boolean') {
-            examples[key] = true;
+            examples[key] = false;
           }
         });
     }
@@ -198,7 +205,7 @@ export function ToolTestModal({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-5xl w-full max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
           <div>
@@ -210,237 +217,262 @@ export function ToolTestModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-auto p-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Left side: Tool info and parameters */}
-            <div className="space-y-6">
-              {/* Tool Card */}
-              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                <h3 className="font-semibold mb-2">Tool Information</h3>
-                <div className="text-sm space-y-2">
-                  <div>
-                    <strong>Name:</strong> {tool.name}
-                  </div>
-                  <div>
-                    <strong>Category:</strong> {tool.category}
-                  </div>
-                  <div>
-                    <strong>Provider:</strong> {tool.providerId}
-                  </div>
-                  {tool.description && (
+        {/* Content Area - 2 columns with 1/3 and 2/3 split */}
+        <TabContent className="flex-1 overflow-hidden">
+          <div className="grid grid-cols-3 h-full min-h-0">
+            {/* Left side: Profile Selection and Parameters (1/3 width) */}
+            <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 flex flex-col min-h-0">
+              <div className="overflow-y-auto flex-1 min-h-0">
+                <div className="p-6 space-y-6">
+                  {/* Security */}
+                  {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
                     <div>
-                      <strong>Description:</strong> {tool.description}
+                      <h3 className="font-semibold mb-3">Security</h3>
+                      <div className="space-y-4">
+                        {isToolBrowserRelated(tool) && (
+                          <div>
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                              <Globe size={16} className="inline mr-1" />
+                              Browser Profile
+                            </label>
+                            <select
+                              value={selectedBrowserProfile}
+                              onChange={(e) => setSelectedBrowserProfile(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              disabled={loadingProfiles}
+                            >
+                              <option value="">Default Browser Profile</option>
+                              {browserProfiles.map((profile) => (
+                                <option key={profile.id} value={profile.id}>
+                                  {profile.name} {profile.isActive ? '(Active)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                            {selectedBrowserProfile && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {isToolTerminalRelated(tool) && (
+                          <div>
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                              <Terminal size={16} className="inline mr-1" />
+                              Terminal Profile
+                            </label>
+                            <select
+                              value={selectedTerminalProfile}
+                              onChange={(e) => setSelectedTerminalProfile(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              disabled={loadingProfiles}
+                            >
+                              <option value="">Default Terminal Profile</option>
+                              {terminalProfiles.map((profile) => (
+                                <option key={profile.id} value={profile.id}>
+                                  {profile.name} {profile.isActive ? '(Active)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                            {selectedTerminalProfile && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {loadingProfiles && (
+                          <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                            <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
+                            Loading profiles...
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Parameters */}
+                  <div>
+                    <h3 className="font-semibold mb-3">Parameters</h3>
+                    <div className="space-y-3">
+                      {tool.inputSchema?.properties ? (
+                        Object.entries(tool.inputSchema.properties).map(
+                          ([key, schema]: [string, any]) => (
+                            <div key={key} className="space-y-1">
+                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                {key}
+                                {tool.inputSchema?.required?.includes(key) && (
+                                  <span className="text-red-500 ml-1">*</span>
+                                )}
+                              </label>
+                              <div className="relative">
+                                {schema.type === 'boolean' ? (
+                                  <div className="flex items-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={parameters[key] ?? false}
+                                      onChange={e => updateParameter(key, e.target.checked)}
+                                      className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
+                                    />
+                                    <span className="ml-2 text-sm text-gray-600 dark:text-gray-400">
+                                      {schema.description || `Enable ${key}`}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <input
+                                    type={schema.type === 'number' ? 'number' : 'text'}
+                                    value={parameters[key] ?? ''}
+                                    onChange={e =>
+                                      updateParameter(
+                                        key,
+                                        schema.type === 'number' ? Number(e.target.value) : e.target.value
+                                      )
+                                    }
+                                    placeholder={schema.description || `Enter ${key}`}
+                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                  />
+                                )}
+                                {/* Show variable substitution preview if value contains variables */}
+                                {typeof parameters[key] === 'string' &&
+                                  hasVariables(parameters[key]) && (
+                                    <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
+                                      <span className="font-medium">Preview:</span>{' '}
+                                      {substituteVariables(parameters[key])}
+                                    </div>
+                                  )}
+                              </div>
+                              {schema.description && schema.type !== 'boolean' && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
+                              )}
+                            </div>
+                          )
+                        )
+                      ) : (
+                        <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right side: Results (2/3 width) */}
+            <div className="col-span-2 flex flex-col min-h-0">
+              <div className="overflow-y-auto flex-1 min-h-0">
+                <div className="p-6 space-y-4">
+                  <h3 className="font-semibold">Results</h3>
+
+                  {isExecuting && (
+                    <div className="border border-blue-200 dark:border-blue-800 rounded-lg p-8 bg-blue-50 dark:bg-blue-900/50 text-center">
+                      <div className="flex items-center justify-center mb-4">
+                        <svg className="animate-spin h-8 w-8 text-blue-600" viewBox="0 0 24 24">
+                          <circle
+                            className="opacity-25"
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            stroke="currentColor"
+                            strokeWidth="4"
+                          ></circle>
+                          <path
+                            className="opacity-75"
+                            fill="currentColor"
+                            d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                          ></path>
+                        </svg>
+                      </div>
+                      <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">Executing Tool...</p>
+                      <p className="text-sm text-blue-600 dark:text-blue-400">Please wait while the tool processes your request</p>
+                    </div>
+                  )}
+
+                  {error && !isExecuting && (
+                    <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
+                      <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
+                        <Code size={16} />
+                        Error
+                      </div>
+                      <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{error}</pre>
+                    </div>
+                  )}
+
+                  {result && !isExecuting && (
+                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                      <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">{(() => {
+                        // Apply variable substitution recursively to the result
+                        const substituteResultVariables = (data: any): any => {
+                          if (typeof data === 'string' && hasVariables(data)) {
+                            return substituteVariables(data);
+                          }
+                          if (Array.isArray(data)) {
+                            return data.map(item => substituteResultVariables(item));
+                          }
+                          if (data && typeof data === 'object') {
+                            const substituted = { ...data };
+                            for (const [key, value] of Object.entries(substituted)) {
+                              substituted[key] = substituteResultVariables(value);
+                            }
+                            return substituted;
+                          }
+                          return data;
+                        };
+
+                        const processedResult = substituteResultVariables(result);
+                        return typeof processedResult === 'string'
+                          ? processedResult
+                          : JSON.stringify(processedResult, null, 2);
+                      })()}</pre>
+                    </div>
+                  )}
+
+                  {!result && !error && !isExecuting && (
+                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
+                      <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
+                      <p className="text-gray-600 dark:text-gray-400">Execute the tool to see results here</p>
                     </div>
                   )}
                 </div>
               </div>
-
-              {/* Profile Selection */}
-              {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
-                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                  <h3 className="font-semibold mb-3">Profile Selection</h3>
-                  <div className="space-y-4">
-                    {isToolBrowserRelated(tool) && (
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                          <Globe size={16} className="inline mr-1" />
-                          Browser Profile
-                        </label>
-                        <select
-                          value={selectedBrowserProfile}
-                          onChange={(e) => setSelectedBrowserProfile(e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                          disabled={loadingProfiles}
-                        >
-                          <option value="">Default Browser Profile</option>
-                          {browserProfiles.map((profile) => (
-                            <option key={profile.id} value={profile.id}>
-                              {profile.name} {profile.isActive ? '(Active)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                        {selectedBrowserProfile && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {isToolTerminalRelated(tool) && (
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                          <Terminal size={16} className="inline mr-1" />
-                          Terminal Profile
-                        </label>
-                        <select
-                          value={selectedTerminalProfile}
-                          onChange={(e) => setSelectedTerminalProfile(e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                          disabled={loadingProfiles}
-                        >
-                          <option value="">Default Terminal Profile</option>
-                          {terminalProfiles.map((profile) => (
-                            <option key={profile.id} value={profile.id}>
-                              {profile.name} {profile.isActive ? '(Active)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                        {selectedTerminalProfile && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                            {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {loadingProfiles && (
-                      <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
-                        <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
-                        Loading profiles...
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Parameters */}
-              <div>
-                <h3 className="font-semibold mb-3">Parameters</h3>
-                <div className="space-y-3">
-                  {tool.inputSchema?.properties ? (
-                    Object.entries(tool.inputSchema.properties).map(
-                      ([key, schema]: [string, any]) => (
-                        <div key={key} className="space-y-1">
-                          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                            {key}
-                            {tool.inputSchema?.required?.includes(key) && (
-                              <span className="text-red-500 ml-1">*</span>
-                            )}
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={schema.type === 'number' ? 'number' : 'text'}
-                              value={parameters[key] || ''}
-                              onChange={e =>
-                                updateParameter(
-                                  key,
-                                  schema.type === 'number' ? Number(e.target.value) : e.target.value
-                                )
-                              }
-                              placeholder={schema.description || `Enter ${key}`}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                            />
-                            {/* Show variable substitution preview if value contains variables */}
-                            {typeof parameters[key] === 'string' &&
-                              hasVariables(parameters[key]) && (
-                                <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
-                                  <span className="font-medium">Preview:</span>{' '}
-                                  {substituteVariables(parameters[key])}
-                                </div>
-                              )}
-                          </div>
-                          {schema.description && (
-                            <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
-                          )}
-                        </div>
-                      )
-                    )
-                  ) : (
-                    <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
-                  )}
-                </div>
-
-                <button
-                  onClick={handleExecute}
-                  disabled={isExecuting}
-                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-md text-sm font-medium transition-colors"
-                >
-                  {isExecuting ? (
-                    <>
-                      <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                        <circle
-                          className="opacity-25"
-                          cx="12"
-                          cy="12"
-                          r="10"
-                          stroke="currentColor"
-                          strokeWidth="4"
-                        ></circle>
-                        <path
-                          className="opacity-75"
-                          fill="currentColor"
-                          d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
-                        ></path>
-                      </svg>
-                      Executing...
-                    </>
-                  ) : (
-                    <>
-                      <Play size={16} />
-                      Execute Tool
-                    </>
-                  )}
-                </button>
-              </div>
             </div>
+          </div>
+        </TabContent>
 
-            {/* Right side: Results */}
-            <div className="space-y-4">
-              <h3 className="font-semibold">Results</h3>
-
-              {error && (
-                <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
-                  <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
-                    <Code size={16} />
-                    Error
-                  </div>
-                  <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{error}</pre>
-                </div>
+        {/* Footer with Test button */}
+        <div className="border-t border-gray-200 dark:border-gray-700 p-6 bg-white dark:bg-gray-900">
+          <div className="flex justify-end">
+            <button
+              onClick={handleExecute}
+              disabled={isExecuting}
+              className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-sm font-semibold transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-[1.02] active:scale-[0.98]"
+            >
+              {isExecuting ? (
+                <>
+                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    ></circle>
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                    ></path>
+                  </svg>
+                  Executing...
+                </>
+              ) : (
+                <>
+                  <Play size={16} />
+                  Execute Tool
+                </>
               )}
-
-              {result && (
-                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                  <div className="flex items-center gap-2 text-gray-800 dark:text-gray-200 font-medium mb-2">
-                    <Code size={16} />
-                    Response
-                  </div>
-                  <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
-                    {(() => {
-                      // Apply variable substitution recursively to the result
-                      const substituteResultVariables = (data: any): any => {
-                        if (typeof data === 'string' && hasVariables(data)) {
-                          return substituteVariables(data);
-                        }
-                        if (Array.isArray(data)) {
-                          return data.map(item => substituteResultVariables(item));
-                        }
-                        if (data && typeof data === 'object') {
-                          const substituted = { ...data };
-                          for (const [key, value] of Object.entries(substituted)) {
-                            substituted[key] = substituteResultVariables(value);
-                          }
-                          return substituted;
-                        }
-                        return data;
-                      };
-
-                      const processedResult = substituteResultVariables(result);
-                      return typeof processedResult === 'string'
-                        ? processedResult
-                        : JSON.stringify(processedResult, null, 2);
-                    })()}
-                  </pre>
-                </div>
-              )}
-
-              {!result && !error && !isExecuting && (
-                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
-                  <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
-                  <p className="text-gray-600 dark:text-gray-400">Execute the tool to see results here</p>
-                </div>
-              )}
-            </div>
+            </button>
           </div>
         </div>
       </div>

@@ -26,7 +26,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
         sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
         code: { type: 'string', description: 'JavaScript code to execute in browser context' },
         context: { type: 'object', description: 'Optional context variables to make available in the execution environment' },
-        timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 30000, minimum: 1000, maximum: 60000 }
+        timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 10000, minimum: 1000, maximum: 60000 }
       },
       required: ['code']
     };
@@ -39,7 +39,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
       timeout: args.timeout
     };
     try {
-      const { code, context: userContext = {}, timeout = 30000 } = params;
+      const { code, context: userContext = {}, timeout = 10000 } = params;
 
       if (!code || typeof code !== 'string') {
         return {

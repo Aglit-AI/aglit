@@ -40,7 +40,7 @@ import { SecurityTab } from './agent/components/tabs/SecurityTab';
 import { ToolsTab } from './agent/components/tabs/ToolsTab';
 import { VersionsTab } from './agent/components/tabs/VersionsTab';
 
-type AgentScopeTab = 'local' | 'personal' | 'team' | 'organization';
+type AgentScopeTab = 'all' | 'local' | 'personal' | 'team' | 'organization';
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
@@ -193,7 +193,7 @@ export function AgentsPage() {
   const { subscription } = useUserContext();
 
   // Agent scope tab state
-  const [activeAgentTab, setActiveAgentTab] = useState<AgentScopeTab>('local');
+  const [activeAgentTab, setActiveAgentTab] = useState<AgentScopeTab>('all');
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -243,6 +243,7 @@ export function AgentsPage() {
 
   // Define agent scope pills with counts
   const agentScopePills = [
+    { id: 'all', name: 'All', count: agentCounts.local + agentCounts.personal + agentCounts.team + agentCounts.organization },
     { id: 'local', name: 'Local', count: agentCounts.local },
     { id: 'personal', name: 'Personal', count: agentCounts.personal },
     { id: 'team', name: 'Team', count: agentCounts.team },
@@ -252,8 +253,11 @@ export function AgentsPage() {
   // Filter agents based on active tab, user permissions, and search query
   const filteredAgents = useMemo(() => {
     const agentsToFilter = backendAgents || [];
-    const scopeToFilter: AgentScope = activeAgentTab as AgentScope;
-    let filtered = agentsToFilter.filter(agent => (agent.scope || 'local') === scopeToFilter);
+
+    // For "all" tab, include all agents, otherwise filter by scope
+    let filtered = activeAgentTab === 'all'
+      ? agentsToFilter
+      : agentsToFilter.filter(agent => (agent.scope || 'local') === activeAgentTab);
 
     // Apply search filter
     if (searchQuery.trim()) {
@@ -277,6 +281,7 @@ export function AgentsPage() {
 
   // Check if user has full access to current tab (not just promotional access)
   const hasFullTabAccess = useMemo(() => {
+    if (activeAgentTab === 'all') return true;
     if (activeAgentTab === 'local') return true;
     if (activeAgentTab === 'personal') return hasFullPersonalAccess(subscription);
     if (activeAgentTab === 'team') return hasFullTeamAccess(subscription);
@@ -990,6 +995,7 @@ export function AgentsPage() {
               {agentScopePills.map(pill => {
                 const isActive = activeAgentTab === pill.id;
                 const canAccess =
+                  pill.id === 'all' ||
                   pill.id === 'local' ||
                   (pill.id === 'personal' && canAccessPersonalAgents(subscription)) ||
                   (pill.id === 'team' && canAccessTeamAgents(subscription)) ||
@@ -1210,18 +1216,12 @@ export function AgentsPage() {
                   <div className="flex gap-2">
                     {activeTab === 'tools' && (
                       <>
-                        <button
-                          onClick={handleRevert}
-                          disabled={saveStatus === 'saving'}
-                          className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
-                        >
-                          Reset
-                        </button>
                         <GradientButton
                           onClick={handleSave}
                           disabled={saveStatus === 'saving'}
-                          variant="light"
+                          variant="primary-light"
                           size="md"
+                          className="shine-button"
                         >
                           <Save size={16} />
                           {saveStatus === 'saving'
@@ -1230,22 +1230,23 @@ export function AgentsPage() {
                               ? 'Saved'
                               : 'Save'}
                         </GradientButton>
-                      </>
-                    )}
-                    {activeTab === 'details' && (
-                      <>
                         <button
-                          onClick={handleDetailsRevert}
-                          disabled={detailsSaveStatus === 'saving'}
+                          onClick={handleRevert}
+                          disabled={saveStatus === 'saving'}
                           className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
                         >
                           Reset
                         </button>
+                      </>
+                    )}
+                    {activeTab === 'details' && (
+                      <>
                         <GradientButton
                           onClick={handleDetailsSave}
                           disabled={detailsSaveStatus === 'saving'}
-                          variant="light"
+                          variant="primary-light"
                           size="md"
+                          className="shine-button"
                         >
                           <Save size={16} />
                           {detailsSaveStatus === 'saving'
@@ -1254,6 +1255,13 @@ export function AgentsPage() {
                               ? 'Saved'
                               : 'Save'}
                         </GradientButton>
+                        <button
+                          onClick={handleDetailsRevert}
+                          disabled={detailsSaveStatus === 'saving'}
+                          className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 font-medium transition-colors"
+                        >
+                          Reset
+                        </button>
                       </>
                     )}
                   </div>

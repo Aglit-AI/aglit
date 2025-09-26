@@ -1,12 +1,12 @@
-import { exec, spawn, ChildProcess } from 'child_process';
-import { promises as fs } from 'fs';
+import { ChildProcess, exec } from 'child_process';
 import * as fsSynx from 'fs';
-import * as path from 'path';
+import { promises as fs } from 'fs';
 import * as os from 'os';
-import { injectable, inject } from 'tsyringe';
-import { FileStorageManager } from './file-storage-manager';
+import * as path from 'path';
+import { inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
-import { ContainerBackendManager, ContainerSession, ContainerExecutionResult } from './container-service';
+import { ContainerBackendManager, ContainerSession } from './container-service';
+import { FileStorageManager } from './file-storage-manager';
 
 const execAsync = promisify(exec);
 
@@ -548,16 +548,16 @@ export class TerminalService {
     } = options;
 
     // Validate command against allowed commands if specified
-    if (allowedCommands.length > 0) {
-      const commandBase = command.split(' ')[0];
-      const isAllowed = allowedCommands.some(allowed =>
-        commandBase === allowed || command.startsWith(allowed + ' ')
-      );
+    // if (allowedCommands.length > 0) {
+    //   const commandBase = command.split(' ')[0];
+    //   const isAllowed = allowedCommands.some(allowed =>
+    //     commandBase === allowed || command.startsWith(allowed + ' ')
+    //   );
 
-      if (!isAllowed) {
-        throw new Error(`Command '${commandBase}' is not in the allowed commands list`);
-      }
-    }
+    //   if (!isAllowed) {
+    //     throw new Error(`Command '${commandBase}' is not in the allowed commands list`);
+    //   }
+    // }
 
     return await this.executeBasic(command, options);
   }

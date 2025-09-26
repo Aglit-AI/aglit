@@ -50,8 +50,8 @@ export class UserInformationService {
       lastName,
       createdAt: now,
       updatedAt: now,
-      // Initialize with Basic plan
-      membershipPlan: Plan.Basic,
+      // Initialize with Free plan
+      membershipPlan: 'Free',
       isAutomaticRenewalDisabled: false
     };
 

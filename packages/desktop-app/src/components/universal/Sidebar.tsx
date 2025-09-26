@@ -361,7 +361,6 @@ export function Sidebar({
             <Globe size={14} />
             {!collapsed && 'Browsers'}
           </button>
-          {/* Terminals page temporarily hidden
           <button
             onClick={() => onNavigate?.('terminal')}
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('terminal') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
@@ -370,7 +369,6 @@ export function Sidebar({
             <Terminal size={14} />
             {!collapsed && 'Terminals'}
           </button>
-          */}
           {/*
           <button
             onClick={() => onNavigate?.('virtual-machine')}

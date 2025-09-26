@@ -69,9 +69,13 @@ app.use('*', async (c, next) => {
   });
   const subdomainService = new SubdomainManagementService(subdomainStorage);
 
+  // Initialize subscription service
+  const subscriptionService = new SubscriptionService(c.env.USER_REGISTRY, c.env.STRIPE_SECRET_KEY, c.env);
+
   c.set('userService', userService);
   c.set('authService', authService);
   c.set('subdomainService', subdomainService);
+  c.set('subscriptionService', subscriptionService);
 
   await next();
 });
@@ -173,9 +177,18 @@ app.post('/api/users/create-with-oauth', async (c) => {
 
     let googleUserInfo;
     let accessToken: string | undefined;
+    let refreshToken: string | undefined;
 
     // Support both secure (authorization code) and legacy (access token) flows
     if (authorizationCode && redirectUri) {
+      // Debug: Check environment variables
+      console.log('🔍 [Debug] Environment check:', {
+        hasClientId: !!c.env.GOOGLE_CLIENT_ID,
+        hasClientSecret: !!c.env.GOOGLE_CLIENT_SECRET,
+        clientIdLength: c.env.GOOGLE_CLIENT_ID?.length,
+        availableEnvKeys: Object.keys(c.env).filter(key => key.startsWith('GOOGLE'))
+      });
+
       // Secure flow: Exchange authorization code for access token (server-side with client secret)
       const tokenResult = await authService.exchangeCodeForToken(
         authorizationCode,
@@ -193,7 +206,11 @@ app.post('/api/users/create-with-oauth', async (c) => {
 
       googleUserInfo = tokenResult.userInfo;
       accessToken = tokenResult.accessToken; // Store for return to desktop app
-      console.log('✅ [Hono] Using secure OAuth flow with authorization code');
+      refreshToken = tokenResult.refreshToken; // Store refresh token for desktop app
+      console.log('✅ [Hono] Using secure OAuth flow with authorization code', {
+        hasAccessToken: !!tokenResult.accessToken,
+        hasRefreshToken: !!tokenResult.refreshToken
+      });
     } else if (googleAccessToken) {
       // Legacy flow: Direct access token verification
       googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
@@ -238,12 +255,60 @@ app.post('/api/users/create-with-oauth', async (c) => {
       user,
       sessionId: '', // Not using sessions
       message: 'User authenticated successfully',
-      accessToken // Include access token for desktop app
+      accessToken, // Include access token for desktop app
+      refreshToken // Include refresh token for automatic refresh
     };
 
     return c.json(response, 201);
   } catch (error) {
     console.error('OAuth create user error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// POST /api/users/refresh-token - Refresh Google access token using refresh token
+app.post('/api/users/refresh-token', async (c) => {
+  try {
+    const { refreshToken, userEmail } = await c.req.json();
+
+    if (!refreshToken) {
+      return c.json({
+        error: 'Bad Request',
+        message: 'refreshToken is required'
+      }, 400);
+    }
+
+    console.log('🔄 [Hono] Token refresh request for user:', userEmail || 'unknown');
+
+    const authService = c.get('authService');
+
+    // Use the authorization service to refresh the token
+    const result = await authService.refreshAccessToken(
+      refreshToken,
+      c.env.GOOGLE_CLIENT_ID,
+      c.env.GOOGLE_CLIENT_SECRET
+    );
+
+    if (!result) {
+      return c.json({
+        error: 'Unauthorized',
+        message: 'Invalid or expired refresh token'
+      }, 401);
+    }
+
+    console.log('✅ [Hono] Token refresh successful for user:', userEmail);
+
+    return c.json({
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken, // Return new refresh token if provided
+      expiresIn: result.expiresIn,
+      success: true
+    });
+  } catch (error) {
+    console.error('Token refresh error:', error);
     return c.json({
       error: 'Internal Server Error',
       message: error instanceof Error ? error.message : 'Unknown error'
@@ -354,6 +419,115 @@ app.post('/api/subdomains/register', requireAuth, requirePremiumPlan, async (c) 
     return c.json(result);
   } catch (error) {
     console.error('Subdomain registration error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// =============================================================================
+// SUBSCRIPTION MANAGEMENT ROUTES
+// =============================================================================
+
+// POST /api/subscriptions/checkout - Create checkout session
+app.post('/api/subscriptions/checkout', async (c) => {
+  try {
+    const subscriptionService = c.get('subscriptionService');
+    const { userID, plan }: CreateSubscriptionRequest = await c.req.json();
+
+    if (!userID || !plan) {
+      return c.json({
+        error: 'Bad Request',
+        message: 'userID and plan are required'
+      }, 400);
+    }
+
+    console.log(`✅ [Hono] Subscription checkout request for user: ${userID}, plan: ${plan}`);
+
+    const result = await subscriptionService.createMembershipCheckoutURL(userID, plan);
+
+    if (result.errorCode) {
+      return c.json({
+        error: 'Bad Request',
+        errorCode: result.errorCode
+      }, 400);
+    }
+
+    return c.json({ url: result.url });
+  } catch (error) {
+    console.error('Subscription checkout error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// POST /api/subscriptions/upgrade - Upgrade subscription
+app.post('/api/subscriptions/upgrade', async (c) => {
+  try {
+    const subscriptionService = c.get('subscriptionService');
+    const { userID }: UpgradeSubscriptionRequest = await c.req.json();
+
+    if (!userID) {
+      return c.json({
+        error: 'Bad Request',
+        message: 'userID is required'
+      }, 400);
+    }
+
+    console.log(`✅ [Hono] Subscription upgrade request for user: ${userID}`);
+
+    const result = await subscriptionService.upgradeMembership(userID);
+    return c.json(result);
+  } catch (error) {
+    console.error('Subscription upgrade error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// POST /api/subscriptions/cancel - Cancel subscription
+app.post('/api/subscriptions/cancel', async (c) => {
+  try {
+    const subscriptionService = c.get('subscriptionService');
+    const { userID }: CancelSubscriptionRequest = await c.req.json();
+
+    if (!userID) {
+      return c.json({
+        error: 'Bad Request',
+        message: 'userID is required'
+      }, 400);
+    }
+
+    console.log(`✅ [Hono] Subscription cancellation request for user: ${userID}`);
+
+    const result = await subscriptionService.cancelMembershipAtEndOfPeriodForUser(userID);
+    return c.json(result);
+  } catch (error) {
+    console.error('Subscription cancellation error:', error);
+    return c.json({
+      error: 'Internal Server Error',
+      message: error instanceof Error ? error.message : 'Unknown error'
+    }, 500);
+  }
+});
+
+// GET /api/subscriptions/receipts - Get user receipts (from authenticated user)
+app.get('/api/subscriptions/receipts', requireAuth, async (c) => {
+  try {
+    const subscriptionService = c.get('subscriptionService');
+    const authenticatedUser = c.get('authenticatedUser');
+
+    console.log(`✅ [Hono] Receipts request for user: ${authenticatedUser.email}`);
+
+    const receipts = await subscriptionService.getReceipts(authenticatedUser.id);
+    return c.json({ receipts });
+  } catch (error) {
+    console.error('Get receipts error:', error);
     return c.json({
       error: 'Internal Server Error',
       message: error instanceof Error ? error.message : 'Unknown error'

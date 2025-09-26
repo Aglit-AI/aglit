@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
-import { BrowserService, BrowserSecurityOptions } from '../../../../services/core/browser-service';
+import { BrowserSecurityOptions, BrowserService } from '../../../../services/core/browser-service';
 
 /**
  * Open browser tool - creates a new browser session
@@ -24,7 +24,7 @@ export class OpenBrowserTool {
   }
 
   get suggestedTimeout(): number {
-    return 30000; // 30 seconds
+    return 10000; // 10 seconds
   }
 
   get inputSchema() {
@@ -40,26 +40,14 @@ export class OpenBrowserTool {
           description: 'Run browser in headless mode',
           default: false
         },
-        allowedOrigins: {
-          type: 'array',
-          description: 'List of allowed domains for network access (optional security restriction)',
-          items: {
-            type: 'string'
-          }
-        },
-        profileMode: {
-          type: 'string',
-          description: 'Browser profile mode: existing, dedicated, or isolated',
-          enum: ['existing', 'dedicated', 'isolated'],
-          default: 'isolated'
-        },
         timeoutMs: {
           type: 'number',
-          description: 'Timeout in milliseconds (defaults to 30 seconds)'
+          description: 'Timeout in milliseconds (defaults to 10 seconds)',
+          default: 10000
         },
-        agentId: {
+        url: {
           type: 'string',
-          description: 'Agent ID for session isolation'
+          description: 'Optional URL to navigate to immediately after opening browser'
         }
       },
       required: []
@@ -68,9 +56,6 @@ export class OpenBrowserTool {
 
   validateArgs(args: any): void {
     // Basic validation - no specific requirements for opening browser
-    if (args.profileMode && !['existing', 'dedicated', 'isolated'].includes(args.profileMode)) {
-      throw new Error('profileMode must be one of: existing, dedicated, isolated');
-    }
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
@@ -79,9 +64,7 @@ export class OpenBrowserTool {
 
       const options: BrowserSecurityOptions = {
         headless: args.headless ?? false,
-        allowedOrigins: args.allowedOrigins,
-        timeoutMs: args.timeoutMs || this.suggestedTimeout,
-        profileMode: args.profileMode || 'isolated'
+        timeoutMs: args.timeoutMs || this.suggestedTimeout
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
@@ -92,6 +75,23 @@ export class OpenBrowserTool {
         args.agentId || context?.agentId
       );
 
+      // Navigate to URL if provided
+      let navigationText = 'The browser window is now open and ready for navigation. Use the `navigate` tool to go to a website.';
+      if (args.url) {
+        try {
+          console.log(`🌐 [OpenBrowser] Navigating to: ${args.url}`);
+          await session.page.goto(args.url, {
+            waitUntil: 'domcontentloaded',
+            timeout: options.timeoutMs
+          });
+          const title = await session.page.title();
+          navigationText = `Automatically navigated to **${args.url}**\n**Page Title**: ${title}`;
+        } catch (navError) {
+          console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
+          navigationText = `⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}\n\nThe browser window is open but navigation failed. Use the \`navigate\` tool to try again.`;
+        }
+      }
+
       const sessionStats = this.browserService.getSessionStats(sessionId);
 
       return {
@@ -100,20 +100,15 @@ export class OpenBrowserTool {
           text: `🎯 Browser session opened successfully!
 
 **Session ID**: ${sessionId}
-**Profile Mode**: ${session.profileMode}
 **Headless**: ${options.headless ? 'Yes' : 'No'}
 **Agent**: ${session.agentId || 'default'}
 
-**Security Settings**:
-${options.allowedOrigins ? `- Allowed domains: ${options.allowedOrigins.join(', ')}` : '- No domain restrictions'}
-
-The browser window is now open and ready for navigation. Use the \`navigate\` tool to go to a website.`
+${navigationText}`
         }],
         isError: false,
         _meta: {
           sessionId,
           sessionStats,
-          profileMode: session.profileMode,
           agentId: session.agentId
         }
       };

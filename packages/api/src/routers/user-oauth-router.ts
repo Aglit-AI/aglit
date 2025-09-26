@@ -273,67 +273,76 @@ export class UserOAuthRouter {
         return res.status(400).json({ error: 'Invalid or expired state' });
       }
 
-      // Use Cloudflare Worker to exchange code for tokens and create user
-      console.log('🔄 [UserOAuth] Exchanging OAuth code via Cloudflare Worker...');
-      const createResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          authorizationCode: code as string,
-          redirectUri: this.googleAuth.config.redirectUri
-        })
-      });
+      // Use the authorization code to get user info and tokens via Cloudflare Worker
+      console.log('🔄 [UserOAuth] Using authorization code to get user data from Cloudflare Worker...');
 
-      if (!createResponse.ok) {
-        const errorText = await createResponse.text();
-        console.error('❌ [UserOAuth] Cloudflare Worker OAuth failed:', errorText);
-        return res.status(500).json({ error: 'OAuth authentication failed' });
+      try {
+        // Call Cloudflare Worker with authorization code - it will handle token exchange
+        const workerResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            authorizationCode: code as string,
+            redirectUri: 'http://localhost:49117/oauth/google/callback'
+          })
+        });
+
+        if (!workerResponse.ok) {
+          const errorText = await workerResponse.text();
+          console.error('❌ [UserOAuth] Cloudflare Worker failed:', workerResponse.status, errorText);
+          throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+        }
+
+        const workerData = await workerResponse.json();
+        console.log('✅ [UserOAuth] Got user data from Cloudflare Worker');
+
+        // Extract user and token data
+        const user = workerData.user;
+        if (!user) {
+          throw new Error('No user data returned from Cloudflare Worker');
+        }
+
+        // Create session with user data (we'll get actual tokens from a separate refresh call)
+        const sessionId = Math.random().toString(36).substring(7);
+        const now = new Date();
+        const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
+
+        // For now, create session without tokens - we'll need a separate mechanism to get refresh tokens
+        const userSession: AuthenticatedUserSession = {
+          user,
+          accessToken: workerData.accessToken || null, // Cloudflare Worker might return this
+          sessionId,
+          createdAt: now,
+          expiresAt: sessionExpiry,
+          lastActivity: now,
+          refreshToken: workerData.refreshToken || null // Cloudflare Worker should return this
+        };
+
+        this.authenticatedUsers.set(sessionId, userSession);
+        await this.persistSessions();
+
+        // Set session cookie
+        res.cookie('session_id', sessionId, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          maxAge: 24 * 60 * 60 * 1000 // 24 hours
+        });
+
+        // Clean up OAuth session
+        this.sessions.delete(state as string);
+
+        console.log('✅ [UserOAuth] Session created for user:', user.email);
+        console.log('🔍 [UserOAuth] Session has refresh token:', !!userSession.refreshToken);
+
+      } catch (error) {
+        console.error('❌ [UserOAuth] OAuth callback error:', error);
+        return res.status(500).json({
+          error: 'Authentication failed',
+          message: 'Failed to complete OAuth authentication'
+        });
       }
-
-      const createData = await createResponse.json();
-      const user = createData.user;
-      const accessToken = createData.accessToken;
-
-      console.log('✅ [UserOAuth] Successfully authenticated via Cloudflare Worker:', { email: user?.email, hasToken: !!accessToken });
-
-      // Persist the access token to disk for public API calls
-      if (accessToken) {
-        await this.persistAccessToken(accessToken, user);
-      } else {
-        console.warn('⚠️ [UserOAuth] No access token returned from Cloudflare Worker');
-      }
-
-      // Create enhanced session with expiration tracking
-      const sessionId = Math.random().toString(36).substring(7);
-      const now = new Date();
-      const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
-
-      const userSession: AuthenticatedUserSession = {
-        user,
-        accessToken: accessToken,
-        sessionId,
-        createdAt: now,
-        expiresAt: sessionExpiry,
-        lastActivity: now,
-        // Note: refreshToken would come from Google OAuth response if available
-      };
-
-      this.authenticatedUsers.set(sessionId, userSession);
-
-      // Persist the new session to disk
-      await this.persistSessions();
-
-      // Set session cookie
-      res.cookie('session_id', sessionId, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 24 * 60 * 60 * 1000 // 24 hours
-      });
-
-      // Clean up OAuth session
-      this.sessions.delete(state as string);
 
       // Return authentication successful HTML page
       const authSuccessHtml = `<!DOCTYPE html>
@@ -475,7 +484,7 @@ export class UserOAuthRouter {
     <h1>Authentication Successful!</h1>
 
     <p class="welcome-message">
-      Welcome back, ${user.firstName}!
+      Welcome back! Please complete authentication in the desktop app.
     </p>
 
     <p class="close-message">
@@ -485,11 +494,13 @@ export class UserOAuthRouter {
   </div>
 
   <script>
-    // Store user data for Electron polling
-    localStorage.setItem('oauth_success', JSON.stringify(${JSON.stringify({
-      ...user,
+    // Store OAuth completion data for Electron polling
+    localStorage.setItem('oauth_success', JSON.stringify({
+      code: '${code}',
+      state: '${state}',
+      timestamp: new Date().toISOString(),
       oauthProvider: 'google'
-    })}));
+    }));
 
     // Try to bring the desktop app into focus
     if (window.electronAPI || navigator.userAgent.includes('Electron')) {
@@ -692,6 +703,155 @@ export class UserOAuthRouter {
       console.log('✅ [UserOAuth] Cleared persisted access token');
     } catch (error) {
       console.log('ℹ️ [UserOAuth] No persisted token to clear:', (error as Error).message);
+    }
+  }
+
+  /**
+   * Get access token and refresh if expired (static method for other services)
+   * This is the main method other services should use to get a valid access token
+   */
+  static async getAccessTokenAndRefreshIfExpired(storageManager: FileStorageManager): Promise<string | null> {
+    try {
+      // First, try to get current access token
+      let accessToken = await UserOAuthRouter.getPersistedAccessToken(storageManager);
+
+      if (!accessToken) {
+        console.log('ℹ️ [UserOAuth] No access token found, authentication required');
+        return null;
+      }
+
+      // Test if the token is valid by making a quick API call to Google
+      console.log('🔍 [UserOAuth] Testing access token validity...');
+      const testResponse = await fetch('https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken);
+
+      if (testResponse.ok) {
+        console.log('✅ [UserOAuth] Access token is valid');
+        return accessToken;
+      } else if (testResponse.status === 400 || testResponse.status === 401) {
+        console.log('🔄 [UserOAuth] Access token is invalid/expired, attempting refresh...');
+
+        // Token is invalid, try to refresh it
+        const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
+
+        if (refreshedToken) {
+          console.log('✅ [UserOAuth] Successfully refreshed access token');
+          return refreshedToken;
+        } else {
+          console.log('❌ [UserOAuth] Failed to refresh access token, re-authentication required');
+          return null;
+        }
+      } else {
+        console.warn('⚠️ [UserOAuth] Unexpected response from token validation:', testResponse.status);
+        // Assume token is valid if we can't determine status
+        return accessToken;
+      }
+    } catch (error) {
+      console.error('❌ [UserOAuth] Error in getAccessTokenAndRefreshIfExpired:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Refresh access token using refresh token (static method for other services)
+   */
+  static async refreshAccessToken(storageManager: FileStorageManager): Promise<string | null> {
+    try {
+      console.log('🔄 [UserOAuth] Attempting to refresh expired access token...');
+
+      // Load authenticated sessions to find a refresh token
+      try {
+        const sessionsData = await storageManager.get('oauth', 'authenticated-sessions');
+        if (!sessionsData) {
+          console.log('❌ [UserOAuth] No authenticated sessions found');
+          return null;
+        }
+
+        const sessions = sessionsData as Record<string, any>;
+
+        // Find the most recent session with a refresh token
+        let sessionToRefresh = null;
+        for (const session of Object.values(sessions)) {
+          if (session.refreshToken && session.user?.email) {
+            sessionToRefresh = session;
+            break; // Use the first one found
+          }
+        }
+
+        if (!sessionToRefresh) {
+          console.log('❌ [UserOAuth] No session with refresh token found');
+          return null;
+        }
+
+        console.log('🔍 [UserOAuth] Found session to refresh for user:', sessionToRefresh.user.email);
+
+        // Use Cloudflare Worker public API to refresh token (has client secrets)
+        const refreshResponse = await fetch('https://aglit.ai/api/users/refresh-token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            refreshToken: sessionToRefresh.refreshToken,
+            userEmail: sessionToRefresh.user.email
+          }),
+        });
+
+        if (refreshResponse.ok) {
+          const tokenData = await refreshResponse.json();
+          // Handle both Google OAuth format and Cloudflare Worker format
+          const newAccessToken = tokenData.accessToken || tokenData.access_token;
+
+          if (!newAccessToken) {
+            console.error('❌ [UserOAuth] No access token in refresh response:', tokenData);
+            return null;
+          }
+
+          console.log('✅ [UserOAuth] Successfully refreshed access token via public API');
+
+          // Update the session with new access token
+          sessionToRefresh.accessToken = newAccessToken;
+          sessionToRefresh.expiresAt = new Date(Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000);
+          sessionToRefresh.lastActivity = new Date();
+
+          // Save updated sessions
+          await storageManager.put('oauth', 'authenticated-sessions', sessions);
+
+          // Also persist the new access token for quick retrieval
+          if (sessionToRefresh.user) {
+            try {
+              const tokenData = {
+                accessToken: newAccessToken,
+                userEmail: sessionToRefresh.user.email,
+                userId: sessionToRefresh.user.id,
+                persistedAt: new Date().toISOString(),
+                expiresAt: null // Google tokens typically expire in 1 hour, but we'll handle refresh on 401
+              };
+              await storageManager.put('oauth-tokens', 'google-access-token', tokenData);
+              console.log('✅ [UserOAuth] Successfully persisted refreshed access token for:', sessionToRefresh.user.email);
+            } catch (persistError) {
+              console.error('❌ [UserOAuth] Failed to persist refreshed access token:', persistError);
+              // Don't fail the entire refresh - token is still valid in memory
+            }
+          }
+
+          return newAccessToken;
+        } else {
+          const errorText = await refreshResponse.text();
+          console.error('❌ [UserOAuth] Public API token refresh failed:', refreshResponse.status, errorText);
+          console.log('🔍 [UserOAuth] Refresh request details:', {
+            url: 'https://aglit.ai/api/users/refresh-token',
+            userEmail: sessionToRefresh.user.email,
+            hasRefreshToken: !!sessionToRefresh.refreshToken
+          });
+          return null;
+        }
+      } catch (storageError) {
+        console.error('❌ [UserOAuth] Storage access error during refresh:', storageError);
+        return null;
+      }
+    } catch (error) {
+      console.error('❌ [UserOAuth] Token refresh error:', error);
+      return null;
     }
   }
 }

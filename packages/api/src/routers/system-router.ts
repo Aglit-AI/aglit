@@ -1,5 +1,5 @@
 import { PathManager } from '@aglit-ai/types';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, shell } from 'electron';
 import { Router, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
@@ -499,6 +499,53 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/installation-info',
     method: 'GET',
     handler: installationInfoHandler
+  });
+
+  // Open external URL handler - for OAuth and other external links
+  const openExternalHandler = async (req: Request, res: Response) => {
+    try {
+      const { url } = req.body;
+
+      if (!url || typeof url !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'URL is required and must be a string'
+        });
+      }
+
+      // Validate URL format
+      try {
+        new URL(url);
+      } catch (error) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid URL format'
+        });
+      }
+
+      console.log('🌐 [System] Opening external URL:', url);
+
+      // Use Electron shell to open URL in default browser
+      await shell.openExternal(url);
+
+      res.json({
+        success: true,
+        message: 'URL opened in default browser',
+        url: url
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to open external URL:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to open external URL'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/open-external',
+    method: 'POST',
+    handler: openExternalHandler
   });
 
   // Mount BaseRouter routes on the main router

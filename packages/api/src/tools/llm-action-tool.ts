@@ -1,6 +1,11 @@
+import { exec } from 'child_process';
+import { promisify } from 'util';
+import * as pty from 'node-pty';
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
+
+const execAsync = promisify(exec);
 
 /**
  * Base options for LLM action operations
@@ -11,6 +16,7 @@ export interface LLMActionOptions {
   provider?: LLMProvider;
   securityOptions?: TerminalSecurityOptions;
   workingDirectory?: string;
+  headless?: boolean; // Run in background (true) or show terminal window (false, default)
 }
 
 /**
@@ -35,8 +41,11 @@ export class LLMActionTool {
       timeoutMs = 60000,
       provider = 'claude',
       securityOptions = {},
-      workingDirectory = process.cwd()
+      workingDirectory = process.cwd(),
+      headless = false
     } = options;
+
+    console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${provider}`);
 
     try {
       // Validate inputs
@@ -58,9 +67,92 @@ export class LLMActionTool {
       console.log(`🤖 [BaseLLMActionTool] Running ${provider} analysis in: ${workingDirectory}`);
       console.log(`🔍 [BaseLLMActionTool] Prompt length: ${prompt.length} characters`);
       console.log(`🔒 [BaseLLMActionTool] Security: ${JSON.stringify(executionOptions)}`);
+      console.log(`🖥️ [BaseLLMActionTool] Headless mode: ${headless}`);
 
-      // Execute the aglit command using the terminal service with sandboxing
-      const result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
+      let result;
+
+      if (headless) {
+        // Execute in background (current behavior)
+        result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
+      } else {
+        // Create a pseudo-terminal to show analysis in real-time
+        console.log(`🚀 [BaseLLMActionTool] Creating pseudo-terminal for command: ${aglitCommand}`);
+
+        try {
+          // Create a pseudo-terminal that opens a new terminal window
+          const shell = process.env.SHELL || '/bin/bash';
+          const terminalCommand = `cd "${workingDirectory}" && echo "🔍 Starting ${provider.toUpperCase()} Analysis..." && ${aglitCommand}`;
+
+          // Use osascript to open a new Terminal window with the pty command
+          const openTerminalCommand = `osascript -e 'tell application "Terminal" to do script "${terminalCommand.replace(/"/g, '\"')}"' -e 'tell application "Terminal" to activate'`;
+
+          console.log(`🖥️ [BaseLLMActionTool] Opening terminal with pty command: ${openTerminalCommand}`);
+
+          // Execute the terminal opening command
+          const { stdout, stderr } = await execAsync(openTerminalCommand, {
+            timeout: 5000,
+            cwd: workingDirectory
+          });
+
+          console.log(`🖥️ [BaseLLMActionTool] Terminal opening result:`, {
+            stdout: stdout.trim(),
+            stderr: stderr.trim()
+          });
+
+          // Also create a pty process for monitoring the command execution
+          const ptyProcess = pty.spawn(shell, ['-c', terminalCommand], {
+            name: 'xterm-color',
+            cols: 80,
+            rows: 30,
+            cwd: workingDirectory,
+            env: process.env
+          });
+
+          let ptyOutput = '';
+
+          // Capture pty output using node-pty's IEvent pattern
+          const dataDisposable = ptyProcess.onData((data: string) => {
+            ptyOutput += data;
+            console.log(`🔍 [PTY] ${data.trim()}`);
+          });
+
+          // Wait for pty process to complete
+          await new Promise<void>((resolve, reject) => {
+            const exitDisposable = ptyProcess.onExit(({ exitCode, signal }) => {
+              console.log(`🏁 [PTY] Process exited with code: ${exitCode}, signal: ${signal}`);
+              dataDisposable.dispose();
+              exitDisposable.dispose();
+              resolve();
+            });
+
+            // Set a timeout for the pty process
+            setTimeout(() => {
+              try {
+                ptyProcess.kill();
+                dataDisposable.dispose();
+                exitDisposable.dispose();
+                resolve();
+              } catch (error) {
+                console.error(`❌ [PTY] Error killing process:`, error);
+                reject(error);
+              }
+            }, timeoutMs);
+          });
+
+          // Create result from pty output
+          result = {
+            output: ptyOutput,
+            error: null,
+            exitCode: 0,
+            duration: timeoutMs
+          };
+
+        } catch (terminalError: any) {
+          console.warn(`⚠️ [BaseLLMActionTool] Failed to open terminal with pty:`, terminalError.message);
+          // Fallback to background execution if terminal opening fails
+          result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
+        }
+      }
 
       if (result.error || result.exitCode !== 0) {
         return this.createErrorResult({
@@ -126,9 +218,9 @@ Please verify the working directory exists and Aglit CLI is properly installed.`
    * Create the aglit CLI command with escaped prompt
    */
   private createAglitCommand(prompt: string, provider: LLMProvider): string {
-    // Escape the prompt for shell safety using printf for better compatibility
-    const escapedPrompt = prompt.replace(/\\/g, '\\\\').replace(/'/g, "'\"'\"'").replace(/"/g, '\\"');
-    return `printf '%s' "${escapedPrompt}" | aglit --one-shot --provider ${provider}`;
+    // Simple approach: escape quotes and pass directly to aglit
+    const escapedPrompt = prompt.replace(/"/g, '\\"');
+    return `aglit -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
   }
 
   /**

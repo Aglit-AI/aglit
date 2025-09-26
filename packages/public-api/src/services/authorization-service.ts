@@ -33,14 +33,14 @@ export class AuthorizationService {
   }
 
   /**
-   * Exchange Google OAuth authorization code for access token (server-side only)
+   * Exchange Google OAuth authorization code for access token and refresh token (server-side only)
    */
   async exchangeCodeForToken(
     authorizationCode: string,
     clientId: string,
     clientSecret: string,
     redirectUri: string
-  ): Promise<{ accessToken: string; userInfo: GoogleUserInfo } | null> {
+  ): Promise<{ accessToken: string; refreshToken?: string; userInfo: GoogleUserInfo } | null> {
     try {
       // Exchange authorization code for access token
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -65,6 +65,7 @@ export class AuthorizationService {
 
       const tokenData = await tokenResponse.json();
       const accessToken = tokenData.access_token;
+      const refreshToken = tokenData.refresh_token; // Capture refresh token
 
       if (!accessToken) {
         console.error('No access token received from Google');
@@ -78,10 +79,69 @@ export class AuthorizationService {
         return null;
       }
 
-      console.log('✅ [AuthService] Successfully exchanged code for token and user info');
-      return { accessToken, userInfo };
+      console.log('✅ [AuthService] Successfully exchanged code for tokens and user info', {
+        hasAccessToken: !!accessToken,
+        hasRefreshToken: !!refreshToken
+      });
+
+      return { accessToken, refreshToken, userInfo };
     } catch (error) {
       console.error('Error exchanging authorization code:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Refresh Google access token using refresh token
+   */
+  async refreshAccessToken(
+    refreshToken: string,
+    clientId: string,
+    clientSecret: string
+  ): Promise<{ accessToken: string; refreshToken?: string; expiresIn?: number } | null> {
+    try {
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          refresh_token: refreshToken,
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: 'refresh_token',
+        }),
+      });
+
+      if (!tokenResponse.ok) {
+        const errorText = await tokenResponse.text();
+        console.error('OAuth token refresh failed:', tokenResponse.status, errorText);
+        return null;
+      }
+
+      const tokenData = await tokenResponse.json();
+      const accessToken = tokenData.access_token;
+      const newRefreshToken = tokenData.refresh_token; // Google may return new refresh token
+      const expiresIn = tokenData.expires_in;
+
+      if (!accessToken) {
+        console.error('No access token received from Google refresh');
+        return null;
+      }
+
+      console.log('✅ [AuthService] Successfully refreshed access token', {
+        hasAccessToken: !!accessToken,
+        hasNewRefreshToken: !!newRefreshToken,
+        expiresIn
+      });
+
+      return {
+        accessToken,
+        refreshToken: newRefreshToken, // Use new refresh token if provided
+        expiresIn
+      };
+    } catch (error) {
+      console.error('Error refreshing access token:', error);
       return null;
     }
   }

@@ -29,7 +29,7 @@ export class SubscriptionService implements ISubscriptionService {
   }
 
   async createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse> {
-    if (newPlan !== Plan.Pro && newPlan !== Plan.Business && newPlan !== Plan.Enterprise) {
+    if (newPlan !== 'Pro' && newPlan !== 'Business' && newPlan !== 'Enterprise') {
       return {
         errorCode: CheckoutErrorCode.INVALID_PLAN,
       };
@@ -74,11 +74,11 @@ export class SubscriptionService implements ISubscriptionService {
 
     // Determine price ID based on plan
     let priceId: string | undefined;
-    if (newPlan === Plan.Pro) {
+    if (newPlan === 'Pro') {
       priceId = process.env.STRIPE_PRO_PRICE_ID;
-    } else if (newPlan === Plan.Business) {
+    } else if (newPlan === 'Business') {
       priceId = process.env.STRIPE_BUSINESS_PRICE_ID;
-    } else if (newPlan === Plan.Enterprise) {
+    } else if (newPlan === 'Enterprise') {
       priceId = process.env.STRIPE_ENTERPRISE_PRICE_ID;
     }
 
@@ -148,7 +148,7 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('User does not have a subscription to upgrade');
     }
 
-    if (user.membershipPlan !== Plan.Business) {
+    if (user.membershipPlan !== 'Business') {
       throw new Error('Only Business users can upgrade to Enterprise');
     }
 
@@ -186,7 +186,7 @@ export class SubscriptionService implements ISubscriptionService {
       }
     );
 
-    subscriptionMapping.plan = Plan.Enterprise;
+    subscriptionMapping.plan = 'Enterprise';
     await this.storage.put(
       'stripe-subscriptions',
       user.subscriptionID,
@@ -195,7 +195,7 @@ export class SubscriptionService implements ISubscriptionService {
 
     return await this.userService.updateSubscriptionInfo(
       userID,
-      Plan.Enterprise,
+      'Enterprise',
       user.subscriptionID,
       user.planExpirationDate,
       user.isAutomaticRenewalDisabled
@@ -358,7 +358,7 @@ export class SubscriptionService implements ISubscriptionService {
 
     await this.userService.updateSubscriptionInfo(
       subscriptionMapping.userID,
-      Plan.Pro, // Downgrade to Pro
+      'Pro', // Downgrade to Pro
       undefined, // Clear subscription ID
       undefined, // Clear expiration
       true // Set automatic renewal disabled

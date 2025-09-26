@@ -1,6 +1,6 @@
 import api from '@/hooks/api';
 import { Agent } from '@/stores/agentStore';
-import { AlertTriangle, Copy, Eye, EyeOff, Key, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Key, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiKeyGenerator } from './ApiKeyGenerator';
 
@@ -29,6 +29,10 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [visibleKeys, setVisibleKeys] = useState<Set<string>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 5;
 
   // Load current API keys
   useEffect(() => {
@@ -145,143 +149,156 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     );
   }
 
+  // Pagination calculations
+  const totalPages = Math.ceil(config.keys.length / itemsPerPage);
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const endIndex = startIndex + itemsPerPage;
+  const paginatedKeys = config.keys.slice(startIndex, endIndex);
+
+  const goToPage = (page: number) => {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      <div className="flex-1 min-h-0 p-8 pb-0 space-y-8">
-        {/* Header */}
-        <div>
-          <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
-            API Keys
-          </h2>
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Generate and manage API keys for secure access to this agent. API keys allow external applications to authenticate and use your agent.
-          </p>
+    <div className="space-y-4">
+      {error && (
+        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+          <div className="flex items-center gap-2 text-red-800 dark:text-red-200">
+            <AlertTriangle size={14} />
+            <span className="text-sm font-medium">Error</span>
+          </div>
+          <p className="text-xs text-red-700 dark:text-red-300 mt-1">{error}</p>
+        </div>
+      )}
+
+      {/* Generate New API Key */}
+      <ApiKeyGenerator
+        agentId={agent.id}
+        variant="compact"
+        onKeyGenerated={handleKeyGenerated}
+        onError={handleGenerationError}
+      />
+
+      {/* Existing API Keys */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            API Keys ({config.keys.length})
+          </h4>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => goToPage(currentPage - 1)}
+                disabled={currentPage === 1}
+                className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="text-xs text-neutral-600 dark:text-neutral-400 px-2">
+                {currentPage} of {totalPages}
+              </span>
+              <button
+                onClick={() => goToPage(currentPage + 1)}
+                disabled={currentPage === totalPages}
+                className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
 
-        {error && (
-          <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
-            <div className="flex items-center gap-2 text-red-800 dark:text-red-200">
-              <AlertTriangle size={16} />
-              <span className="font-medium">Error</span>
-            </div>
-            <p className="text-red-700 dark:text-red-300 mt-1">{error}</p>
-          </div>
-        )}
+        <div className="space-y-2">
+          {paginatedKeys.map((apiKey) => {
+            const isVisible = visibleKeys.has(apiKey.id);
+            const isCopied = copiedKey === apiKey.id;
+            const keyTruncated = isKeyTruncated(apiKey.key);
 
-        {/* Generate New API Key */}
-        <ApiKeyGenerator
-          agentId={agent.id}
-          variant="full"
-          onKeyGenerated={handleKeyGenerated}
-          onError={handleGenerationError}
-        />
-
-        {/* Existing API Keys */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
-            Existing API Keys ({config.keys.length})
-          </h3>
-
-          <div className="space-y-3">
-            {config.keys.map((apiKey) => {
-              const isVisible = visibleKeys.has(apiKey.id);
-              const isCopied = copiedKey === apiKey.id;
-              const keyTruncated = isKeyTruncated(apiKey.key);
-
-              return (
-                <div
-                  key={apiKey.id}
-                  className="bg-gray-50 dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <h4 className="font-medium text-gray-900 dark:text-gray-100">
-                          {apiKey.name}
-                        </h4>
-                        <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {apiKey.id}
+            return (
+              <div
+                key={apiKey.id}
+                className="bg-neutral-50 dark:bg-neutral-800 rounded-lg p-3 border border-neutral-200 dark:border-neutral-700"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <h5 className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                        {apiKey.name}
+                      </h5>
+                      {keyTruncated && (
+                        <span className="text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded">
+                          Hidden
                         </span>
-                        {keyTruncated && (
-                          <span className="text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">
-                            Hidden
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 mb-2">
-                        <code className="bg-gray-100 dark:bg-gray-900 px-2 py-1 rounded text-sm font-mono text-gray-800 dark:text-gray-200 flex-1 min-w-0">
-                          {keyTruncated ? apiKey.key : (isVisible ? apiKey.key : maskKey(apiKey.key))}
-                        </code>
-                        {!keyTruncated && (
-                          <button
-                            onClick={() => toggleKeyVisibility(apiKey.id)}
-                            className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                            title={isVisible ? 'Hide key' : 'Show key'}
-                          >
-                            {isVisible ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
-                        )}
-                        {!keyTruncated && (
-                          <button
-                            onClick={() => handleCopyKey(apiKey.id, apiKey.key)}
-                            className="p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                            title="Copy to clipboard"
-                          >
-                            <Copy size={16} />
-                          </button>
-                        )}
-                        {keyTruncated && (
-                          <span className="text-xs text-gray-500 dark:text-gray-400 italic">
-                            Key hidden for security
-                          </span>
-                        )}
-                        {!keyTruncated && isCopied && (
-                          <span className="text-xs text-green-600 dark:text-green-400">
-                            Copied!
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="text-xs text-gray-500 dark:text-gray-400 space-y-1">
-                        <div>Created: {formatDate(apiKey.createdAt)}</div>
-                        {apiKey.lastUsed && (
-                          <div>Last used: {formatDate(apiKey.lastUsed)}</div>
-                        )}
-                      </div>
+                      )}
                     </div>
 
-                    <button
-                      onClick={() => deleteApiKey(apiKey.id)}
-                      disabled={saving}
-                      className="ml-4 p-2 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md transition-colors"
-                      title="Delete API key"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                    <div className="flex items-center gap-2 mb-2">
+                      <code className="bg-neutral-100 dark:bg-neutral-900 px-2 py-1 rounded text-xs font-mono text-neutral-800 dark:text-neutral-200 flex-1 min-w-0 truncate">
+                        {keyTruncated ? apiKey.key : (isVisible ? apiKey.key : maskKey(apiKey.key))}
+                      </code>
+                      {!keyTruncated && (
+                        <button
+                          onClick={() => toggleKeyVisibility(apiKey.id)}
+                          className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          title={isVisible ? 'Hide key' : 'Show key'}
+                        >
+                          {isVisible ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      )}
+                      {!keyTruncated && (
+                        <button
+                          onClick={() => handleCopyKey(apiKey.id, apiKey.key)}
+                          className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          title="Copy to clipboard"
+                        >
+                          <Copy size={12} />
+                        </button>
+                      )}
+                      {!keyTruncated && isCopied && (
+                        <span className="text-xs text-green-600 dark:text-green-400">
+                          Copied!
+                        </span>
+                      )}
+                    </div>
 
-            {config.keys.length === 0 && (
-              <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-                <Key size={32} className="mx-auto mb-2 opacity-50" />
-                <p>No API keys generated yet</p>
-                <p className="text-sm">Generate your first API key above to get started</p>
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Created {formatDate(apiKey.createdAt)}
+                        {apiKey.lastUsed && ` • Last used ${formatDate(apiKey.lastUsed)}`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => deleteApiKey(apiKey.id)}
+                    disabled={saving}
+                    className="p-1.5 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
+                    title="Delete API key"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
+            );
+          })}
+
+          {config.keys.length === 0 && (
+            <div className="text-center py-6 text-neutral-500 dark:text-neutral-400">
+              <Key size={24} className="mx-auto mb-2 opacity-50" />
+              <p className="text-sm">No API keys generated yet</p>
+              <p className="text-xs">Generate your first API key above to get started</p>
+            </div>
+          )}
         </div>
 
         {/* Usage Information */}
-        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-          <h4 className="font-medium text-blue-900 dark:text-blue-100 mb-2 text-sm">
+        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
+          <h5 className="text-xs font-medium text-blue-900 dark:text-blue-100 mb-1">
             Using API Keys
-          </h4>
-          <div className="text-xs text-blue-800 dark:text-blue-200">
-            <p>API keys provide secure access to your agent's tools and capabilities.</p>
-          </div>
+          </h5>
+          <p className="text-xs text-blue-800 dark:text-blue-200">
+            API keys provide secure access to your agent's tools and capabilities.
+          </p>
         </div>
       </div>
     </div>

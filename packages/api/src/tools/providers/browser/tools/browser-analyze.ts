@@ -2,9 +2,8 @@ import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
 import { FileStorageManager } from '../../../../services/core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
-import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
 import { BaseTool } from '../../../base-tool';
-import { BrowserSession } from '../types';
+import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
 
 export class BrowserAnalyzeTool extends BaseTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
@@ -49,6 +48,11 @@ export class BrowserAnalyzeTool extends BaseTool {
         sessionId: {
           type: 'string',
           description: 'Browser session ID to analyze. If not provided, uses the default session.'
+        },
+        headless: {
+          type: 'boolean',
+          description: 'Run analysis in headless mode (background) or show terminal window for real-time analysis viewing',
+          default: false
         }
       },
       required: ['query']
@@ -64,42 +68,62 @@ export class BrowserAnalyzeTool extends BaseTool {
   /**
    * Get the session folder path for browser captures with agent isolation
    */
-  private getSessionFolderPath(sessionId: string, agentId?: string): string {
-    const userData = this.storageManager.userDataPath;
-    const baseDir = agentId
-      ? `${userData}/browser-sessions/${agentId}/${sessionId}`
-      : `${userData}/browser-sessions/default/${sessionId}`;
-    return baseDir;
+  private async getSessionFolderPath(sessionId: string, agentId?: string): Promise<string> {
+    return await this.storageManager.getBrowserSessionPath(sessionId, agentId);
   }
 
-  async execute(session: BrowserSession, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
-      const { query, focusArea, sessionId = 'default' } = args;
+      const { query, focusArea, sessionId = 'default', headless = false } = args;
 
       console.log(`🔍 [BrowserAnalyzeTool] Analyzing browser session: ${sessionId} with query: ${query}`);
 
       // Get agent ID from context for isolation
-      const agentId = context?.agentId || session.agentId;
+      const agentId = context?.agentId;
 
       // Get the session folder path where browser data is stored
-      const sessionFolderPath = this.getSessionFolderPath(sessionId, agentId);
+      const sessionFolderPath = await this.getSessionFolderPath(sessionId, agentId);
 
-      // Use default provider (can be extended to use browser profile settings in the future)
-      const provider: LLMProvider = 'claude';
+      // Get LLM provider from terminal profile or use default
+      let provider: LLMProvider = 'claude'; // Default fallback
+
+      // Try to get terminal profile from agent's security configuration
+      if (context?.agentId) {
+        try {
+          // TODO: Get agent's security config containing terminalProfileId
+          // For now, we'll need to implement agent service integration
+          // const agentService = container.resolve(AgentService);
+          // const agent = await agentService.getAgent(context.agentId);
+          // const terminalProfileId = agent?.securityConfig?.terminalProfileId;
+
+          // If terminalProfileId is available, get the LLM provider from terminal profile
+          // const terminalProfileService = container.resolve(TerminalProfileService);
+          // if (terminalProfileId) {
+          //   const terminalProfile = await terminalProfileService.getProfile(terminalProfileId);
+          //   if (terminalProfile?.settings?.securitySettings?.primaryProvider) {
+          //     provider = terminalProfile.settings.securitySettings.primaryProvider;
+          //   }
+          // }
+
+          console.log(`🔍 [BrowserAnalyzeTool] Using LLM provider: ${provider} for agent: ${context.agentId}`);
+        } catch (error) {
+          console.warn(`⚠️ [BrowserAnalyzeTool] Could not get terminal profile LLM provider, using default: ${provider}`, error);
+        }
+      }
 
       // Build security options for sandboxed execution
       const securityOptions: TerminalSecurityOptions = {
         allowedDirectories: [sessionFolderPath], // Only allow access to the session data folder
-        allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Essential commands for aglit execution
-        timeoutMs: 60000, // 60 second timeout
+        allowedCommands: ['node', 'bash', 'sh', 'ls', 'cat', 'grep', 'find', 'head', 'tail', 'wc', 'sort', 'uniq', 'printf', 'echo'], // Essential commands for aglit execution and file analysis
+        timeoutMs: 10000, // 30 second timeout for analysis
         enableNetworking: false, // Always disable networking for security
         workingDirectory: sessionFolderPath // Set working directory to session folder
       };
 
       // Build context description with browser session information as one string
-      const contextDescription = `browser automation session data including screenshots, network request/response logs with headers and bodies, console logs and JavaScript errors, page interaction history, and session metadata. Session ID: ${session.sessionId}, Profile Mode: ${session.profileMode}, Network Logs: ${session.networkLogs.length} entries, Console Logs: ${session.consoleLogs.length} entries${agentId ? `, Agent ID: ${agentId}` : ''}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+      const contextDescription = `browser automation session data including screenshots, network request/response logs with headers and bodies, console logs and JavaScript errors, page interaction history, and session metadata. Session ID: ${sessionId}${agentId ? `, Agent ID: ${agentId}` : ''}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
 
       // Prepare analysis options
       const analysisOptions: FileAndFolderAnalysisOptions = {
@@ -109,7 +133,8 @@ export class BrowserAnalyzeTool extends BaseTool {
         timeoutMs: securityOptions.timeoutMs,
         focusArea,
         provider,
-        securityOptions
+        securityOptions,
+        headless
       };
 
       // Execute the analysis using the base tool

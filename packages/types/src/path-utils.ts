@@ -13,16 +13,10 @@ export class PathManager {
       return process.env.AGLIT_AI_PATH;
     }
 
-    // Check if we're in development mode first (prioritize development workspace)
-    if (process.env.NODE_ENV === 'development' || process.cwd().includes('enterprise-desktop')) {
-      console.log('🔍 [Path Detection] Using current working directory for development');
-      return process.cwd();
-    }
-
-    // Check if we're running in an Electron app bundle (production)
+    // Check if we're running in an Electron app bundle (production) - FIRST PRIORITY
     if (execPath.includes('.app/Contents/')) {
       const appBundlePath = execPath.split('.app/Contents/')[0] + '.app';
-      const resourcesPath = path.join(appBundlePath, 'Contents/Resources/app.asar.unpacked');
+      const resourcesPath = path.join(appBundlePath, 'Contents/Resources');
 
       console.log('🔍 [Path Detection] Detected app bundle execution:', {
         execPath,
@@ -31,6 +25,12 @@ export class PathManager {
       });
 
       return resourcesPath;
+    }
+
+    // Check if we're in development mode (after bundle detection)
+    if (process.env.NODE_ENV === 'development' || process.cwd().includes('enterprise-desktop')) {
+      console.log('🔍 [Path Detection] Using current working directory for development');
+      return process.cwd();
     }
 
     // Fallback to current working directory
@@ -64,18 +64,26 @@ export class PathManager {
     // Define path candidates based on scenario
     let candidatePaths: string[] = [];
 
-    candidatePaths = [
-      // From monorepo root
-      path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
-      // From desktop-app package directory (go up to monorepo root)
-      path.join(appPath, '../api/dist/standalone/mcp-stdio-server.js'),
-      // From desktop-app package directory (relative to parent)
-      path.join(appPath, '../../packages/api/dist/standalone/mcp-stdio-server.js'),
-      // Production paths
-      path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
-      path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
-    ];
+    if (isElectronBundle) {
+      // For bundled apps, MCP server is inside app.asar
+      candidatePaths = [
+        path.join(appPath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+      ];
+    } else {
+      // Development paths
+      candidatePaths = [
+        // From monorepo root
+        path.join(appPath, 'packages/api/dist/standalone/mcp-stdio-server.js'),
+        // From desktop-app package directory (go up to monorepo root)
+        path.join(appPath, '../api/dist/standalone/mcp-stdio-server.js'),
+        // From desktop-app package directory (relative to parent)
+        path.join(appPath, '../../packages/api/dist/standalone/mcp-stdio-server.js'),
+        // Production paths
+        path.join(appPath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(appPath, 'dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+        path.join(appPath, 'packages/desktop-app/dist-electron/desktop-app/electron/mcp-server/standalone.js'),
+      ];
+    }
 
     // Try each candidate path and return the first one that exists
     try {

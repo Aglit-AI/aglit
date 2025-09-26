@@ -67,7 +67,6 @@ import {
   RemoteAccessService,
   setupCSRFMiddleware,
   StorageManager,
-  SubscriptionService,
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
@@ -113,7 +112,24 @@ if (projectRoot) {
   }
 }
 
-const isDev = process.env.NODE_ENV !== 'production';
+// Enhanced development/production detection
+const isDev = (() => {
+  // Check NODE_ENV first
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.NODE_ENV === 'development') return true;
+
+  // If NODE_ENV is undefined, use path-based detection
+  const execPath = process.execPath || process.argv[0] || '';
+
+  // If running from a bundled .app, it's production
+  if (execPath.includes('.app/Contents/MacOS/')) return false;
+
+  // If running from dist-electron or node_modules/.bin, it's likely development
+  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron')) return true;
+
+  // Default to development for safety
+  return true;
+})();
 
 // Global variables
 let mainWindow: any = null;
@@ -386,15 +402,10 @@ async function initializeServices() {
 
       // StorageInterface already registered above with StorageManager
 
-      // Initialize and register UserInformationService (required by SubscriptionService)
+      // Initialize and register UserInformationService
       const userInformationService = container.resolve(UserInformationService);
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
-
-      // Initialize and register SubscriptionService (depends on UserInformationService)
-      const subscriptionService = container.resolve(SubscriptionService);
-      container.registerInstance('SubscriptionService', subscriptionService);
-      console.log('✅ Subscription service initialized');
 
       // Tunnel integration services removed - using TryCloudflareService directly
 
@@ -440,7 +451,6 @@ async function initializeServices() {
       const express = require('express');
       const cors = require('cors');
       const helmet = require('helmet');
-      const morgan = require('morgan');
 
       expressApp = express();
 
@@ -669,6 +679,7 @@ Disallow: /
       console.log('🔧 Creating subscription router...');
       const subscriptionRouter = createSubscriptionRouter({
         authenticatedUsers: (oauthRouter as any).authenticatedUsers || new Map(),
+        storageManager: storageManager,
       });
       console.log('✅ Subscription router created');
 
