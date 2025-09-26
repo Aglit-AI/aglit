@@ -28,8 +28,8 @@ export class SubscriptionService implements ISubscriptionService {
     });
   }
 
-  async createMembershipCheckoutURL(userID: string, newPlan: Plan): Promise<CheckoutURLResponse> {
-    if (newPlan !== Plan.Business && newPlan !== Plan.Enterprise) {
+  async createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse> {
+    if (newPlan !== Plan.Pro && newPlan !== Plan.Business && newPlan !== Plan.Enterprise) {
       return {
         errorCode: CheckoutErrorCode.INVALID_PLAN,
       };
@@ -37,37 +37,50 @@ export class SubscriptionService implements ISubscriptionService {
 
     // Get user information
     let user;
-    try {
-      const response = await this.userService.getUser(userID);
-      user = response.user;
-    } catch (error) {
-      // User not found
-      return {
-        errorCode: CheckoutErrorCode.MISSING_EMAIL_ADDRESS,
-      };
+    if (userObj) {
+      // Use the passed user object (from OAuth)
+      console.log('✅ [SubscriptionService] Using OAuth user object:', JSON.stringify(userObj, null, 2));
+      user = userObj;
+    } else {
+      // Fall back to storage lookup
+      console.log('🔍 [SubscriptionService] No user object provided, falling back to storage lookup for userID:', userID);
+      try {
+        const response = await this.userService.getUser(userID);
+        user = response.user;
+        console.log('✅ [SubscriptionService] Retrieved user from storage:', JSON.stringify(user, null, 2));
+      } catch (error) {
+        console.error('❌ [SubscriptionService] User not found in storage:', error);
+        // User not found
+        return {
+          errorCode: CheckoutErrorCode.MISSING_EMAIL_ADDRESS,
+        };
+      }
     }
 
     if (user.membershipPlan === newPlan) {
       return {
         errorCode: CheckoutErrorCode.ALREADY_ENTITLED,
       };
-    } else if (user.membershipPlan !== Plan.Pro) {
-      console.warn('Use the upgrade membership mutation instead.');
-      return {
-        errorCode: CheckoutErrorCode.INVALID_UPGRADE,
-      };
     }
 
+    console.log('🔍 [SubscriptionService] Checking user email. User object email:', user.email);
     if (!user.email) {
+      console.error('❌ [SubscriptionService] User email is missing or empty:', user.email);
       return {
         errorCode: CheckoutErrorCode.MISSING_EMAIL_ADDRESS,
       };
     }
+    console.log('✅ [SubscriptionService] User email verified:', user.email);
 
     // Determine price ID based on plan
-    const priceId = newPlan === Plan.Business
-      ? process.env.STRIPE_BUSINESS_PRICE_ID
-      : process.env.STRIPE_ENTERPRISE_PRICE_ID;
+    let priceId: string | undefined;
+    if (newPlan === Plan.Pro) {
+      priceId = process.env.STRIPE_PRO_PRICE_ID;
+    } else if (newPlan === Plan.Business) {
+      priceId = process.env.STRIPE_BUSINESS_PRICE_ID;
+    } else if (newPlan === Plan.Enterprise) {
+      priceId = process.env.STRIPE_ENTERPRISE_PRICE_ID;
+    }
 
     if (!priceId) {
       throw new Error(`Price ID not configured for plan: ${newPlan}`);

@@ -1,21 +1,20 @@
-import { AlertCircle, Check, Code, Copy, ExternalLink, Globe, Loader2, Sparkles, X } from 'lucide-react';
+import { AlertCircle, Check, Code, Globe, Loader2, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import api from '../../../hooks/api';
-import { useDomainSetup, type RemoteAccessResult } from '../../../hooks/useDomainSetup';
-import { useUserContext } from '../../../hooks/useUser';
+import { FlexibleTabs } from '../../../../components/universal/FlexibleTabs';
+import { TabContent } from '../../../../components/universal/TabContent';
+import { GradientButton } from '../../../../components/universal/GradientButton';
+import api from '../../../../hooks/api';
+import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
+import { useUserContext } from '../../../../hooks/useUser';
+import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
+import { useAgentStore } from '../../../../stores/agentStore';
+import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { AgentConfig } from '../../../shared/types/agent-types';
-import { useAgentStatusStore } from '../../../stores/agentStatusStore';
-import { useAgentStore } from '../../../stores/agentStore';
-import { copyToClipboard, truncateUrl } from '../../../utils/urlUtils';
-import { FlexibleTabs } from '../../../components/universal/FlexibleTabs';
-import { GradientButton } from '../../../components/universal/GradientButton';
-import { UpgradePlanDialog } from '../../../components/universal/UpgradePlanDialog';
-import { ApiKeyGenerator } from '../../../components/agents/ApiKeyGenerator';
-import { AnthropicTab, OpenAITab } from './tabs/remote-access';
+import { AnthropicTab, OpenAITab } from './remote-access-modal';
 
-interface SecureRemoteModalProps {
+interface RemoteAccessModalProps {
   agent: AgentConfig;
   isOpen: boolean;
   onClose: () => void;
@@ -27,7 +26,7 @@ type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error' | 'disable-confi
 type CompanyTab = 'anthropic' | 'openai';
 type ImplementationType = 'website' | 'sdk';
 
-export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureRemoteModalProps) {
+export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteAccessModalProps) {
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
@@ -291,11 +290,11 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
         </div>
 
         {/* Content */}
-        <div className="bg-neutral-50 dark:bg-neutral-900/50 p-6 max-h-[calc(90vh-160px)] overflow-y-auto">
+        <div className="max-h-[calc(90vh-160px)] overflow-y-auto">
           {currentStep === 'confirm' && (
             <div className="space-y-4">
               {subscription.tier === 'free' && (
-              <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
+              <div className="mx-6 mt-6 p-4 bg-blue-50 rounded-lg border border-blue-200">
                 <div className="flex items-start space-x-3">
                   <Sparkles className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
                   <div>
@@ -352,7 +351,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           )}
 
           {currentStep === 'setting-up' && (
-            <div className="space-y-6">
+            <div className="p-6 space-y-6">
               <div className="text-center">
                 <div className="mx-auto w-16 h-16 bg-blue-100 dark:bg-blue-900/20 rounded-full flex items-center justify-center mb-4">
                   <Loader2 className="h-8 w-8 text-blue-600 dark:text-blue-400 animate-spin" />
@@ -385,109 +384,10 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           )}
 
           {currentStep === 'success' && (
-            <div className="space-y-6">
-              {/* MCP Endpoint Section - shown for all users after success */}
-              {(() => {
-                // Determine which URL to show and styling based on user plan and available data
-                const displayUrl = subscription.tier === 'free' && trycloudflareUrl
-                  ? `https://${trycloudflareUrl}`
-                  : subscription.tier !== 'free' && remoteAccessResult
-                  ? `https://${remoteAccessResult.domain}`
-                  : subscription.tier !== 'free' && remoteAccessDomain
-                  ? `https://${remoteAccessDomain}`
-                  : trycloudflareUrl
-                  ? `https://${trycloudflareUrl}`
-                  : null;
-
-                const isTemporary = subscription.tier === 'free' && trycloudflareUrl;
-
-                // Define styling based on whether endpoint is temporary or persistent
-                const bgColor = isTemporary ? 'bg-yellow-50' : 'bg-blue-50';
-                const borderColor = isTemporary ? 'border-yellow-200' : 'border-blue-200';
-                const iconColor = isTemporary ? 'text-yellow-600' : 'text-blue-600';
-                const titleColor = isTemporary ? 'text-yellow-900' : 'text-blue-900';
-                const buttonBg = isTemporary ? 'bg-yellow-100' : 'bg-blue-100';
-                const buttonText = isTemporary ? 'text-yellow-700' : 'text-blue-700';
-                const urlBg = isTemporary ? 'bg-yellow-100' : 'bg-blue-100';
-                const urlText = isTemporary ? 'text-yellow-800' : 'text-blue-800';
-                const descText = isTemporary ? 'text-yellow-600' : 'text-blue-600';
-
-                const endpointTitle = isTemporary ? 'Temporary MCP Endpoint' : 'MCP Endpoint';
-                const description = isTemporary
-                  ? 'This endpoint is temporary and will change when your agent restarts.'
-                  : 'Your persistent MCP endpoint for external integrations.';
-
-                return displayUrl ? (
-                  <div className="space-y-4">
-                    <div className={`p-4 ${bgColor} rounded-lg border ${borderColor}`}>
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center space-x-2">
-                          <Globe className={`h-4 w-4 ${iconColor}`} />
-                          <span className={`text-sm font-medium ${titleColor}`}>
-                            {endpointTitle}
-                          </span>
-                          {isTemporary && (
-                            <UpgradePlanDialog
-                              currentTier={subscription.tier}
-                              size="sm"
-                              variant="primary-light"
-                              className="text-xs shine-button"
-                            >
-                              Upgrade Plan
-                            </UpgradePlanDialog>
-                          )}
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <button
-                            onClick={() => copyToClipboard(displayUrl)}
-                            className={`px-2 py-1 text-xs ${buttonBg} ${buttonText} rounded hover:opacity-80 transition-colors`}
-                            title="Copy MCP URL"
-                          >
-                            <Copy className="h-3 w-3 inline mr-1" />
-                            Copy
-                          </button>
-                          <button
-                            onClick={() => window.open(displayUrl, '_blank')}
-                            className={`px-2 py-1 text-xs ${buttonBg} ${buttonText} rounded hover:opacity-80 transition-colors`}
-                            title="Open in browser"
-                          >
-                            <ExternalLink className="h-3 w-3 inline mr-1" />
-                            Visit
-                          </button>
-                        </div>
-                      </div>
-                      <div
-                        className={`px-3 py-2 rounded font-mono text-sm cursor-pointer hover:opacity-80 transition-colors ${urlBg} ${urlText}`}
-                        onClick={() => copyToClipboard(displayUrl)}
-                        title={`Click to copy: ${displayUrl}`}
-                      >
-                        <span>
-                          {truncateUrl(displayUrl, 50)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between mt-3">
-                        <p className={`text-xs ${descText}`}>
-                          {description}
-                        </p>
-                        <ApiKeyGenerator
-                          agentId={agent.id}
-                          variant="compact"
-                          autoGenerateName={true}
-                          defaultKeyName={`MCP Endpoint Key - ${new Date().toLocaleDateString()}`}
-                          showFullForm={false}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ) : null;
-              })()}
-
+            <>
               {/* Show endpoint information based on user plan and available data */}
               {(remoteAccessResult || trycloudflareUrl || subscription.tier === 'free') && (
-                <div className="space-y-4">
-                  {/* Show upgrade prompt for free users */}
-
-
+                <TabContent className="space-y-0">
                   {/* Company Tabs */}
                   <FlexibleTabs
                     tabs={[
@@ -507,34 +407,33 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                     variant="pills"
                   />
 
-                  {/* Implementation Pills */}
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setActiveImplementation('website')}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                        activeImplementation === 'website'
-                          ? 'bg-blue-100 text-blue-700'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      <Globe className="h-3 w-3" />
-                      Website
-                    </button>
-                    <button
-                      onClick={() => setActiveImplementation('sdk')}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                        activeImplementation === 'sdk'
-                          ? 'bg-blue-100 text-blue-700'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      <Code className="h-3 w-3" />
-                      SDK
-                    </button>
-                  </div>
-
                   {/* Content based on company + implementation */}
-                  <div className="border border-gray-200 rounded-lg p-4">
+                  <div className="p-4 space-y-4">
+                    {/* Implementation Pills */}
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setActiveImplementation('website')}
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                          activeImplementation === 'website'
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                        }`}
+                      >
+                        <Globe className="h-3 w-3" />
+                        Website
+                      </button>
+                      <button
+                        onClick={() => setActiveImplementation('sdk')}
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                          activeImplementation === 'sdk'
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                        }`}
+                      >
+                        <Code className="h-3 w-3" />
+                        SDK
+                      </button>
+                    </div>
                     {(() => {
                       // Determine which URL to show based on user plan and available data
                       const displayUrl = subscription.tier === 'free' && trycloudflareUrl
@@ -570,28 +469,29 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
                       );
                     })()}
                   </div>
-                </div>
+                </TabContent>
               )}
 
               {isOnline && (
-                <div className="p-3 bg-green-50 rounded-lg">
-                  <div className="flex items-center space-x-2">
-                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
-                    <span className="text-sm font-medium text-green-800">Agent is online</span>
+                <div className="px-6 pb-6">
+                  <div className="p-3 bg-green-50 rounded-lg">
+                    <div className="flex items-center space-x-2">
+                      <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                      <span className="text-sm font-medium text-green-800">Agent is online</span>
+                    </div>
+                    {lastHeartbeat && (
+                      <p className="text-xs text-green-600 mt-1">
+                        Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
+                      </p>
+                    )}
                   </div>
-                  {lastHeartbeat && (
-                    <p className="text-xs text-green-600 mt-1">
-                      Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
-                    </p>
-                  )}
                 </div>
               )}
-
-            </div>
+            </>
           )}
 
           {currentStep === 'disabling' && (
-            <div className="space-y-6">
+            <div className="p-6 space-y-6">
               <div className="text-center">
                 <div className="mx-auto w-16 h-16 bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center mb-4">
                   <Loader2 className="h-8 w-8 text-red-600 dark:text-red-400 animate-spin" />
@@ -603,7 +503,7 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
           )}
 
           {currentStep === 'error' && (
-            <div className="space-y-4">
+            <div className="p-6 space-y-4">
               <div className="text-center">
                 <div className="mx-auto w-16 h-16 bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center mb-4">
                   <AlertCircle className="h-8 w-8 text-red-600 dark:text-red-400" />
@@ -654,21 +554,13 @@ export function SecureRemoteModal({ agent, isOpen, onClose, onSuccess }: SecureR
         {/* Footer - only show for success step */}
         {currentStep === 'success' && (
           <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-            <div className="flex space-x-3">
+            <div className="flex justify-end">
               <button
                 onClick={handleDisable}
                 className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
               >
                 Unpublish
               </button>
-              <GradientButton
-                onClick={handleClose}
-                variant="light"
-                className="flex-1 shine-button"
-                size="md"
-              >
-                Done
-              </GradientButton>
             </div>
           </div>
         )}

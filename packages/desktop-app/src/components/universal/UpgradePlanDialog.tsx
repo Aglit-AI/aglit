@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
+import ReactDOM from 'react-dom';
 
-import { X, Crown, Building, Check, Star } from 'lucide-react';
+import { Building, Check, Crown, Star, Users, X, LogIn } from 'lucide-react';
+import api from '../../hooks/api';
+import { useAuth } from '../../hooks/useAuth';
+import { UserTier } from '../../hooks/useUser';
+import { GradientButton } from './GradientButton';
 
 // Plan type as string literals
 type Plan = 'Pro' | 'Business' | 'Enterprise';
-import { UserTier } from '../../hooks/useUser';
-import { GradientButton } from './GradientButton';
-import api from '../../hooks/api';
 
 interface UpgradePlanDialogProps {
   currentTier: UserTier;
@@ -37,11 +39,9 @@ const planOptions: PlanOption[] = [
     price: '$10/month',
     description: 'Perfect for individual creators and power users',
     features: [
-      'Create public agents accessible by external LLMs',
-      'Share your AI workflows with the community',
+      'Create permenant MCP URLs',
+      'Store your agent configuration in the Cloud',
       'Cross-device agent synchronization',
-      'Enhanced agent discoverability',
-      'Community collaboration features'
     ],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500'
@@ -51,16 +51,12 @@ const planOptions: PlanOption[] = [
     name: 'Business Plan',
     tier: 'business',
     price: '$20/month',
-    description: 'Ideal for teams and growing organizations',
+    description: 'Ideal for teams and growing organizations. Everything in Pro, plus:',
     features: [
-      'Everything in Pro, plus:',
-      'Team agent collaboration and sharing',
-      'Centralized team workspace',
-      'Advanced permission controls',
-      'Team productivity analytics',
-      'Business-grade security & compliance'
+      'Agent and tool shared across members',
+      'Secure team management'
     ],
-    icon: <Building className="h-6 w-6" />,
+    icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500',
     isPopular: true
   },
@@ -68,16 +64,11 @@ const planOptions: PlanOption[] = [
     id: 'Enterprise',
     name: 'Enterprise Plan',
     tier: 'enterprise',
-    price: '$100/month',
-    description: 'Comprehensive solution for large organizations',
+    price: 'Inquire',
+    description: 'Comprehensive solution for large organizations. Everything in Business, plus:',
     features: [
-      'Everything in Business, plus:',
-      'Enterprise-wide agent governance',
-      'Organization-level access controls',
-      'Centralized management dashboard',
-      'Custom deployment & integration',
-      'Premium support & SLA guarantees',
-      'Dedicated account management'
+      'Self hosting and on premise management',
+      'Secure org management'
     ],
     icon: <Building className="h-6 w-6" />,
     gradient: 'from-amber-400 to-orange-500'
@@ -93,6 +84,7 @@ export function UpgradePlanDialog({
   children
 }: UpgradePlanDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
 
   const openDialog = () => setIsOpen(true);
   const closeDialog = () => setIsOpen(false);
@@ -129,17 +121,17 @@ export function UpgradePlanDialog({
     return targetIndex > currentIndex;
   };
 
-  return (
+  return ReactDOM.createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
           <div>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-              Upgrade Your Plan
+              {isAuthenticated ? 'Upgrade Your Plan' : 'Sign In to Upgrade'}
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              Choose the plan that best fits your needs
+              {isAuthenticated ? 'Choose the plan that best fits your needs' : 'Sign in to access premium plans and features'}
             </p>
           </div>
           <button
@@ -150,16 +142,41 @@ export function UpgradePlanDialog({
           </button>
         </div>
 
-        {/* Plan Grid */}
+        {/* Content */}
         <div className="p-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {!isAuthenticated ? (
+            // Sign-in prompt
+            <div className="text-center py-12">
+              <div className="inline-flex p-4 rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 text-white mb-6">
+                <LogIn className="h-8 w-8" />
+              </div>
+              <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-4">
+                Sign In Required
+              </h3>
+              <p className="text-gray-600 dark:text-gray-400 mb-8 max-w-md mx-auto">
+                To upgrade your plan and access premium features, please sign in to your account first.
+              </p>
+              <GradientButton
+                variant="primary"
+                size="lg"
+                onClick={signIn}
+                disabled={isSigningIn}
+                className="min-w-32"
+              >
+                <LogIn className="h-4 w-4" />
+                {isSigningIn ? 'Signing In...' : 'Sign In with Google'}
+              </GradientButton>
+            </div>
+          ) : (
+            // Plan Grid (only show when authenticated)
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {availablePlans.map((plan) => {
               const canUpgrade = canUpgradeTo(plan);
 
               return (
                 <div
                   key={plan.id}
-                  className={`relative rounded-xl border-2 transition-all duration-200 hover:border-gray-300 dark:hover:border-gray-600 border-gray-200 dark:border-gray-700 ${
+                  className={`relative flex flex-col h-full rounded-xl border-2 transition-all duration-200 hover:border-gray-300 dark:hover:border-gray-600 border-gray-200 dark:border-gray-700 ${
                     !canUpgrade ? 'opacity-50' : ''
                   }`}
                 >
@@ -173,7 +190,7 @@ export function UpgradePlanDialog({
                     </div>
                   )}
 
-                  <div className="p-6">
+                  <div className="p-6 flex-1 flex flex-col">
                     {/* Plan Header */}
                     <div className="text-center mb-6">
                       <div className={`inline-flex p-3 rounded-xl bg-gradient-to-r ${plan.gradient} text-white mb-4`}>
@@ -191,7 +208,7 @@ export function UpgradePlanDialog({
                     </div>
 
                     {/* Features List */}
-                    <ul className="space-y-3 mb-6">
+                    <ul className="space-y-3 mb-6 flex-1">
                       {plan.features.map((feature, index) => (
                         <li key={index} className="flex items-start gap-3 text-sm">
                           <Check className="h-4 w-4 text-green-500 mt-0.5 flex-shrink-0" />
@@ -204,7 +221,7 @@ export function UpgradePlanDialog({
                     <GradientButton
                       variant="primary"
                       size="lg"
-                      className="w-full"
+                      className="w-full mt-auto"
                       disabled={!canUpgrade}
                       onClick={async () => {
                         try {
@@ -227,13 +244,14 @@ export function UpgradePlanDialog({
                       }}
                     >
                       <Crown className="h-4 w-4" />
-                      {canUpgrade ? `Select ${plan.name}` : 'Current Plan'}
+                      {canUpgrade ? 'Upgrade' : 'Current Plan'}
                     </GradientButton>
                   </div>
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -251,7 +269,8 @@ export function UpgradePlanDialog({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

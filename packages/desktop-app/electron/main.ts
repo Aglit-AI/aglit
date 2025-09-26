@@ -572,7 +572,6 @@ async function initializeServices() {
           return next(); // Continue to other routes if no agent resolved
         }
 
-
         const handled = remoteAccessSvc.handleOAuthRequest(agentId, req, res, next);
         if (!handled) {
           console.log(`❌ [Dynamic OAuth] OAuth router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
@@ -581,32 +580,37 @@ async function initializeServices() {
       });
 
       // Mount dynamic MCP routing at root AFTER OAuth (but OAuth skips MCP paths)
-      // expressApp.use('/', (req: any, res: any, next: any) => {
-      //   const agentId = req.resolvedAgent?.agentId;
+      expressApp.use('/', (req: any, res: any, next: any) => {
+        const agentId = req.resolvedAgent?.agentId;
 
-      //   // Allow system routes to pass through without agent resolution
-      //   const systemRoutes = ['/oauth', '/system', '/setup', '/chats', '/models', '/proxy', '/user', '/browser-profiles', '/terminals', '/vms', '/vm-profiles', '/vm-installation', '/gemini'];
-      //   const isSystemRoute = systemRoutes.some(route => req.path.startsWith(route));
+        // Only handle MCP protocol requests and OAuth discovery endpoints for agent-resolved requests
+        const mcpRoutes = ['/', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'];
+        const isMCPRoute = mcpRoutes.includes(req.path);
 
-      //   if (!agentId && !isSystemRoute) {
-      //     console.log(`❌ [Dynamic MCP] No agent resolved for MCP request: ${req.method} ${req.path}`);
-      //     return res.status(404).json({ error: 'Agent not resolved for this subdomain' });
-      //   }
+        if (!agentId && !isMCPRoute) {
+          return next(); // Continue to system routes if no agent resolved and not MCP
+        }
 
-      //   if (!agentId) {
-      //     return next(); // Continue to system routes if no agent resolved
-      //   }
+        if (!agentId) {
+          return next(); // Continue to system routes if no agent resolved
+        }
 
-      //   console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
-      //   const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
-      //   if (handled) {
-      //     console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
-      //     return; // Request was handled by MCP router
-      //   }
+        // Only handle MCP protocol and OAuth discovery requests
+        if (!isMCPRoute) {
+          return next(); // Let other routes pass through to system routers
+        }
 
-      //   console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
-      //   res.status(404).json({ error: 'MCP endpoint not found' });
-      // });
+        console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
+        const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
+        if (handled) {
+          console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
+          return; // Request was handled by MCP router
+        }
+
+        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
+        res.status(404).json({ error: 'MCP endpoint not found' });
+      });
+
 
       // Add robots.txt endpoint for subdomain privacy
       expressApp.get('/robots.txt', (req: any, res: any) => {
@@ -664,7 +668,6 @@ Disallow: /
       // Create subscription router
       console.log('🔧 Creating subscription router...');
       const subscriptionRouter = createSubscriptionRouter({
-        subscriptionService,
         authenticatedUsers: (oauthRouter as any).authenticatedUsers || new Map(),
       });
       console.log('✅ Subscription router created');

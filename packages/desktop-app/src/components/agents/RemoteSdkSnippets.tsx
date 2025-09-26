@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { FlexibleTabs } from '../universal/FlexibleTabs';
+import { TabContent } from '../universal/TabContent';
 
 interface RemoteSdkSnippetsProps {
   agentId: string;
@@ -193,7 +194,7 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
         variant="pills"
       />
 
-      <div className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 space-y-3">
+      <TabContent className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 space-y-3">
         <h5 className="font-medium text-neutral-800 dark:text-neutral-200">
           {tabConfig.find(tab => tab.id === activeProvider)?.name}
         </h5>
@@ -246,7 +247,7 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
             <span aria-hidden>→</span>
           </a>
         </div>
-      </div>
+      </TabContent>
     </div>
   );
 }

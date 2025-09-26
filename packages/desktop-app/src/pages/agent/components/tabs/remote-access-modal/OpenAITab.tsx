@@ -1,4 +1,5 @@
 import { RemoteTabProps } from './types';
+import { MCPEndpointSection } from '../shared/MCPEndpointSection';
 
 export function OpenAITab({
   agent,
@@ -22,30 +23,6 @@ export function OpenAITab({
     );
   }
 
-  // Temporary MCP endpoint component
-  const TemporaryEndpointSection = () => {
-    if (!isTemporary || subscription.tier !== 'free') return null;
-
-    return (
-      <div className="mb-4 p-3 bg-neutral-50 border border-neutral-200 rounded-lg">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-neutral-700">Temporary MCP Endpoint</span>
-          <button
-            onClick={() => copyToClipboard(displayUrl!)}
-            className="px-2 py-1 text-xs bg-neutral-100 text-neutral-700 rounded hover:bg-neutral-200 transition-colors"
-          >
-            Copy
-          </button>
-        </div>
-        <div className="text-xs text-neutral-600 bg-white border rounded px-2 py-1 font-mono break-all">
-          {truncateUrl(displayUrl!, 60)}
-        </div>
-        <p className="text-xs text-neutral-500 mt-2">
-          Upgrade to Pro for permanent endpoints and enhanced features.
-        </p>
-      </div>
-    );
-  };
 
   if (activeImplementation === 'website') {
     return (
@@ -53,7 +30,14 @@ export function OpenAITab({
         <h3 className="text-sm font-semibold text-gray-900">
           ChatGPT MCP Integration
         </h3>
-        <TemporaryEndpointSection />
+        <MCPEndpointSection
+          displayUrl={displayUrl}
+          agentId={agent.id}
+          subscription={subscription}
+          copyToClipboard={copyToClipboard}
+          truncateUrl={truncateUrl}
+          variant="openai"
+        />
         <p className="text-sm text-gray-600">
           Add the MCP endpoint above to your ChatGPT MCP server configurations.
         </p>
@@ -78,7 +62,14 @@ const response = await client.responses.create({
         OpenAI SDK Integration
       </h3>
 
-      <TemporaryEndpointSection />
+      <MCPEndpointSection
+        displayUrl={displayUrl}
+        agentId={agent.id}
+        subscription={subscription}
+        copyToClipboard={copyToClipboard}
+        truncateUrl={truncateUrl}
+        variant="openai"
+      />
 
       {/* SDK Code Example */}
       <div>

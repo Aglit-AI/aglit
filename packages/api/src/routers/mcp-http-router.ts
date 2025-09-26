@@ -601,6 +601,66 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     }
   }, 30 * 60 * 1000);
 
+  // Dynamic MCP routing middleware - only handles potential MCP tool execution paths
+  router.use('*', (req: any, res: any, next: any) => {
+    const agentId = req.agentId;
+    const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
+
+    // Check if this is an MCP-specific path that this router should handle
+    const mcpPaths = [
+      '/', // MCP protocol endpoint
+      '/health', // Health check
+      '/.well-known/', // OAuth metadata
+      '/tools', // Tool listing/execution
+      '/mcp', // MCP-specific endpoints
+      '/resources', // MCP resources
+      '/prompts' // MCP prompts
+    ];
+
+    const isMCPPath = mcpPaths.some(path => {
+      if (path === '/') return req.path === '/';
+      return req.path.startsWith(path);
+    });
+
+    // If this isn't an MCP path, don't handle it - let it pass through to other routers
+    if (!isMCPPath) {
+      console.log(`🔄 [Dynamic MCP] [${requestId}] Non-MCP path: ${req.method} ${req.path} - passing through`);
+      return next();
+    }
+
+    // For MCP paths, check if we have an agent resolved
+    if (!agentId && req.path !== '/health') {
+      console.log(`❌ [Dynamic MCP] [${requestId}] No agent resolved for MCP path: ${req.method} ${req.path}`);
+      setCORSHeaders(res, req);
+      return res.status(404).json({
+        error: 'agent_not_resolved',
+        message: 'Agent not resolved for this subdomain'
+      });
+    }
+
+    // Try to handle with RemoteAccessService MCP router for tool/resource paths
+    if (req.path.startsWith('/tools') || req.path.startsWith('/mcp') || req.path.startsWith('/resources') || req.path.startsWith('/prompts')) {
+      console.log(`📨 [Dynamic MCP] [${requestId}] Routing MCP path ${req.method} ${req.path} to agent: ${agentId}`);
+
+      try {
+        const remoteAccessService = container.resolve('RemoteAccessService') as any;
+        const handled = remoteAccessService.handleMCPRequest(agentId, req, res, next);
+
+        if (handled) {
+          console.log(`✅ [Dynamic MCP] [${requestId}] Request handled by agent MCP router: ${agentId}`);
+          return; // Request was handled by MCP router
+        }
+
+        console.log(`❌ [Dynamic MCP] [${requestId}] Agent MCP router could not handle: ${req.method} ${req.path}`);
+      } catch (error) {
+        console.error(`🚨 [Dynamic MCP] [${requestId}] Error handling MCP request:`, error);
+      }
+    }
+
+    // Continue to other handlers (like the existing MCP protocol handlers or 404)
+    next();
+  });
+
   // Add simple 404 handler to match Notion's format
   router.use('*', (req: any, res: any) => {
     const agentId = req.agentId || 'unknown';

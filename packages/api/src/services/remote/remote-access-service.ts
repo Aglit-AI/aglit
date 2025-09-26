@@ -147,7 +147,7 @@ export class RemoteAccessService extends EventEmitter {
 
     // Initialize tunnel configuration
     this.tunnelConfig = {
-      localPort: 8081,
+      localPort: parseInt(process.env.SERVER_PORT || '49117', 10),
       debug: process.env.NODE_ENV === 'development'
     };
 
@@ -330,7 +330,7 @@ export class RemoteAccessService extends EventEmitter {
 
       // Step 6: Store mapping and register with status service
       await this.saveMapping(mapping);
-      console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain} (Router mounted on main port 8081)`);
+      console.log(`✅ [RemoteAccess] Enabled remote access for ${agentId}: ${domain} (Router mounted on main port ${process.env.SERVER_PORT || '49117'})`);
 
       // Register agent with status service for heartbeat monitoring
       if (this.agentStatusService) {
@@ -533,7 +533,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Fallback to current host
-      const fallbackHost = req.get?.('host') || req.hostname || 'localhost:8081';
+      const fallbackHost = req.get?.('host') || req.hostname || `localhost:${process.env.SERVER_PORT || '49117'}`;
       const fallbackUrl = `https://${fallbackHost}/`;
       console.log(`⚠️ [StableSubdomain] No stable subdomain for ${agentId}, using fallback: ${fallbackUrl}`);
       return fallbackUrl;
@@ -542,7 +542,7 @@ export class RemoteAccessService extends EventEmitter {
       console.error(`❌ [StableSubdomain] Error resolving stable subdomain:`, error);
 
       // Final fallback to current host
-      const fallbackHost = req.get?.('host') || req.hostname || 'localhost:8081';
+      const fallbackHost = req.get?.('host') || req.hostname || `localhost:${process.env.SERVER_PORT || '49117'}`;
       const fallbackUrl = `https://${fallbackHost}`;
       console.log(`🔄 [StableSubdomain] Using final fallback: ${fallbackUrl}`);
       return fallbackUrl;
@@ -862,7 +862,7 @@ export class RemoteAccessService extends EventEmitter {
         timestamp,
         agentId, // Include agentId for subdomain hash calculation on worker side
         mcpServerInfo: {
-          localPort: 8081,
+          localPort: parseInt(process.env.SERVER_PORT || '49117', 10),
           trycloudflareUrl: tunnelUrl,
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active' as const
@@ -1145,24 +1145,32 @@ export class RemoteAccessService extends EventEmitter {
               console.log(`🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.agentId}`);
             }
 
-            // Register agent-specific routing during recovery (only for users with stable domains)
+            // Register agent-specific routing during recovery (for stable domains and tunnel URLs)
+            let routingUrl = null;
             if (mapping.domain && mapping.domain.length > 0) {
-              const subdomainUrl = `https://${mapping.domain}`;
+              routingUrl = `https://${mapping.domain}`;
+              console.log(`🔄 [RemoteAccess] Using stable domain for routing: ${routingUrl}`);
+            } else if (mapping.tunnelUrl) {
+              routingUrl = `https://${mapping.tunnelUrl}`;
+              console.log(`🔄 [RemoteAccess] Using tunnel URL for routing: ${routingUrl}`);
+            }
+
+            if (routingUrl) {
               try {
-                const routingRegistered = await this.registerAgentRouting(mapping.agentId, subdomainUrl);
+                const routingRegistered = await this.registerAgentRouting(mapping.agentId, routingUrl);
                 if (routingRegistered) {
                   // Remove expressPort from mapping since we're using dynamic routing
                   if (mapping.expressPort) {
                     delete mapping.expressPort;
                     await this.saveMapping(mapping);
                   }
-                  console.log(`🔄 [RemoteAccess] Registered routing for recovered agent ${mapping.agentId} with dynamic routing`);
+                  console.log(`✅ [RemoteAccess] Registered routing for recovered agent ${mapping.agentId} with dynamic routing`);
                 }
               } catch (error) {
                 console.error(`❌ [RemoteAccess] Failed to register routing for recovered agent ${mapping.agentId}:`, error);
               }
             } else {
-              console.log(`⏭️ [RemoteAccess] Skipping routing registration for agent ${mapping.agentId} (no stable domain, using tunnel URL: ${mapping.tunnelUrl || 'none'})`);
+              console.log(`⏭️ [RemoteAccess] Skipping routing registration for agent ${mapping.agentId} (no domain or tunnel URL available)`);
             }
 
             // Start heartbeat for enabled agent during recovery
@@ -1365,8 +1373,17 @@ export class RemoteAccessService extends EventEmitter {
       try {
         // Test if PID still exists (throws if dead)
         process.kill(existing.process.pid, 0);
-        console.log(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
-        return existing.info.url;
+
+        // PID exists, but also check if tunnel URL is reachable
+        const isReachable = await this.checkTunnelReachability(existing.info.url);
+        if (isReachable) {
+          console.log(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
+          return existing.info.url;
+        } else {
+          console.log(`🔍 [Tunnel] PID ${existing.process.pid} alive but tunnel ${existing.info.url} unreachable, creating new tunnel`);
+          // Clean up tunnel with dead URL
+          void this.cleanupAgentTunnel(agentId);
+        }
       } catch (error) {
         console.log(`🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`);
         // Clean up dead tunnel entry
@@ -1626,24 +1643,8 @@ export class RemoteAccessService extends EventEmitter {
     this.agentHeartbeats.set(agentId, heartbeatInterval);
     console.log(`🔄 [Heartbeat] Started agent-based heartbeat for ${agentId}`);
 
-    // Run the first heartbeat immediately instead of waiting 60 seconds
-    console.log(`🚀 [Heartbeat] Running immediate heartbeat for ${agentId}`);
-    (async () => {
-      try {
-        // Check if agent is still enabled
-        if (!this.enabledAgents.has(agentId)) {
-          console.log(`⚠️ [Heartbeat] Agent ${agentId} no longer enabled during immediate heartbeat`);
-          return;
-        }
-
-        console.log(`💓 [Heartbeat] Agent ${agentId} immediate heartbeat tick`);
-
-        // Monitor and restart tunnel if needed
-        await this.monitorAgentTunnel(agentId);
-      } catch (error) {
-        console.error(`❌ [Heartbeat] Error in immediate heartbeat for ${agentId}:`, error);
-      }
-    })();
+    // Note: No immediate heartbeat run - let the interval handle monitoring
+    // This prevents immediate reachability checks on newly created tunnels
   }
 
   /**

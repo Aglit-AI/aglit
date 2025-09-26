@@ -70,7 +70,7 @@ export interface ISubscriptionService {
   /**
    * Create a Stripe checkout URL for subscription signup
    */
-  createMembershipCheckoutURL(userID: string, newPlan: Plan): Promise<CheckoutURLResponse>;
+  createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse>;
 
   /**
    * Upgrade existing subscription from Pro to Business or Business to Enterprise
