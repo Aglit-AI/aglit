@@ -52,7 +52,7 @@ export class UserInformationService {
       createdAt: now,
       updatedAt: now,
       // Initialize with Pro plan
-      membershipPlan: Plan.Pro,
+      membershipPlan: 'Pro',
       isAutomaticRenewalDisabled: false
     };
 

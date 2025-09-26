@@ -12,9 +12,11 @@ import {
   ISubscriptionService
 } from '@aglit-ai/types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SubscriptionRouterDependencies {
   authenticatedUsers: Map<string, any>; // Shared authenticated users from OAuth router
+  storageManager: any; // FileStorageManager for accessing persisted tokens
 }
 
 export function createSubscriptionRouter(
@@ -66,24 +68,90 @@ export function createSubscriptionRouter(
         });
       }
 
-      console.log('🔄 [SubscriptionRouter] Proxying to public API for user:', currentUser.id, 'plan:', plan);
+      // Log detailed request information
+      const requestPayload = {
+        userID: currentUser.id,
+        plan: plan
+      };
 
-      // Proxy to public API instead of using local service
+      console.log('🔄 [SubscriptionRouter] Proxying to public API');
+      console.log('   User ID:', currentUser.id);
+      console.log('   Plan:', plan);
+      console.log('   Full current user object:', JSON.stringify(currentUser, null, 2));
+      console.log('   Request payload:', JSON.stringify(requestPayload, null, 2));
+      console.log('   Request payload size:', JSON.stringify(requestPayload).length, 'bytes');
+
+      // First, ensure user exists in public API KV database by attempting to sync/create
+      console.log('🔄 [SubscriptionRouter] Ensuring user exists in public API...');
+
+      // Get a valid access token (automatically refreshes if expired)
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+
+      if (!accessToken) {
+        console.log('❌ [SubscriptionRouter] No valid access token available, re-authentication required');
+        return res.status(401).json({
+          success: false,
+          error: 'ACCESS_TOKEN_EXPIRED',
+          message: 'Your authentication has expired. Please sign in again to continue.',
+          requiresReauth: true
+        });
+      }
+
+      // Attempt user sync with the valid access token
+      try {
+        console.log('✅ [SubscriptionRouter] Using valid access token for user sync');
+        const syncResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            googleAccessToken: accessToken
+          })
+        });
+
+        if (!syncResponse.ok) {
+          const syncResult = await syncResponse.json();
+          console.error('❌ [SubscriptionRouter] User sync failed:', syncResult);
+          return res.status(500).json({
+            success: false,
+            error: 'USER_SYNC_FAILED',
+            message: 'Unable to verify user account. Please try signing in again.',
+            requiresReauth: syncResponse.status === 401
+          });
+        }
+
+        const syncResult = await syncResponse.json();
+        console.log('📡 [SubscriptionRouter] User sync successful:', syncResult);
+      } catch (syncError) {
+        console.warn('⚠️ [SubscriptionRouter] User sync failed:', syncError);
+        return res.status(500).json({
+          success: false,
+          error: 'USER_SYNC_FAILED',
+          message: 'Unable to verify user account. Please try again.',
+          requiresReauth: true
+        });
+      }
+
+      // Proxy to public API for subscription
       const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          userID: currentUser.id,
-          plan: plan
-        })
+        body: JSON.stringify(requestPayload)
       });
+
+      console.log('📡 [SubscriptionRouter] Public API response status:', publicApiResponse.status);
+      console.log('📡 [SubscriptionRouter] Public API response headers:', Object.fromEntries(publicApiResponse.headers.entries()));
 
       const result = await publicApiResponse.json();
 
+      console.log('📡 [SubscriptionRouter] Public API response body:', JSON.stringify(result, null, 2));
+
       if (!publicApiResponse.ok) {
-        console.error('❌ [SubscriptionRouter] Public API error:', result);
+        console.error('❌ [SubscriptionRouter] Public API error - Status:', publicApiResponse.status);
+        console.error('❌ [SubscriptionRouter] Public API error - Body:', result);
         return res.status(publicApiResponse.status).json({
           success: false,
           error: result.error || 'Subscription service error'

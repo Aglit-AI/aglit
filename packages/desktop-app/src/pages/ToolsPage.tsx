@@ -476,7 +476,7 @@ export function ToolsPage() {
 
   // Filter pills configuration
   const filters: FilterPill[] = [
-    { id: 'all', label: 'All Tools', count: counts.all },
+    { id: 'all', label: 'All', count: counts.all },
     { id: 'code', label: 'Code', count: counts.code },
     { id: 'browser', label: 'Browser', count: counts.browser },
     { id: 'terminal', label: 'Terminal', count: counts.terminal },

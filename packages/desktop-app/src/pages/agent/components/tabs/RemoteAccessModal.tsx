@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { FlexibleTabs } from '../../../../components/universal/FlexibleTabs';
-import { TabContent } from '../../../../components/universal/TabContent';
 import { GradientButton } from '../../../../components/universal/GradientButton';
+import { TabContent } from '../../../../components/universal/TabContent';
+import { UpgradePlanDialog } from '../../../../components/universal/UpgradePlanDialog';
 import api from '../../../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
@@ -303,19 +304,20 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                       Your agent will be published with a temporary endpoint.
                       Upgrade for a permanent domain.
                     </p>
-                    <GradientButton
-                      variant="secondary"
+                    <UpgradePlanDialog
+                      currentTier={subscription.tier}
+                      variant="primary-light"
                       size="sm"
-                      className="text-xs"
+                      className="text-xs shine-button"
                     >
                       Learn about Paid Plans →
-                    </GradientButton>
+                    </UpgradePlanDialog>
                   </div>
                 </div>
               </div>
             )}
 
-              <div className="space-y-2 text-sm text-neutral-600 dark:text-neutral-400">
+              <div className="mx-6 pb-6 space-y-2 text-sm text-neutral-600 dark:text-neutral-400">
                 <div className="flex items-center space-x-2">
                   <Check className="h-4 w-4 text-green-500" />
                   <span>Creates a secure tunnel to your computer</span>
@@ -328,24 +330,6 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                   <Check className="h-4 w-4 text-green-500" />
                   <span>Creates an MCP compliant server</span>
                 </div>
-              </div>
-
-              <div className="flex space-x-3 pt-4">
-                <button
-                  onClick={handleClose}
-                  className="flex-1 px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-md text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
-                >
-                  Cancel
-                </button>
-                <GradientButton
-                  onClick={handleEnableRemote}
-                  disabled={domainStatus === 'running'}
-                  variant="light"
-                  className="flex-1 shine-button"
-                  size="md"
-                >
-                  {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
-                </GradientButton>
               </div>
             </div>
           )}
@@ -551,7 +535,22 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
           )}
         </div>
 
-        {/* Footer - only show for success step */}
+        {/* Footer */}
+        {currentStep === 'confirm' && (
+          <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
+            <div className="flex justify-end">
+              <GradientButton
+                onClick={handleEnableRemote}
+                disabled={domainStatus === 'running'}
+                variant="primary"
+                className="shine-button"
+                size="md"
+              >
+                {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
+              </GradientButton>
+            </div>
+          </div>
+        )}
         {currentStep === 'success' && (
           <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
             <div className="flex justify-end">

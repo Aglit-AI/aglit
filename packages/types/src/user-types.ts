@@ -1,11 +1,7 @@
 // User-related type definitions
 
-// Plan enum (duplicated here to avoid circular dependency with subscription-types)
-export enum Plan {
-  Pro = 'Pro',
-  Business = 'Business',
-  Enterprise = 'Enterprise'
-}
+// Plan types as string literals (more flexible than enum)
+export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 
 export interface User {
   id: string;
@@ -68,4 +64,5 @@ export interface CreateUserWithOAuthResponse {
   sessionId: string;
   message: string;
   accessToken?: string; // Optional for backward compatibility
+  refreshToken?: string; // Optional refresh token for automatic token refresh
 }

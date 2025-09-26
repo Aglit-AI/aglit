@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Building, Check, Crown, Star, Users, X, LogIn } from 'lucide-react';
+import { Building, Check, Crown, LogIn, Star, Users, X } from 'lucide-react';
 import api from '../../hooks/api';
 import { useAuth } from '../../hooks/useAuth';
 import { UserTier } from '../../hooks/useUser';
@@ -225,7 +225,7 @@ export function UpgradePlanDialog({
                       disabled={!canUpgrade}
                       onClick={async () => {
                         try {
-                          const response = await api.call<{ url?: string; errorCode?: string }>({
+                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
                             method: 'POST',
                             path: '/subscriptions/checkout',
                             body: { plan: plan.id }
@@ -238,8 +238,30 @@ export function UpgradePlanDialog({
                           } else {
                             console.error('No checkout URL returned:', response);
                           }
-                        } catch (error) {
+                        } catch (error: any) {
                           console.error('Failed to create checkout:', error);
+
+                          // Check if the error indicates expired authentication
+                          // Handle both structured error objects and Error messages from IPC
+                          const isAuthExpired =
+                            error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+                            error?.error === 'NO_ACCESS_TOKEN' ||
+                            error?.requiresReauth ||
+                            (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+                          if (isAuthExpired) {
+                            console.log('🔒 Authentication expired, triggering sign-in');
+                            // Clear any cached auth state and trigger re-authentication
+                            try {
+                              await signIn();
+                              // Dialog will remain open, user can retry after signing in
+                            } catch (signInError) {
+                              console.error('Sign-in failed:', signInError);
+                            }
+                          } else {
+                            // Handle other errors
+                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                          }
                         }
                       }}
                     >
@@ -258,7 +280,7 @@ export function UpgradePlanDialog({
         <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-xs text-gray-500 dark:text-gray-400">
-              All plans include 30-day money-back guarantee. No setup fees.
+              Questions? Contact support@aglit.ai
             </div>
             <button
               onClick={closeDialog}

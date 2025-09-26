@@ -23,6 +23,7 @@
     "bundle:node": "node scripts/bundle-node.js",
     "build": "npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run rebuild",
     "rebuild": "electron-rebuild -f -w node-pty",
+    "rebuild:dev": "electron-rebuild -f -w node-pty",
     "postinstall": "npm run rebuild",
     "package": "npm run build && electron-builder",
     "package:all": "npm run build && electron-builder --mac --win --linux",
@@ -160,9 +161,7 @@
       "../cli/dist/**",
       "../cli/bin/**",
       "../cli/package.json",
-      "../api/node_modules/node-pty/**"
-    ],
-    "nodeModulesPath": [
+      "../api/node_modules/node-pty/**",
       "node_modules",
       "../api/node_modules"
     ],
@@ -180,8 +179,7 @@
         {
           "target": "dmg",
           "arch": [
-            "arm64",
-            "x64"
+            "arm64"
           ]
         }
       ],

@@ -24,7 +24,7 @@ export class NavigateTool {
   }
 
   get suggestedTimeout(): number {
-    return 30000; // 30 seconds
+    return 10000; // 10 seconds
   }
 
   get inputSchema() {
@@ -43,11 +43,12 @@ export class NavigateTool {
           type: 'string',
           description: 'Wait condition: domcontentloaded, load, or networkidle',
           enum: ['domcontentloaded', 'load', 'networkidle'],
-          default: 'domcontentloaded'
+          default: 'load'
         },
         timeoutMs: {
           type: 'number',
-          description: 'Navigation timeout in milliseconds (defaults to 30 seconds)'
+          description: 'Navigation timeout in milliseconds (defaults to 10 seconds)',
+          default: 10000
         },
         captureData: {
           type: 'boolean',

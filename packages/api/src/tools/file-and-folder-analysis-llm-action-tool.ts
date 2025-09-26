@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
-import { LLMActionTool, LLMActionOptions } from './llm-action-tool';
+import { LLMActionOptions, LLMActionTool } from './llm-action-tool';
 
 /**
  * Analysis options for file and folder analysis operations
@@ -17,6 +17,7 @@ export interface FileAndFolderAnalysisOptions {
   focusArea?: string;
   provider?: LLMProvider;
   securityOptions?: TerminalSecurityOptions;
+  headless?: boolean; // Run in background (true) or show terminal window (false, default)
 }
 
 /**
@@ -41,8 +42,10 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       timeoutMs = 60000,
       focusArea,
       provider = 'claude',
-      securityOptions = {}
+      securityOptions = {},
+      headless = false
     } = options;
+
 
     try {
       // Validate inputs
@@ -67,7 +70,7 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       // Set up security options for sandboxed execution
       const executionOptions: TerminalSecurityOptions = {
         allowedDirectories: [expandedFolderPath, '/tmp'], // Allow access to analysis folder and tmp
-        allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Allow aglit CLI and required commands
+        allowedCommands: ['node', 'bash', 'sh'], // Allow aglit CLI and required commands
         workingDirectory: expandedFolderPath, // Set working directory to the folder being analyzed
         enableNetworking: false, // Disable network access for security
         timeoutMs,
@@ -80,7 +83,8 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
         timeoutMs,
         provider,
         securityOptions: executionOptions,
-        workingDirectory: expandedFolderPath
+        workingDirectory: expandedFolderPath,
+        headless
       };
 
       const result = await this.executeLLMAction(llmOptions);

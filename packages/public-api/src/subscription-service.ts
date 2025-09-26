@@ -26,9 +26,11 @@ export class SubscriptionService implements ISubscriptionService {
   private stripe: Stripe;
   private kv: KVNamespace;
   private userService: UserInformationService;
+  private env: any; // Cloudflare Worker environment
 
-  constructor(kv: KVNamespace, stripeSecretKey: string) {
+  constructor(kv: KVNamespace, stripeSecretKey: string, env?: any) {
     this.kv = kv;
+    this.env = env;
     this.stripe = new Stripe(stripeSecretKey, {
       apiVersion: '2025-02-24.acacia',
       typescript: true,
@@ -37,7 +39,7 @@ export class SubscriptionService implements ISubscriptionService {
   }
 
   async createMembershipCheckoutURL(userID: string, newPlan: Plan): Promise<CheckoutURLResponse> {
-    if (newPlan !== Plan.Premium && newPlan !== Plan.Ultimate) {
+    if (newPlan !== 'Pro' && newPlan !== 'Business' && newPlan !== 'Enterprise') {
       return {
         errorCode: CheckoutErrorCode.INVALID_PLAN,
       };
@@ -59,7 +61,7 @@ export class SubscriptionService implements ISubscriptionService {
       return {
         errorCode: CheckoutErrorCode.ALREADY_ENTITLED,
       };
-    } else if (user.membershipPlan !== Plan.Basic) {
+    } else if (user.membershipPlan && user.membershipPlan !== 'Free') {
       console.warn('Use the upgrade membership mutation instead.');
       return {
         errorCode: CheckoutErrorCode.INVALID_UPGRADE,
@@ -72,13 +74,27 @@ export class SubscriptionService implements ISubscriptionService {
       };
     }
 
-    // Get environment variables from KV or use defaults
-    const premiumPriceId = await this.kv.get('STRIPE_PREMIUM_PRICE_ID');
-    const ultimatePriceId = await this.kv.get('STRIPE_ULTIMATE_PRICE_ID');
-    const domainName = await this.kv.get('DOMAIN_NAME') || 'localhost:3000';
+    // Get environment variables (these are configured in wrangler.toml)
+    const proPriceId = this.env?.STRIPE_PRO_PRICE_ID;
+    const businessPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID;
+    const enterprisePriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID;
+    const domainName = this.env?.DOMAIN_NAME || 'localhost:3000';
 
     // Determine price ID based on plan
-    const priceId = newPlan === Plan.Premium ? premiumPriceId : ultimatePriceId;
+    let priceId: string;
+    switch (newPlan) {
+      case 'Pro':
+        priceId = proPriceId!;
+        break;
+      case 'Business':
+        priceId = businessPriceId!;
+        break;
+      case 'Enterprise':
+        priceId = enterprisePriceId!;
+        break;
+      default:
+        throw new Error(`Invalid plan: ${newPlan}`);
+    }
 
     if (!priceId) {
       throw new Error(`Price ID not configured for plan: ${newPlan}`);
@@ -142,8 +158,22 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('User does not have a subscription to upgrade');
     }
 
-    if (user.membershipPlan !== Plan.Premium) {
-      throw new Error('Only Premium users can upgrade to Ultimate');
+    // Upgrade logic: Pro -> Business, Business -> Enterprise
+    let targetPlan: Plan;
+    let targetPriceId: string;
+
+    if (user.membershipPlan === 'Pro') {
+      targetPlan = 'Business';
+      targetPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID!;
+    } else if (user.membershipPlan === 'Business') {
+      targetPlan = 'Enterprise';
+      targetPriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID!;
+    } else {
+      throw new Error(`Cannot upgrade from plan: ${user.membershipPlan}`);
+    }
+
+    if (!targetPriceId) {
+      throw new Error(`Price ID not configured for target plan: ${targetPlan}`);
     }
 
     const subscriptionMappingData = await this.kv.get(`stripe_subscription:${user.subscriptionID}`);
@@ -157,11 +187,6 @@ export class SubscriptionService implements ISubscriptionService {
       subscriptionMapping.subscriptionID
     );
 
-    const ultimatePriceId = await this.kv.get('STRIPE_ULTIMATE_PRICE_ID');
-    if (!ultimatePriceId) {
-      throw new Error('Ultimate price ID not configured');
-    }
-
     await this.stripe.subscriptions.update(
       subscriptionMapping.subscriptionID,
       {
@@ -170,20 +195,20 @@ export class SubscriptionService implements ISubscriptionService {
         items: [
           {
             id: subscription.items.data[0].id,
-            price: ultimatePriceId,
+            price: targetPriceId,
           },
         ],
       }
     );
 
-    subscriptionMapping.plan = Plan.Ultimate;
+    subscriptionMapping.plan = targetPlan;
     await this.kv.put(
       `stripe_subscription:${user.subscriptionID}`,
       JSON.stringify(subscriptionMapping)
     );
 
     return await this.userService.updateUser(userID, {
-      membershipPlan: Plan.Ultimate,
+      membershipPlan: targetPlan,
       subscriptionID: user.subscriptionID,
       planExpirationDate: user.planExpirationDate,
       isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled
@@ -339,7 +364,7 @@ export class SubscriptionService implements ISubscriptionService {
     );
 
     await this.userService.updateUser(subscriptionMapping.userID, {
-      membershipPlan: Plan.Basic, // Downgrade to Basic
+      membershipPlan: 'Free', // Downgrade to Free
       subscriptionID: undefined, // Clear subscription ID
       planExpirationDate: undefined, // Clear expiration
       isAutomaticRenewalDisabled: true // Set automatic renewal disabled
