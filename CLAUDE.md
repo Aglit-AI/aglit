@@ -528,7 +528,7 @@ node generate-icons.js
 #### Configuration
 The script includes configurable padding for macOS icons:
 ```javascript
-const padding = Math.round(size * 0.05); // 5% padding (minimal space around icon)
+const padding = 0; // No padding - icon fills entire space
 ```
 
 #### Generated Files Structure
