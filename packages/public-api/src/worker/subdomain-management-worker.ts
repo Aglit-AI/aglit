@@ -74,29 +74,9 @@ app.post('/register', async (c) => {
   }
 });
 
-// POST /revoke - Revoke a subdomain
-app.post('/revoke', async (c) => {
-  try {
-    const managementService = c.get('managementService');
-    const { subdomainHash } = await c.req.json();
 
-    if (!subdomainHash) {
-      return c.json({ success: false, error: 'Missing subdomainHash' }, 400);
-    }
-
-    const result = await managementService.revoke(subdomainHash);
-    return c.json(result, result.success ? 200 : 400);
-  } catch (error) {
-    console.error('Revoke subdomain error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
-  }
-});
-
-// DELETE /unregister - Unregister a subdomain
-app.delete('/unregister', async (c) => {
+// POST /unregister - Unregister a subdomain
+app.post('/unregister', async (c) => {
   try {
     const managementService = c.get('managementService');
     const requestData = await c.req.json() as SubdomainUnregistrationRequest;

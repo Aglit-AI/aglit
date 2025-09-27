@@ -1,0 +1,28 @@
+name = "subdomain-proxy"
+main = "src/worker/subdomain-proxy-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+# Enable observability logs
+[observability]
+enabled = true
+
+[env.production]
+name = "subdomain-proxy"
+routes = [
+  # Catch all *.aglit.ai subdomains for proxying
+  { pattern = "*.aglit.ai/*", zone_name = "aglit.ai" }
+]
+
+# Environment variables for production
+[env.production.vars]
+ENVIRONMENT = "production"
+CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
+DEBUG = "true"
+
+
+# KV storage for subdomain registrations in production
+[[env.production.kv_namespaces]]
+binding = "SUBDOMAIN_REGISTRY"
+id = "4124fec10b344c7faf0a7c7236bd7d17"
