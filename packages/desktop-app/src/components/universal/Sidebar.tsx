@@ -544,7 +544,10 @@ export function Sidebar({
                     {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
                   </div>
                   <div className="text-xs text-white/60 truncate">
-                    {user?.membershipPlan ? `${user.membershipPlan} plan` : 'Free plan'}
+                    {subscription.tier === 'free' ? 'Free plan' :
+                     subscription.tier === 'pro' ? 'Pro plan' :
+                     subscription.tier === 'business' ? 'Business plan' :
+                     subscription.tier === 'enterprise' ? 'Enterprise plan' : 'Free plan'}
                   </div>
                 </div>
                 <Settings size={12} className="text-white/60" />
@@ -626,7 +629,10 @@ export function Sidebar({
                       {user ? `${user.firstName} ${user.lastName}` : 'Guest Settings'}
                     </h2>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                      {user ? `${user.membershipPlan || 'Free'} Plan • ${user.email}` : 'Not signed in'}
+                      {user ? `${subscription.tier === 'free' ? 'Free' :
+                                subscription.tier === 'pro' ? 'Pro' :
+                                subscription.tier === 'business' ? 'Business' :
+                                subscription.tier === 'enterprise' ? 'Enterprise' : 'Free'} Plan • ${user.email}` : 'Not signed in'}
                     </p>
                   </div>
                 </div>
@@ -763,7 +769,7 @@ export function Sidebar({
                             variant="primary-light"
                             className="shine-button"
                           >
-                            {subscription.tier === 'free' ? 'Upgrade' : 'Upgrade Plan'}
+                            {subscription.tier === 'free' ? 'Upgrade' : 'Update Plan'}
                           </UpgradePlanDialog>
                         )}
                       </div>

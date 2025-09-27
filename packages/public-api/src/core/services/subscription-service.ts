@@ -57,11 +57,11 @@ export class SubscriptionService implements ISubscriptionService {
       };
     }
 
-    if (user.membershipPlan === newPlan) {
+    if (user.plan === newPlan) {
       return {
         errorCode: CheckoutErrorCode.ALREADY_ENTITLED,
       };
-    } else if (user.membershipPlan && user.membershipPlan !== 'Free') {
+    } else if (user.plan && user.plan !== 'Free') {
       console.warn('Use the upgrade membership mutation instead.');
       return {
         errorCode: CheckoutErrorCode.INVALID_UPGRADE,
@@ -162,14 +162,14 @@ export class SubscriptionService implements ISubscriptionService {
     let targetPlan: Plan;
     let targetPriceId: string;
 
-    if (user.membershipPlan === 'Pro') {
+    if (user.plan === 'Pro') {
       targetPlan = 'Business';
       targetPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID!;
-    } else if (user.membershipPlan === 'Business') {
+    } else if (user.plan === 'Business') {
       targetPlan = 'Enterprise';
       targetPriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID!;
     } else {
-      throw new Error(`Cannot upgrade from plan: ${user.membershipPlan}`);
+      throw new Error(`Cannot upgrade from plan: ${user.plan}`);
     }
 
     if (!targetPriceId) {
@@ -208,7 +208,7 @@ export class SubscriptionService implements ISubscriptionService {
     );
 
     return await this.userService.updateUser(userID, {
-      membershipPlan: targetPlan,
+      plan: targetPlan,
       subscriptionID: user.subscriptionID,
       planExpirationDate: user.planExpirationDate,
       isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled
@@ -259,7 +259,7 @@ export class SubscriptionService implements ISubscriptionService {
     const expirationDateInEpochMS = subscription.current_period_end * 1000; // Stripe stores it in epoch seconds.
 
     await this.userService.updateUser(userID, {
-      membershipPlan: plan,
+      plan: plan,
       subscriptionID,
       planExpirationDate: expirationDateInEpochMS,
       isAutomaticRenewalDisabled
@@ -328,7 +328,7 @@ export class SubscriptionService implements ISubscriptionService {
     });
 
     return await this.userService.updateUser(userID, {
-      membershipPlan: user.membershipPlan, // Keep current plan but mark as cancelled
+      plan: user.plan, // Keep current plan but mark as cancelled
       subscriptionID: user.subscriptionID,
       planExpirationDate: user.planExpirationDate,
       isAutomaticRenewalDisabled: true // Set automatic renewal disabled
@@ -364,7 +364,7 @@ export class SubscriptionService implements ISubscriptionService {
     );
 
     await this.userService.updateUser(subscriptionMapping.userID, {
-      membershipPlan: 'Free', // Downgrade to Free
+      plan: 'Free', // Downgrade to Free
       subscriptionID: undefined, // Clear subscription ID
       planExpirationDate: undefined, // Clear expiration
       isAutomaticRenewalDisabled: true // Set automatic renewal disabled

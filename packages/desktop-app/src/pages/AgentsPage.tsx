@@ -1125,7 +1125,7 @@ export function AgentsPage() {
                   variant="primary-light"
                   className="w-full shine-button"
                 >
-                  Upgrade Plan
+                  Update Plan
                 </UpgradePlanDialog>
               </div>
             </div>

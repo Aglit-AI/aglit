@@ -129,18 +129,12 @@ export function UpgradePlanDialog({
         disabled={isSyncing}
       >
         <Crown className="h-4 w-4" />
-        {children || (hasActiveSubscription ? 'Manage Plan' : 'Upgrade Plan')}
+        {children || (hasActiveSubscription ? 'Update Plan' : 'Update Plan')}
       </GradientButton>
     );
   }
 
-  const availablePlans = planOptions.filter(plan => {
-    // Only show plans that are upgrades from current tier
-    const tierHierarchy = ['free', 'pro', 'business', 'enterprise'];
-    const currentTierIndex = tierHierarchy.indexOf(currentTier);
-    const planTierIndex = tierHierarchy.indexOf(plan.tier);
-    return planTierIndex > currentTierIndex;
-  });
+  const availablePlans = planOptions; // Always show all plans
 
   const canUpgradeTo = (plan: PlanOption) => {
     if (!currentPlan) return true;
@@ -159,7 +153,7 @@ export function UpgradePlanDialog({
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
           <div>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-              {isAuthenticated ? 'Upgrade Your Plan' : 'Sign In to Upgrade'}
+              {isAuthenticated ? 'Update Your Plan' : 'Sign In to Upgrade'}
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
               {isAuthenticated ? 'Choose the plan that best fits your needs' : 'Sign in to access premium plans and features'}
@@ -249,56 +243,85 @@ export function UpgradePlanDialog({
                     </ul>
 
                     {/* Action Button */}
-                    <GradientButton
-                      variant="primary"
-                      size="lg"
-                      className="w-full mt-auto"
-                      disabled={!canUpgrade}
-                      onClick={async () => {
-                        try {
-                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
-                            method: 'POST',
-                            path: '/subscriptions/checkout',
-                            body: { plan: plan.id }
-                          });
+                    {canUpgrade ? (
+                      <GradientButton
+                        variant="primary"
+                        size="lg"
+                        className="w-full mt-auto"
+                        onClick={async () => {
+                          try {
+                            const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                              method: 'POST',
+                              path: '/subscriptions/checkout',
+                              body: { plan: plan.id }
+                            });
 
-                          if (response.url) {
-                            // Open Stripe checkout in new window
-                            window.open(response.url, '_blank');
-                            closeDialog();
-                          } else {
-                            console.error('No checkout URL returned:', response);
-                          }
-                        } catch (error: any) {
-                          console.error('Failed to create checkout:', error);
-
-                          // Check if the error indicates expired authentication
-                          // Handle both structured error objects and Error messages from IPC
-                          const isAuthExpired =
-                            error?.error === 'ACCESS_TOKEN_EXPIRED' ||
-                            error?.error === 'NO_ACCESS_TOKEN' ||
-                            error?.requiresReauth ||
-                            (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
-                          if (isAuthExpired) {
-                            console.log('🔒 Authentication expired, triggering sign-in');
-                            // Clear any cached auth state and trigger re-authentication
-                            try {
-                              await signIn();
-                              // Dialog will remain open, user can retry after signing in
-                            } catch (signInError) {
-                              console.error('Sign-in failed:', signInError);
+                            if (response.url) {
+                              // Open Stripe checkout in new window
+                              window.open(response.url, '_blank');
+                              closeDialog();
+                            } else {
+                              console.error('No checkout URL returned:', response);
                             }
-                          } else {
-                            // Handle other errors
-                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                          } catch (error: any) {
+                            console.error('Failed to create checkout:', error);
+
+                            // Check if the error indicates expired authentication
+                            // Handle both structured error objects and Error messages from IPC
+                            const isAuthExpired =
+                              error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+                              error?.error === 'NO_ACCESS_TOKEN' ||
+                              error?.requiresReauth ||
+                              (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+                            if (isAuthExpired) {
+                              console.log('🔒 Authentication expired, triggering sign-in');
+                              // Clear any cached auth state and trigger re-authentication
+                              try {
+                                await signIn();
+                                // Dialog will remain open, user can retry after signing in
+                              } catch (signInError) {
+                                console.error('Sign-in failed:', signInError);
+                              }
+                            } else {
+                              // Handle other errors
+                              alert(error?.message || 'Failed to create checkout. Please try again.');
+                            }
                           }
-                        }
-                      }}
-                    >
-                      <Crown className="h-4 w-4" />
-                      {canUpgrade ? 'Upgrade' : 'Current Plan'}
-                    </GradientButton>
+                        }}
+                      >
+                        <Crown className="h-4 w-4" />
+                        Upgrade
+                      </GradientButton>
+                    ) : (
+                      <button
+                        className="w-full mt-auto px-6 py-3 bg-white dark:bg-gray-100 text-gray-900 dark:text-gray-800 border-2 border-gray-300 dark:border-gray-400 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
+                        onClick={async () => {
+                          try {
+                            const response = await api.call<{ success?: boolean; error?: string; message?: string }>({
+                              method: 'POST',
+                              path: '/subscriptions/cancel',
+                              body: { userID: user?.id }
+                            });
+
+                            if (response.success) {
+                              alert('Auto-renewal has been cancelled. Your subscription will remain active until the end of the current billing period.');
+                              closeDialog();
+                              // Sync subscription status
+                              await syncNow();
+                            } else {
+                              alert(response.error || 'Failed to cancel auto-renewal. Please try again.');
+                            }
+                          } catch (error: any) {
+                            console.error('Failed to cancel auto-renewal:', error);
+                            alert(error?.message || 'Failed to cancel auto-renewal. Please try again.');
+                          }
+                        }}
+                      >
+                        <X className="h-4 w-4" />
+                        Cancel Auto-Renewal
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -346,7 +369,7 @@ export function UpgradeButton({
         onClick={() => setIsOpen(true)}
       >
         <Crown className="h-4 w-4" />
-        {children || 'Upgrade Plan'}
+        {children || 'Update Plan'}
       </GradientButton>
 
       <UpgradePlanDialog

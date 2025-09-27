@@ -38,12 +38,6 @@ type Variables = {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// CORS middleware
-app.use('*', cors({
-  origin: '*',
-  allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization'],
-}));
 
 // Initialize services middleware
 app.use('*', async (c, next) => {
@@ -64,8 +58,8 @@ app.use('*', async (c, next) => {
 
 // Routes
 
-// POST /api/subdomains/register - Register a new subdomain
-app.post('/api/subdomains/register', async (c) => {
+// POST /register - Register a new subdomain
+app.post('/register', async (c) => {
   try {
     const managementService = c.get('managementService');
     const requestData = await c.req.json() as SubdomainRegistrationRequest;
@@ -80,8 +74,8 @@ app.post('/api/subdomains/register', async (c) => {
   }
 });
 
-// POST /api/subdomains/revoke - Revoke a subdomain
-app.post('/api/subdomains/revoke', async (c) => {
+// POST /revoke - Revoke a subdomain
+app.post('/revoke', async (c) => {
   try {
     const managementService = c.get('managementService');
     const { subdomainHash } = await c.req.json();
@@ -101,8 +95,8 @@ app.post('/api/subdomains/revoke', async (c) => {
   }
 });
 
-// DELETE /api/subdomains/unregister - Unregister a subdomain
-app.delete('/api/subdomains/unregister', async (c) => {
+// DELETE /unregister - Unregister a subdomain
+app.delete('/unregister', async (c) => {
   try {
     const managementService = c.get('managementService');
     const requestData = await c.req.json() as SubdomainUnregistrationRequest;

@@ -26,14 +26,14 @@ export class UserInformationService {
   /**
    * Generate a unique user ID
    */
-  private generateUserId(): string {
-    return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  private generateUserId(provider: 'google', externalId: string): string {
+    return `${provider}_${externalId}`;
   }
 
   /**
    * Create a new user
    */
-  async createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
+  async createUser(request: CreateUserRequest, provider: 'google', externalId: string): Promise<CreateUserResponse> {
     const { email, firstName, lastName } = request;
 
     // Check if user with email already exists
@@ -44,14 +44,14 @@ export class UserInformationService {
 
     const now = new Date().toISOString();
     const user: User = {
-      id: this.generateUserId(),
+      id: this.generateUserId(provider, externalId),
       email,
       firstName,
       lastName,
       createdAt: now,
       updatedAt: now,
       // Initialize with Free plan
-      membershipPlan: 'Free',
+      plan: 'Free',
       isAutomaticRenewalDisabled: false
     };
 
@@ -124,6 +124,10 @@ export class UserInformationService {
       ...(request.email && { email: request.email }),
       ...(request.firstName && { firstName: request.firstName }),
       ...(request.lastName && { lastName: request.lastName }),
+      ...(request.plan && { plan: request.plan }),
+      ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
+      ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
+      ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
       updatedAt: new Date().toISOString(),
     };
 
