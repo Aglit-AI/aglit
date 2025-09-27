@@ -6,7 +6,7 @@ export interface User {
   firstName: string;
   lastName: string;
   profilePicture?: string;
-  membershipPlan?: string;
+  plan?: string;
 }
 
 export interface UseAuthResult {

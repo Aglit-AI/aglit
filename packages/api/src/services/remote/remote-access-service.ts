@@ -286,8 +286,11 @@ export class RemoteAccessService extends EventEmitter {
       // Check if remote access mapping exists (enabled or disabled)
       const existingMapping = await this.getRemoteAccessMapping(agentId);
       if (existingMapping && existingMapping.enabled) {
+        // Check for URL upgrade opportunity
+        await this.checkAndUpgradeUrlIfNeeded(agentId, existingMapping);
+        const updatedMapping = await this.getRemoteAccessMapping(agentId);
         console.log(`✅ [RemoteAccess] Remote access already enabled for agent: ${agentId}`);
-        return existingMapping;
+        return updatedMapping || existingMapping;
       }
 
       // Step 1: Get or generate app-level RSA keypair (one per app)
@@ -300,21 +303,15 @@ export class RemoteAccessService extends EventEmitter {
       // Step 3: Determine user tier and create simplified mapping
       const now = new Date().toISOString();
 
-      // For now, we'll determine user tier based on access token presence
-      // In a full implementation, this would fetch from a user service
-      const userTier = accessToken ? 'pro' : 'free'; // Default to free if no access token
-      const isFreeUser = userTier === 'free';
-
       const mapping: RemoteAccessMapping = {
         agentId,
         subdomainHash,
-        domain: isFreeUser ? '' : domain, // Free users don't get permanent domains
+        domain,
         enabled: true,
         isActive: false, // Will be activated by heartbeat when tunnel is ready
         createdAt: existingMapping?.createdAt || now,
         updatedAt: now,
-        lastUsed: existingMapping?.lastUsed,
-        userTier: userTier // Store the user tier
+        lastUsed: existingMapping?.lastUsed
       };
 
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
@@ -410,7 +407,7 @@ export class RemoteAccessService extends EventEmitter {
           enabled: false,
           isActive: false,
           tunnelUrl: undefined, // Clear tunnel URL so status detection works correctly
-          domain: existing.userTier === 'free' ? '' : existing.domain, // Keep domain for paid users, clear for free users
+          domain: existing.domain,
           tunnelStatus: 'stopped',
           updatedAt: new Date().toISOString()
         };
@@ -945,6 +942,83 @@ export class RemoteAccessService extends EventEmitter {
       return {
         success: false,
         error: `Unregistration failed for agent ${agentId}: ${errorMessage}`
+      };
+    }
+  }
+
+  /**
+   * Check if an agent needs URL upgrade and perform it if necessary
+   */
+  private async checkAndUpgradeUrlIfNeeded(agentId: string, mapping: RemoteAccessMapping): Promise<void> {
+    try {
+      // Only attempt upgrade if user has access token (indicating pro user)
+      const accessToken = this.accessToken || await UserOAuthRouter.getPersistedAccessToken(this.storageManager);
+      if (!accessToken) {
+        console.log(`⚠️ [URLUpgrade] No access token found for agent ${agentId}, skipping upgrade check`);
+        return;
+      }
+
+      // Check if current URL is a temporary trynowcloudflare URL
+      const hasTemporaryUrl = mapping.tunnelUrl && mapping.tunnelUrl.includes('trycloudflare.com');
+      const hasStableDomain = mapping.domain && mapping.domain.includes('.aglit.ai') && mapping.domain.length > 0;
+
+      if (hasTemporaryUrl && !hasStableDomain && mapping.tunnelUrl) {
+        console.log(`🔄 [URLUpgrade] Detected temporary URL for pro user, attempting upgrade for agent ${agentId}`);
+
+        // Check if a stable URL exists by calling the management service
+        const stableUrlResult = await this.createStableUrlForAgent(agentId, mapping.tunnelUrl);
+
+        if (stableUrlResult.success && stableUrlResult.domain) {
+          console.log(`✅ [URLUpgrade] Successfully upgraded ${agentId} from ${mapping.tunnelUrl} to ${stableUrlResult.domain}`);
+
+          // Update the mapping with the new stable domain
+          mapping.domain = stableUrlResult.domain;
+          mapping.userTier = 'pro'; // Ensure tier is updated
+          mapping.updatedAt = new Date().toISOString();
+          await this.saveMapping(mapping);
+
+          console.log(`💾 [URLUpgrade] Updated mapping for agent ${agentId} with stable domain`);
+        } else {
+          console.log(`⚠️ [URLUpgrade] Failed to create stable URL for agent ${agentId}: ${stableUrlResult.error}`);
+        }
+      } else if (hasStableDomain) {
+        console.log(`✅ [URLUpgrade] Agent ${agentId} already has stable domain: ${mapping.domain}`);
+      } else {
+        console.log(`ℹ️ [URLUpgrade] Agent ${agentId} does not need URL upgrade (no temporary URL or is free user)`);
+      }
+    } catch (error) {
+      console.error(`❌ [URLUpgrade] Error checking URL upgrade for agent ${agentId}:`, error);
+    }
+  }
+
+  /**
+   * Create a stable URL for an agent by calling the public API
+   */
+  private async createStableUrlForAgent(agentId: string, tunnelUrl: string): Promise<{
+    success: boolean;
+    domain?: string;
+    error?: string;
+  }> {
+    try {
+      const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+      const registrationResult = await this.registerAgentWithCloudflare(agentId, appRSAKeypair, tunnelUrl);
+
+      if (registrationResult.success) {
+        return {
+          success: true,
+          domain: registrationResult.domain
+        };
+      } else {
+        return {
+          success: false,
+          error: registrationResult.error
+        };
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      return {
+        success: false,
+        error: `Failed to create stable URL: ${errorMessage}`
       };
     }
   }
@@ -1701,58 +1775,43 @@ export class RemoteAccessService extends EventEmitter {
         const newTunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
         console.log(`✅ [Monitor] Created new tunnel for agent ${agentId}: ${newTunnelUrl}`);
 
-        // Step 2: Register subdomain with Cloudflare Worker (only for paid users)
-        const isFreeUser = mapping.userTier === 'free' || mapping.userTier === undefined;
+        // Step 2: Register subdomain with Cloudflare Worker to update KV storage
+        const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+        const registrationResult = await this.registerAgentWithCloudflare(agentId, appRSAKeypair, newTunnelUrl);
 
-        if (isFreeUser) {
-          // Free user - just use the tunnel URL directly, no Cloudflare domain registration
-          console.log(`🆓 [Monitor] Free user - skipping Cloudflare registration for agent ${agentId}`);
+        if (registrationResult.success) {
+          console.log(`✅ [Monitor] Registered agent ${agentId} with Cloudflare: ${registrationResult.domain} and tunnel URL ${newTunnelUrl}.`);
+
+          // Step 3: Update in-memory and persistent storage
           mapping.tunnelUrl = newTunnelUrl;
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
+
           // Store the tunnel PID for cleanup on restart
           const tunnelEntry = this.agentTunnels.get(agentId);
           if (tunnelEntry?.process?.pid && tunnelEntry.process.pid > 0) {
             mapping.tunnelPid = tunnelEntry.process.pid;
           }
+
           await this.saveMapping(mapping);
-          console.log(`✅ [Monitor] Updated storage for free user agent ${agentId}`);
+          console.log(`✅ [Monitor] Updated storage for agent ${agentId}`);
         } else {
-          // Paid user - register with Cloudflare
-          const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
-          const registrationResult = await this.registerAgentWithCloudflare(agentId, appRSAKeypair, newTunnelUrl);
+          console.error(`❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`);
 
-          if (registrationResult.success) {
-            console.log(`✅ [Monitor] Registered agent ${agentId} with Cloudflare: ${registrationResult.domain} and tunnel URL ${newTunnelUrl}.`);
-
-            // Step 3: Update in-memory and persistent storage
-            mapping.tunnelUrl = newTunnelUrl;
-            mapping.isActive = true;
-            mapping.updatedAt = new Date().toISOString();
-
-            // Store the tunnel PID for cleanup on restart
-            const tunnelEntry = this.agentTunnels.get(agentId);
-            if (tunnelEntry?.process?.pid && tunnelEntry.process.pid > 0) {
-              mapping.tunnelPid = tunnelEntry.process.pid;
-            }
-
-            await this.saveMapping(mapping);
-            console.log(`✅ [Monitor] Updated storage for agent ${agentId}`);
-          } else {
-            console.error(`❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`);
-
-            // Check if this is an authentication error and automatically disable remote access
-            if (registrationResult.error && registrationResult.error.includes('Authentication failed')) {
-              console.log(`🔒 [Monitor] Authentication failed for agent ${agentId}, automatically disabling remote access`);
-              try {
-                await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
-                console.log(`✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`);
-              } catch (disableError) {
-                console.error(`❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`, disableError);
-              }
+          // Check if this is an authentication error and automatically disable remote access
+          if (registrationResult.error && registrationResult.error.includes('Authentication failed')) {
+            console.log(`🔒 [Monitor] Authentication failed for agent ${agentId}, automatically disabling remote access`);
+            try {
+              await this.disableRemoteAccess(agentId, false); // Disable but don't remove mapping completely
+              console.log(`✅ [Monitor] Automatically disabled remote access for agent ${agentId} due to authentication failure`);
+            } catch (disableError) {
+              console.error(`❌ [Monitor] Failed to automatically disable remote access for ${agentId}:`, disableError);
             }
           }
         }
+      } else {
+        // Tunnel already exists and is working, check for URL upgrade opportunity
+        await this.checkAndUpgradeUrlIfNeeded(agentId, mapping);
       }
     } catch (error) {
       console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);

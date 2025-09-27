@@ -284,6 +284,21 @@ export class UserOAuthRouter {
       // Use the authorization code to get user info and tokens via Cloudflare Worker
       console.log('🔄 [UserOAuth] Using authorization code to get user data from Cloudflare Worker...');
 
+      const requestPayload = {
+        authorizationCode: code as string,
+        redirectUri: 'http://localhost:49117/oauth/google/callback'
+      };
+
+      console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
+        url: 'https://aglit.ai/api/users/create-with-oauth',
+        payload: {
+          hasAuthCode: !!requestPayload.authorizationCode,
+          authCodeLength: requestPayload.authorizationCode?.length,
+          authCodePrefix: requestPayload.authorizationCode?.substring(0, 20) + '...',
+          redirectUri: requestPayload.redirectUri
+        }
+      });
+
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
         const workerResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
@@ -291,10 +306,7 @@ export class UserOAuthRouter {
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            authorizationCode: code as string,
-            redirectUri: 'http://localhost:49117/oauth/google/callback'
-          })
+          body: JSON.stringify(requestPayload)
         });
 
         if (!workerResponse.ok) {
@@ -345,13 +357,6 @@ export class UserOAuthRouter {
 
         this.authenticatedUsers.set(sessionId, userSession);
         await this.persistSessions();
-
-        // Set session cookie
-        res.cookie('session_id', sessionId, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          maxAge: 24 * 60 * 60 * 1000 // 24 hours
-        });
 
         // Clean up OAuth session
         UserOAuthRouter.sessions.delete(state as string);
@@ -434,11 +439,24 @@ export class UserOAuthRouter {
   private async logoutUser(req: Request, res: Response) {
     try {
       const sessionId = req.cookies?.session_id;
+      let userSession: AuthenticatedUserSession | null = null;
 
       if (sessionId) {
-        const userSession = this.authenticatedUsers.get(sessionId);
-        if (userSession?.refreshToken) {
-          // Optionally revoke the refresh token from Google
+        // REST call with cookie
+        userSession = this.authenticatedUsers.get(sessionId) || null;
+        console.log('🔐 [UserOAuth] Logging out via cookie session:', { sessionId: sessionId.substring(0, 5) + '...', found: !!userSession });
+      }
+
+      if (!userSession && this.authenticatedUsers.size > 0) {
+        // IPC call without cookie - logout the most recent user (assumes single-user desktop app)
+        const sessions = Array.from(this.authenticatedUsers.values());
+        userSession = sessions[sessions.length - 1]; // Get the most recent user session
+        console.log('🔐 [UserOAuth] Logging out most recent authenticated user for IPC call:', userSession?.user?.email);
+      }
+
+      if (userSession) {
+        // Optionally revoke the refresh token from Google
+        if (userSession.refreshToken) {
           try {
             await fetch(`https://oauth2.googleapis.com/revoke?token=${userSession.refreshToken}`, {
               method: 'POST',
@@ -452,14 +470,17 @@ export class UserOAuthRouter {
           }
         }
 
-        this.authenticatedUsers.delete(sessionId);
-        console.log('🔐 [UserOAuth] User session logged out:', { sessionId: sessionId.substring(0, 5) + '...' });
+        // Remove the session from memory
+        this.authenticatedUsers.delete(userSession.sessionId);
+        console.log('🔐 [UserOAuth] User session logged out:', {
+          sessionId: userSession.sessionId.substring(0, 5) + '...',
+          userEmail: userSession.user?.email
+        });
 
         // Persist the updated sessions after logout
         await this.persistSessions();
       }
 
-      res.clearCookie('session_id');
       res.json({ success: true, message: 'Logged out successfully' });
     } catch (error) {
       console.error('Logout error:', error);

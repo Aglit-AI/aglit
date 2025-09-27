@@ -235,7 +235,7 @@ export const useUserContext = create<UserContextState>()(
           });
 
           // Convert Plan enum to UserTier
-          const plan = response.subscription.membershipPlan;
+          const plan = response.subscription.plan;
           const tier = planToUserTier(plan === 'Free' ? undefined : plan as Plan);
 
           // Update the user tier based on subscription status

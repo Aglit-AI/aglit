@@ -72,44 +72,14 @@ export class BrowserAnalyzeTool extends BaseTool {
 
   /**
    * Get the session folder path for browser captures with agent isolation
-   * Falls back to default path if agent-specific path doesn't have capture data
+   * Falls back to default when agentId is not provided
    */
   private async getSessionFolderPath(sessionId: string, agentId?: string): Promise<string> {
-    // If no agentId provided, use default path
-    if (!agentId) {
-      return await this.storageManager.getBrowserSessionPath(sessionId, agentId);
-    }
+    const effectiveAgentId = agentId || 'default';
+    const sessionPath = await this.storageManager.getBrowserSessionPath(sessionId, effectiveAgentId);
 
-    // Try both agent-specific and default paths to see which has data
-    const agentPath = await this.storageManager.getBrowserSessionPath(sessionId, agentId);
-    const defaultPath = await this.storageManager.getBrowserSessionPath(sessionId, undefined);
-
-    // Check if default path has capture data
-    const fs = require('fs');
-    const path = require('path');
-    const defaultCapturesPath = path.join(defaultPath, 'captures');
-    const hasDefaultData = fs.existsSync(defaultCapturesPath) && fs.readdirSync(defaultCapturesPath).length > 0;
-
-    // Check if agent path has real capture data (not just symlinks)
-    const agentCapturesPath = path.join(agentPath, 'captures');
-    let hasAgentData = false;
-    if (fs.existsSync(agentCapturesPath)) {
-      const stat = fs.lstatSync(agentCapturesPath);
-      hasAgentData = !stat.isSymbolicLink() && fs.readdirSync(agentCapturesPath).length > 0;
-    }
-
-    // Use the path that actually has capture data
-    if (hasDefaultData && !hasAgentData) {
-      console.log(`🔍 [BrowserAnalyzeTool] Using default path (has capture data): ${defaultPath}`);
-      return defaultPath;
-    } else if (hasAgentData) {
-      console.log(`🔍 [BrowserAnalyzeTool] Using agent-specific path (has capture data): ${agentPath}`);
-      return agentPath;
-    } else {
-      // No capture data found, prefer default path for consistency
-      console.log(`🔍 [BrowserAnalyzeTool] No capture data found, using default path: ${defaultPath}`);
-      return defaultPath;
-    }
+    console.log(`🔍 [BrowserAnalyzeTool] Using session path for agent '${effectiveAgentId}': ${sessionPath}`);
+    return sessionPath;
   }
 
   /**
@@ -334,6 +304,10 @@ Could not check the analysis status. This may be due to:
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    // Get agent ID from context for isolation (define outside try block for catch access)
+    const agentId = context?.agentId;
+    const effectiveAgentId = agentId || 'default';
+
     try {
       this.validateArgs(args);
 
@@ -346,20 +320,11 @@ Could not check the analysis status. This may be due to:
 
       console.log(`🔍 [BrowserAnalyzeTool] Analyzing browser session: ${sessionId} with query: ${query}`);
 
-      // Get agent ID from context for isolation
-      const agentId = context?.agentId;
+      // Get session folder path (agent-specific or default)
+      const sessionFolderPath = await this.getSessionFolderPath(sessionId, effectiveAgentId);
 
-      // Get both potential session folder paths for security allowlist
-      const agentSessionPath = await this.storageManager.getBrowserSessionPath(sessionId, agentId);
-      const defaultSessionPath = await this.storageManager.getBrowserSessionPath(sessionId, undefined);
-
-      // Get the actual session folder path where browser data is stored
-      const sessionFolderPath = await this.getSessionFolderPath(sessionId, agentId);
-
-      console.log(`🔍 [BrowserAnalyzeTool] Session paths:`, {
-        agentPath: agentSessionPath,
-        defaultPath: defaultSessionPath,
-        actualPath: sessionFolderPath
+      console.log(`🔍 [BrowserAnalyzeTool] Session path:`, {
+        sessionPath: sessionFolderPath
       });
 
       // Get LLM provider from terminal profile or use default
@@ -389,14 +354,8 @@ Could not check the analysis status. This may be due to:
         }
       }
 
-      // Build security options for sandboxed execution - allow access to both potential session paths
+      // Build security options for sandboxed execution - allow access to agent-specific session path
       const allowedDirectories = [sessionFolderPath];
-      if (agentSessionPath !== sessionFolderPath) {
-        allowedDirectories.push(agentSessionPath);
-      }
-      if (defaultSessionPath !== sessionFolderPath) {
-        allowedDirectories.push(defaultSessionPath);
-      }
 
       // Also allow access to captures directories to handle symlinks
       const fs = require('fs');
@@ -414,21 +373,15 @@ Could not check the analysis status. This may be due to:
         allowedDirectories.push(capturesPath);
       }
 
-      // Add the captures directory from default path as well
-      const defaultCapturesPath = path.join(defaultSessionPath, 'captures');
-      if (fs.existsSync(defaultCapturesPath) && !allowedDirectories.includes(defaultCapturesPath)) {
-        allowedDirectories.push(defaultCapturesPath);
-      }
-
       // Import PathManager to get correct executable paths
       const { PathManager } = require('@aglit-ai/types');
-      const nodeExecutable = PathManager.getSystemNodeExecutablePath();
+      const nodeExecutable = PathManager.getNodeExecutablePath();
       const aglitCliPath = PathManager.getAglitCliPath();
 
       console.log(`🔍 [BrowserAnalyzeTool] Using node: ${nodeExecutable}, aglit: ${aglitCliPath}`);
 
       const securityOptions: TerminalSecurityOptions = {
-        allowedDirectories, // Allow access to both agent and default session paths
+        allowedDirectories, // Allow access to agent-specific session path
         allowedCommands: [nodeExecutable, aglitCliPath, 'bash', 'sh', 'ls', 'cat', 'grep', 'find', 'head', 'tail', 'wc', 'sort', 'uniq', 'printf', 'echo'], // Use full paths for executables
         timeoutMs: 30000, // 30 second timeout for analysis
         enableNetworking: false, // Always disable networking for security
@@ -436,7 +389,7 @@ Could not check the analysis status. This may be due to:
       };
 
       // Build context description with browser session information as one string
-      const contextDescription = `browser automation session data including screenshots, network request/response logs with complete HTTP data, console logs and JavaScript errors, page interaction history, and session metadata. Network logs contain 1000+ individual files in structured format with complete REQUEST (URL, method, headers, body) and RESPONSE (status, headers, body) sections plus metadata - ideal for reconstructing API calls as CURL commands. Each network request file follows format: REQUEST section with full URL/method/headers/body, RESPONSE section with status/headers/body, and metadata with size/ID. Session ID: ${sessionId}${agentId ? `, Agent ID: ${agentId}` : ''}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+      const contextDescription = `browser automation session data including screenshots, network request/response logs with complete HTTP data, console logs and JavaScript errors, page interaction history, and session metadata. Network logs contain 1000+ individual files in structured format with complete REQUEST (URL, method, headers, body) and RESPONSE (status, headers, body) sections plus metadata - ideal for reconstructing API calls as CURL commands. Each network request file follows format: REQUEST section with full URL/method/headers/body, RESPONSE section with status/headers/body, and metadata with size/ID. Session ID: ${sessionId}, Agent ID: ${effectiveAgentId}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
 
       // Prepare analysis options
       const analysisOptions: FileAndFolderAnalysisOptions = {
@@ -477,7 +430,7 @@ Use browser automation tools to capture data first, then analyze.`
           toolName: 'browser_analyze',
           query: args.query,
           sessionId: args.sessionId,
-          agentId: context?.agentId
+          agentId: effectiveAgentId
         }
       };
     }

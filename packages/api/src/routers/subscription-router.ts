@@ -267,9 +267,14 @@ export function createSubscriptionRouter(
   // Get subscription status
   const getStatusHandler = async (req: Request, res: Response) => {
     try {
+      console.log('🔄 [SubscriptionRouter] Getting subscription status...');
+
       // Get current user from auth
       const currentUser = getCurrentUser(req);
+      console.log('👤 [SubscriptionRouter] Current user:', currentUser ? currentUser.email : 'none');
+
       if (!currentUser) {
+        console.log('❌ [SubscriptionRouter] No authenticated user found');
         return res.status(401).json({
           success: false,
           error: 'Authentication required'
@@ -277,7 +282,9 @@ export function createSubscriptionRouter(
       }
 
       // Get a valid access token (automatically refreshes if expired using public API)
+      console.log('🔑 [SubscriptionRouter] Getting access token...');
       const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+      console.log('🔑 [SubscriptionRouter] Access token result:', !!accessToken ? 'obtained' : 'null');
 
       if (!accessToken) {
         console.log('❌ [SubscriptionRouter] No valid access token available for status check');
@@ -290,6 +297,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API with authorization header
+      console.log('📡 [SubscriptionRouter] Calling public API for subscription status...');
       const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/status', {
         method: 'GET',
         headers: {
@@ -298,6 +306,7 @@ export function createSubscriptionRouter(
         }
       });
 
+      console.log('📡 [SubscriptionRouter] Public API response status:', publicApiResponse.status);
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
@@ -314,7 +323,8 @@ export function createSubscriptionRouter(
         subscription: result.subscription
       });
     } catch (error) {
-      console.error('Get subscription status error:', error);
+      console.error('❌ [SubscriptionRouter] Get subscription status error:', error);
+      console.error('❌ [SubscriptionRouter] Error stack:', error instanceof Error ? error.stack : 'No stack');
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Internal server error'

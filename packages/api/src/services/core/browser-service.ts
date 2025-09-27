@@ -100,10 +100,9 @@ export class BrowserService {
    * Get session folder path using StorageManager
    */
   private getSessionFolderPath(sessionId: string, agentId?: string): string {
+    const effectiveAgentId = agentId || 'default';
     const userData = this.storageManager.userDataPath;
-    const baseDir = agentId
-      ? path.join(userData, 'browser-sessions', agentId, sessionId)
-      : path.join(userData, 'browser-sessions', 'default', sessionId);
+    const baseDir = path.join(userData, 'browser-sessions', effectiveAgentId, sessionId);
     return baseDir;
   }
 
@@ -164,13 +163,14 @@ export class BrowserService {
     options: BrowserSecurityOptions = {},
     agentId?: string
   ): Promise<BrowserSession> {
+    const effectiveAgentId = agentId || 'default';
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId}`);
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${agentId || 'default'})`);
+    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${effectiveAgentId})`);
 
     const {
       headless = false,
@@ -183,7 +183,7 @@ export class BrowserService {
     this.sessionPorts.set(sessionId, debuggingPort);
 
     // Prepare session profile directory
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, agentId);
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, effectiveAgentId);
 
     try {
       const chromePath = this.getChromePath();
@@ -232,7 +232,7 @@ export class BrowserService {
         profileMode,
         networkLogs: [],
         consoleLogs: [],
-        agentId,
+        agentId: effectiveAgentId,
         createdAt: new Date()
       };
 
@@ -264,10 +264,14 @@ export class BrowserService {
   async navigateToUrl(
     sessionId: string,
     url: string,
-    options: BrowserSecurityOptions = {}
+    options: BrowserSecurityOptions = {},
+    agentId?: string
   ): Promise<BrowserNavigationResult> {
     try {
-      const session = await this.getOrCreateSession(sessionId, options);
+      const session = await this.getOrCreateSession(sessionId, options, agentId);
+
+      // Sync to truly active page before navigating
+      await this.syncToTrulyActivePage(session);
 
       console.log(`🌐 [BrowserService] Navigating to: ${url}`);
 
@@ -322,7 +326,7 @@ export class BrowserService {
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const captureUrl = url || session.page.url();
-    const capturePath = await this.createCaptureFolder(sessionId, captureUrl);
+    const capturePath = await this.createCaptureFolder(sessionId, captureUrl, session.agentId);
 
     // Capture all data in parallel
     await Promise.all([
@@ -343,8 +347,8 @@ export class BrowserService {
   /**
    * Create capture folder with timestamp and URL info
    */
-  private async createCaptureFolder(sessionId: string, url: string): Promise<string> {
-    const sessionPath = this.getSessionFolderPath(sessionId);
+  private async createCaptureFolder(sessionId: string, url: string, agentId?: string): Promise<string> {
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const captureNumber = this.getCaptureNumber(sessionPath);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
     const sanitizedUrl = this.sanitizeUrlForFilename(url);
@@ -737,9 +741,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Prepare session profile directory
    */
   private async prepareSessionProfile(sessionId: string, profileMode: string, agentId?: string): Promise<string> {
-    const baseDir = agentId
-      ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
-      : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
+    const effectiveAgentId = agentId || 'default';
+    const baseDir = path.join(os.tmpdir(), 'browser-sessions', effectiveAgentId, sessionId);
 
     const sessionProfilePath = path.join(baseDir, `${profileMode}-profile`);
     await fs.promises.mkdir(sessionProfilePath, { recursive: true });
@@ -1131,10 +1134,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Ensure directory exists
       await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
 
-      // Capture full page screenshot
+      // Capture visible viewport screenshot only
       await session.page.screenshot({
         path: screenshotPath,
-        fullPage: true,
+        fullPage: false,
         type: 'png'
       });
 
@@ -1175,7 +1178,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      // Sync to truly active page before clicking
+      await this.syncToTrulyActivePage(session);
+
       console.log(`🖱️ [BrowserService] Clicking at coordinates (${x}, ${y}) with human-like movement`);
+
+      // Track pages before clicking to detect new tab creation
+      const pagesBefore = session.context.pages();
+      const pagesCountBefore = pagesBefore.length;
 
       // Simulate human-like mouse movement with jitter
       const jitterRadius = 3; // Small jitter radius for realism
@@ -1206,7 +1216,27 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Wait for potential page changes
       await session.page.waitForTimeout(1000);
 
-      // Capture screenshot after click
+      // Check if new tabs were opened and switch to the most recently opened one
+      const pagesAfter = session.context.pages();
+      const pagesCountAfter = pagesAfter.length;
+
+      if (pagesCountAfter > pagesCountBefore) {
+        // New tab(s) were opened, switch to the newest one
+        const newPage = pagesAfter[pagesCountAfter - 1];
+        console.log(`🔄 [BrowserService] Click opened new tab, switching to it (${newPage.url()})`);
+
+        // Update session to use the new page
+        session.page = newPage;
+        await newPage.bringToFront();
+
+        // Set up event listeners for the new page
+        this.setupPageEventListeners(newPage, session);
+
+        // Wait for the new page to be ready
+        await newPage.waitForTimeout(500);
+      }
+
+      // Capture screenshot after click (from the currently active page)
       const screenshotPath = await this.captureScreenshot(sessionId);
 
       return {
@@ -1214,7 +1244,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
         action: 'click',
         coordinates: { x, y },
         screenshot: screenshotPath ? path.basename(screenshotPath) : undefined,
-        currentUrl: session.page.url()
+        currentUrl: session.page.url(),
+        newTabOpened: pagesCountAfter > pagesCountBefore,
+        totalTabs: pagesCountAfter
       };
 
     } catch (error) {
@@ -1255,10 +1287,26 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      // Sync to truly active page before typing
+      await this.syncToTrulyActivePage(session);
+
       const { pressEnter = false, specialKeys = [] } = options;
 
-      // Type the text
-      await session.page.keyboard.type(text);
+      // Process escape sequences in the text
+      const processedText = this.processEscapeSequences(text);
+
+      // Type character by character with small delays
+      for (const char of processedText) {
+        if (char === '\n') {
+          await session.page.keyboard.press('Enter');
+        } else if (char === '\t') {
+          await session.page.keyboard.press('Tab');
+        } else {
+          await session.page.keyboard.type(char);
+        }
+        // Small delay between characters to allow for dynamic forms
+        await session.page.waitForTimeout(50);
+      }
 
       // Press Enter if requested
       if (pressEnter) {
@@ -1305,5 +1353,230 @@ Remember: This data persists until the browser session is closed. Use it to unde
       consoleLogs: session.consoleLogs.length,
       currentUrl: session.page.url()
     };
+  }
+
+  /**
+   * Get all pages/tabs in a browser session
+   */
+  /**
+   * Sync session.page to the truly active page from browser
+   */
+  private async syncToTrulyActivePage(session: BrowserSession): Promise<void> {
+    try {
+      const allPages = session.context.pages();
+
+      for (const page of allPages) {
+        try {
+          const isTrulyActive = await page.evaluate(() => {
+            return document.visibilityState === 'visible' && !document.hidden;
+          });
+
+          if (isTrulyActive && page !== session.page) {
+            console.log(`🔄 [BrowserService] Syncing to truly active page: ${page.url()}`);
+            session.page = page;
+            break;
+          }
+        } catch (error) {
+          // Skip pages that can't be evaluated
+          continue;
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Could not sync to truly active page: ${error}`);
+    }
+  }
+
+  async getAllPages(sessionId: string): Promise<{ index: number; url: string; title: string; isActive: boolean }[]> {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    // Sync to truly active page first
+    await this.syncToTrulyActivePage(session);
+
+    const allPages = session.context.pages();
+    const currentPage = session.page;
+
+    const pageInfo = await Promise.all(allPages.map(async (page, index) => {
+      try {
+        // Check if this page is truly active
+        const isTrulyActive = await page.evaluate(() => {
+          return document.visibilityState === 'visible' && !document.hidden;
+        }).catch(() => false);
+
+        return {
+          index,
+          url: page.url(),
+          title: await page.title(),
+          isActive: isTrulyActive
+        };
+      } catch (error) {
+        return {
+          index,
+          url: 'about:blank',
+          title: 'Loading...',
+          isActive: false
+        };
+      }
+    }));
+
+    return pageInfo;
+  }
+
+  /**
+   * Switch to a specific page/tab by index
+   */
+  async switchToPage(sessionId: string, pageIndex: number): Promise<{ success: boolean; url: string; title: string }> {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const allPages = session.context.pages();
+
+    if (pageIndex < 0 || pageIndex >= allPages.length) {
+      throw new Error(`Page index ${pageIndex} is out of range. Available pages: 0-${allPages.length - 1}`);
+    }
+
+    const targetPage = allPages[pageIndex];
+
+    // Update the session to use the new page
+    session.page = targetPage;
+
+    // Bring the page to front
+    await targetPage.bringToFront();
+
+    // Wait for page to be ready
+    await targetPage.waitForTimeout(500);
+
+    return {
+      success: true,
+      url: targetPage.url(),
+      title: await targetPage.title()
+    };
+  }
+
+  /**
+   * Create a new tab/page in the browser session
+   */
+  async createNewPage(sessionId: string, url?: string): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    // Create new page
+    const newPage = await session.context.newPage();
+
+    // Setup logging for the new page
+    this.setupPageEventListeners(newPage, session);
+
+    // Navigate if URL is provided
+    if (url) {
+      await newPage.goto(url, { waitUntil: 'domcontentloaded' });
+    }
+
+    // Update session to use the new page
+    session.page = newPage;
+
+    // Get the index of the new page
+    const allPages = session.context.pages();
+    const pageIndex = allPages.indexOf(newPage);
+
+    return {
+      success: true,
+      pageIndex,
+      url: newPage.url(),
+      title: await newPage.title()
+    };
+  }
+
+  /**
+   * Close a specific page/tab by index
+   */
+  async closePage(sessionId: string, pageIndex: number): Promise<{ success: boolean; remainingPages: number }> {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const allPages = session.context.pages();
+
+    if (pageIndex < 0 || pageIndex >= allPages.length) {
+      throw new Error(`Page index ${pageIndex} is out of range. Available pages: 0-${allPages.length - 1}`);
+    }
+
+    if (allPages.length === 1) {
+      throw new Error('Cannot close the last remaining page. Use close_browser to close the entire session.');
+    }
+
+    const targetPage = allPages[pageIndex];
+    const isCurrentPage = targetPage === session.page;
+
+    // Close the page
+    await targetPage.close();
+
+    // If we closed the current page, switch to another page
+    if (isCurrentPage) {
+      const remainingPages = session.context.pages();
+      if (remainingPages.length > 0) {
+        session.page = remainingPages[0];
+        await session.page.bringToFront();
+      }
+    }
+
+    return {
+      success: true,
+      remainingPages: session.context.pages().length
+    };
+  }
+
+  /**
+   * Setup event listeners for a page (for network and console logging)
+   */
+  private setupPageEventListeners(page: any, session: BrowserSession): void {
+    // Setup network logging
+    page.on('request', (request: any) => {
+      const logEntry: NetworkLogEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        timestamp: Date.now(),
+        url: request.url(),
+        method: request.method(),
+        requestHeaders: request.headers(),
+        resourceType: request.resourceType()
+      };
+
+      session.networkLogs.push(logEntry);
+      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+        session.networkLogs.shift();
+      }
+    });
+
+    // Setup console logging
+    page.on('console', (msg: any) => {
+      const logEntry: ConsoleLogEntry = {
+        timestamp: Date.now(),
+        type: msg.type(),
+        text: msg.text(),
+        args: msg.args().map((arg: any) => arg.toString())
+      };
+
+      session.consoleLogs.push(logEntry);
+      if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
+        session.consoleLogs.shift();
+      }
+    });
+  }
+
+  /**
+   * Process escape sequences in text
+   */
+  private processEscapeSequences(text: string): string {
+    return text
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, '\t')
+      .replace(/\\r/g, '\r')
+      .replace(/\\\\/g, '\\');
   }
 }

@@ -148,7 +148,7 @@ export class LLMActionTool {
 
           // Step 3: Create a tmux session and control it via PTY
           const aglitCliPath = PathManager.getAglitCliPath();
-          const nodeExecutable = PathManager.getSystemNodeExecutablePath();
+          const nodeExecutable = PathManager.getNodeExecutablePath();
           const sessionName = `aglit-session-${Date.now()}`;
 
           console.log(`📝 [BaseLLMActionTool] Creating tmux session: ${sessionName}`);
@@ -396,7 +396,7 @@ Please verify the working directory exists and Aglit CLI is properly installed.`
 
     // Get the aglit CLI path and system node executable from PathManager
     const aglitCliPath = PathManager.getAglitCliPath();
-    const nodeExecutable = PathManager.getSystemNodeExecutablePath();
+    const nodeExecutable = PathManager.getNodeExecutablePath();
 
     // Use node to execute the aglit CLI script
     return `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
