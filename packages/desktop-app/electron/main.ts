@@ -310,7 +310,12 @@ async function initializeServices() {
       container.registerInstance('StorageInterface', storageManager);
       console.log('✅ StorageManager and StorageInterface registered');
 
-      // Initialize and register BrowserService (depends on StorageManager)
+      // Initialize and register BrowserProfileService (needed by BrowserService)
+      const browserProfileService = container.resolve(BrowserProfileService);
+      container.registerInstance('BrowserProfileService', browserProfileService);
+      console.log('✅ BrowserProfileService initialized and registered');
+
+      // Initialize and register BrowserService (depends on StorageManager and BrowserProfileService)
       const browserService = container.resolve(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
@@ -321,7 +326,6 @@ async function initializeServices() {
       // Register and resolve core services using dependency injection
       const chatService = container.resolve(ChatService);
       const oauthManager = container.resolve(OAuthManager);
-      const browserProfileService = container.resolve(BrowserProfileService);
       const terminalProfileService = container.resolve(TerminalProfileService);
       const vmService = container.resolve(VMService);
       const vmProfileService = container.resolve(VMProfileService);
@@ -330,7 +334,6 @@ async function initializeServices() {
       // Register core services in container first
       container.registerInstance('ChatService', chatService);
       container.registerInstance('OAuthManager', oauthManager);
-      container.registerInstance('BrowserProfileService', browserProfileService);
       container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('VMService', vmService);
@@ -678,7 +681,6 @@ Disallow: /
       // Create subscription router
       console.log('🔧 Creating subscription router...');
       const subscriptionRouter = createSubscriptionRouter({
-        authenticatedUsers: (oauthRouter as any).authenticatedUsers || new Map(),
         storageManager: storageManager,
       });
       console.log('✅ Subscription router created');
@@ -1218,6 +1220,17 @@ Disallow: /
           // Add a simple test IPC handler to verify basic functionality
           ipcMain.handle('testIPC', async (event: any, args: any) => {
             return { success: true, message: 'IPC is working!', args };
+          });
+
+          // Add Node.js path handler
+          ipcMain.handle('getNodePath', async () => {
+            return {
+              success: true,
+              nodePath: process.execPath,
+              nodeVersion: process.version,
+              platform: process.platform,
+              arch: process.arch
+            };
           });
 
           // Add notification handler

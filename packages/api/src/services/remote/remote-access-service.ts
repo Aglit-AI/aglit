@@ -6,9 +6,9 @@ import type { Application } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 
 // Custom error types for better error handling
@@ -952,7 +952,7 @@ export class RemoteAccessService extends EventEmitter {
   private async checkAndUpgradeUrlIfNeeded(agentId: string, mapping: RemoteAccessMapping): Promise<void> {
     try {
       // Only attempt upgrade if user has access token (indicating pro user)
-      const accessToken = this.accessToken || await UserOAuthRouter.getPersistedAccessToken(this.storageManager);
+      const accessToken = this.accessToken || await UserOAuthRouter.getCurrentSessionAccessToken(this.storageManager);
       if (!accessToken) {
         console.log(`⚠️ [URLUpgrade] No access token found for agent ${agentId}, skipping upgrade check`);
         return;
@@ -1026,7 +1026,7 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Call verification service with rate limiting detection and backoff
    */
-  private async callManagementService<T>(endpoint: string, payload: any, retryCount = 0): Promise<T> {
+  private async callManagementService<T>(endpoint: string, payload: any, retryCount = 0, method: string = 'POST'): Promise<T> {
     const fetch = await getFetch();
     const url = `${this.managementServiceUrl}/${endpoint}`;
 
@@ -1047,7 +1047,7 @@ export class RemoteAccessService extends EventEmitter {
       // Use instance access token if provided, otherwise try to get persisted token
       let accessToken = this.accessToken;
       if (!accessToken) {
-        accessToken = await UserOAuthRouter.getPersistedAccessToken(this.storageManager) || undefined;
+        accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(this.storageManager) || undefined;
       }
       if (!accessToken) {
         // Fallback to cookie approach
@@ -1065,7 +1065,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const response = await fetch(url, {
-      method: 'POST',
+      method,
       headers,
       body: JSON.stringify(payload)
     });

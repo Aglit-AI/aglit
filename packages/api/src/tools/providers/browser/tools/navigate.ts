@@ -20,7 +20,7 @@ export class NavigateTool {
   }
 
   get description(): string {
-    return 'Navigate to a URL. Creates a new browser session if one doesn\'t exist. Captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
+    return 'Navigate to a URL. Creates a new browser session if one doesn\'t exist. Always captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
   }
 
   get suggestedTimeout(): number {
@@ -44,11 +44,6 @@ export class NavigateTool {
           type: 'number',
           description: 'Navigation timeout in milliseconds (defaults to 10 seconds)',
           default: 10000
-        },
-        captureData: {
-          type: 'boolean',
-          description: 'Whether to capture full page data after navigation',
-          default: true
         }
       },
       required: ['url']
@@ -79,8 +74,8 @@ export class NavigateTool {
         console.log(`🔧 [Navigate] Session ${sessionId} not found, creating new browser session`);
         session = await this.browserService.getOrCreateSession(sessionId, {
           headless: false,
-          profileMode: 'isolated'
-        });
+          browserProfileId: args.browserProfileId
+        }, args.agentId);
         console.log(`✅ [Navigate] Created new browser session: ${sessionId}`);
       }
 
@@ -104,23 +99,36 @@ export class NavigateTool {
       let pageOverview: any = null;
       let screenshotPath: string | null = null;
 
-      // Capture screenshot first
+      // Get session path for proper file organization
+      const agentId = args.agentId || context?.agentId;
+      let sessionPath: string | undefined;
+      if (agentId) {
+        const { container } = require('tsyringe');
+        const storageManager = container.resolve('StorageManager');
+        sessionPath = await storageManager.getBrowserSessionPath(sessionId, agentId);
+      }
+
+      // Capture screenshot first (with correct session path)
       console.log(`📸 [Navigate] Capturing screenshot for: ${currentUrl}`);
-      screenshotPath = await this.browserService.captureScreenshot(sessionId);
+      screenshotPath = await this.browserService.captureScreenshot(sessionId, sessionPath);
 
       // Extract page overview for analysis
       console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
       pageOverview = await this.browserService.extractPageOverview(sessionId);
 
-      // Capture full page data if requested
-      if (args.captureData !== false) {
-        console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
-        capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
-      }
+      // Always capture full page data (network requests, assets, etc.)
+      console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
+      capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
 
       const sessionStats = this.browserService.getSessionStats(sessionId);
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
+
+      // Save session logs to disk for analysis
+      await this.saveNavigationLogs(session, args.agentId, sessionPath);
+
+      // Take trace snapshot after navigation
+      await this.browserService.takeTraceSnapshot(sessionId);
 
       // Format page overview for display
       const overviewText = pageOverview ? `
@@ -148,7 +156,7 @@ export class NavigateTool {
 **Session**: ${sessionId}${screenshotText}
 ${overviewText}
 
-${args.captureData !== false ? `**Page Data Captured**:
+**Page Data Captured**:
 - HTML content saved
 - Network requests: ${sessionStats?.networkRequests || 0}
 - Console logs: ${sessionStats?.consoleLogs || 0}
@@ -156,7 +164,7 @@ ${args.captureData !== false ? `**Page Data Captured**:
 - External asset references catalogued
 - Screenshot captured
 
-**Capture Location**: \`${capturePath}\`` : '**Note**: Page data capture was disabled'}
+**Capture Location**: \`${capturePath}\`
 
 The page is now loaded and ready for interaction. Use \`browser-analyze\` to analyze the page visually and get clickable coordinates, then use \`click\` with x,y coordinates or \`type\` tools to interact.`
         }],
@@ -181,6 +189,70 @@ The page is now loaded and ready for interaction. Use \`browser-analyze\` to ana
         }],
         isError: true
       };
+    }
+  }
+
+  /**
+   * Save navigation session logs to disk for analysis
+   */
+  private async saveNavigationLogs(session: any, agentId: string, sessionPath?: string): Promise<void> {
+    try {
+      if (!agentId) {
+        console.warn(`⚠️ [Navigate] No agentId provided, skipping log save`);
+        return;
+      }
+
+      // Get session folder path if not provided
+      let resolvedSessionPath = sessionPath;
+      if (!resolvedSessionPath) {
+        const { container } = require('tsyringe');
+        const storageManager = container.resolve('StorageManager');
+        resolvedSessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
+      }
+
+      // Ensure directory exists
+      await require('fs').promises.mkdir(resolvedSessionPath, { recursive: true });
+
+      // Prepare all file operations
+      const networkLogsPath = require('path').join(resolvedSessionPath, 'network-logs.json');
+      const consoleLogsPath = require('path').join(resolvedSessionPath, 'console-logs.json');
+      const metadataPath = require('path').join(resolvedSessionPath, 'page-metadata.json');
+
+      // Get page metadata (need to await these first)
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const metadata = {
+        sessionId: session.sessionId,
+        agentId: agentId,
+        title,
+        url: currentUrl,
+        timestamp: new Date().toISOString(),
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length
+      };
+
+      // Write all files in parallel
+      await Promise.all([
+        require('fs').promises.writeFile(
+          networkLogsPath,
+          JSON.stringify(session.networkLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          consoleLogsPath,
+          JSON.stringify(session.consoleLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          metadataPath,
+          JSON.stringify(metadata, null, 2),
+          'utf-8'
+        )
+      ]);
+
+      console.log(`📝 [Navigate] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${resolvedSessionPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [Navigate] Failed to save session logs:`, error);
     }
   }
 }

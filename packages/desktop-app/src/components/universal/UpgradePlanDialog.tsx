@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Building, Check, Crown, LogIn, Star, Users, X } from 'lucide-react';
+import { Building, Check, Crown, LogIn, Settings, Star, Users, X } from 'lucide-react';
 import api from '../../hooks/api';
 import { useAuth } from '../../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../../hooks/useUser';
@@ -146,6 +146,10 @@ export function UpgradePlanDialog({
     return targetIndex > currentIndex;
   };
 
+  const isCurrentPlan = (plan: PlanOption) => {
+    return currentPlan === plan.id;
+  };
+
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto">
@@ -197,12 +201,13 @@ export function UpgradePlanDialog({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {availablePlans.map((plan) => {
               const canUpgrade = canUpgradeTo(plan);
+              const isCurrent = isCurrentPlan(plan);
 
               return (
                 <div
                   key={plan.id}
                   className={`relative flex flex-col h-full rounded-xl border-2 transition-all duration-200 hover:border-gray-300 dark:hover:border-gray-600 border-gray-200 dark:border-gray-700 ${
-                    !canUpgrade ? 'opacity-50' : ''
+                    !canUpgrade && !isCurrent ? 'opacity-50' : ''
                   }`}
                 >
                   {/* Popular Badge */}
@@ -243,23 +248,48 @@ export function UpgradePlanDialog({
                     </ul>
 
                     {/* Action Button */}
-                    {canUpgrade ? (
+                    {isCurrent ? (
+                      <button
+                        className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+                        onClick={() => {
+                          // Open Stripe customer portal for subscription management
+                          // This allows users to cancel, change payment methods, view invoices, etc.
+                          const stripePortalUrl = 'https://billing.stripe.com/p/login';
+                          window.open(stripePortalUrl, '_blank');
+                          closeDialog();
+                        }}
+                      >
+                        <Settings className="h-4 w-4" />
+                        Manage Subscription
+                      </button>
+                    ) : canUpgrade ? (
                       <GradientButton
                         variant="primary"
                         size="lg"
-                        className="w-full mt-auto"
+                        className="w-full mt-auto flex items-center justify-center gap-2"
                         onClick={async () => {
                           try {
+                            // Determine if this is an upgrade or new subscription
+                            const isUpgrade = currentPlan && canUpgrade;
+
                             const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
                               method: 'POST',
-                              path: '/subscriptions/checkout',
-                              body: { plan: plan.id }
+                              path: isUpgrade ? '/subscriptions/upgrade' : '/subscriptions/checkout',
+                              body: isUpgrade ? { userID: user?.id } : { plan: plan.id }
                             });
 
                             if (response.url) {
-                              // Open Stripe checkout in new window
+                              // Open Stripe checkout in new window (for new subscriptions)
                               window.open(response.url, '_blank');
                               closeDialog();
+                            } else if (isUpgrade && response.message) {
+                              // For upgrades, show success message and close dialog
+                              alert(response.message);
+                              closeDialog();
+                              // Trigger subscription sync to update UI
+                              if (isAuthenticated) {
+                                await syncNow();
+                              }
                             } else {
                               console.error('No checkout URL returned:', response);
                             }
@@ -295,31 +325,10 @@ export function UpgradePlanDialog({
                       </GradientButton>
                     ) : (
                       <button
-                        className="w-full mt-auto px-6 py-3 bg-white dark:bg-gray-100 text-gray-900 dark:text-gray-800 border-2 border-gray-300 dark:border-gray-400 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
-                        onClick={async () => {
-                          try {
-                            const response = await api.call<{ success?: boolean; error?: string; message?: string }>({
-                              method: 'POST',
-                              path: '/subscriptions/cancel',
-                              body: { userID: user?.id }
-                            });
-
-                            if (response.success) {
-                              alert('Auto-renewal has been cancelled. Your subscription will remain active until the end of the current billing period.');
-                              closeDialog();
-                              // Sync subscription status
-                              await syncNow();
-                            } else {
-                              alert(response.error || 'Failed to cancel auto-renewal. Please try again.');
-                            }
-                          } catch (error: any) {
-                            console.error('Failed to cancel auto-renewal:', error);
-                            alert(error?.message || 'Failed to cancel auto-renewal. Please try again.');
-                          }
-                        }}
+                        className="w-full mt-auto px-6 py-3 bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 border-2 border-gray-300 dark:border-gray-600 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
+                        disabled
                       >
-                        <X className="h-4 w-4" />
-                        Cancel Auto-Renewal
+                        Current Plan
                       </button>
                     )}
                   </div>

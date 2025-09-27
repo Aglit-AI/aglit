@@ -14,7 +14,7 @@ import { GradientButton } from '../components/universal/GradientButton';
 import { UpgradePlanDialog } from '../components/universal/UpgradePlanDialog';
 import { API_CONFIG } from '../config/api';
 import api from '../hooks/api';
-import { useAgents, useCreateAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
+import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../hooks/useAgents';
 import { useClaudeDesktop } from '../hooks/useClaudeDesktop';
 import { useGemini } from '../hooks/useGemini';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
@@ -179,7 +179,6 @@ export function AgentsPage() {
     agents,
     currentAgentId,
     createAgent,
-    deleteAgent,
     renameAgent,
     setCurrentAgent,
     setAgentTools,
@@ -214,6 +213,7 @@ export function AgentsPage() {
   // Agent data fetching and creation
   const { data: backendAgents, isLoading: agentsLoading, error: agentsError } = useAgents();
   const createAgentMutation = useCreateAgent();
+  const deleteAgentMutation = useDeleteAgent();
 
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
@@ -848,8 +848,12 @@ export function AgentsPage() {
     if (!current) return;
     if (confirm('Are you sure you want to delete this agent? This action cannot be undone.')) {
       try {
-        await deleteAgent(current.id);
+        await deleteAgentMutation.mutateAsync(current.id);
         setShowSettingsModal(false);
+        // Clear current agent if it was deleted
+        if (currentAgentId === current.id) {
+          setCurrentAgent(null);
+        }
       } catch (e) {
         console.warn('Delete agent failed', e);
       }
@@ -1141,25 +1145,16 @@ export function AgentsPage() {
                 <div className="flex items-center gap-2">
                   <span>{current.name || 'Agent'}</span>
                   {!current.isDefault && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => {
-                          setEditingName(current.name);
-                          setShowSettingsModal(true);
-                        }}
-                        className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                        title="Edit agent"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-                      <button
-                        onClick={handleDeleteAgent}
-                        className="p-1 text-neutral-400 hover:text-red-600 dark:text-neutral-500 dark:hover:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                        title="Delete agent"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => {
+                        setEditingName(current.name);
+                        setShowSettingsModal(true);
+                      }}
+                      className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                      title="Edit agent"
+                    >
+                      <Edit2 size={14} />
+                    </button>
                   )}
                 </div>
               ) : 'Agent'}
@@ -1221,7 +1216,6 @@ export function AgentsPage() {
                           disabled={saveStatus === 'saving'}
                           variant="primary-light"
                           size="md"
-                          className="shine-button"
                         >
                           <Save size={16} />
                           {saveStatus === 'saving'
@@ -1246,7 +1240,6 @@ export function AgentsPage() {
                           disabled={detailsSaveStatus === 'saving'}
                           variant="primary-light"
                           size="md"
-                          className="shine-button"
                         >
                           <Save size={16} />
                           {detailsSaveStatus === 'saving'
@@ -1266,12 +1259,7 @@ export function AgentsPage() {
                     )}
                   </div>
                   <button
-                    onClick={() => {
-                      if (confirm(`Are you sure you want to delete "${current.name}"? This action cannot be undone.`)) {
-                        // TODO: Implement delete agent functionality
-                        console.log('Delete agent:', current.id);
-                      }
-                    }}
+                    onClick={handleDeleteAgent}
                     className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors"
                   >
                     <Trash2 size={16} />

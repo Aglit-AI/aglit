@@ -15,6 +15,7 @@
     "@aglit-ai/crypto": "file:../crypto",
     "@aglit-ai/types": "file:../types",
     "@anthropic-ai/claude-code": "^1.0.127",
+    "adm-zip": "^0.5.16",
     "archiver": "^6.0.1",
     "array-flatten": "^1.1.1",
     "cloudflare": "^3.3.0",

@@ -111,6 +111,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // OAuth and external URL support
   openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
+
+  // Node.js path access
+  getNodePath: () => ipcRenderer.invoke('getNodePath'),
   
   // Notification support
   showNotification: (args: { title?: string, body?: string, silent?: boolean }) =>

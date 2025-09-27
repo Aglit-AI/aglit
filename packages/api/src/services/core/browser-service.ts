@@ -266,8 +266,9 @@ export class BrowserService {
       // Start native Playwright tracing for comprehensive interaction capture
       await this.setupNativeTracing(session);
 
-      // Start periodic trace dumps for real-time analysis
-      await this.startPeriodicTraceDumps(session);
+      // Periodic trace dumps disabled to prevent flickering and reduce CPU usage
+      // Traces will be captured on-demand when browser_analyze tool is used
+      console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
 
       // Set up domain blocking if configured
       if (options.allowedOrigins) {
@@ -1215,9 +1216,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
           const contentType = response.headers()['content-type'] || '';
           if (contentType.includes('application/json') || contentType.includes('text/')) {
             const body = await response.text();
-            if (body.length < 10000) { // Only save small responses
-              logEntry.responseBody = body;
-            }
+            // Store full response body regardless of size for complete API analysis
+            logEntry.responseBody = body;
           }
         } catch (error) {
           // Ignore response body capture errors

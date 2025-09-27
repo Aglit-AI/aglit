@@ -544,10 +544,10 @@ export function Sidebar({
                     {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
                   </div>
                   <div className="text-xs text-white/60 truncate">
-                    {subscription.tier === 'free' ? 'Free plan' :
-                     subscription.tier === 'pro' ? 'Pro plan' :
-                     subscription.tier === 'business' ? 'Business plan' :
-                     subscription.tier === 'enterprise' ? 'Enterprise plan' : 'Free plan'}
+                    {subscription.plan === 'Free' ? 'Free plan' :
+                     subscription.plan === 'Pro' ? 'Pro plan' :
+                     subscription.plan === 'Business' ? 'Business plan' :
+                     subscription.plan === 'Enterprise' ? 'Enterprise plan' : 'Free plan'}
                   </div>
                 </div>
                 <Settings size={12} className="text-white/60" />
@@ -629,10 +629,10 @@ export function Sidebar({
                       {user ? `${user.firstName} ${user.lastName}` : 'Guest Settings'}
                     </h2>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                      {user ? `${subscription.tier === 'free' ? 'Free' :
-                                subscription.tier === 'pro' ? 'Pro' :
-                                subscription.tier === 'business' ? 'Business' :
-                                subscription.tier === 'enterprise' ? 'Enterprise' : 'Free'} Plan • ${user.email}` : 'Not signed in'}
+                      {user ? `${subscription.plan === 'Free' ? 'Free' :
+                                subscription.plan === 'Pro' ? 'Pro' :
+                                subscription.plan === 'Business' ? 'Business' :
+                                subscription.plan === 'Enterprise' ? 'Enterprise' : 'Free'} Plan • ${user.email}` : 'Not signed in'}
                     </p>
                   </div>
                 </div>
@@ -750,26 +750,27 @@ export function Sidebar({
                       <div className="flex items-center justify-between">
                         <div>
                           <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                            {subscription.tier === 'free' ? 'Free Plan' :
-                             subscription.tier === 'pro' ? 'Pro Plan' :
-                             subscription.tier === 'business' ? 'Business Plan' :
-                             subscription.tier === 'enterprise' ? 'Enterprise Plan' : 'Current Plan'}
+                            {subscription.plan === 'Free' ? 'Free Plan' :
+                             subscription.plan === 'Pro' ? 'Pro Plan' :
+                             subscription.plan === 'Business' ? 'Business Plan' :
+                             subscription.plan === 'Enterprise' ? 'Enterprise Plan' : 'Current Plan'}
                           </p>
                           <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                            {subscription.tier === 'free'
+                            {subscription.plan === 'Free'
                               ? 'Upgrade to unlock premium features and agent publishing'
                               : 'Access to premium features and agent publishing'
                             }
                           </p>
                         </div>
-                        {subscription.tier !== 'enterprise' && (
+                        {subscription.plan !== 'Enterprise' && (
                           <UpgradePlanDialog
-                            currentTier={subscription.tier}
+                            currentTier={subscription.plan === 'Free' ? 'free' : subscription.plan === 'Pro' ? 'pro' : subscription.plan === 'Business' ? 'business' : 'enterprise'}
+                            currentPlan={subscription.plan === 'Free' ? undefined : subscription.plan}
                             size="sm"
                             variant="primary-light"
                             className="shine-button"
                           >
-                            {subscription.tier === 'free' ? 'Upgrade' : 'Update Plan'}
+                            {subscription.plan === 'Free' ? 'Upgrade' : 'Update Plan'}
                           </UpgradePlanDialog>
                         )}
                       </div>

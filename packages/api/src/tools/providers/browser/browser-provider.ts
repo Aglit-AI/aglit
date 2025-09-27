@@ -129,13 +129,22 @@ export class BrowserProvider implements ToolProvider {
         throw new Error(`Unknown tool: ${toolName}`);
       }
 
+      // Validate that agent ID is provided
+      if (!context?.agentId) {
+        throw new Error(`Browser tools require an agent ID. Please provide an agent context.`);
+      }
+
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
 
-      // Add agent context to args
+      // Get browser profile from agent configuration
+      const browserProfileId = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfileId);
+
+      // Add agent context and browser profile to args
       const toolArgsWithContext = {
         ...toolArgs,
-        agentId: context?.agentId
+        agentId: context.agentId,
+        browserProfileId
       };
 
       // Check if should run in background
@@ -151,7 +160,7 @@ export class BrowserProvider implements ToolProvider {
           {
             ...executionOptions,
             sessionId: context?.sessionId,
-            agentId: context?.agentId,
+            agentId: context.agentId,
             timeout_ms: executionOptions.timeout_ms || tool.suggestedTimeout || 15000
           }
         );
@@ -393,7 +402,7 @@ export class BrowserProvider implements ToolProvider {
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.browserService.getOrCreateSession(testSessionId, { headless: true, profileMode: 'isolated' });
+        const testSession = await this.browserService.getOrCreateSession(testSessionId, { headless: true }, 'browser-provider-setup');
 
         // Clean up test session
         await this.browserService.closeSession(testSessionId);

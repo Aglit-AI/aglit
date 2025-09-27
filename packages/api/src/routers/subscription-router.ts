@@ -15,8 +15,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SubscriptionRouterDependencies {
-  authenticatedUsers: Map<string, any>; // Shared authenticated users from OAuth router
-  storageManager: any; // FileStorageManager for accessing persisted tokens
+  storageManager: any; // FileStorageManager for accessing OAuth tokens
 }
 
 export function createSubscriptionRouter(
@@ -28,23 +27,71 @@ export function createSubscriptionRouter(
     prefix: 'subscriptions'
   });
 
-  // Helper function to get current authenticated user
-  const getCurrentUser = (req: Request) => {
-    const sessionId = req.cookies?.session_id;
-    let user = null;
+  // Helper function to get current authenticated user from unified storage
+  const getCurrentUser = async (req: Request) => {
+    try {
+      // Get access token from unified storage - this should be the authoritative source
+      const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
 
-    if (sessionId) {
-      // REST call with cookie
-      user = deps.authenticatedUsers.get(sessionId);
+      if (!accessToken) {
+        console.log('🔑 [SubscriptionRouter] No access token found in unified storage');
+        return null;
+      }
+
+      console.log('🔑 [SubscriptionRouter] Found access token, testing validity...');
+
+      // Test the token validity by calling Google's tokeninfo endpoint
+      const tokenInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`);
+
+      if (!tokenInfoResponse.ok) {
+        console.log('🔑 [SubscriptionRouter] Access token is invalid or expired');
+
+        // Try to refresh the token using the OAuth router's refresh method
+        console.log('🔄 [SubscriptionRouter] Attempting to refresh access token...');
+        const refreshedToken = await UserOAuthRouter.refreshAccessToken(deps.storageManager);
+
+        if (!refreshedToken) {
+          console.log('❌ [SubscriptionRouter] Token refresh failed, re-authentication required');
+          return null;
+        }
+
+        console.log('✅ [SubscriptionRouter] Token refreshed successfully');
+
+        // Use the refreshed token
+        const refreshedTokenInfo = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`);
+        if (!refreshedTokenInfo.ok) {
+          console.log('❌ [SubscriptionRouter] Refreshed token is also invalid');
+          return null;
+        }
+
+        const refreshedUserInfo = await refreshedTokenInfo.json();
+        return {
+          user: {
+            id: `google_${refreshedUserInfo.user_id}`,
+            email: refreshedUserInfo.email,
+            firstName: '',
+            lastName: '',
+          },
+          accessToken: refreshedToken
+        };
+      }
+
+      // Token is valid, get user info
+      const tokenInfo = await tokenInfoResponse.json();
+
+      return {
+        user: {
+          id: `google_${tokenInfo.user_id}`,
+          email: tokenInfo.email,
+          firstName: '',
+          lastName: '',
+        },
+        accessToken
+      };
+    } catch (error) {
+      console.error('❌ [SubscriptionRouter] Failed to get current user:', error);
+      return null;
     }
-
-    if (!user && deps.authenticatedUsers.size > 0) {
-      // IPC call without cookie - return the most recent user (assumes single-user desktop app)
-      const users = Array.from(deps.authenticatedUsers.values());
-      user = users[users.length - 1]; // Get the most recent user
-    }
-
-    return user;
   };
 
   // Create checkout URL for subscription
@@ -53,7 +100,7 @@ export function createSubscriptionRouter(
       const { plan } = req.body;
 
       // Get current user from auth
-      const currentUser = getCurrentUser(req);
+      const currentUser = await getCurrentUser(req);
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -176,7 +223,7 @@ export function createSubscriptionRouter(
   const upgradeSubscriptionHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = getCurrentUser(req);
+      const currentUser = await getCurrentUser(req);
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -191,7 +238,7 @@ export function createSubscriptionRouter(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userID: currentUser.id
+          userID: currentUser.user.id
         })
       });
 
@@ -222,7 +269,7 @@ export function createSubscriptionRouter(
   const cancelSubscriptionHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = getCurrentUser(req);
+      const currentUser = await getCurrentUser(req);
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -237,7 +284,7 @@ export function createSubscriptionRouter(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userID: currentUser.id
+          userID: currentUser.user.id
         })
       });
 
@@ -270,8 +317,8 @@ export function createSubscriptionRouter(
       console.log('🔄 [SubscriptionRouter] Getting subscription status...');
 
       // Get current user from auth
-      const currentUser = getCurrentUser(req);
-      console.log('👤 [SubscriptionRouter] Current user:', currentUser ? currentUser.email : 'none');
+      const currentUser = await getCurrentUser(req);
+      console.log('👤 [SubscriptionRouter] Current user:', currentUser ? currentUser.user.email : 'none');
 
       if (!currentUser) {
         console.log('❌ [SubscriptionRouter] No authenticated user found');
@@ -336,7 +383,7 @@ export function createSubscriptionRouter(
   const getReceiptsHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = getCurrentUser(req);
+      const currentUser = await getCurrentUser(req);
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -345,7 +392,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch(`https://aglit.ai/api/subscriptions/${currentUser.id}/receipts`, {
+      const publicApiResponse = await fetch(`https://aglit.ai/api/subscriptions/${currentUser.user.id}/receipts`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

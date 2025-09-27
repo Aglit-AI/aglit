@@ -64,15 +64,22 @@ export class OpenBrowserTool {
 
       const options: BrowserSecurityOptions = {
         headless: args.headless ?? false,
-        timeoutMs: args.timeoutMs || this.suggestedTimeout
+        timeoutMs: args.timeoutMs || this.suggestedTimeout,
+        browserProfileId: args.browserProfileId
       };
 
       console.log(`🚀 [OpenBrowser] Creating browser session: ${sessionId}`);
 
+      // Validate that agent ID is provided
+      const agentId = args.agentId || context?.agentId;
+      if (!agentId) {
+        throw new Error('Agent ID is required for browser session management');
+      }
+
       const session = await this.browserService.getOrCreateSession(
         sessionId,
         options,
-        args.agentId || context?.agentId
+        agentId
       );
 
       // Navigate to URL if provided
@@ -92,6 +99,11 @@ export class OpenBrowserTool {
         }
       }
 
+      // Save session logs if navigation occurred
+      if (args.url) {
+        await this.saveBrowserLogs(session, agentId);
+      }
+
       const sessionStats = this.browserService.getSessionStats(sessionId);
 
       return {
@@ -101,7 +113,7 @@ export class OpenBrowserTool {
 
 **Session ID**: ${sessionId}
 **Headless**: ${options.headless ? 'Yes' : 'No'}
-**Agent**: ${session.agentId || 'default'}
+**Agent**: ${session.agentId}
 
 ${navigationText}`
         }],
@@ -122,6 +134,67 @@ ${navigationText}`
         }],
         isError: true
       };
+    }
+  }
+
+  /**
+   * Save browser session logs to disk for analysis
+   */
+  private async saveBrowserLogs(session: any, agentId: string): Promise<void> {
+    try {
+      if (!agentId) {
+        console.warn(`⚠️ [OpenBrowser] No agentId provided, skipping log save`);
+        return;
+      }
+
+      // Get session folder path
+      const { container } = require('tsyringe');
+      const storageManager = container.resolve('StorageManager');
+      const sessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
+
+      // Ensure directory exists
+      await require('fs').promises.mkdir(sessionPath, { recursive: true });
+
+      // Prepare all file operations
+      const networkLogsPath = require('path').join(sessionPath, 'network-logs.json');
+      const consoleLogsPath = require('path').join(sessionPath, 'console-logs.json');
+      const metadataPath = require('path').join(sessionPath, 'page-metadata.json');
+
+      // Get page metadata (need to await these first)
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const metadata = {
+        sessionId: session.sessionId,
+        agentId: agentId,
+        title,
+        url: currentUrl,
+        timestamp: new Date().toISOString(),
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length
+      };
+
+      // Write all files in parallel
+      await Promise.all([
+        require('fs').promises.writeFile(
+          networkLogsPath,
+          JSON.stringify(session.networkLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          consoleLogsPath,
+          JSON.stringify(session.consoleLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          metadataPath,
+          JSON.stringify(metadata, null, 2),
+          'utf-8'
+        )
+      ]);
+
+      console.log(`📝 [OpenBrowser] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${sessionPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [OpenBrowser] Failed to save session logs:`, error);
     }
   }
 }

@@ -148,7 +148,7 @@ All browser windows have been closed and resources cleaned up.`
             text: `🎯 Browser session closed successfully!
 
 **Session ID**: ${sessionId}
-**Agent**: ${sessionStats?.agentId || 'default'}
+**Agent**: ${sessionStats?.agentId}
 **Total Network Requests**: ${sessionStats?.networkRequests || 0}
 **Total Console Logs**: ${sessionStats?.consoleLogs || 0}
 ${args.saveFinalCapture && capturePath ? `**Final Capture**: \`${capturePath}\`` : ''}

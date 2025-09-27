@@ -9,7 +9,7 @@ import {
   ToolCategoriesResponse,
   UserToolsResponse,
 } from '../../shared/types/agent-types';
-import type { Plan, SubscriptionStatusResponse } from '@aglit-ai/types';
+import type { Plan, SubscriptionStatusResponse, UserSubscriptionData } from '@aglit-ai/types';
 import { MCPTool } from '../types/toolTypes';
 import api from './api';
 
@@ -161,66 +161,47 @@ function userTierToPlan(tier: UserTier): Plan | undefined {
   }
 }
 
-export interface UserSubscription {
-  tier: UserTier;
-  features: {
-    localAgents: boolean;
-    personalAgents: boolean;
-    teamAgents: boolean;
-    organizationAgents: boolean;
-  };
-}
-
 interface UserContextState {
-  subscription: UserSubscription;
+  subscription: UserSubscriptionData;
   setUserTier: (tier: UserTier) => void;
   syncSubscriptionStatus: () => Promise<void>;
   isLoading: boolean;
   lastSyncAt?: number;
 }
 
-// Define features by tier - all tabs are accessible, but show different content based on tier
-const tierFeatures: Record<UserTier, UserSubscription['features']> = {
-  free: {
-    localAgents: true,
-    personalAgents: true, // Clickable but shows upgrade content
-    teamAgents: true, // Clickable but shows upgrade content
-    organizationAgents: true, // Clickable but shows upgrade content
-  },
-  pro: {
-    localAgents: true,
-    personalAgents: true,
-    teamAgents: true, // Clickable but shows upgrade content
-    organizationAgents: true, // Clickable but shows upgrade content
-  },
-  business: {
-    localAgents: true,
-    personalAgents: true,
-    teamAgents: true,
-    organizationAgents: true, // Clickable but shows upgrade content
-  },
-  enterprise: {
-    localAgents: true,
-    personalAgents: true,
-    teamAgents: true,
-    organizationAgents: true,
-  },
+// Convert plan to UserTier for backward compatibility
+const planToTier = (plan: Plan | 'Free' | undefined): UserTier => {
+  switch (plan) {
+    case 'Pro':
+      return 'pro';
+    case 'Business':
+      return 'business';
+    case 'Enterprise':
+      return 'enterprise';
+    case 'Free':
+    case undefined:
+    default:
+      return 'free';
+  }
 };
 
 export const useUserContext = create<UserContextState>()(
   persist(
     (set, get) => ({
       subscription: {
-        tier: 'free',
-        features: tierFeatures.free,
+        subscriptionID: '',
+        userID: '',
+        plan: 'Free' as Plan | 'Free',
+        isActive: false,
       },
       isLoading: false,
       lastSyncAt: undefined,
       setUserTier: (tier: UserTier) => {
+        const plan = tier === 'pro' ? 'Pro' : tier === 'business' ? 'Business' : tier === 'enterprise' ? 'Enterprise' : 'Free';
         set({
           subscription: {
-            tier,
-            features: tierFeatures[tier],
+            ...get().subscription,
+            plan: plan as Plan | 'Free',
           },
         });
       },
@@ -234,20 +215,13 @@ export const useUserContext = create<UserContextState>()(
             path: '/subscriptions/status',
           });
 
-          // Convert Plan enum to UserTier
-          const plan = response.subscription.plan;
-          const tier = planToUserTier(plan === 'Free' ? undefined : plan as Plan);
-
-          // Update the user tier based on subscription status
+          // Update subscription with data from API
           set({
-            subscription: {
-              tier,
-              features: tierFeatures[tier],
-            },
+            subscription: response.subscription,
             lastSyncAt: Date.now(),
           });
 
-          console.log('✅ [Subscription Sync] Updated user tier to:', tier, 'from plan:', plan);
+          console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan);
         } catch (error: any) {
           // Check if it's an authentication error
           const isAuthError =
@@ -277,29 +251,32 @@ export const useUserContext = create<UserContextState>()(
 // ============================================================================
 
 // Helper functions - all tabs are accessible but content differs by tier
-export const canAccessPersonalAgents = (subscription: UserSubscription): boolean => {
-  return subscription.features.personalAgents;
+export const canAccessPersonalAgents = (subscription: UserSubscriptionData): boolean => {
+  return true; // All users can access personal agents tab (shows upgrade content for free users)
 };
 
-export const canAccessTeamAgents = (subscription: UserSubscription): boolean => {
-  return subscription.features.teamAgents;
+export const canAccessTeamAgents = (subscription: UserSubscriptionData): boolean => {
+  return true; // All users can access team agents tab (shows upgrade content for non-business users)
 };
 
-export const canAccessOrgAgents = (subscription: UserSubscription): boolean => {
-  return subscription.features.organizationAgents;
+export const canAccessOrgAgents = (subscription: UserSubscriptionData): boolean => {
+  return true; // All users can access org agents tab (shows upgrade content for non-enterprise users)
 };
 
 // Check if user has full access (not just promotional access)
-export const hasFullPersonalAccess = (subscription: UserSubscription): boolean => {
-  return subscription.tier === 'pro' || subscription.tier === 'business' || subscription.tier === 'enterprise';
+export const hasFullPersonalAccess = (subscription: UserSubscriptionData): boolean => {
+  const tier = planToTier(subscription.plan);
+  return tier === 'pro' || tier === 'business' || tier === 'enterprise';
 };
 
-export const hasFullTeamAccess = (subscription: UserSubscription): boolean => {
-  return subscription.tier === 'business' || subscription.tier === 'enterprise';
+export const hasFullTeamAccess = (subscription: UserSubscriptionData): boolean => {
+  const tier = planToTier(subscription.plan);
+  return tier === 'business' || tier === 'enterprise';
 };
 
-export const hasFullOrgAccess = (subscription: UserSubscription): boolean => {
-  return subscription.tier === 'enterprise';
+export const hasFullOrgAccess = (subscription: UserSubscriptionData): boolean => {
+  const tier = planToTier(subscription.plan);
+  return tier === 'enterprise';
 };
 
 export const getUpgradeMessage = (
