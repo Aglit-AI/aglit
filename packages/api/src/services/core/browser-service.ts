@@ -413,6 +413,34 @@ export class BrowserService {
   }
 
   /**
+   * Trigger an on-demand trace dump for analysis (called by browser_analyze tool)
+   */
+  async triggerAnalysisTraceDump(sessionId: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      console.warn(`⚠️ [BrowserService] Session not found for analysis trace dump: ${sessionId}`);
+      return null;
+    }
+
+    try {
+      console.log(`🔍 [BrowserService] Triggering analysis trace dump for session: ${sessionId}`);
+
+      // Take trace dump (creates trace files)
+      await this.takePeriodicTraceDump(sessionId);
+
+      // Generate full page capture with individual network request files
+      console.log(`📋 [BrowserService] Generating network request files for analysis...`);
+      const capturePath = await this.saveFullPageCapture(sessionId);
+
+      // Return the capture path which contains network-requests folder
+      return capturePath || this.getSessionFolderPath(sessionId, session.agentId);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Analysis trace dump failed for ${sessionId}:`, error);
+      return null;
+    }
+  }
+
+  /**
    * Take a trace snapshot without stopping tracing (for intermediate saves)
    */
   async takeTraceSnapshot(sessionId: string): Promise<string | null> {
@@ -1318,30 +1346,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Take an explicit screenshot first (before stopping tracing)
       const screenshotPath = await this.capturePeriodicScreenshot(sessionId, timestamp);
 
-      // Use chunk-based tracing to avoid stop/restart flickering
-      // Instead of stopping/starting, create a trace chunk that doesn't interrupt ongoing tracing
+      // For on-demand analysis dumps, create a lightweight trace without extraction
+      // This speeds up the process significantly since we don't need the full trace data
       try {
         await session.context.tracing.stopChunk({ path: dumpPath });
+        console.log(`📝 [BrowserService] Trace chunk saved to: ${dumpPath} (${(await fs.promises.stat(dumpPath)).size} bytes)`);
 
-        // Extract the trace data immediately
-        await this.extractTraceZip(dumpPath, traceDataPath);
+        // Skip expensive trace extraction for analysis dumps - we'll use live network logs instead
+        // This speeds up analysis significantly
 
         // Start a new chunk to continue recording without interruption
         await session.context.tracing.startChunk({
-          title: `Session-${session.sessionId}-Agent-${session.agentId}-Periodic-${timestamp}`
+          title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
         });
       } catch (chunkError) {
         // Fallback to stop/start if chunk method fails
         console.log(`📝 [BrowserService] Chunk method failed, using fallback stop/start:`, chunkError);
 
         await session.context.tracing.stop({ path: dumpPath });
-        await this.extractTraceZip(dumpPath, traceDataPath);
+        // Skip extraction here too for speed
 
         await session.context.tracing.start({
           screenshots: true,
           snapshots: true,
           sources: true,
-          title: `Session-${session.sessionId}-Agent-${session.agentId}-Periodic-${timestamp}`
+          title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`
         });
       }
 

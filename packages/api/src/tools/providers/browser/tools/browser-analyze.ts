@@ -1,11 +1,11 @@
 import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { promises as fsPromises } from 'fs';
+import * as path from 'path';
 import { FileStorageManager } from '../../../../services/core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { BaseTool } from '../../../base-tool';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
-import { promises as fsPromises } from 'fs';
-import * as path from 'path';
 
 export class BrowserAnalyzeTool extends BaseTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
@@ -20,7 +20,7 @@ export class BrowserAnalyzeTool extends BaseTool {
   }
 
   get name(): string {
-    return 'Analyze Browser Session Data';
+    return 'Analyze Page';
   }
 
   get id(): string {
@@ -28,7 +28,7 @@ export class BrowserAnalyzeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Analyze all captured browser session data including screenshots, network logs with complete request/response data, console logs, and session files. Network logs contain 1000+ individual files with complete HTTP request/response data including headers, bodies, and metadata - perfect for reconstructing API calls as CURL commands. Provide a query to get intelligent analysis of the browser automation session contents.';
+    return 'Analyze all captured browser session data including screenshots, network logs with complete request/response data, console logs, and session files. Network logs individual files with complete HTTP request/response data including headers, bodies, and metadata - perfect for reconstructing API calls as CURL commands or fiding where to click on page. Provide a query to get intelligent analysis of the browser automation session contents. Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
   }
 
   get category(): string {
@@ -43,10 +43,6 @@ export class BrowserAnalyzeTool extends BaseTool {
           type: 'string',
           description: 'Question or analysis request about the browser session data (required). Examples: "What errors occurred?", "Summarize the network activity", "What did the user do on this page?"'
         },
-        focusArea: {
-          type: 'string',
-          description: 'Optional focus area to pay special attention to during analysis (e.g., "network errors", "console warnings", "user interactions").'
-        },
         sessionId: {
           type: 'string',
           description: 'Browser session ID to analyze. If not provided, uses the default session.'
@@ -54,11 +50,11 @@ export class BrowserAnalyzeTool extends BaseTool {
         headless: {
           type: 'boolean',
           description: 'Run analysis in headless mode (background) or show terminal window for real-time analysis viewing',
-          default: false
+          default: true
         },
-        checkStatus: {
+        continueFromBefore: {
           type: 'boolean',
-          description: 'Check the status of a previous analysis session instead of running a new analysis. Use with sessionId to view results.',
+          description: 'Check the status of a previous analysis session instead of running a new analysis. Use with sessionId and the same query to view results.',
           default: false
         }
       },
@@ -94,6 +90,10 @@ export class BrowserAnalyzeTool extends BaseTool {
       // Get the browser service from the container to access session data
       const { container } = require('tsyringe');
       const browserService = container.resolve('BrowserService');
+
+      // Trigger on-demand trace dump for comprehensive analysis
+      console.log(`🔍 [BrowserAnalyzeTool] Triggering trace dump for comprehensive analysis...`);
+      await browserService.triggerAnalysisTraceDump(sessionId);
 
       // Get the current session
       const session = browserService.getSession(sessionId);
@@ -173,7 +173,7 @@ export class BrowserAnalyzeTool extends BaseTool {
 - Analysis failed to start
 
 **Next steps:**
-- Run \`browser_analyze\` without \`checkStatus: true\` to start a new analysis
+- Run \`browser_analyze\` without \`continueFromBefore: true\` to start a new analysis
 - Use \`headless: false\` to open a terminal window for real-time viewing`
           }],
           isError: false,
@@ -359,10 +359,10 @@ Could not check the analysis status. This may be due to:
     try {
       this.validateArgs(args);
 
-      const { query, focusArea, sessionId = 'default', headless = false, checkStatus = false } = args;
+      const { query, focusArea, sessionId = 'default', headless = false, continueFromBefore = false } = args;
 
-      // If checkStatus is true, check the terminal session status instead of running new analysis
-      if (checkStatus) {
+      // If continueFromBefore is true, check the terminal session status instead of running new analysis
+      if (continueFromBefore) {
         return await this.checkAnalysisStatus(sessionId, query, agentId);
       }
 
