@@ -5,7 +5,6 @@ import { BrowserProfileService } from '../../../services/profile/browser-profile
 import { BrowserService } from '../../../services/core/browser-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
-import { OpenBrowserTool } from './tools/open-browser';
 import { NavigateTool } from './tools/navigate';
 import { ClickTool } from './tools/click';
 import { TypeTool } from './tools/type';
@@ -13,6 +12,8 @@ import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { BrowserAnalyzeTool } from './tools/browser-analyze';
 import { ViewTerminalTool } from './tools/view-terminal';
+import { TabActionTool } from './tools/tab-action';
+import { OpenBrowserTool } from './tools/open-browser';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -40,7 +41,8 @@ export class BrowserProvider implements ToolProvider {
       CloseBrowserTool,
       ExecuteJavaScriptTool,
       BrowserAnalyzeTool,
-      ViewTerminalTool
+      ViewTerminalTool,
+      TabActionTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);

@@ -180,12 +180,15 @@ You are analyzing the contents of a folder with ${contextDescription}.${focusGui
 6. **RESPOND**: Provide specific findings with file references and evidence
 
 ## Current Directory Context
-You are analyzing browser session data. Common file types you'll find:
+You are analyzing browser session data stored in a unified agent-specific directory. All session files are organized in the current directory. Common file types you'll find:
 - **page-content.json**: Main page data with HTML, text content, and metadata
 - **network-logs.json**: Network requests and responses
-- **screenshot-*.png**: Visual captures of the page
+- **screenshot-*.png**: Visual captures of the page viewport (only visible area, not full page)
 - **console-logs.json**: JavaScript console output
 - **session-metadata.json**: Session information and statistics
+
+## Screenshot Location
+Screenshots are located in the current directory as screenshot-*.png files
 
 ## User Query
 ${query}
@@ -194,10 +197,12 @@ ${query}
 1. Start with 'ls -la' to see the directory structure
 2. Use 'find' commands to locate specific file types
 3. Read JSON files with the Read tool to access structured data
-4. Look for page content, headlines, and article data
-5. Extract and summarize the requested information
+4. **IMPORTANT**: Look for screenshot PNG files and use the Read tool to view them visually for UI element analysis
+5. For clickable elements, analyze screenshots to determine precise x,y coordinates for clicking
+6. Look for page content, headlines, and article data
+7. Extract and summarize the requested information with specific coordinates when applicable
 
-Please provide a thorough analysis addressing the user's query with specific evidence from the files.`;
+Please provide a thorough analysis addressing the user's query with specific evidence from the files. If looking for clickable elements, provide exact x,y pixel coordinates based on screenshot analysis.`;
   }
 
   /**

@@ -419,18 +419,31 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                       </button>
                     </div>
                     {(() => {
-                      // Determine which URL to show based on user plan and available data
-                      const displayUrl = subscription.tier === 'free' && trycloudflareUrl
-                        ? `https://${trycloudflareUrl}`
-                        : subscription.tier !== 'free' && remoteAccessResult
-                        ? `https://${remoteAccessResult.domain}`
-                        : subscription.tier !== 'free' && remoteAccessDomain
-                        ? `https://${remoteAccessDomain}`
-                        : trycloudflareUrl
-                        ? `https://${trycloudflareUrl}`
-                        : null;
+                      // Determine which URL to show based on subscription tier
+                      let displayUrl: string | null = null;
+                      let isTemporary = false;
 
-                      const isTemporary = subscription.tier === 'free' && trycloudflareUrl;
+                      if (subscription.tier === 'free') {
+                        // Free tier: Only show temporary cloudflare URL
+                        if (trycloudflareUrl) {
+                          displayUrl = `https://${trycloudflareUrl}`;
+                          isTemporary = true;
+                        }
+                      } else {
+                        // Paid tier: Show stable domain if available, fallback to temporary URL
+                        if (remoteAccessResult?.domain) {
+                          displayUrl = `https://${remoteAccessResult.domain}`;
+                          isTemporary = false;
+                        }
+                        else if (remoteAccessDomain && remoteAccessDomain.includes('.aglit.ai')) {
+                          displayUrl = `https://${remoteAccessDomain}`;
+                          isTemporary = false;
+                        }
+                        else if (trycloudflareUrl) {
+                          displayUrl = `https://${trycloudflareUrl}`;
+                          isTemporary = true;
+                        }
+                      }
 
                       const tabProps = {
                         agent,

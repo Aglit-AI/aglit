@@ -1,7 +1,17 @@
 import { BaseCommandHandler } from './base-handler';
 import { exec } from 'child_process';
+import { PathManager } from '@aglit-ai/types';
 
 export class ClaudeCliHandler extends BaseCommandHandler {
+  private getClaudeCliPath(): string {
+    // Use bundled Claude CLI with node executable
+    const claudeCliPath = PathManager.getClaudeCliPath();
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+
+    // Return full command with node executable
+    return `"${nodeExecutable}" "${claudeCliPath}"`;
+  }
+
   async execute(agentId: string): Promise<void> {
     this.log(`Configuring Claude CLI for agent: ${agentId}`);
 
@@ -29,13 +39,14 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
   private async checkClaudeCli(): Promise<void> {
     try {
-      // Use simple execSync without relying on base handler's runCommand
+      // Use bundled Claude CLI instead of system claude
       const { execSync } = require('child_process');
-      execSync('claude --version', { encoding: 'utf8', stdio: 'pipe' });
-      this.log('Claude CLI is available');
+      const claudeCommand = `${this.getClaudeCliPath()} --version`;
+      execSync(claudeCommand, { encoding: 'utf8', stdio: 'pipe' });
+      this.log('Claude CLI (bundled) is available');
     } catch (error) {
       throw new Error(
-        'Claude CLI not found. Please install Claude CLI 0.3.0+ and enable MCP beta in Anthropic settings.'
+        'Bundled Claude CLI failed to start. This may be a dependency issue.'
       );
     }
   }
@@ -45,8 +56,9 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
     try {
       // Get list of existing aglit-prefixed servers and remove them only
-      const listCommand = `claude mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | grep "^aglit-" | while read -r server; do
-  claude mcp remove "$server"
+      const claudeCommand = this.getClaudeCliPath();
+      const listCommand = `${claudeCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | grep "^aglit-" | while read -r server; do
+  ${claudeCommand} mcp remove "$server"
 done`;
 
       await this.runCommand(listCommand, 'Removing existing aglit MCP servers');
@@ -71,7 +83,8 @@ done`;
       this.log(`Additional Claude CLI arguments: ${this.additionalArgs.join(' ')}`);
     }
 
-    const baseCommand = `claude mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
+    const claudeCommand = this.getClaudeCliPath();
+    const baseCommand = `${claudeCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
     const addCommand = this.appendAdditionalArgs(baseCommand);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
@@ -82,7 +95,8 @@ done`;
     const serverName = this.generateServerName(agentId);
 
     try {
-      const listOutput = await this.runCommand('claude mcp list', 'Verifying configuration');
+      const claudeCommand = this.getClaudeCliPath();
+      const listOutput = await this.runCommand(`${claudeCommand} mcp list`, 'Verifying configuration');
 
       if (listOutput.includes(serverName)) {
         this.log(`✅ Agent ${agentId} successfully configured as ${serverName}`);
@@ -106,7 +120,8 @@ done`;
 
     // Build the Claude CLI command - since we configured the MCP server with 'claude mcp add',
     // Claude CLI will automatically use it. We can optionally restrict to specific tools.
-    const baseCommand = `claude`;
+    const claudeCommand = this.getClaudeCliPath();
+    const baseCommand = claudeCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
     console.log('\n🚀 Starting Claude CLI with configured agent...');
@@ -159,7 +174,7 @@ done`;
     if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Claude CLI...');
-      await this.executeOneShot('claude', this.oneShot);
+      await this.executeOneShot(this.getClaudeCliPath(), this.oneShot);
     } else if (this.autoStart && !this.oneShot) {
       // Start Claude CLI interactively
       await this.startClaudeDirectly();
@@ -180,7 +195,9 @@ done`;
 
     // Use spawn with stdio inherit for interactive Claude CLI
     const { spawn } = require('child_process');
-    const claudeProcess = spawn('claude', ['-p', userCommand], {
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const claudeCliPath = PathManager.getClaudeCliPath();
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, '-p', userCommand], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });
@@ -195,7 +212,8 @@ done`;
   }
 
   private async startClaudeDirectly(): Promise<void> {
-    const baseCommand = `claude`;
+    const claudeCommand = this.getClaudeCliPath();
+    const baseCommand = claudeCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
     console.log('\n🚀 Starting Claude CLI directly...');
@@ -204,7 +222,9 @@ done`;
 
     // Use exec with callback to capture output or spawn with inherit for interactive mode
     const { spawn } = require('child_process');
-    const claudeProcess = spawn('claude', [], {
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const claudeCliPath = PathManager.getClaudeCliPath();
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });

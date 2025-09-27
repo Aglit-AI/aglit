@@ -286,6 +286,7 @@ const BROWSER_EXPLORER: AgentConfig = {
     'close_browser',
     'execute_javascript',
     'browser_analyze',
+    'tab_action',
     // Background monitoring tools
     'tool_output',
     'kill_tool_execution',
@@ -296,11 +297,11 @@ const BROWSER_EXPLORER: AgentConfig = {
     conversation_complete: { autoExecute: true, customDescription: 'Mark browser sessions as complete' },
     open_browser: {
       autoExecute: true,
-      customDescription: 'Open new browser sessions for automation'
+      customDescription: 'Create browser sessions with proper agent context for data isolation'
     },
     navigate: {
       autoExecute: true,
-      customDescription: 'Navigate websites and capture screenshots for analysis'
+      customDescription: 'Navigate websites and capture screenshots for analysis (creates browser session if needed)'
     },
     click: {
       autoExecute: true,
@@ -321,6 +322,10 @@ const BROWSER_EXPLORER: AgentConfig = {
     browser_analyze: {
       autoExecute: true,
       customDescription: 'Analyze browser session data including screenshots, network logs, and console logs'
+    },
+    tab_action: {
+      autoExecute: true,
+      customDescription: 'Manage browser tabs: list tabs, switch between tabs, create new tabs, or close tabs'
     },
   },
 }

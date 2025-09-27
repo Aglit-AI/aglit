@@ -11,7 +11,7 @@ export interface User {
   createdAt: string;
   updatedAt: string;
   // Subscription-related fields
-  membershipPlan?: Plan;
+  plan?: Plan;
   subscriptionID?: string;
   planExpirationDate?: number; // Epoch timestamp in milliseconds
   isAutomaticRenewalDisabled?: boolean;
@@ -29,7 +29,7 @@ export interface UpdateUserRequest {
   firstName?: string;
   lastName?: string;
   // Subscription-related updates
-  membershipPlan?: Plan;
+  plan?: Plan;
   subscriptionID?: string;
   planExpirationDate?: number;
   isAutomaticRenewalDisabled?: boolean;

@@ -20,7 +20,7 @@ export class NavigateTool {
   }
 
   get description(): string {
-    return 'Navigate to a URL in an existing browser session. Captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
+    return 'Navigate to a URL. Creates a new browser session if one doesn\'t exist. Captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
   }
 
   get suggestedTimeout(): number {
@@ -33,17 +33,12 @@ export class NavigateTool {
       properties: {
         sessionId: {
           type: 'string',
-          description: 'Browser session ID to use for navigation'
+          description: 'Browser session ID to use for navigation (will create if doesn\'t exist)',
+          default: 'default'
         },
         url: {
           type: 'string',
           description: 'The URL to navigate to'
-        },
-        waitFor: {
-          type: 'string',
-          description: 'Wait condition: domcontentloaded or load',
-          enum: ['domcontentloaded', 'load'],
-          default: 'load'
         },
         timeoutMs: {
           type: 'number',
@@ -56,15 +51,11 @@ export class NavigateTool {
           default: true
         }
       },
-      required: ['sessionId', 'url']
+      required: ['url']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
-
     if (!args.url) {
       throw new Error('url parameter is required');
     }
@@ -74,33 +65,32 @@ export class NavigateTool {
     } catch {
       throw new Error('url must be a valid URL');
     }
-
-    if (args.waitFor && !['domcontentloaded', 'load'].includes(args.waitFor)) {
-      throw new Error('waitFor must be one of: domcontentloaded, load');
-    }
   }
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const session = this.browserService.getSession(args.sessionId);
+      // Use default session ID if not provided
+      const sessionId = args.sessionId || 'default';
+
+      // Get or create session
+      let session = this.browserService.getSession(sessionId);
+
       if (!session) {
-        return {
-          content: [{
-            type: 'text',
-            text: `❌ Browser session not found: ${args.sessionId}. Use \`open_browser\` first to create a session.`
-          }],
-          isError: true
-        };
+        console.log(`🔧 [Navigate] Session ${sessionId} not found, creating new browser session`);
+        session = await this.browserService.getOrCreateSession(sessionId, {
+          headless: false,
+          profileMode: 'isolated'
+        });
+        console.log(`✅ [Navigate] Created new browser session: ${sessionId}`);
       }
 
-      console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${args.sessionId})`);
+      console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${sessionId})`);
 
-      const waitFor = args.waitFor || 'load'; // Changed from 'domcontentloaded' to 'load'
       const timeoutMs = args.timeoutMs || this.suggestedTimeout;
 
-      // Navigate to the URL
+      // Navigate to the URL using fastest wait condition
       await session.page.goto(args.url, {
-        waitUntil: waitFor as any,
+        waitUntil: 'domcontentloaded',
         timeout: timeoutMs
       });
 
@@ -116,19 +106,19 @@ export class NavigateTool {
 
       // Capture screenshot first
       console.log(`📸 [Navigate] Capturing screenshot for: ${currentUrl}`);
-      screenshotPath = await this.browserService.captureScreenshot(args.sessionId);
+      screenshotPath = await this.browserService.captureScreenshot(sessionId);
 
       // Extract page overview for analysis
       console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
-      pageOverview = await this.browserService.extractPageOverview(args.sessionId);
+      pageOverview = await this.browserService.extractPageOverview(sessionId);
 
       // Capture full page data if requested
       if (args.captureData !== false) {
         console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
-        capturePath = await this.browserService.saveFullPageCapture(args.sessionId, args.url);
+        capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
       }
 
-      const sessionStats = this.browserService.getSessionStats(args.sessionId);
+      const sessionStats = this.browserService.getSessionStats(sessionId);
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
@@ -155,7 +145,7 @@ export class NavigateTool {
 
 **Page**: ${title}
 **URL**: ${currentUrl}
-**Session**: ${args.sessionId}${screenshotText}
+**Session**: ${sessionId}${screenshotText}
 ${overviewText}
 
 ${args.captureData !== false ? `**Page Data Captured**:
@@ -172,7 +162,7 @@ The page is now loaded and ready for interaction. Use \`browser-analyze\` to ana
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          sessionId: sessionId,
           url: currentUrl,
           title,
           capturePath,

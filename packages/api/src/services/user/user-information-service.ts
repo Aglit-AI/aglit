@@ -52,7 +52,7 @@ export class UserInformationService {
       createdAt: now,
       updatedAt: now,
       // Initialize with Pro plan
-      membershipPlan: 'Pro',
+      plan: 'Pro',
       isAutomaticRenewalDisabled: false
     };
 
@@ -118,7 +118,7 @@ export class UserInformationService {
       ...(request.email && { email: request.email }),
       ...(request.firstName && { firstName: request.firstName }),
       ...(request.lastName && { lastName: request.lastName }),
-      ...(request.membershipPlan && { membershipPlan: request.membershipPlan }),
+      ...(request.plan && { plan: request.plan }),
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
       ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
       ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
@@ -218,7 +218,7 @@ export class UserInformationService {
     isAutomaticRenewalDisabled?: boolean
   ): Promise<UpdateUserResponse> {
     return this.updateUser(userId, {
-      membershipPlan: plan,
+      plan: plan,
       subscriptionID,
       planExpirationDate,
       isAutomaticRenewalDisabled

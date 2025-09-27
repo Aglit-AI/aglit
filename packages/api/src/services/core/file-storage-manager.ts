@@ -111,9 +111,8 @@ export class FileStorageManager implements StorageInterface {
    * @returns Full path to the session directory
    */
   async getBrowserSessionPath(sessionId: string, agentId?: string): Promise<string> {
-    const baseDir = agentId
-      ? path.join(this.paths.userData, 'browser-sessions', agentId, sessionId)
-      : path.join(this.paths.userData, 'browser-sessions', 'default', sessionId);
+    const effectiveAgentId = agentId || 'default';
+    const baseDir = path.join(this.paths.userData, 'browser-sessions', effectiveAgentId, sessionId);
 
     // Ensure directory exists
     await fsPromises.mkdir(baseDir, { recursive: true });

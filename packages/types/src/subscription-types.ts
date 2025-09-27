@@ -165,7 +165,7 @@ export interface SubscriptionStatus {
  */
 export interface SubscriptionStatusResponse {
   subscription: UserSubscriptionData & {
-    membershipPlan: Plan | 'Free';
+    plan: Plan | 'Free';
   };
 }
 

@@ -20,7 +20,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into the currently focused element (click first to focus). Supports special keys like Enter. Use after clicking on an input field.';
+    return 'Type text into the currently focused element (click first to focus). Supports escape sequences like \\n for Enter and individual character typing. Use after clicking on an input field.';
   }
 
   get suggestedTimeout(): number {
@@ -37,7 +37,7 @@ export class TypeTool {
         },
         text: {
           type: 'string',
-          description: 'Text to type into the currently focused element'
+          description: 'Text to type into the currently focused element. Supports escape sequences like \\n for Enter, \\t for Tab'
         },
         pressEnter: {
           type: 'boolean',
@@ -86,7 +86,7 @@ export class TypeTool {
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${args.sessionId}. Use \`open_browser\` first to create a session.`
+            text: `❌ Browser session not found: ${args.sessionId}. Use \`navigate\` first to create a session.`
           }],
           isError: true
         };

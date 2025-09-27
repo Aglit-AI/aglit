@@ -7,7 +7,7 @@ export class PathManager {
    * Find the workspace/monorepo root by walking up the directory tree
    * Looks for a directory containing both 'packages' and 'package.json'
    */
-  private static findWorkspaceRoot(): string | null {
+  static findWorkspaceRoot(): string | null {
     let currentDir = process.cwd();
 
     while (currentDir !== path.dirname(currentDir)) {
@@ -177,13 +177,37 @@ export class PathManager {
   }
 
   /**
-   * Get the path to the bundled Node.js executable
-   * Returns the bundled Node.js path if available, otherwise falls back to system node
+   * Get the path to the appropriate Node.js executable
+   * Development: Uses system node (respects .nvmrc/current environment)
+   * Production: Uses bundled Electron's node version for consistency
    */
   static getNodeExecutablePath(): string {
-    const appPath = this.getAppInstallationPath();
+    const isDevelopment = process.env.NODE_ENV === 'development' || this.findWorkspaceRoot() !== null;
 
-    // Determine expected Node.js executable name based on platform
+    if (isDevelopment) {
+      // Check if we're running inside Electron
+      const isElectron = process.execPath.includes('Electron');
+
+      if (isElectron) {
+        // If in Electron, try to find the system node using which command
+        try {
+          const { execSync } = require('child_process');
+          const nodePath = execSync('which node', { encoding: 'utf8' }).trim();
+          console.log('🔍 [Path Detection] Development mode (in Electron): Using system Node.js:', nodePath);
+          return nodePath;
+        } catch (error) {
+          console.warn('🔍 [Path Detection] Could not find system node with "which", falling back to "node"');
+          return 'node'; // Fallback to PATH
+        }
+      }
+
+      // In development, use the current system node (respects nvm, .nvmrc, etc.)
+      console.log('🔍 [Path Detection] Development mode: Using system Node.js:', process.execPath);
+      return process.execPath;
+    }
+
+    // In production, try to use bundled Node.js from Electron app
+    const appPath = this.getAppInstallationPath();
     const isWindows = process.platform === 'win32';
     const nodeExecutable = isWindows ? 'node.exe' : 'node';
 
@@ -198,65 +222,21 @@ export class PathManager {
           if (!isWindows) {
             fs.accessSync(bundledNodePath, fs.constants.X_OK);
           }
-          console.log('🔍 [Path Detection] Using bundled Node.js:', bundledNodePath);
+          console.log('🔍 [Path Detection] Production mode: Using bundled Node.js:', bundledNodePath);
           return bundledNodePath;
         } catch (accessError: any) {
           console.warn('🔍 [Path Detection] Bundled Node.js not executable:', accessError.message);
         }
-      } else {
-        console.log('🔍 [Path Detection] Bundled Node.js not found at:', bundledNodePath);
       }
     } catch (error: any) {
       console.warn('🔍 [Path Detection] Error checking bundled Node.js:', error.message);
     }
 
-    // Fallback to current Node.js executable (absolute path)
-    console.log('🔍 [Path Detection] Using system Node.js:', process.execPath);
+    // Fallback to current Node.js executable
+    console.log('🔍 [Path Detection] Fallback: Using system Node.js:', process.execPath);
     return process.execPath;
   }
 
-  /**
-   * Get the system Node.js executable path (not Electron)
-   * Used for CLI execution where we need actual Node.js, not Electron
-   */
-  static getSystemNodeExecutablePath(): string {
-    // If we're running inside Electron, use the system node from PATH
-    if (process.execPath.includes('Electron')) {
-      console.log('🔍 [Path Detection] Detected Electron environment, finding system Node.js');
-
-      // Try to find node in common locations
-      const isWindows = process.platform === 'win32';
-      const nodeExecutable = isWindows ? 'node.exe' : 'node';
-
-      const commonPaths = [
-        '/usr/local/bin/node',
-        '/usr/bin/node',
-        '/opt/homebrew/bin/node',
-        isWindows ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/local/bin/node'
-      ].filter(Boolean);
-
-      // Check common installation paths
-      try {
-        const fs = require('fs');
-        for (const nodePath of commonPaths) {
-          if (fs.existsSync(nodePath)) {
-            console.log('🔍 [Path Detection] Found system Node.js at:', nodePath);
-            return nodePath;
-          }
-        }
-      } catch (error) {
-        console.log('🔍 [Path Detection] Error checking system Node.js paths:', error);
-      }
-
-      // Fallback to 'node' in PATH
-      console.log('🔍 [Path Detection] Using node from PATH');
-      return 'node';
-    }
-
-    // If not in Electron, use the current process executable
-    console.log('🔍 [Path Detection] Using current Node.js executable:', process.execPath);
-    return process.execPath;
-  }
 
   /**
    * Get the path to the aglit CLI executable
@@ -290,6 +270,41 @@ export class PathManager {
     // Fallback - return the most likely path based on scenario
     const fallbackPath = candidatePaths[0];
     console.log('🔍 [Path Detection] No aglit CLI candidates found, using fallback:', fallbackPath);
+    return fallbackPath;
+  }
+
+  /**
+   * Get the path to the bundled Claude CLI executable
+   * Returns the bundled Claude CLI path if available, otherwise falls back to system claude
+   */
+  static getClaudeCliPath(): string {
+    // Always use a fixed workspace root path for Claude CLI lookup
+    const fixedWorkspaceRoot = '/Users/allen/Projects/enterprise-desktop';
+
+    // Try different path patterns based on deployment scenario
+    const candidatePaths = [
+      path.join(fixedWorkspaceRoot, 'node_modules/@anthropic-ai/claude-code/cli.js'),  // Development: monorepo structure
+      path.join(fixedWorkspaceRoot, 'node_modules/.bin/claude'), // Binary symlink
+    ];
+
+    console.log('🔍 [Path Detection] Searching for Claude CLI in candidates:', candidatePaths);
+
+    // Try each candidate path and return the first one that exists
+    try {
+      const fs = require('fs');
+      for (const candidatePath of candidatePaths) {
+        if (fs.existsSync(candidatePath)) {
+          console.log('🔍 [Path Detection] Found Claude CLI at:', candidatePath);
+          return candidatePath;
+        }
+      }
+    } catch (error) {
+      console.error('🔍 [Path Detection] Error checking Claude CLI existence:', error);
+    }
+
+    // Fallback - return the most likely path based on scenario
+    const fallbackPath = candidatePaths[0];
+    console.log('🔍 [Path Detection] No Claude CLI candidates found, using fallback:', fallbackPath);
     return fallbackPath;
   }
 
