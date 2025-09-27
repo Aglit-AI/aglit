@@ -92,7 +92,22 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       };
 
       console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] About to call executeLLMAction with headless=${headless}`);
+      console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] LLM options:`, JSON.stringify({
+        promptLength: llmOptions.prompt.length,
+        timeoutMs: llmOptions.timeoutMs,
+        provider: llmOptions.provider,
+        headless: llmOptions.headless,
+        workingDirectory: llmOptions.workingDirectory
+      }));
+
+      // For headless mode, use direct aglit CLI execution (same command that works manually)
+      if (headless) {
+        console.log(`💻 [FileAndFolderAnalysisLLMActionTool] Using direct aglit CLI execution for headless mode`);
+        return await this.executeDirectAglitCli(llmOptions);
+      }
+
       const result = await this.executeLLMAction(llmOptions);
+
       console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] executeLLMAction returned, isError=${result.isError}`);
 
       // If the base execution was successful, enhance the result with folder-specific metadata
@@ -332,4 +347,234 @@ ${output}
       throw new Error('Query must be at least 3 characters long');
     }
   }
+
+  /**
+   * Execute aglit CLI directly using the same command that works manually
+   */
+  private async executeDirectAglitCli(options: LLMActionOptions): Promise<CallToolResult> {
+    const { spawn } = require('child_process');
+    const { PathManager } = require('@aglit-ai/types');
+
+    try {
+      const { prompt, timeoutMs = 60000, provider = 'claude', workingDirectory } = options;
+
+      console.log(`🚀 [FileAndFolderAnalysisLLMActionTool] Direct aglit CLI execution`);
+      console.log(`📂 [FileAndFolderAnalysisLLMActionTool] Working directory: ${workingDirectory}`);
+      console.log(`⏰ [FileAndFolderAnalysisLLMActionTool] Timeout: ${timeoutMs}ms`);
+
+      // Get aglit CLI path
+      const aglitCliPath = PathManager.getAglitCliPath();
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+
+      const startTime = Date.now();
+      let stdout = '';
+      let stderr = '';
+      let finished = false;
+
+      return new Promise((resolve) => {
+        // Set up timeout
+        const timeout = setTimeout(() => {
+          if (!finished) {
+            finished = true;
+            console.log(`⏰ [FileAndFolderAnalysisLLMActionTool] Command timed out after ${timeoutMs}ms`);
+            resolve({
+              content: [{
+                type: 'text',
+                text: `**Headless Analysis Timeout**\n\nThe headless analysis timed out after ${timeoutMs}ms. This may be due to:\n- Complex analysis requiring more time\n- Large dataset in the session folder\n- System resource constraints\n\nYou can try:\n- Using a simpler query\n- Running analysis in non-headless mode\n- Increasing the timeout setting`
+              }],
+              isError: true,
+              _meta: {
+                error: 'timeout',
+                duration: Date.now() - startTime,
+                provider,
+                headless: true
+              }
+            });
+          }
+        }, timeoutMs);
+
+        // For headless mode, use stdin to pass the prompt safely
+        let child: any;
+
+        try {
+          // Execute with stdin approach to avoid command line length/interpretation issues
+          child = spawn(nodeExecutable, [
+            aglitCliPath,
+            '-p', provider,
+            '--one-shot', '-',  // Use stdin for prompt
+            '--verbose'
+          ], {
+            cwd: workingDirectory,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: process.env
+          });
+
+          // Write prompt to stdin
+          child.stdin.write(prompt);
+          child.stdin.end();
+
+          console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] Spawned process: ${nodeExecutable} ${aglitCliPath} -p ${provider} --one-shot [stdin] --verbose`);
+
+        } catch (spawnError: any) {
+          console.error(`❌ [FileAndFolderAnalysisLLMActionTool] Error spawning process:`, spawnError);
+          return {
+            content: [{
+              type: 'text',
+              text: `**Process Spawn Error**\n\nCould not start the analysis process: ${spawnError.message}\n\nThis may be due to:\n- Node.js executable issues\n- Aglit CLI not found\n- System permission problems`
+            }],
+            isError: true,
+            _meta: {
+              error: spawnError.message,
+              toolName: 'file_and_folder_analysis_llm_action_tool'
+            }
+          };
+        }
+
+        // Collect output (only if child process was created successfully)
+        if (child) {
+          child.stdout.on('data', (data: any) => {
+            stdout += data.toString();
+          });
+
+          child.stderr.on('data', (data: any) => {
+            stderr += data.toString();
+          });
+
+          // Handle completion
+          child.on('close', (code: any) => {
+          if (!finished) {
+            finished = true;
+            clearTimeout(timeout);
+
+            const duration = Date.now() - startTime;
+            console.log(`✅ [FileAndFolderAnalysisLLMActionTool] Direct execution completed in ${duration}ms with exit code ${code}`);
+
+            if (code === 0 && stdout.trim()) {
+              // Extract the analysis from aglit CLI output
+              const lines = stdout.split('\n');
+              let analysisStart = -1;
+              let analysisEnd = -1;
+
+              // Find the actual Claude analysis output
+              for (let i = 0; i < lines.length; i++) {
+                if (lines[i].includes('✅ [Aglit CLI] Successfully ran claude')) {
+                  analysisStart = i + 1;
+                }
+                if (lines[i].includes('✅ Claude CLI session ended successfully')) {
+                  analysisEnd = i;
+                  break;
+                }
+              }
+
+              let analysisOutput = '';
+              if (analysisStart >= 0 && analysisEnd >= 0) {
+                analysisOutput = lines.slice(analysisStart, analysisEnd).join('\n').trim();
+              } else if (analysisStart >= 0) {
+                analysisOutput = lines.slice(analysisStart).join('\n').trim();
+              } else {
+                // Fallback: use all output if we can't parse it
+                analysisOutput = stdout.trim();
+              }
+
+              if (analysisOutput) {
+                resolve({
+                  content: [{
+                    type: 'text',
+                    text: `**Folder Analysis Results** (${provider.toUpperCase()})\n\n${analysisOutput}\n\n---\n\n*Analysis performed by ${provider.toUpperCase()} via direct Aglit CLI execution in headless mode.*`
+                  }],
+                  isError: false,
+                  _meta: {
+                    provider,
+                    duration,
+                    exitCode: code,
+                    analysisPerformed: true,
+                    headless: true,
+                    sandboxed: true
+                  }
+                });
+              } else {
+                resolve({
+                  content: [{
+                    type: 'text',
+                    text: `**Analysis Completed but No Output**\n\nThe analysis completed successfully but no output was captured.\n\nRaw output:\n\`\`\`\n${stdout}\n\`\`\``
+                  }],
+                  isError: true,
+                  _meta: {
+                    error: 'No analysis output',
+                    rawOutput: stdout,
+                    exitCode: code,
+                    duration
+                  }
+                });
+              }
+            } else {
+              // Error case
+              resolve({
+                content: [{
+                  type: 'text',
+                  text: `**Headless Analysis Failed**\n\n**Exit Code**: ${code}\n**Error Output**: ${stderr || 'No error output'}\n**Standard Output**: ${stdout || 'No output'}\n\nThis may indicate:\n- Issues with the aglit CLI installation\n- Problems with the analysis prompt\n- Environment or permission issues\n\nTry running the analysis in non-headless mode for more detailed debugging.`
+                }],
+                isError: true,
+                _meta: {
+                  error: stderr || `Command failed with exit code ${code}`,
+                  rawOutput: stdout,
+                  exitCode: code,
+                  duration
+                }
+              });
+            }
+          }
+        });
+
+          // Handle process errors
+          child.on('error', (error: any) => {
+            if (!finished) {
+              finished = true;
+              clearTimeout(timeout);
+
+              console.error(`❌ [FileAndFolderAnalysisLLMActionTool] Process error:`, error);
+              resolve({
+                content: [{
+                  type: 'text',
+                  text: `**Process Error**\n\nFailed to start the analysis process: ${error.message}\n\nThis may be due to:\n- Aglit CLI not installed or not in PATH\n- Node.js executable issues\n- System permission problems\n\nPlease ensure the aglit CLI is properly installed and accessible.`
+                }],
+                isError: true,
+                _meta: {
+                  error: error.message,
+                  duration: Date.now() - startTime
+                }
+              });
+            }
+          });
+        } else {
+          // If child process creation failed, resolve immediately with error
+          resolve({
+            content: [{
+              type: 'text',
+              text: `**Process Creation Failed**\n\nFailed to create the analysis process. This may be due to temporary file creation issues.`
+            }],
+            isError: true,
+            _meta: {
+              error: 'Child process creation failed',
+              duration: Date.now() - startTime
+            }
+          });
+        }
+      });
+
+    } catch (error: any) {
+      console.error(`❌ [FileAndFolderAnalysisLLMActionTool] Setup error:`, error);
+      return {
+        content: [{
+          type: 'text',
+          text: `**Setup Error**\n\nFailed to set up the analysis: ${error.message}`
+        }],
+        isError: true,
+        _meta: {
+          error: error.message
+        }
+      };
+    }
+  }
+
 }

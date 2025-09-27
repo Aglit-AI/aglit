@@ -178,62 +178,25 @@ export class PathManager {
 
   /**
    * Get the path to the appropriate Node.js executable
-   * Development: Uses system node (respects .nvmrc/current environment)
-   * Production: Uses bundled Electron's node version for consistency
+   * When in Electron context, uses system node for spawning processes
    */
   static getNodeExecutablePath(): string {
-    const isDevelopment = process.env.NODE_ENV === 'development' || this.findWorkspaceRoot() !== null;
-
-    if (isDevelopment) {
-      // Check if we're running inside Electron
-      const isElectron = process.execPath.includes('Electron');
-
-      if (isElectron) {
-        // If in Electron, try to find the system node using which command
-        try {
-          const { execSync } = require('child_process');
-          const nodePath = execSync('which node', { encoding: 'utf8' }).trim();
-          console.log('🔍 [Path Detection] Development mode (in Electron): Using system Node.js:', nodePath);
-          return nodePath;
-        } catch (error) {
-          console.warn('🔍 [Path Detection] Could not find system node with "which", falling back to "node"');
-          return 'node'; // Fallback to PATH
-        }
+    // Check if we're running inside Electron
+    if (process.execPath.includes('Electron.app')) {
+      // We're in Electron - use system node for spawning since Electron executable can't be used as node
+      try {
+        const { execSync } = require('child_process');
+        const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
+        console.log('🔍 [Path Detection] Electron context: Using system node for spawning:', systemNodePath);
+        return systemNodePath;
+      } catch (error) {
+        console.warn('🔍 [Path Detection] Could not find system node, using "node" from PATH');
+        return 'node';
       }
-
-      // In development, use the current system node (respects nvm, .nvmrc, etc.)
-      console.log('🔍 [Path Detection] Development mode: Using system Node.js:', process.execPath);
-      return process.execPath;
     }
 
-    // In production, try to use bundled Node.js from Electron app
-    const appPath = this.getAppInstallationPath();
-    const isWindows = process.platform === 'win32';
-    const nodeExecutable = isWindows ? 'node.exe' : 'node';
-
-    // Check for bundled Node.js in runtime directory
-    const bundledNodePath = path.join(appPath, 'dist-electron/runtime', nodeExecutable);
-
-    try {
-      const fs = require('fs');
-      if (fs.existsSync(bundledNodePath)) {
-        // Verify it's executable (on Unix-like systems)
-        try {
-          if (!isWindows) {
-            fs.accessSync(bundledNodePath, fs.constants.X_OK);
-          }
-          console.log('🔍 [Path Detection] Production mode: Using bundled Node.js:', bundledNodePath);
-          return bundledNodePath;
-        } catch (accessError: any) {
-          console.warn('🔍 [Path Detection] Bundled Node.js not executable:', accessError.message);
-        }
-      }
-    } catch (error: any) {
-      console.warn('🔍 [Path Detection] Error checking bundled Node.js:', error.message);
-    }
-
-    // Fallback to current Node.js executable
-    console.log('🔍 [Path Detection] Fallback: Using system Node.js:', process.execPath);
+    // Not in Electron - use current process path
+    console.log('🔍 [Path Detection] Using current process node path:', process.execPath);
     return process.execPath;
   }
 

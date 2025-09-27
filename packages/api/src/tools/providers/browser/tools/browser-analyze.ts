@@ -4,6 +4,8 @@ import { TerminalSecurityOptions, TerminalService } from '../../../../services/c
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { BaseTool } from '../../../base-tool';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
+import { promises as fsPromises } from 'fs';
+import * as path from 'path';
 
 export class BrowserAnalyzeTool extends BaseTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
@@ -74,18 +76,62 @@ export class BrowserAnalyzeTool extends BaseTool {
    * Get the session folder path for browser captures with agent isolation
    * Falls back to default when agentId is not provided
    */
-  private async getSessionFolderPath(sessionId: string, agentId?: string): Promise<string> {
-    const effectiveAgentId = agentId || 'default';
-    const sessionPath = await this.storageManager.getBrowserSessionPath(sessionId, effectiveAgentId);
+  private async getSessionFolderPath(sessionId: string, agentId: string): Promise<string> {
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session management');
+    }
+    const sessionPath = await this.storageManager.getBrowserSessionPath(sessionId, agentId);
 
-    console.log(`🔍 [BrowserAnalyzeTool] Using session path for agent '${effectiveAgentId}': ${sessionPath}`);
+    console.log(`🔍 [BrowserAnalyzeTool] Using session path for agent '${agentId}': ${sessionPath}`);
     return sessionPath;
+  }
+
+  /**
+   * Save current browser session logs to disk for analysis
+   */
+  private async saveCurrentSessionLogs(sessionId: string, sessionPath: string): Promise<void> {
+    try {
+      // Get the browser service from the container to access session data
+      const { container } = require('tsyringe');
+      const browserService = container.resolve('BrowserService');
+
+      // Get the current session
+      const session = browserService.getSession(sessionId);
+      if (session) {
+        // Ensure session directory exists
+        await fsPromises.mkdir(sessionPath, { recursive: true });
+
+        // Prepare file paths
+        const networkLogsPath = path.join(sessionPath, 'network-logs.json');
+        const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
+
+        // Write both files in parallel
+        await Promise.all([
+          fsPromises.writeFile(
+            networkLogsPath,
+            JSON.stringify(session.networkLogs, null, 2),
+            'utf-8'
+          ),
+          fsPromises.writeFile(
+            consoleLogsPath,
+            JSON.stringify(session.consoleLogs, null, 2),
+            'utf-8'
+          )
+        ]);
+
+        console.log(`📝 [BrowserAnalyzeTool] Saved ${session.networkLogs.length} network logs and ${session.consoleLogs.length} console logs to ${sessionPath}`);
+      } else {
+        console.log(`⚠️ [BrowserAnalyzeTool] No active session found for ${sessionId}, will check for existing files in ${sessionPath}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserAnalyzeTool] Failed to save session logs:`, error);
+    }
   }
 
   /**
    * Check the status of a previous analysis session by looking at tmux sessions
    */
-  private async checkAnalysisStatus(sessionId: string, query: string, agentId?: string): Promise<CallToolResult> {
+  private async checkAnalysisStatus(sessionId: string, query: string, agentId: string): Promise<CallToolResult> {
     const { exec } = require('child_process');
 
     try {
@@ -306,7 +352,9 @@ Could not check the analysis status. This may be due to:
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     // Get agent ID from context for isolation (define outside try block for catch access)
     const agentId = context?.agentId;
-    const effectiveAgentId = agentId || 'default';
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser analysis tool');
+    }
 
     try {
       this.validateArgs(args);
@@ -315,23 +363,36 @@ Could not check the analysis status. This may be due to:
 
       // If checkStatus is true, check the terminal session status instead of running new analysis
       if (checkStatus) {
-        return await this.checkAnalysisStatus(sessionId, query, context?.agentId);
+        return await this.checkAnalysisStatus(sessionId, query, agentId);
       }
 
       console.log(`🔍 [BrowserAnalyzeTool] Analyzing browser session: ${sessionId} with query: ${query}`);
 
-      // Get session folder path (agent-specific or default)
-      const sessionFolderPath = await this.getSessionFolderPath(sessionId, effectiveAgentId);
+      // Get session folder path (agent-specific)
+      const sessionFolderPath = await this.getSessionFolderPath(sessionId, agentId);
 
-      console.log(`🔍 [BrowserAnalyzeTool] Session path:`, {
+      console.log(`🔍 [BrowserAnalyzeTool] Session details:`, {
+        sessionId,
+        agentId,
         sessionPath: sessionFolderPath
       });
+
+      // Save current session logs to disk before analysis
+      await this.saveCurrentSessionLogs(sessionId, sessionFolderPath);
+
+      // Check what files exist in the session directory
+      try {
+        const files = await fsPromises.readdir(sessionFolderPath);
+        console.log(`📁 [BrowserAnalyzeTool] Files in session directory: ${files.join(', ')}`);
+      } catch (error) {
+        console.log(`📁 [BrowserAnalyzeTool] Session directory does not exist or is empty: ${sessionFolderPath}`);
+      }
 
       // Get LLM provider from terminal profile or use default
       let provider: LLMProvider = 'claude'; // Default fallback
 
       // Try to get terminal profile from agent's security configuration
-      if (context?.agentId) {
+      if (agentId) {
         try {
           // TODO: Get agent's security config containing terminalProfileId
           // For now, we'll need to implement agent service integration
@@ -383,13 +444,13 @@ Could not check the analysis status. This may be due to:
       const securityOptions: TerminalSecurityOptions = {
         allowedDirectories, // Allow access to agent-specific session path
         allowedCommands: [nodeExecutable, aglitCliPath, 'bash', 'sh', 'ls', 'cat', 'grep', 'find', 'head', 'tail', 'wc', 'sort', 'uniq', 'printf', 'echo'], // Use full paths for executables
-        timeoutMs: 30000, // 30 second timeout for analysis
+        timeoutMs: 60000, // 60 second timeout for analysis
         enableNetworking: false, // Always disable networking for security
         workingDirectory: sessionFolderPath // Set working directory to session folder
       };
 
       // Build context description with browser session information as one string
-      const contextDescription = `browser automation session data including screenshots, network request/response logs with complete HTTP data, console logs and JavaScript errors, page interaction history, and session metadata. Network logs contain 1000+ individual files in structured format with complete REQUEST (URL, method, headers, body) and RESPONSE (status, headers, body) sections plus metadata - ideal for reconstructing API calls as CURL commands. Each network request file follows format: REQUEST section with full URL/method/headers/body, RESPONSE section with status/headers/body, and metadata with size/ID. Session ID: ${sessionId}, Agent ID: ${effectiveAgentId}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+      const contextDescription = `browser automation session data including screenshots, network request/response logs with complete HTTP data, console logs and JavaScript errors, page interaction history, and session metadata. Network logs contain 1000+ individual files in structured format with complete REQUEST (URL, method, headers, body) and RESPONSE (status, headers, body) sections plus metadata - ideal for reconstructing API calls as CURL commands. Each network request file follows format: REQUEST section with full URL/method/headers/body, RESPONSE section with status/headers/body, and metadata with size/ID. Session ID: ${sessionId}, Agent ID: ${agentId}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
 
       // Prepare analysis options
       const analysisOptions: FileAndFolderAnalysisOptions = {
@@ -430,7 +491,7 @@ Use browser automation tools to capture data first, then analyze.`
           toolName: 'browser_analyze',
           query: args.query,
           sessionId: args.sessionId,
-          agentId: effectiveAgentId
+          agentId: agentId
         }
       };
     }
