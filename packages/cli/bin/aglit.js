@@ -6,23 +6,22 @@
 const path = require('path');
 const fs = require('fs');
 
-// Try to use bundled Node.js if available, otherwise use system Node.js
+// Use system node when in Electron context for spawning processes
 function getNodeExecutablePath() {
-  const cwd = process.cwd();
-  const bundledNodePath = path.join(cwd, 'dist-electron/runtime', process.platform === 'win32' ? 'node.exe' : 'node');
-
-  try {
-    if (fs.existsSync(bundledNodePath)) {
-      if (process.platform !== 'win32') {
-        fs.accessSync(bundledNodePath, fs.constants.X_OK);
-      }
-      return bundledNodePath;
+  // Check if we're running inside Electron
+  if (process.execPath.includes('Electron.app')) {
+    // We're in Electron - use system node for spawning since Electron executable can't be used as node
+    try {
+      const { execSync } = require('child_process');
+      const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
+      return systemNodePath;
+    } catch (error) {
+      return 'node';
     }
-  } catch (error) {
-    // Fall back to system Node.js
   }
 
-  return process.execPath; // Use current Node.js executable
+  // Not in Electron - use current process path
+  return process.execPath;
 }
 
 // Ensure we're using the correct Node.js version

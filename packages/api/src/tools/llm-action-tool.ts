@@ -110,9 +110,9 @@ export class LLMActionTool {
       console.log(`🔍 [LLMActionTool] Execution mode check: headless=${headless}`);
 
       if (headless) {
-        // Execute in background (current behavior)
-        console.log(`💻 [LLMActionTool] Using headless mode - executing in background`);
-        result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
+        // Execute in background using spawn for better process control
+        console.log(`💻 [LLMActionTool] Using headless mode - executing with spawn`);
+        result = await this.executeWithSpawn(aglitCommand, executionOptions);
       } else {
         console.log(`🖥️ [LLMActionTool] Using visible mode - opening terminal window`);
         // Create a pseudo-terminal to show analysis in real-time
@@ -388,18 +388,120 @@ Please verify the working directory exists and Aglit CLI is properly installed.`
   }
 
   /**
+   * Execute command using spawn for better process control in headless mode
+   */
+  private async executeWithSpawn(command: string, options: TerminalSecurityOptions): Promise<any> {
+    const { spawn } = require('child_process');
+    const { timeoutMs = 60000, workingDirectory } = options;
+
+    console.log(`🚀 [LLMActionTool] Spawning command: ${command}`);
+    console.log(`📂 [LLMActionTool] Working directory: ${workingDirectory}`);
+
+    return new Promise((resolve) => {
+      const startTime = Date.now();
+      let stdout = '';
+      let stderr = '';
+      let finished = false;
+
+      // Set up timeout
+      const timeout = setTimeout(() => {
+        if (!finished) {
+          finished = true;
+          console.log(`⏰ [LLMActionTool] Command timed out after ${timeoutMs}ms`);
+          resolve({
+            output: stdout,
+            error: `Command timed out after ${timeoutMs}ms`,
+            exitCode: 124,
+            duration: Date.now() - startTime
+          });
+        }
+      }, timeoutMs);
+
+      // Execute with bash -c to handle complex commands
+      const child = spawn('bash', ['-c', command], {
+        cwd: workingDirectory,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: process.env
+      });
+
+      // Collect stdout
+      child.stdout.on('data', (data: any) => {
+        stdout += data.toString();
+      });
+
+      // Collect stderr
+      child.stderr.on('data', (data: any) => {
+        stderr += data.toString();
+      });
+
+      // Handle process completion
+      child.on('close', (code: any) => {
+        if (!finished) {
+          finished = true;
+          clearTimeout(timeout);
+
+          const duration = Date.now() - startTime;
+          console.log(`✅ [LLMActionTool] Command completed with exit code ${code} in ${duration}ms`);
+          console.log(`📤 [LLMActionTool] stdout length: ${stdout.length}`);
+          console.log(`📤 [LLMActionTool] stderr length: ${stderr.length}`);
+
+          resolve({
+            output: stdout,
+            error: stderr || undefined,
+            exitCode: code || 0,
+            duration
+          });
+        }
+      });
+
+      // Handle process errors
+      child.on('error', (error: any) => {
+        if (!finished) {
+          finished = true;
+          clearTimeout(timeout);
+
+          console.error(`❌ [LLMActionTool] Process error:`, error);
+          resolve({
+            output: stdout,
+            error: error.message,
+            exitCode: 1,
+            duration: Date.now() - startTime
+          });
+        }
+      });
+    });
+  }
+
+  /**
    * Create the aglit CLI command with escaped prompt
    */
   private createAglitCommand(prompt: string, provider: LLMProvider): string {
-    // Simple approach: escape quotes and pass directly to aglit
-    const escapedPrompt = prompt.replace(/"/g, '\\"');
-
     // Get the aglit CLI path and system node executable from PathManager
     const aglitCliPath = PathManager.getAglitCliPath();
     const nodeExecutable = PathManager.getNodeExecutablePath();
 
-    // Use node to execute the aglit CLI script
-    return `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
+    // For long prompts (>1000 chars), use temporary file to avoid command line length limits
+    if (prompt.length > 1000) {
+      const fs = require('fs');
+      const path = require('path');
+      const crypto = require('crypto');
+
+      // Create unique temp file name
+      const tempFileName = `aglit-prompt-${crypto.randomBytes(8).toString('hex')}.txt`;
+      const tempFilePath = path.join('/tmp', tempFileName);
+
+      // Write prompt to temp file
+      fs.writeFileSync(tempFilePath, prompt, 'utf8');
+
+      console.log(`📄 [LLMActionTool] Using temp file for long prompt: ${tempFilePath}`);
+
+      // Use node to execute aglit CLI with temp file and cleanup after
+      return `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "$(cat '${tempFilePath}')" --verbose && rm '${tempFilePath}'`;
+    } else {
+      // For short prompts, use direct command line approach
+      const escapedPrompt = prompt.replace(/"/g, '\\"');
+      return `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${escapedPrompt}" --verbose`;
+    }
   }
 
   /**

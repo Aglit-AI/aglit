@@ -51,33 +51,19 @@ export class PathManager {
   }
 
   static getNodeExecutablePath(): string {
-    const appPath = this.getAppInstallationPath();
-
-    // Determine expected Node.js executable name based on platform
-    const isWindows = process.platform === 'win32';
-    const nodeExecutable = isWindows ? 'node.exe' : 'node';
-
-    // Check for bundled Node.js in runtime directory
-    const bundledNodePath = path.join(appPath, 'dist-electron/runtime', nodeExecutable);
-
-    try {
-      const fs = require('fs');
-      if (fs.existsSync(bundledNodePath)) {
-        // Verify it's executable (on Unix-like systems)
-        try {
-          if (!isWindows) {
-            fs.accessSync(bundledNodePath, fs.constants.X_OK);
-          }
-          return bundledNodePath;
-        } catch (accessError: any) {
-          // Not executable, fall through
-        }
+    // Check if we're running inside Electron
+    if (process.execPath.includes('Electron.app')) {
+      // We're in Electron - use system node for spawning since Electron executable can't be used as node
+      try {
+        const { execSync } = require('child_process');
+        const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
+        return systemNodePath;
+      } catch (error) {
+        return 'node';
       }
-    } catch (error: any) {
-      // File system error, fall through
     }
 
-    // Fallback to current Node.js executable (absolute path)
+    // Not in Electron - use current process path
     return process.execPath;
   }
 

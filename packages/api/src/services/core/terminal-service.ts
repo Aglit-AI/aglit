@@ -573,10 +573,12 @@ export class TerminalService {
     const { timeoutMs = 30000, workingDirectory } = options;
 
     console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
+    console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);
+    console.log(`⏱️ [TerminalService] Timeout: ${timeoutMs}ms`);
 
     const execOptions: any = {
       timeout: timeoutMs,
-      maxBuffer: 1024 * 1024 // 1MB buffer
+      maxBuffer: 10 * 1024 * 1024 // 10MB buffer (increased for large browser analysis output)
     };
 
     if (workingDirectory) {
@@ -591,6 +593,18 @@ export class TerminalService {
 
       exec(command, execOptions, (error, stdout, stderr) => {
         const duration = Date.now() - startTime;
+
+        console.log(`📊 [TerminalService] Command completed in ${duration}ms`);
+        console.log(`📤 [TerminalService] stdout length: ${stdout ? stdout.length : 0}`);
+        console.log(`📤 [TerminalService] stderr length: ${stderr ? stderr.length : 0}`);
+        console.log(`📤 [TerminalService] error: ${error ? error.message : 'none'}`);
+        console.log(`📤 [TerminalService] exitCode: ${error ? error.code || 1 : 0}`);
+
+        if (stdout && stdout.length > 100) {
+          console.log(`📤 [TerminalService] stdout preview: ${String(stdout).substring(0, 200)}...`);
+        } else {
+          console.log(`📤 [TerminalService] stdout full: ${String(stdout)}`);
+        }
 
         if (error) {
           resolve({

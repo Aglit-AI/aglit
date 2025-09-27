@@ -6,6 +6,7 @@ import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
+import { BrowserProfileService } from '../profile/browser-profile-service';
 
 const execAsync = promisify(exec);
 
@@ -13,7 +14,7 @@ export interface BrowserSecurityOptions {
   allowedOrigins?: string[];
   headless?: boolean;
   timeoutMs?: number;
-  profileMode?: 'existing' | 'dedicated' | 'isolated';
+  browserProfileId?: string;
 }
 
 export interface BrowserSession {
@@ -21,11 +22,12 @@ export interface BrowserSession {
   context: BrowserContext;
   page: Page;
   sessionId: string;
-  profileMode: 'existing' | 'dedicated' | 'isolated';
+  browserProfileId?: string;
   networkLogs: NetworkLogEntry[];
   consoleLogs: ConsoleLogEntry[];
-  agentId?: string;
+  agentId: string;
   createdAt: Date;
+  traceDumpInterval?: NodeJS.Timeout;  // Periodic trace dump timer
 }
 
 export interface NetworkLogEntry {
@@ -66,6 +68,12 @@ export class BrowserService {
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
 
+  // Memory management constants
+  private static readonly MAX_TRACE_FILES = 50;        // Max trace files to keep
+  private static readonly MAX_SCREENSHOT_FILES = 20;   // Max screenshots to keep
+  private static readonly MAX_ACTION_FILES = 100;      // Max action files to keep
+  private static readonly MAX_NETWORK_FILES = 200;     // Max network files to keep
+
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
   private static readonly MAX_CONSOLE_LOGS = 1000;
@@ -75,7 +83,10 @@ export class BrowserService {
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private sessionPorts: Map<string, number> = new Map();
 
-  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') storageManager: FileStorageManager,
+    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService
+  ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
   }
@@ -99,10 +110,12 @@ export class BrowserService {
   /**
    * Get session folder path using StorageManager
    */
-  private getSessionFolderPath(sessionId: string, agentId?: string): string {
-    const effectiveAgentId = agentId || 'default';
+  private getSessionFolderPath(sessionId: string, agentId: string): string {
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session management');
+    }
     const userData = this.storageManager.userDataPath;
-    const baseDir = path.join(userData, 'browser-sessions', effectiveAgentId, sessionId);
+    const baseDir = path.join(userData, 'browser-sessions', agentId, sessionId);
     return baseDir;
   }
 
@@ -161,29 +174,51 @@ export class BrowserService {
   async getOrCreateSession(
     sessionId: string = this.defaultSessionId,
     options: BrowserSecurityOptions = {},
-    agentId?: string
+    agentId: string
   ): Promise<BrowserSession> {
-    const effectiveAgentId = agentId || 'default';
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session management');
+    }
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId}`);
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${effectiveAgentId})`);
+    console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${agentId})`);
 
     const {
       headless = false,
-      profileMode = 'isolated',
+      browserProfileId,
       timeoutMs = 30000
     } = options;
+
+    // Get browser profile configuration
+    let browserProfile = null;
+    let allowedOrigins = options.allowedOrigins;
+
+    if (browserProfileId) {
+      try {
+        browserProfile = await this.browserProfileService.getProfile(browserProfileId);
+        if (browserProfile) {
+          console.log(`🎯 [BrowserService] Using browser profile: ${browserProfile.name} (${browserProfileId})`);
+          await this.browserProfileService.markProfileAsUsed(browserProfileId);
+          // Override allowed origins from profile settings
+          allowedOrigins = browserProfile.settings.securitySettings?.allowedOrigins || allowedOrigins;
+        } else {
+          console.warn(`⚠️ [BrowserService] Browser profile not found: ${browserProfileId}, using default settings`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to load browser profile ${browserProfileId}: ${error}`);
+      }
+    }
 
     // Allocate debugging port
     const debuggingPort = this.getNextDebuggingPort();
     this.sessionPorts.set(sessionId, debuggingPort);
 
-    // Prepare session profile directory
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, effectiveAgentId);
+    // Prepare session profile directory (always isolated for security)
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId);
 
     try {
       const chromePath = this.getChromePath();
@@ -198,30 +233,15 @@ export class BrowserService {
       let context: BrowserContext;
       let page: Page;
 
-      if (profileMode === 'isolated') {
-        // Create isolated browser instance
-        browser = await chromium.launch({
-          executablePath: chromePath,
-          headless: headless,
-          args: commonArgs,
-          timeout: timeoutMs
-        });
-
-        context = await browser.newContext({
-          viewport: { width: 1280, height: 720 }
-        });
-        page = await context.newPage();
-      } else {
-        // Create persistent context
-        context = await chromium.launchPersistentContext(sessionProfilePath, {
-          executablePath: chromePath,
-          headless: headless,
-          args: commonArgs,
-          viewport: { width: 1280, height: 720 },
-          timeout: timeoutMs
-        });
-        page = context.pages()[0] || await context.newPage();
-      }
+      // Always use persistent context for browser profiles (provides better session isolation)
+      context = await chromium.launchPersistentContext(sessionProfilePath, {
+        executablePath: chromePath,
+        headless: headless,
+        args: commonArgs,
+        viewport: { width: 1280, height: 720 },
+        timeout: timeoutMs
+      });
+      page = context.pages()[0] || await context.newPage();
 
       // Create session object
       const session: BrowserSession = {
@@ -229,10 +249,10 @@ export class BrowserService {
         context,
         page,
         sessionId,
-        profileMode,
+        browserProfileId,
         networkLogs: [],
         consoleLogs: [],
-        agentId: effectiveAgentId,
+        agentId: agentId,
         createdAt: new Date()
       };
 
@@ -242,6 +262,12 @@ export class BrowserService {
       // Set up logging
       await this.setupNetworkLogging(session);
       await this.setupConsoleLogging(session);
+
+      // Start native Playwright tracing for comprehensive interaction capture
+      await this.setupNativeTracing(session);
+
+      // Start periodic trace dumps for real-time analysis
+      await this.startPeriodicTraceDumps(session);
 
       // Set up domain blocking if configured
       if (options.allowedOrigins) {
@@ -265,7 +291,7 @@ export class BrowserService {
     sessionId: string,
     url: string,
     options: BrowserSecurityOptions = {},
-    agentId?: string
+    agentId: string
   ): Promise<BrowserNavigationResult> {
     try {
       const session = await this.getOrCreateSession(sessionId, options, agentId);
@@ -292,6 +318,9 @@ export class BrowserService {
 
       // Save basic page data including screenshot
       await this.saveBasicPageMetadata(session, sessionPath, url);
+
+      // Save network logs and console logs to disk
+      await this.saveSessionLogs(session, sessionPath);
 
       console.log(`✅ [BrowserService] Navigation completed: ${title}`);
 
@@ -345,9 +374,407 @@ export class BrowserService {
   }
 
   /**
+   * Save final trace data when session closes (stops tracing)
+   */
+  async saveTraceData(sessionId: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const traceDataPath = path.join(sessionPath, 'trace-data');
+
+      // Ensure trace-data directory structure exists
+      await fs.promises.mkdir(traceDataPath, { recursive: true });
+      await fs.promises.mkdir(path.join(traceDataPath, 'actions'), { recursive: true });
+      await fs.promises.mkdir(path.join(traceDataPath, 'network'), { recursive: true });
+      await fs.promises.mkdir(path.join(traceDataPath, 'screenshots'), { recursive: true });
+      await fs.promises.mkdir(path.join(traceDataPath, 'dom-snapshots'), { recursive: true });
+
+      // Stop tracing and save final trace file
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+      const tempTracePath = path.join(traceDataPath, `trace-${timestamp}.zip`);
+
+      await session.context.tracing.stop({ path: tempTracePath });
+
+      // Extract trace data from zip and organize into folder structure
+      await this.extractTraceZip(tempTracePath, traceDataPath);
+
+      console.log(`🎬 [BrowserService] Final trace data saved and extracted: ${tempTracePath}`);
+      return traceDataPath;
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save trace data:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Take a trace snapshot without stopping tracing (for intermediate saves)
+   */
+  async takeTraceSnapshot(sessionId: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      console.warn(`⚠️ [BrowserService] Session not found for trace snapshot: ${sessionId}`);
+      return null;
+    }
+
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const traceDataPath = path.join(sessionPath, 'trace-data');
+
+      // Ensure trace-data directory exists
+      await fs.promises.mkdir(traceDataPath, { recursive: true });
+
+      // Take a snapshot without stopping tracing
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+      const snapshotPath = path.join(traceDataPath, `snapshot-${timestamp}.zip`);
+
+      // Use chunk() to get a partial trace without stopping
+      await session.context.tracing.stop({ path: snapshotPath });
+
+      // Extract the trace data into organized folders
+      await this.extractTraceZip(snapshotPath, traceDataPath);
+
+      // Restart tracing immediately to continue recording
+      await session.context.tracing.start({
+        screenshots: true,
+        snapshots: true,
+        sources: true,
+        title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`
+      });
+
+      console.log(`📸 [BrowserService] Trace snapshot taken and extracted: ${snapshotPath}`);
+      return snapshotPath;
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to take trace snapshot:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Extract Playwright trace zip file into organized folder structure
+   */
+  private async extractTraceZip(zipPath: string, targetDir: string): Promise<void> {
+    try {
+      const AdmZip = require('adm-zip');
+      const zip = new AdmZip(zipPath);
+
+      // Create timestamp for this extraction
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+
+      // Extract all files to a temporary directory first
+      const tempExtractDir = path.join(targetDir, `temp-${timestamp}`);
+      zip.extractAllTo(tempExtractDir, true);
+
+      console.log(`📂 [BrowserService] Extracted trace to temp dir: ${tempExtractDir}`);
+
+      // List what we extracted to debug
+      try {
+        const extractedFiles = await fs.promises.readdir(tempExtractDir);
+        console.log(`📂 [BrowserService] Extracted files:`, extractedFiles);
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Could not list extracted files:`, error);
+      }
+
+      // Organize extracted files into proper structure
+      await this.organizeTraceFiles(tempExtractDir, targetDir, timestamp);
+
+      // Clean up temporary directory
+      await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
+
+      console.log(`📂 [BrowserService] Trace data extracted and organized`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to extract trace zip:`, error);
+    }
+  }
+
+  /**
+   * Organize extracted trace files into LLM-friendly folder structure
+   */
+  private async organizeTraceFiles(sourceDir: string, targetDir: string, timestamp: string): Promise<void> {
+    try {
+      // First, let's see what files we have in the extracted directory
+      const allFiles = await fs.promises.readdir(sourceDir);
+      console.log(`📂 [BrowserService] All extracted files:`, allFiles);
+
+      // Look for trace.json or other common Playwright trace files
+      const traceJsonPath = path.join(sourceDir, 'trace.json');
+      const traceNetworkPath = path.join(sourceDir, 'trace.network');
+
+      if (await this.fileExists(traceJsonPath)) {
+        console.log(`📂 [BrowserService] Found trace.json, parsing...`);
+        const traceData = JSON.parse(await fs.promises.readFile(traceJsonPath, 'utf-8'));
+        console.log(`📂 [BrowserService] Trace data keys:`, Object.keys(traceData));
+
+        // Extract actions from trace data
+        if (traceData.actions) {
+          console.log(`📂 [BrowserService] Found ${traceData.actions.length} actions`);
+          await this.extractActions(traceData.actions, targetDir, timestamp);
+        }
+
+        // Extract network data
+        if (traceData.network) {
+          console.log(`📂 [BrowserService] Found ${traceData.network.length} network entries`);
+          await this.extractNetworkData(traceData.network, targetDir, timestamp);
+        }
+      } else {
+        console.log(`📂 [BrowserService] No trace.json found, checking for other formats...`);
+      }
+
+      // Always try to copy screenshots and resources regardless of trace.json
+      await this.organizeScreenshots(sourceDir, targetDir, timestamp);
+      await this.organizeDomSnapshots(sourceDir, targetDir, timestamp);
+      await this.organizeResources(sourceDir, targetDir, timestamp);
+
+      // Apply memory management limits
+      await this.cleanupOldTraceFiles(targetDir);
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to organize trace files:`, error);
+    }
+  }
+
+  /**
+   * Extract and save action data from trace
+   */
+  private async extractActions(actions: any[], targetDir: string, timestamp: string): Promise<void> {
+    const actionsDir = path.join(targetDir, 'actions');
+    await fs.promises.mkdir(actionsDir, { recursive: true });
+
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      const actionFile = path.join(actionsDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${action.type || 'unknown'}.json`);
+      await fs.promises.writeFile(actionFile, JSON.stringify(action, null, 2), 'utf-8');
+    }
+  }
+
+  /**
+   * Extract and save network data from trace
+   */
+  private async extractNetworkData(network: any[], targetDir: string, timestamp: string): Promise<void> {
+    const networkDir = path.join(targetDir, 'network');
+    await fs.promises.mkdir(networkDir, { recursive: true });
+
+    for (let i = 0; i < network.length; i++) {
+      const request = network[i];
+      const networkFile = path.join(networkDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${request.method || 'unknown'}.json`);
+      await fs.promises.writeFile(networkFile, JSON.stringify(request, null, 2), 'utf-8');
+    }
+  }
+
+  /**
+   * Organize screenshot files
+   */
+  private async organizeScreenshots(sourceDir: string, targetDir: string, timestamp: string): Promise<void> {
+    const screenshotsDir = path.join(targetDir, 'screenshots');
+    await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+    try {
+      const files = await fs.promises.readdir(sourceDir);
+      const screenshots = files.filter(file =>
+        file.endsWith('.png') ||
+        file.endsWith('.jpg') ||
+        file.endsWith('.jpeg') ||
+        file.includes('screenshot') ||
+        file.includes('snapshot')
+      );
+
+      console.log(`📸 [BrowserService] Found ${screenshots.length} screenshots:`, screenshots);
+
+      for (let i = 0; i < screenshots.length; i++) {
+        const screenshot = screenshots[i];
+        const sourcePath = path.join(sourceDir, screenshot);
+        const targetPath = path.join(screenshotsDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${screenshot}`);
+        await fs.promises.copyFile(sourcePath, targetPath);
+        console.log(`📸 [BrowserService] Copied screenshot: ${screenshot} → ${path.basename(targetPath)}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to organize screenshots:`, error);
+    }
+  }
+
+  /**
+   * Organize DOM snapshot files
+   */
+  private async organizeDomSnapshots(sourceDir: string, targetDir: string, timestamp: string): Promise<void> {
+    const snapshotsDir = path.join(targetDir, 'dom-snapshots');
+    await fs.promises.mkdir(snapshotsDir, { recursive: true });
+
+    try {
+      const files = await fs.promises.readdir(sourceDir);
+      const htmlFiles = files.filter(file => file.endsWith('.html'));
+
+      for (let i = 0; i < htmlFiles.length; i++) {
+        const htmlFile = htmlFiles[i];
+        const sourcePath = path.join(sourceDir, htmlFile);
+        const targetPath = path.join(snapshotsDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${htmlFile}`);
+        await fs.promises.copyFile(sourcePath, targetPath);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to organize DOM snapshots:`, error);
+    }
+  }
+
+  /**
+   * Organize other resource files (CSS, JS, etc.)
+   */
+  private async organizeResources(sourceDir: string, targetDir: string, timestamp: string): Promise<void> {
+    const resourcesDir = path.join(targetDir, 'resources');
+    await fs.promises.mkdir(resourcesDir, { recursive: true });
+
+    try {
+      const files = await fs.promises.readdir(sourceDir);
+      const resources = files.filter(file =>
+        file.endsWith('.css') ||
+        file.endsWith('.js') ||
+        file.endsWith('.json') ||
+        file.endsWith('.xml') ||
+        file.endsWith('.txt') ||
+        (file.includes('resource') && !file.endsWith('.zip'))
+      );
+
+      console.log(`📦 [BrowserService] Found ${resources.length} resources:`, resources);
+
+      for (let i = 0; i < resources.length; i++) {
+        const resource = resources[i];
+        const sourcePath = path.join(sourceDir, resource);
+
+        try {
+          // Check if source is a regular file before copying
+          const stat = await fs.promises.stat(sourcePath);
+          if (stat.isFile()) {
+            const targetPath = path.join(resourcesDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${resource}`);
+            await fs.promises.copyFile(sourcePath, targetPath);
+            console.log(`📦 [BrowserService] Copied resource: ${resource} → ${path.basename(targetPath)}`);
+          } else if (stat.isSocket()) {
+            console.log(`📦 [BrowserService] Skipping socket file: ${resource}`);
+          } else if (stat.isDirectory()) {
+            console.log(`📦 [BrowserService] Skipping directory: ${resource}`);
+          } else {
+            console.log(`📦 [BrowserService] Skipping non-regular file: ${resource}`);
+          }
+        } catch (error) {
+          console.warn(`⚠️ [BrowserService] Failed to copy resource ${resource}:`, error);
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to organize resources:`, error);
+    }
+  }
+
+  /**
+   * Clean up old trace files to manage memory usage
+   */
+  private async cleanupOldTraceFiles(targetDir: string): Promise<void> {
+    try {
+      // Clean up old ZIP files
+      const zipFiles = await this.getFilesByPattern(targetDir, /\.(zip)$/);
+      if (zipFiles.length > BrowserService.MAX_TRACE_FILES) {
+        const filesToDelete = zipFiles
+          .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
+          .slice(0, zipFiles.length - BrowserService.MAX_TRACE_FILES);
+
+        for (const file of filesToDelete) {
+          await fs.promises.unlink(file.path);
+          console.log(`🗑️ [BrowserService] Cleaned up old trace file: ${path.basename(file.path)}`);
+        }
+      }
+
+      // Clean up old screenshots
+      const screenshotsDir = path.join(targetDir, 'screenshots');
+      if (await this.fileExists(screenshotsDir)) {
+        const screenshots = await this.getFilesByPattern(screenshotsDir, /\.(png|jpg|jpeg)$/);
+        if (screenshots.length > BrowserService.MAX_SCREENSHOT_FILES) {
+          const filesToDelete = screenshots
+            .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
+            .slice(0, screenshots.length - BrowserService.MAX_SCREENSHOT_FILES);
+
+          for (const file of filesToDelete) {
+            await fs.promises.unlink(file.path);
+            console.log(`🗑️ [BrowserService] Cleaned up old screenshot: ${path.basename(file.path)}`);
+          }
+        }
+      }
+
+      // Clean up old action files
+      const actionsDir = path.join(targetDir, 'actions');
+      if (await this.fileExists(actionsDir)) {
+        const actionFiles = await this.getFilesByPattern(actionsDir, /\.json$/);
+        if (actionFiles.length > BrowserService.MAX_ACTION_FILES) {
+          const filesToDelete = actionFiles
+            .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
+            .slice(0, actionFiles.length - BrowserService.MAX_ACTION_FILES);
+
+          for (const file of filesToDelete) {
+            await fs.promises.unlink(file.path);
+            console.log(`🗑️ [BrowserService] Cleaned up old action file: ${path.basename(file.path)}`);
+          }
+        }
+      }
+
+      // Clean up old network files
+      const networkDir = path.join(targetDir, 'network');
+      if (await this.fileExists(networkDir)) {
+        const networkFiles = await this.getFilesByPattern(networkDir, /\.json$/);
+        if (networkFiles.length > BrowserService.MAX_NETWORK_FILES) {
+          const filesToDelete = networkFiles
+            .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
+            .slice(0, networkFiles.length - BrowserService.MAX_NETWORK_FILES);
+
+          for (const file of filesToDelete) {
+            await fs.promises.unlink(file.path);
+            console.log(`🗑️ [BrowserService] Cleaned up old network file: ${path.basename(file.path)}`);
+          }
+        }
+      }
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to cleanup old trace files:`, error);
+    }
+  }
+
+  /**
+   * Get files matching a pattern with their modification times
+   */
+  private async getFilesByPattern(dir: string, pattern: RegExp): Promise<{path: string, mtime: Date}[]> {
+    try {
+      const files = await fs.promises.readdir(dir);
+      const matchedFiles = [];
+
+      for (const file of files) {
+        if (pattern.test(file)) {
+          const filePath = path.join(dir, file);
+          const stats = await fs.promises.stat(filePath);
+          matchedFiles.push({ path: filePath, mtime: stats.mtime });
+        }
+      }
+
+      return matchedFiles;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  /**
+   * Check if file exists
+   */
+  private async fileExists(filePath: string): Promise<boolean> {
+    try {
+      await fs.promises.access(filePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Create capture folder with timestamp and URL info
    */
-  private async createCaptureFolder(sessionId: string, url: string, agentId?: string): Promise<string> {
+  private async createCaptureFolder(sessionId: string, url: string, agentId: string): Promise<string> {
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const captureNumber = this.getCaptureNumber(sessionPath);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
@@ -740,11 +1167,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Prepare session profile directory
    */
-  private async prepareSessionProfile(sessionId: string, profileMode: string, agentId?: string): Promise<string> {
-    const effectiveAgentId = agentId || 'default';
-    const baseDir = path.join(os.tmpdir(), 'browser-sessions', effectiveAgentId, sessionId);
+  private async prepareSessionProfile(sessionId: string, agentId: string): Promise<string> {
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session management');
+    }
+    const baseDir = path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId);
 
-    const sessionProfilePath = path.join(baseDir, `${profileMode}-profile`);
+    const sessionProfilePath = path.join(baseDir, 'profile');
     await fs.promises.mkdir(sessionProfilePath, { recursive: true });
     return sessionProfilePath;
   }
@@ -820,6 +1249,186 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
+   * Set up native Playwright tracing for comprehensive interaction capture
+   */
+  private async setupNativeTracing(session: BrowserSession): Promise<void> {
+    try {
+      // Start comprehensive tracing
+      await session.context.tracing.start({
+        screenshots: true,    // Screenshot at each action
+        snapshots: true,      // DOM state at each step
+        sources: true,        // Include source code context
+        title: `Session-${session.sessionId}-Agent-${session.agentId}`
+      });
+
+      console.log(`🎬 [BrowserService] Native tracing started for session: ${session.sessionId}`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to start native tracing:`, error);
+    }
+  }
+
+  /**
+   * Start periodic trace dumps every 5 seconds for real-time analysis
+   */
+  private async startPeriodicTraceDumps(session: BrowserSession): Promise<void> {
+    try {
+      const DUMP_INTERVAL_MS = 5000; // 5 seconds
+
+      // Clear any existing interval
+      if (session.traceDumpInterval) {
+        clearInterval(session.traceDumpInterval);
+      }
+
+      // Start periodic dumps
+      session.traceDumpInterval = setInterval(async () => {
+        try {
+          console.log(`⏰ [BrowserService] Taking periodic trace dump for session: ${session.sessionId}`);
+          await this.takePeriodicTraceDump(session.sessionId);
+        } catch (error) {
+          console.warn(`⚠️ [BrowserService] Periodic trace dump failed:`, error);
+        }
+      }, DUMP_INTERVAL_MS);
+
+      console.log(`⏰ [BrowserService] Periodic trace dumps started for session: ${session.sessionId} (every ${DUMP_INTERVAL_MS}ms)`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to start periodic trace dumps:`, error);
+    }
+  }
+
+  /**
+   * Take a periodic trace dump (similar to snapshot but optimized for real-time use)
+   */
+  private async takePeriodicTraceDump(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return; // Session might have been closed
+    }
+
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const traceDataPath = path.join(sessionPath, 'trace-data');
+
+      // Ensure trace-data directory exists
+      await fs.promises.mkdir(traceDataPath, { recursive: true });
+
+      // Take a snapshot without stopping tracing
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+      const dumpPath = path.join(traceDataPath, `periodic-${timestamp}.zip`);
+
+      // Take an explicit screenshot first (before stopping tracing)
+      const screenshotPath = await this.capturePeriodicScreenshot(sessionId, timestamp);
+
+      // Use chunk-based tracing to avoid stop/restart flickering
+      // Instead of stopping/starting, create a trace chunk that doesn't interrupt ongoing tracing
+      try {
+        await session.context.tracing.stopChunk({ path: dumpPath });
+
+        // Extract the trace data immediately
+        await this.extractTraceZip(dumpPath, traceDataPath);
+
+        // Start a new chunk to continue recording without interruption
+        await session.context.tracing.startChunk({
+          title: `Session-${session.sessionId}-Agent-${session.agentId}-Periodic-${timestamp}`
+        });
+      } catch (chunkError) {
+        // Fallback to stop/start if chunk method fails
+        console.log(`📝 [BrowserService] Chunk method failed, using fallback stop/start:`, chunkError);
+
+        await session.context.tracing.stop({ path: dumpPath });
+        await this.extractTraceZip(dumpPath, traceDataPath);
+
+        await session.context.tracing.start({
+          screenshots: true,
+          snapshots: true,
+          sources: true,
+          title: `Session-${session.sessionId}-Agent-${session.agentId}-Periodic-${timestamp}`
+        });
+      }
+
+      // Save current network and console logs with screenshot info for immediate analysis
+      await this.saveCurrentSessionLogs(session, screenshotPath);
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Periodic trace dump failed for ${sessionId}:`, error);
+    }
+  }
+
+  /**
+   * Capture a screenshot during periodic dumps
+   */
+  private async capturePeriodicScreenshot(sessionId: string, timestamp: string): Promise<string | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return null;
+    }
+
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const screenshotsDir = path.join(sessionPath, 'trace-data', 'screenshots');
+      await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+      const screenshotName = `periodic-${timestamp}.png`;
+      const screenshotPath = path.join(screenshotsDir, screenshotName);
+
+      // Capture screenshot
+      await session.page.screenshot({
+        path: screenshotPath,
+        fullPage: false,  // Viewport only for faster capture
+        type: 'png'
+      });
+
+      console.log(`📸 [BrowserService] Periodic screenshot captured: ${screenshotName}`);
+      return screenshotPath;
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to capture periodic screenshot:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Save current session logs immediately (for periodic dumps)
+   */
+  private async saveCurrentSessionLogs(session: BrowserSession, latestScreenshotPath?: string | null): Promise<void> {
+    try {
+      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
+
+      // Prepare file paths
+      const networkLogsPath = path.join(sessionPath, 'network-logs.json');
+      const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
+      const metadataPath = path.join(sessionPath, 'page-metadata.json');
+
+      // Get current page metadata
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const metadata = {
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        title,
+        url: currentUrl,
+        timestamp: new Date().toISOString(),
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length,
+        // Add screenshot hints for LLM
+        latestScreenshot: latestScreenshotPath ? path.basename(latestScreenshotPath) : null,
+        screenshotHint: latestScreenshotPath ?
+          `The most recent screenshot is '${path.basename(latestScreenshotPath)}' in the trace-data/screenshots/ folder. This shows the current state of the page as of ${new Date().toISOString()}.` :
+          null
+      };
+
+      // Write all files in parallel
+      await Promise.all([
+        fs.promises.writeFile(networkLogsPath, JSON.stringify(session.networkLogs, null, 2), 'utf-8'),
+        fs.promises.writeFile(consoleLogsPath, JSON.stringify(session.consoleLogs, null, 2), 'utf-8'),
+        fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8')
+      ]);
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save current session logs:`, error);
+    }
+  }
+
+  /**
    * Set up network blocking based on allowed origins
    */
   private async setupNetworkBlocking(session: BrowserSession, allowedOrigins: string[]): Promise<void> {
@@ -863,7 +1472,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       .map(session => ({
         sessionId: session.sessionId,
         agentId: session.agentId,
-        profileMode: session.profileMode,
+        browserProfileId: session.browserProfileId,
         createdAt: session.createdAt,
         currentUrl: session.page.url(),
         networkRequests: session.networkLogs.length,
@@ -885,6 +1494,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      // Clear periodic trace dump timer
+      if (session.traceDumpInterval) {
+        clearInterval(session.traceDumpInterval);
+        session.traceDumpInterval = undefined;
+      }
+
+      // Save final trace data before closing context
+      await this.saveTraceData(sessionId);
+
       if (session.browser) {
         await session.browser.close();
       } else {
@@ -1111,6 +1729,34 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
+    }
+  }
+
+  /**
+   * Save network logs and console logs to disk for browser analysis
+   */
+  private async saveSessionLogs(session: BrowserSession, sessionPath: string): Promise<void> {
+    try {
+      // Save network logs
+      const networkLogsPath = path.join(sessionPath, 'network-logs.json');
+      await fs.promises.writeFile(
+        networkLogsPath,
+        JSON.stringify(session.networkLogs, null, 2),
+        'utf-8'
+      );
+
+      // Save console logs
+      const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
+      await fs.promises.writeFile(
+        consoleLogsPath,
+        JSON.stringify(session.consoleLogs, null, 2),
+        'utf-8'
+      );
+
+      console.log(`📝 [BrowserService] Saved ${session.networkLogs.length} network logs and ${session.consoleLogs.length} console logs to ${sessionPath}`);
+      console.log(`📝 [BrowserService] Session details: sessionId=${session.sessionId}, agentId=${session.agentId}`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save session logs:`, error);
     }
   }
 
@@ -1347,7 +1993,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
-      profileMode: session.profileMode,
+      browserProfileId: session.browserProfileId,
       createdAt: session.createdAt,
       networkRequests: session.networkLogs.length,
       consoleLogs: session.consoleLogs.length,
