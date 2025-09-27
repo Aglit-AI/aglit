@@ -55,11 +55,6 @@ export class TypeTool {
           description: 'Milliseconds to wait after typing (for form validation)',
           default: 1000
         },
-        captureAfter: {
-          type: 'boolean',
-          description: 'Whether to capture page data after typing',
-          default: false
-        }
       },
       required: ['sessionId', 'text']
     };
@@ -112,17 +107,19 @@ export class TypeTool {
       console.log(`🔍 [Type] Extracting page overview after typing`);
       const pageOverview = await this.browserService.extractPageOverview(args.sessionId);
 
-      let capturePath: string | undefined;
-
-      // Capture full page data if requested
-      if (args.captureAfter) {
-        console.log(`📄 [Type] Capturing page data after typing`);
-        capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
-      }
+      // Always capture full page data after typing
+      console.log(`📄 [Type] Capturing page data after typing`);
+      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
 
       const sessionStats = this.browserService.getSessionStats(args.sessionId);
 
       console.log(`✅ [Type] Typing completed: "${args.text}"`);
+
+      // Save session logs to disk for analysis
+      await this.saveSessionLogs(session, args.agentId);
+
+      // Take trace snapshot after typing
+      await this.browserService.takeTraceSnapshot(args.sessionId);
 
       // Format special keys if any were pressed
       const specialKeysText = typeResult.specialKeys && typeResult.specialKeys.length > 0
@@ -150,12 +147,12 @@ export class TypeTool {
 **Current URL**: ${typeResult.currentUrl}
 ${overviewText}
 
-${args.captureAfter ? `**Page Data Captured**:
+**Page Data Captured**:
 - HTML content saved
 - Network requests: ${sessionStats?.networkRequests || 0}
 - Console logs: ${sessionStats?.consoleLogs || 0}
 
-**Capture Location**: \`${capturePath}\`` : ''}
+**Capture Location**: \`${capturePath}\`
 
 The text has been entered. Use \`click\` to submit forms or interact with buttons, or continue with more \`type\` actions.`
         }],
@@ -178,6 +175,67 @@ The text has been entered. Use \`click\` to submit forms or interact with button
         }],
         isError: true
       };
+    }
+  }
+
+  /**
+   * Save session logs to disk for analysis
+   */
+  private async saveSessionLogs(session: any, agentId: string): Promise<void> {
+    try {
+      if (!agentId) {
+        console.warn(`⚠️ [Type] No agentId provided, skipping log save`);
+        return;
+      }
+
+      // Get session folder path
+      const { container } = require('tsyringe');
+      const storageManager = container.resolve('StorageManager');
+      const sessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
+
+      // Ensure directory exists
+      await require('fs').promises.mkdir(sessionPath, { recursive: true });
+
+      // Prepare file paths
+      const networkLogsPath = require('path').join(sessionPath, 'network-logs.json');
+      const consoleLogsPath = require('path').join(sessionPath, 'console-logs.json');
+      const metadataPath = require('path').join(sessionPath, 'page-metadata.json');
+
+      // Get page metadata
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const metadata = {
+        sessionId: session.sessionId,
+        agentId: agentId,
+        title,
+        url: currentUrl,
+        timestamp: new Date().toISOString(),
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length
+      };
+
+      // Write all files in parallel
+      await Promise.all([
+        require('fs').promises.writeFile(
+          networkLogsPath,
+          JSON.stringify(session.networkLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          consoleLogsPath,
+          JSON.stringify(session.consoleLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          metadataPath,
+          JSON.stringify(metadata, null, 2),
+          'utf-8'
+        )
+      ]);
+
+      console.log(`📝 [Type] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${sessionPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [Type] Failed to save session logs:`, error);
     }
   }
 }

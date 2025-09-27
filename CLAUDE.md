@@ -180,7 +180,6 @@ packages/
 ├── types/         # Shared TypeScript definitions
 ├── shared-ui/     # Reusable UI components
 ├── cli/           # Command-line tools
-└── subdomain-verifier/ # Cloudflare Worker for domain verification
 ```
 
 ## Development Workflow

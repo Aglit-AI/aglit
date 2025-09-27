@@ -105,6 +105,28 @@ export function useUpdateAgent() {
   });
 }
 
+// Hook to delete an agent with cache invalidation
+export function useDeleteAgent() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (agentId: string): Promise<void> => {
+      await api.call({
+        method: 'DELETE',
+        path: '/agents/:agentId',
+        params: { agentId }
+      });
+    },
+    onSuccess: (_, agentId) => {
+      // Remove the specific agent from cache
+      queryClient.removeQueries({ queryKey: agentKeys.detail(agentId) });
+
+      // Invalidate the agent list to trigger a refetch
+      queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+    },
+  });
+}
+
 // Simple hook to get a single agent by ID
 export function useGetAgent(agentId: string) {
   return useQuery({

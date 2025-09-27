@@ -205,9 +205,9 @@ export function ToolTestModal({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-5xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-5xl w-full h-[90vh] overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+        <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
           <div>
             <h2 className="text-xl font-semibold">Test Tool</h2>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{tool.name}</p>
@@ -218,18 +218,82 @@ export function ToolTestModal({
         </div>
 
         {/* Content Area - 2 columns with 1/3 and 2/3 split */}
-        <TabContent className="flex-1 overflow-hidden">
-          <div className="grid grid-cols-3 h-full min-h-0">
+        <TabContent className="flex-1 overflow-hidden min-h-0">
+          <div className="grid grid-cols-3 h-full">
             {/* Left side: Profile Selection and Parameters (1/3 width) */}
-            <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 flex flex-col min-h-0">
-              <div className="overflow-y-auto flex-1 min-h-0">
+            <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 overflow-y-scroll">
+              <div className="h-full">
                 <div className="p-6 space-y-6">
+                  {/* Parameters */}
+                  <div>
+                    <h3 className="font-semibold mb-3">Parameters</h3>
+                    <div className="space-y-3">
+                      {tool.inputSchema?.properties ? (
+                        Object.entries(tool.inputSchema.properties).map(
+                          ([key, schema]: [string, any]) => (
+                            <div key={key} className="space-y-1">
+                              {schema.type === 'boolean' ? (
+                                <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={parameters[key] ?? false}
+                                    onChange={e => updateParameter(key, e.target.checked)}
+                                    className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
+                                  />
+                                  {key}
+                                  {tool.inputSchema?.required?.includes(key) && (
+                                    <span className="text-red-500 ml-1">*</span>
+                                  )}
+                                </label>
+                              ) : (
+                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                  {key}
+                                  {tool.inputSchema?.required?.includes(key) && (
+                                    <span className="text-red-500 ml-1">*</span>
+                                  )}
+                                </label>
+                              )}
+                              <div className="relative">
+                                {schema.type !== 'boolean' && (
+                                  <input
+                                    type={schema.type === 'number' ? 'number' : 'text'}
+                                    value={parameters[key] ?? ''}
+                                    onChange={e =>
+                                      updateParameter(
+                                        key,
+                                        schema.type === 'number' ? Number(e.target.value) : e.target.value
+                                      )
+                                    }
+                                    placeholder={schema.description || `Enter ${key}`}
+                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                  />
+                                )}
+                                {/* Show variable substitution preview if value contains variables */}
+                                {typeof parameters[key] === 'string' &&
+                                  hasVariables(parameters[key]) && (
+                                    <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
+                                      <span className="font-medium">Preview:</span>{' '}
+                                      {substituteVariables(parameters[key])}
+                                    </div>
+                                  )}
+                              </div>
+                              {schema.description && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
+                              )}
+                            </div>
+                          )
+                        )
+                      ) : (
+                        <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Security */}
-                  {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
-                    <div>
-                      <h3 className="font-semibold mb-3">Security</h3>
-                      <div className="space-y-4">
-                        {isToolBrowserRelated(tool) && (
+                  <div>
+                    <h3 className="font-semibold mb-3">Security</h3>
+                    <div className="space-y-4">
+                      {isToolBrowserRelated(tool) && (
                           <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                               <Globe size={16} className="inline mr-1" />
@@ -256,12 +320,11 @@ export function ToolTestModal({
                           </div>
                         )}
 
-                        {isToolTerminalRelated(tool) && (
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                              <Terminal size={16} className="inline mr-1" />
-                              Terminal Profile
-                            </label>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                            <Terminal size={16} className="inline mr-1" />
+                            Terminal Profile
+                          </label>
                             <select
                               value={selectedTerminalProfile}
                               onChange={(e) => setSelectedTerminalProfile(e.target.value)}
@@ -280,8 +343,7 @@ export function ToolTestModal({
                                 {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
                               </p>
                             )}
-                          </div>
-                        )}
+                        </div>
 
                         {loadingProfiles && (
                           <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
@@ -290,69 +352,6 @@ export function ToolTestModal({
                           </div>
                         )}
                       </div>
-                    </div>
-                  )}
-
-                  {/* Parameters */}
-                  <div>
-                    <h3 className="font-semibold mb-3">Parameters</h3>
-                    <div className="space-y-3">
-                      {tool.inputSchema?.properties ? (
-                        Object.entries(tool.inputSchema.properties).map(
-                          ([key, schema]: [string, any]) => (
-                            <div key={key} className="space-y-1">
-                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                                {key}
-                                {tool.inputSchema?.required?.includes(key) && (
-                                  <span className="text-red-500 ml-1">*</span>
-                                )}
-                              </label>
-                              <div className="relative">
-                                {schema.type === 'boolean' ? (
-                                  <div className="flex items-center">
-                                    <input
-                                      type="checkbox"
-                                      checked={parameters[key] ?? false}
-                                      onChange={e => updateParameter(key, e.target.checked)}
-                                      className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                                    />
-                                    <span className="ml-2 text-sm text-gray-600 dark:text-gray-400">
-                                      {schema.description || `Enable ${key}`}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <input
-                                    type={schema.type === 'number' ? 'number' : 'text'}
-                                    value={parameters[key] ?? ''}
-                                    onChange={e =>
-                                      updateParameter(
-                                        key,
-                                        schema.type === 'number' ? Number(e.target.value) : e.target.value
-                                      )
-                                    }
-                                    placeholder={schema.description || `Enter ${key}`}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                  />
-                                )}
-                                {/* Show variable substitution preview if value contains variables */}
-                                {typeof parameters[key] === 'string' &&
-                                  hasVariables(parameters[key]) && (
-                                    <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
-                                      <span className="font-medium">Preview:</span>{' '}
-                                      {substituteVariables(parameters[key])}
-                                    </div>
-                                  )}
-                              </div>
-                              {schema.description && schema.type !== 'boolean' && (
-                                <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
-                              )}
-                            </div>
-                          )
-                        )
-                      ) : (
-                        <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>
-                      )}
-                    </div>
                   </div>
                 </div>
               </div>

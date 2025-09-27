@@ -48,11 +48,6 @@ export class ClickTool {
           description: 'Milliseconds to wait after clicking (for page changes)',
           default: 1000
         },
-        captureAfter: {
-          type: 'boolean',
-          description: 'Whether to capture full page data after clicking',
-          default: false
-        }
       },
       required: ['sessionId', 'x', 'y']
     };
@@ -102,17 +97,19 @@ export class ClickTool {
       console.log(`🔍 [Click] Extracting page overview after click`);
       const pageOverview = await this.browserService.extractPageOverview(args.sessionId);
 
-      let capturePath: string | undefined;
-
-      // Capture full page data if requested
-      if (args.captureAfter) {
-        console.log(`📄 [Click] Capturing page data after click`);
-        capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
-      }
+      // Always capture full page data after click
+      console.log(`📄 [Click] Capturing page data after click`);
+      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
 
       const sessionStats = this.browserService.getSessionStats(args.sessionId);
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
+
+      // Save session logs to disk for analysis
+      await this.saveSessionLogs(session, args.agentId);
+
+      // Take trace snapshot after click
+      await this.browserService.takeTraceSnapshot(args.sessionId);
 
       // Format results
       const clickedCoordinatesText = `**Clicked at Coordinates**: (${args.x}, ${args.y})`;
@@ -170,6 +167,67 @@ The page has been updated after the click. Look at the screenshot to see the res
         }],
         isError: true
       };
+    }
+  }
+
+  /**
+   * Save session logs to disk for analysis
+   */
+  private async saveSessionLogs(session: any, agentId: string): Promise<void> {
+    try {
+      if (!agentId) {
+        console.warn(`⚠️ [Click] No agentId provided, skipping log save`);
+        return;
+      }
+
+      // Get session folder path
+      const { container } = require('tsyringe');
+      const storageManager = container.resolve('StorageManager');
+      const sessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
+
+      // Ensure directory exists
+      await require('fs').promises.mkdir(sessionPath, { recursive: true });
+
+      // Prepare file paths
+      const networkLogsPath = require('path').join(sessionPath, 'network-logs.json');
+      const consoleLogsPath = require('path').join(sessionPath, 'console-logs.json');
+      const metadataPath = require('path').join(sessionPath, 'page-metadata.json');
+
+      // Get page metadata
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
+      const metadata = {
+        sessionId: session.sessionId,
+        agentId: agentId,
+        title,
+        url: currentUrl,
+        timestamp: new Date().toISOString(),
+        networkRequestsCount: session.networkLogs.length,
+        consoleLogsCount: session.consoleLogs.length
+      };
+
+      // Write all files in parallel
+      await Promise.all([
+        require('fs').promises.writeFile(
+          networkLogsPath,
+          JSON.stringify(session.networkLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          consoleLogsPath,
+          JSON.stringify(session.consoleLogs, null, 2),
+          'utf-8'
+        ),
+        require('fs').promises.writeFile(
+          metadataPath,
+          JSON.stringify(metadata, null, 2),
+          'utf-8'
+        )
+      ]);
+
+      console.log(`📝 [Click] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${sessionPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [Click] Failed to save session logs:`, error);
     }
   }
 }
