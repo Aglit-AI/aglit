@@ -51,7 +51,7 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResponse = await api.call({ method: 'GET', path: '/browser-profiles/' });
+        const browserResponse = await api.call<{ profiles: any[] }>({ method: 'GET', path: '/browser-profiles/' });
         setBrowserProfiles(browserResponse.profiles || []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
@@ -118,7 +118,7 @@ export function AgentSecurity({
             </div>
             <GradientButton
               onClick={loadProfiles}
-              variant="light"
+              variant="primary-light"
               size="sm"
             >
               Retry

@@ -1,6 +1,6 @@
 import React from 'react';
 
-interface GradientButtonProps {
+interface GradientButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children: React.ReactNode;
   onClick?: () => void;
   variant?: 'primary' | 'primary-light' | 'secondary';
@@ -16,6 +16,7 @@ export function GradientButton({
   size = 'md',
   className = '',
   disabled = false,
+  ...props
 }: GradientButtonProps) {
   const baseClasses =
     'inline-flex items-center gap-2 rounded-lg font-medium transition-all duration-300 transform hover:scale-105';
@@ -40,6 +41,7 @@ export function GradientButton({
       onClick={disabled ? undefined : onClick}
       disabled={disabled}
       className={`${baseClasses} ${variantClasses[variant]} ${sizeClasses[size]} ${disabledClasses} ${className}`}
+      {...props}
     >
       {children}
     </button>

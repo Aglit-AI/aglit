@@ -7,11 +7,9 @@ import fetch from 'node-fetch';
 import api from '../../hooks/api';
 
 // Mock the API for testing
-jest.mock('../../services/api', () => ({
-  api: {
-    createChat: jest.fn(),
-    addMessage: jest.fn(),
-  },
+jest.mock('../../hooks/api', () => ({
+  createChat: jest.fn(),
+  addMessage: jest.fn(),
 }));
 
 const mockApi = api as jest.Mocked<typeof api>;

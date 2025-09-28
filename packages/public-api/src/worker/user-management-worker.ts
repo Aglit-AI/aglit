@@ -99,6 +99,7 @@ app.post('/create-with-oauth', async (c) => {
     let googleUserInfo;
     let accessToken: string | undefined;
     let refreshToken: string | undefined;
+    let expiresIn: number | undefined;
 
     // Support both secure (authorization code) and legacy (access token) flows
     if (authorizationCode && redirectUri) {
@@ -128,9 +129,11 @@ app.post('/create-with-oauth', async (c) => {
       googleUserInfo = tokenResult.userInfo;
       accessToken = tokenResult.accessToken; // Store for return to desktop app
       refreshToken = tokenResult.refreshToken; // Store refresh token for desktop app
+      expiresIn = tokenResult.expiresIn; // Store token expiry for desktop app
       console.log('✅ [Hono] Using secure OAuth flow with authorization code', {
         hasAccessToken: !!tokenResult.accessToken,
-        hasRefreshToken: !!tokenResult.refreshToken
+        hasRefreshToken: !!tokenResult.refreshToken,
+        expiresIn: expiresIn
       });
     } else if (googleAccessToken) {
       // Legacy flow: Direct access token verification
@@ -177,7 +180,8 @@ app.post('/create-with-oauth', async (c) => {
       sessionId: '', // Not using sessions
       message: 'User authenticated successfully',
       accessToken, // Include access token for desktop app
-      refreshToken // Include refresh token for automatic refresh
+      refreshToken, // Include refresh token for automatic refresh
+      expiresIn // Include token expiry for accurate session management
     };
 
     return c.json(response, 201);

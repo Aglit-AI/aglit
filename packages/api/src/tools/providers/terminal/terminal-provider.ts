@@ -8,7 +8,6 @@ import { inject, injectable } from 'tsyringe';
 import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
-import { TerminalSessionManager } from './terminal-session-manager';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { AnalyzeTerminalHistoryTool } from './tools/analyze-terminal-history';
@@ -21,7 +20,6 @@ export class TerminalProvider implements ToolProvider {
   name = 'terminal-provider';
   requiresAuth = false;
 
-  private sessionManager: TerminalSessionManager;
   private backgroundManager: BackgroundExecutionManager;
   private terminalService: TerminalService;
   private tools: Map<string, any> = new Map();
@@ -30,7 +28,6 @@ export class TerminalProvider implements ToolProvider {
     @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
     @inject('TerminalService') terminalService: TerminalService
   ) {
-    this.sessionManager = new TerminalSessionManager(this.terminalProfileService);
     this.terminalService = terminalService;
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 120000, // 2 minutes default for terminal commands
@@ -106,8 +103,8 @@ export class TerminalProvider implements ToolProvider {
 
       // Handle close_all_terminal_sessions specially
       if (toolName === 'close_all_terminal_sessions') {
-        const sessionIds = Array.from(this.sessionManager.sessions.keys());
-        await this.sessionManager.closeAllSessions();
+        const sessionIds = this.terminalService.listSessions().map(s => s.sessionId);
+        await this.terminalService.closeAllSessions();
         return {
           content: [{
             type: 'text',
@@ -129,7 +126,7 @@ export class TerminalProvider implements ToolProvider {
       // Check if should run in background
       if (executionOptions.run_in_background) {
         const executeFunction = async () => {
-          return await tool.execute(this.sessionManager, toolArgs, context);
+          return await tool.execute(this.terminalService, toolArgs, context);
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -158,7 +155,7 @@ export class TerminalProvider implements ToolProvider {
       }
 
       // Synchronous execution
-      return await tool.execute(this.sessionManager, toolArgs, context);
+      return await tool.execute(this.terminalService, toolArgs, context);
 
     } catch (error: any) {
       console.error(`❌ [TerminalProvider] Error in ${toolName}:`, error);
@@ -195,7 +192,7 @@ export class TerminalProvider implements ToolProvider {
   }
 
   async cleanup() {
-    await this.sessionManager.closeAllSessions();
+    await this.terminalService.closeAllSessions();
     this.backgroundManager.shutdown();
   }
 
@@ -246,10 +243,10 @@ export class TerminalProvider implements ToolProvider {
   }
 
   /**
-   * Get session manager for external access
+   * Get terminal service for external access
    */
-  public getSessionManager(): TerminalSessionManager {
-    return this.sessionManager;
+  public getTerminalService(): TerminalService {
+    return this.terminalService;
   }
 
   // Setup system implementation
@@ -342,7 +339,7 @@ export class TerminalProvider implements ToolProvider {
   async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
     try {
       // Terminal tools work locally, so we check basic shell access
-      const activeSessions = this.sessionManager.sessions.size;
+      const activeSessions = this.terminalService.listSessions().length;
 
       // Test basic shell functionality
       let shellAvailable = false;
@@ -361,7 +358,7 @@ export class TerminalProvider implements ToolProvider {
           activeSessions,
           shellType: process.platform === 'win32' ? 'cmd/PowerShell' : 'bash/zsh',
           platform: process.platform,
-          availableTerminalApps: this.sessionManager.getAvailableApps()
+          availableTerminalApps: ['terminal', 'iterm2', 'system']
         }
       };
     } catch (error) {
@@ -462,7 +459,7 @@ export class TerminalProvider implements ToolProvider {
   async resetSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Clean up all terminal sessions
-      await this.sessionManager.closeAllSessions();
+      await this.terminalService.closeAllSessions();
 
       const status = await this.checkSetupStatus(context);
 

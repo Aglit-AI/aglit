@@ -86,7 +86,7 @@ export interface LegacyTokenData {
  * Helper functions for OAuth storage operations
  */
 export class OAuthStorageHelper {
-  static readonly STORAGE_KEY = 'oauth-unified';
+  static readonly STORAGE_KEY = 'oauth';
   static readonly CURRENT_VERSION = '1.0.0';
 
   /**
@@ -191,17 +191,17 @@ export class OAuthStorageHelper {
   }
 
   /**
-   * Clean up expired sessions
+   * Clean up sessions - ONLY removes sessions marked as inactive (not time-based)
+   * Time-based expiry is handled by refresh token validation
    */
   static cleanupExpiredSessions(storage: UnifiedOAuthStorage): UnifiedOAuthStorage {
-    const now = new Date();
     const activeSessions: Record<string, UserOAuthSession> = {};
     const updatedIndex: Record<string, string> = {};
 
     for (const [sessionId, session] of Object.entries(storage.userSessions)) {
-      const sessionExpiry = new Date(session.session.expiresAt);
-
-      if (sessionExpiry > now && session.session.isActive) {
+      // Only remove sessions that are explicitly marked as inactive
+      // Don't use time-based expiry - let refresh token validation handle that
+      if (session.session.isActive) {
         activeSessions[sessionId] = session;
         updatedIndex[session.user.email] = sessionId;
       }

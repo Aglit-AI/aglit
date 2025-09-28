@@ -54,8 +54,8 @@ export class UserOAuthRouter {
     // Load unified OAuth storage on startup
     this.loadUnifiedStorage();
 
-    // Set up periodic cleanup of expired sessions (every 15 minutes)
-    setInterval(() => this.cleanupExpiredSessions(), 15 * 60 * 1000);
+    // Disable automatic periodic cleanup - only cleanup when refresh tokens are confirmed invalid
+    // setInterval(() => this.cleanupExpiredSessions(), 2 * 60 * 60 * 1000);
   }
 
   /**
@@ -74,11 +74,8 @@ export class UserOAuthRouter {
         storage = OAuthStorageHelper.createEmptyStorage();
       }
 
-      // Clean up expired sessions
-      this.unifiedStorage = OAuthStorageHelper.cleanupExpiredSessions(storage);
-
-      // Save cleaned storage
-      await this.persistUnifiedStorage();
+      // Skip automatic cleanup on startup - only cleanup when refresh tokens fail
+      this.unifiedStorage = storage;
 
       console.log(`✅ [UserOAuth] Loaded unified storage with ${this.unifiedStorage.metadata.activeSessionCount} active sessions`);
     } catch (error) {
@@ -142,18 +139,35 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Clean up expired user sessions
+   * Clean up expired user sessions (conservative approach)
    */
   private async cleanupExpiredSessions() {
     if (!this.unifiedStorage) return;
 
+    const now = new Date();
     const originalCount = this.unifiedStorage.metadata.activeSessionCount;
+
+    // Log current sessions before cleanup for debugging
+    console.log('🧹 [UserOAuth] Starting session cleanup check:', {
+      totalSessions: originalCount,
+      currentTime: now.toISOString(),
+      sessions: Object.entries(this.unifiedStorage.userSessions).map(([id, session]) => ({
+        sessionId: id.substring(0, 5) + '...',
+        userEmail: session.user.email,
+        isActive: session.session.isActive,
+        expiresAt: session.session.expiresAt,
+        hoursUntilExpiry: Math.round((new Date(session.session.expiresAt).getTime() - now.getTime()) / (1000 * 60 * 60))
+      }))
+    });
+
     this.unifiedStorage = OAuthStorageHelper.cleanupExpiredSessions(this.unifiedStorage);
     const newCount = this.unifiedStorage.metadata.activeSessionCount;
 
     if (originalCount !== newCount) {
-      console.log(`🧹 [UserOAuth] Cleaned up ${originalCount - newCount} expired sessions`);
+      console.log(`🧹 [UserOAuth] Cleaned up ${originalCount - newCount} expired sessions (${newCount} remaining)`);
       await this.persistUnifiedStorage();
+    } else {
+      console.log('🧹 [UserOAuth] No expired sessions found during cleanup');
     }
   }
 
@@ -167,7 +181,12 @@ export class UserOAuthRouter {
 
     // If session expires within 5 minutes, try to refresh
     if (tokenExpiry <= fiveMinutesFromNow && session.tokens.refreshToken) {
-      console.log('🔄 [UserOAuth] Session expiring soon, attempting refresh...');
+      console.log('🔄 [UserOAuth] Session expiring soon, attempting refresh...', {
+        tokenExpiry: tokenExpiry.toISOString(),
+        timeUntilExpiry: Math.floor((tokenExpiry.getTime() - now.getTime()) / 1000 / 60) + ' minutes',
+        hasRefreshToken: !!session.tokens.refreshToken,
+        userEmail: session.user.email
+      });
 
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
@@ -184,6 +203,18 @@ export class UserOAuthRouter {
 
         if (refreshResponse.ok) {
           const tokenData = await refreshResponse.json();
+
+          console.log('✅ [UserOAuth] Token refresh response received', {
+            hasAccessToken: !!tokenData.accessToken,
+            hasRefreshToken: !!tokenData.refreshToken,
+            expiresIn: tokenData.expiresIn
+          });
+
+          // Validate the response contains required fields
+          if (!tokenData.accessToken) {
+            console.error('❌ [UserOAuth] Refresh response missing access token:', tokenData);
+            throw new Error('Invalid refresh response: missing access token');
+          }
 
           // Update session with new token and extended expiry
           const updatedSession: UserOAuthSession = {
@@ -206,13 +237,52 @@ export class UserOAuthRouter {
             await this.persistUnifiedStorage();
           }
 
-          console.log('✅ [UserOAuth] Session refreshed successfully');
+          console.log('✅ [UserOAuth] Session refreshed successfully for user:', session.user.email);
           return updatedSession;
         } else {
-          console.error('❌ [UserOAuth] Token refresh failed:', await refreshResponse.text());
+          const errorText = await refreshResponse.text();
+          console.error('❌ [UserOAuth] Token refresh failed:', {
+            status: refreshResponse.status,
+            statusText: refreshResponse.statusText,
+            error: errorText,
+            userEmail: session.user.email
+          });
+
+          // If refresh fails with 401, the refresh token is definitely invalid
+          if (refreshResponse.status === 401) {
+            console.warn('⚠️ [UserOAuth] Refresh token is invalid (401), marking session for cleanup');
+
+            // Mark session as inactive and trigger cleanup for this specific session
+            const expiredSession: UserOAuthSession = {
+              ...session,
+              session: {
+                ...session.session,
+                isActive: false,
+                lastActivity: now.toISOString(),
+              },
+            };
+
+            if (this.unifiedStorage) {
+              this.unifiedStorage = OAuthStorageHelper.removeSession(this.unifiedStorage, session.sessionId);
+              await this.persistUnifiedStorage();
+              console.log('🗑️ [UserOAuth] Removed session with invalid refresh token:', session.user.email);
+            }
+
+            return expiredSession;
+          } else {
+            // For other errors (network, server issues), keep the session alive
+            console.warn('⚠️ [UserOAuth] Temporary refresh failure, keeping session alive:', {
+              status: refreshResponse.status,
+              userEmail: session.user.email
+            });
+          }
         }
       } catch (error) {
-        console.error('❌ [UserOAuth] Token refresh error:', error);
+        console.error('❌ [UserOAuth] Token refresh network error:', {
+          error: error instanceof Error ? error.message : String(error),
+          userEmail: session.user.email
+        });
+        // Don't mark session as inactive on network errors - these are temporary
       }
     }
 
@@ -379,7 +449,15 @@ export class UserOAuthRouter {
         const sessionId = Math.random().toString(36).substring(7);
         const now = new Date();
         const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
-        const tokenExpiry = new Date(now.getTime() + 60 * 60 * 1000); // 1 hour for tokens
+
+        // Use actual token expiry from Cloudflare Worker response, not a fixed 1-hour from now
+        const tokenExpiresIn = workerData.expiresIn || 3600; // Default to 3600 seconds if not provided
+        const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+
+        console.log('🔐 [UserOAuth] Token expiry details:', {
+          expiresInSeconds: tokenExpiresIn,
+          expiresAt: tokenExpiry.toISOString()
+        });
 
         const userSession: UserOAuthSession = {
           sessionId,
@@ -471,17 +549,23 @@ export class UserOAuthRouter {
         return res.status(401).json({ error: 'Not authenticated' });
       }
 
-      // Check if session is expired
-      const now = new Date();
-      const sessionExpiry = new Date(userSession.session.expiresAt);
-      if (sessionExpiry <= now || !userSession.session.isActive) {
-        console.log('🔐 [UserOAuth] Session expired, removing from storage');
-        if (this.unifiedStorage) {
-          this.unifiedStorage = OAuthStorageHelper.removeSession(this.unifiedStorage, userSession.sessionId);
-          await this.persistUnifiedStorage();
-        }
+      // Only check if session is explicitly marked as inactive (from failed refresh token validation)
+      // Don't remove sessions based on time alone - let refresh token validation decide
+      if (!userSession.session.isActive) {
+        console.log('🔐 [UserOAuth] Session marked as inactive (refresh token was invalid)');
         return res.status(401).json({ error: 'Session expired' });
       }
+
+      // Log session status for debugging
+      const now = new Date();
+      const sessionExpiry = new Date(userSession.session.expiresAt);
+      const tokenExpiry = new Date(userSession.tokens.expiresAt);
+      console.log('🔐 [UserOAuth] Session status check:', {
+        userEmail: userSession.user.email,
+        sessionExpiresIn: Math.round((sessionExpiry.getTime() - now.getTime()) / (1000 * 60 * 60)) + ' hours',
+        tokenExpiresIn: Math.round((tokenExpiry.getTime() - now.getTime()) / (1000 * 60)) + ' minutes',
+        hasRefreshToken: !!userSession.tokens.refreshToken
+      });
 
       // Check if session needs refresh and attempt it
       try {

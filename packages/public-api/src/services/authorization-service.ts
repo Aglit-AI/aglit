@@ -77,6 +77,7 @@ export class AuthorizationService {
       const tokenData = await tokenResponse.json() as any;
       const accessToken = tokenData.access_token as string;
       const refreshToken = tokenData.refresh_token as string | undefined; // Capture refresh token
+      const expiresIn = tokenData.expires_in as number; // Capture token expiry (usually 3600 seconds)
 
       if (!accessToken) {
         console.error('No access token received from Google');
@@ -92,10 +93,11 @@ export class AuthorizationService {
 
       console.log('✅ [AuthService] Successfully exchanged code for tokens and user info', {
         hasAccessToken: !!accessToken,
-        hasRefreshToken: !!refreshToken
+        hasRefreshToken: !!refreshToken,
+        expiresIn
       });
 
-      return { accessToken, refreshToken, userInfo };
+      return { accessToken, refreshToken, expiresIn, userInfo };
     } catch (error) {
       console.error('Error exchanging authorization code:', error);
       return null;

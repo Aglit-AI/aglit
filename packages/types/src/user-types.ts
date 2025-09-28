@@ -65,4 +65,5 @@ export interface CreateUserWithOAuthResponse {
   message: string;
   accessToken?: string; // Optional for backward compatibility
   refreshToken?: string; // Optional refresh token for automatic token refresh
+  expiresIn?: number; // Token expiry in seconds from Google OAuth response
 }

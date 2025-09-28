@@ -107,7 +107,7 @@ export function AgentToolSelection({
 
   // Get unique categories and generate dynamic badges
   const { categories, categoryBadges } = useMemo(() => {
-    const toolCategories = Array.from(new Set(tools.map(t => t.category).filter(Boolean)));
+    const toolCategories = Array.from(new Set(tools.map(t => t.category).filter((cat): cat is string => Boolean(cat))));
 
     // Create category groups
     const allCategories = new Set(toolCategories);
@@ -131,10 +131,10 @@ export function AgentToolSelection({
 
     // Separate priority and remaining categories
     const priorityCategories = PRIORITY_CATEGORIES.filter(
-      cat => cat === 'selected' || cat === 'all' || visibleCategories.includes(cat)
+      cat => cat === 'selected' || cat === 'all' || visibleCategories.includes(cat as string)
     );
     const remainingCategories = visibleCategories
-      .filter(cat => !PRIORITY_CATEGORIES.includes(cat))
+      .filter(cat => !PRIORITY_CATEGORIES.includes(cat as any))
       .sort();
 
     const sortedCategories = ['all', ...visibleCategories.sort()];
@@ -142,14 +142,14 @@ export function AgentToolSelection({
     // Generate badges with priority order and counts
     const badges = [
       ...priorityCategories.map(cat => ({
-        id: cat,
-        name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
-        count: categoryCounts[cat] || 0,
+        id: cat as string,
+        name: CATEGORY_NAMES[cat as string] || (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
+        count: categoryCounts[cat as string] || 0,
       })),
       ...remainingCategories.map(cat => ({
-        id: cat,
-        name: CATEGORY_NAMES[cat] || cat.charAt(0).toUpperCase() + cat.slice(1),
-        count: categoryCounts[cat] || 0,
+        id: cat as string,
+        name: CATEGORY_NAMES[cat as string] || (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
+        count: categoryCounts[cat as string] || 0,
       })),
     ];
 

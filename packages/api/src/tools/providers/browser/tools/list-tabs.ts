@@ -1,0 +1,115 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
+import { BrowserService } from '../../../../services/core/browser-service';
+
+/**
+ * List Tabs tool - displays all open tabs in a browser session
+ */
+@injectable()
+export class ListTabsTool {
+  constructor(
+    @inject('BrowserService') private browserService: BrowserService
+  ) {}
+
+  get id(): string {
+    return 'list_tabs';
+  }
+
+  get name(): string {
+    return 'list_tabs';
+  }
+
+  get description(): string {
+    return 'List all open tabs in a browser session with their titles, URLs, and active status. Shows which tab is currently active for interaction.';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: {
+          type: 'string',
+          description: 'Browser session ID to list tabs for'
+        }
+      },
+      required: ['sessionId']
+    };
+  }
+
+  validateArgs(args: any): void {
+    if (!args.sessionId) {
+      throw new Error('sessionId parameter is required');
+    }
+  }
+
+  async execute(args: any, context?: any): Promise<CallToolResult> {
+    try {
+      const tabs = await this.browserService.getAllPages(args.sessionId);
+
+      if (tabs.length === 0) {
+        return {
+          content: [{
+            type: 'text',
+            text: `📋 **No Tabs Found**
+
+Session: ${args.sessionId}
+
+No tabs are currently open in this browser session.`
+          }],
+          isError: false,
+          _meta: {
+            sessionId: args.sessionId,
+            action: 'list',
+            tabs: [],
+            totalTabs: 0,
+            activeTabIndex: -1
+          }
+        };
+      }
+
+      const activeTabIndex = tabs.findIndex(tab => tab.isActive);
+
+      // Format tabs list with clear indicators
+      const tabsList = tabs.map(tab => {
+        const activeIndicator = tab.isActive ? '👉 **ACTIVE**' : '   ';
+        const title = tab.title || 'Untitled';
+        const url = tab.url || 'about:blank';
+
+        // Truncate long titles and URLs for readability
+        const truncatedTitle = title.length > 50 ? title.substring(0, 47) + '...' : title;
+        const truncatedUrl = url.length > 60 ? url.substring(0, 57) + '...' : url;
+
+        return `**${tab.index}**: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
+      }).join('\n\n');
+
+      return {
+        content: [{
+          type: 'text',
+          text: `📋 **Browser Tabs** (Session: ${args.sessionId})
+
+**Total Tabs**: ${tabs.length}
+**Active Tab**: ${activeTabIndex >= 0 ? activeTabIndex : 'None'}
+
+${tabsList}
+
+**Next Steps**:
+- Use \`switch_tab\` with tabIndex to switch to a different tab
+- Use \`open_tab\` to create a new tab
+- Use \`close_tab\` with tabIndex to close a specific tab
+
+👉 = Currently active tab where actions like \`click\` and \`type\` will be performed`
+        }],
+        isError: false,
+        _meta: {
+          sessionId: args.sessionId,
+          action: 'list',
+          tabs,
+          totalTabs: tabs.length,
+          activeTabIndex
+        }
+      };
+    } catch (error) {
+      throw new Error(`Failed to list tabs: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+}

@@ -1,17 +1,22 @@
 import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
+import { inject, injectable } from 'tsyringe';
+import { BrowserService } from '../../../../services/core/browser-service';
 import { FileStorageManager } from '../../../../services/core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { BaseTool } from '../../../base-tool';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
 
+@injectable()
 export class BrowserAnalyzeTool extends BaseTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
   private storageManager: FileStorageManager;
 
-  constructor() {
+  constructor(
+    @inject('BrowserService') private browserService: BrowserService
+  ) {
     super();
     this.storageManager = new FileStorageManager();
     // Create TerminalService for the base analysis tool
@@ -28,7 +33,7 @@ export class BrowserAnalyzeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Analyze all captured browser session data including screenshots, network logs with complete request/response data, console logs, and session files. Network logs individual files with complete HTTP request/response data including headers, bodies, and metadata - perfect for reconstructing API calls as CURL commands or fiding where to click on page. Provide a query to get intelligent analysis of the browser automation session contents. Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
+    return 'Analyze browser session data with organized structure: CURRENT PAGE data in session root (network-requests/ folder with individual HTTP files, console-logs.json, page-metadata.json, screenshot.png) for quick analysis, plus HISTORICAL PAGES in history/ folder. Network-requests/ contains individual HTTP files with complete request/response data, perfect for LLM analysis and reconstructing API calls as CURL commands. Console logs remain as single manageable JSON files. Provide a query to get intelligent analysis of the session data. Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
   }
 
   get category(): string {
@@ -69,8 +74,8 @@ export class BrowserAnalyzeTool extends BaseTool {
   }
 
   /**
-   * Get the session folder path for browser captures with agent isolation
-   * Falls back to default when agentId is not provided
+   * Get the session folder path for browser analysis
+   * Works with existing session structure containing JSON files and trace data
    */
   private async getSessionFolderPath(sessionId: string, agentId: string): Promise<string> {
     if (!agentId) {
@@ -371,21 +376,57 @@ Could not check the analysis status. This may be due to:
       // Get session folder path (agent-specific)
       const sessionFolderPath = await this.getSessionFolderPath(sessionId, agentId);
 
-      console.log(`🔍 [BrowserAnalyzeTool] Session details:`, {
+      console.log(`🔍 [BrowserAnalyzeTool] Analysis details:`, {
         sessionId,
         agentId,
         sessionPath: sessionFolderPath
       });
 
-      // Save current session logs to disk before analysis
-      await this.saveCurrentSessionLogs(sessionId, sessionFolderPath);
+      // Trigger analysis trace dump to ensure session data is available
+      console.log(`🔄 [BrowserAnalyzeTool] Triggering analysis trace dump for session: ${sessionId}`);
+      try {
+        await this.browserService.triggerAnalysisTraceDump(sessionId);
+        console.log(`✅ [BrowserAnalyzeTool] Analysis trace dump completed for session: ${sessionId}`);
+      } catch (dumpError) {
+        console.warn(`⚠️ [BrowserAnalyzeTool] Trace dump failed, continuing with existing data:`, dumpError);
+        // Continue anyway - might be analyzing existing session data
+      }
 
       // Check what files exist in the session directory
       try {
         const files = await fsPromises.readdir(sessionFolderPath);
-        console.log(`📁 [BrowserAnalyzeTool] Files in session directory: ${files.join(', ')}`);
+        console.log(`📁 [BrowserAnalyzeTool] Session files: ${files.join(', ')}`);
+
+        if (files.length === 0) {
+          return {
+            content: [{
+              type: 'text',
+              text: `**No Session Data Found**\n\nNo files found in session '${sessionId}'. \n\n**Possible reasons:**\n- No browser automation has been performed yet\n- Session data hasn't been captured properly\n- Wrong session ID provided\n\n**Next steps:**\n- Use browser automation tools to navigate and capture data first\n- Verify the session ID is correct`
+            }],
+            isError: true,
+            _meta: {
+              toolName: 'browser_analyze',
+              sessionId,
+              agentId,
+              error: 'No session data found'
+            }
+          };
+        }
       } catch (error) {
-        console.log(`📁 [BrowserAnalyzeTool] Session directory does not exist or is empty: ${sessionFolderPath}`);
+        console.log(`📁 [BrowserAnalyzeTool] Session directory does not exist: ${sessionFolderPath}`);
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Directory Not Found**\n\nNo session directory found for session '${sessionId}'. \n\n**Error:** ${error instanceof Error ? error.message : 'Unknown error'}\n\n**Expected path:** ${sessionFolderPath}\n\n**Next steps:**\n- Use browser automation tools to navigate and capture data first\n- Verify the session ID and agent ID are correct`
+          }],
+          isError: true,
+          _meta: {
+            toolName: 'browser_analyze',
+            sessionId,
+            agentId,
+            error: 'Session directory not found'
+          }
+        };
       }
 
       // Get LLM provider from terminal profile or use default
@@ -415,23 +456,19 @@ Could not check the analysis status. This may be due to:
         }
       }
 
-      // Build security options for sandboxed execution - allow access to agent-specific session path
+      // Build security options for sandboxed execution - allow access to session folder
       const allowedDirectories = [sessionFolderPath];
 
-      // Also allow access to captures directories to handle symlinks
+      // Handle symlinks if any directories are symlinks
       const fs = require('fs');
-      const path = require('path');
-      const capturesPath = path.join(sessionFolderPath, 'captures');
-      if (fs.existsSync(capturesPath)) {
-        // If it's a symlink, resolve and add the target
-        const stat = fs.lstatSync(capturesPath);
+      if (fs.existsSync(sessionFolderPath)) {
+        const stat = fs.lstatSync(sessionFolderPath);
         if (stat.isSymbolicLink()) {
-          const targetPath = fs.readlinkSync(capturesPath);
-          const resolvedPath = path.resolve(path.dirname(capturesPath), targetPath);
+          const targetPath = fs.readlinkSync(sessionFolderPath);
+          const resolvedPath = path.resolve(path.dirname(sessionFolderPath), targetPath);
           allowedDirectories.push(resolvedPath);
           console.log(`🔍 [BrowserAnalyzeTool] Added symlink target to allowed directories: ${resolvedPath}`);
         }
-        allowedDirectories.push(capturesPath);
       }
 
       // Import PathManager to get correct executable paths
@@ -442,17 +479,32 @@ Could not check the analysis status. This may be due to:
       console.log(`🔍 [BrowserAnalyzeTool] Using node: ${nodeExecutable}, aglit: ${aglitCliPath}`);
 
       const securityOptions: TerminalSecurityOptions = {
-        allowedDirectories, // Allow access to agent-specific session path
+        allowedDirectories, // Allow access to session folder
         allowedCommands: [nodeExecutable, aglitCliPath, 'bash', 'sh', 'ls', 'cat', 'grep', 'find', 'head', 'tail', 'wc', 'sort', 'uniq', 'printf', 'echo'], // Use full paths for executables
         timeoutMs: 60000, // 60 second timeout for analysis
         enableNetworking: false, // Always disable networking for security
         workingDirectory: sessionFolderPath // Set working directory to session folder
       };
 
-      // Build context description with browser session information as one string
-      const contextDescription = `browser automation session data including screenshots, network request/response logs with complete HTTP data, console logs and JavaScript errors, page interaction history, and session metadata. Network logs contain 1000+ individual files in structured format with complete REQUEST (URL, method, headers, body) and RESPONSE (status, headers, body) sections plus metadata - ideal for reconstructing API calls as CURL commands. Each network request file follows format: REQUEST section with full URL/method/headers/body, RESPONSE section with status/headers/body, and metadata with size/ID. Session ID: ${sessionId}, Agent ID: ${agentId}. Analysis runs in sandboxed environment using Firejail with access restricted to browser session data folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+      // Build context description for browser session data
+      const contextDescription = `browser automation session data with ORGANIZED STRUCTURE:
 
-      // Prepare analysis options
+      CURRENT PAGE (session root):
+      - network-requests/ folder: Individual HTTP files with complete REQUEST/RESPONSE data (001-GET-example.com.txt, 002-POST-api.txt, etc.) - perfect for LLM analysis and reconstructing API calls as CURL commands
+      - console-logs.json: Browser console messages as single manageable file
+      - page-metadata.json: Page metadata and session info
+      - screenshot.png: Visual capture of current page
+
+      HISTORICAL PAGES:
+      - history/ folder: Previous page visits in timestamped folders, each containing:
+        - network-requests/ folder with individual HTTP files
+        - console-logs.json for that visit
+        - page-metadata.json for that visit
+        - screenshot.png for that visit
+
+      Network files contain complete HTTP data (URL, method, headers, body, status, response) ideal for API reconstruction. Session ID: ${sessionId}, Agent ID: ${agentId}. Analysis runs in sandboxed environment using Firejail with access restricted to session folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+
+      // Prepare analysis options for session folder
       const analysisOptions: FileAndFolderAnalysisOptions = {
         folderPath: sessionFolderPath,
         query,

@@ -16,7 +16,7 @@ export class ViewTerminalTool extends BaseTool {
   }
 
   get category(): string {
-    return 'browser';
+    return 'terminal';
   }
 
   get inputSchema() {
