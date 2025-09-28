@@ -59,10 +59,6 @@ export abstract class BaseCodexTool extends BaseTool implements CodexTool {
   abstract get name(): string;
   abstract get description(): string;
 
-  // Category is always 'Codex' for Codex tools
-  get category(): string {
-    return 'Codex';
-  }
 
   abstract execute(
     args: Record<string, any>,

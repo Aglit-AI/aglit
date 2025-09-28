@@ -104,8 +104,7 @@ export class AppleProvider implements ToolProvider {
       name: tool.name,
       description: tool.description,
       category: 'Apple',
-      inputSchema: tool.inputSchema as any,
-      providerId: this.name
+      inputSchema: tool.inputSchema as any
     }));
 
     return tools;

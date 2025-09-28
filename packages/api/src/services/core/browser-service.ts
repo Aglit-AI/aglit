@@ -231,8 +231,8 @@ export class BrowserService {
     const debuggingPort = this.getNextDebuggingPort();
     this.sessionPorts.set(sessionId, debuggingPort);
 
-    // Prepare session profile directory (always isolated for security)
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId);
+    // Prepare session profile directory (persistent if profile specified, temporary otherwise)
+    const sessionProfilePath = await this.prepareSessionProfile(sessionId, agentId, browserProfileId);
 
     try {
       const chromePath = this.getChromePath();
@@ -1416,14 +1416,29 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Prepare session profile directory
    */
-  private async prepareSessionProfile(sessionId: string, agentId: string): Promise<string> {
+  private async prepareSessionProfile(sessionId: string, agentId: string, browserProfileId?: string): Promise<string> {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    const baseDir = path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId);
 
+    // If a browser profile is specified, use its persistent data directory
+    if (browserProfileId) {
+      try {
+        const profileDataPath = this.browserProfileService.getProfileDataDirectory(browserProfileId);
+        const browserProfilePath = path.join(profileDataPath, 'browser-data');
+        await fs.promises.mkdir(browserProfilePath, { recursive: true });
+        console.log(`🔄 [BrowserService] Using persistent profile directory: ${browserProfilePath}`);
+        return browserProfilePath;
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to use browser profile directory, falling back to temporary: ${error}`);
+      }
+    }
+
+    // Fallback to temporary session-specific profile (no persistence)
+    const baseDir = path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId);
     const sessionProfilePath = path.join(baseDir, 'profile');
     await fs.promises.mkdir(sessionProfilePath, { recursive: true });
+    console.log(`🔄 [BrowserService] Using temporary profile directory: ${sessionProfilePath}`);
     return sessionProfilePath;
   }
 

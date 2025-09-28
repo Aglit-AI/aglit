@@ -16,7 +16,7 @@ export class SwitchTabTool {
   }
 
   get name(): string {
-    return 'switch_tab';
+    return 'Switch Tab';
   }
 
   get description(): string {

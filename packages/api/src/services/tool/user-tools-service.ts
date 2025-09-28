@@ -69,12 +69,12 @@ export class UserToolsService {
         category: tool.category,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
-        providerId: tool.providerId,
         requiresAuth: tool.requiresAuth,
       };
 
       if (tool.requiresAuth) {
-        const connection = this.oauthManager.getConnection(userId, tool.providerId || '');
+        const oauthProviderId = this.toolRegistry.getOAuthProviderIdForTool(tool.id);
+        const connection = oauthProviderId ? this.oauthManager.getConnection(userId, oauthProviderId) : null;
         if (connection) {
           availableTools.push(serializableTool);
         } else {
@@ -110,7 +110,8 @@ export class UserToolsService {
         }
 
         if (tool.requiresAuth) {
-          const connection = this.oauthManager.getConnection(userId, tool.providerId || '');
+          const oauthProviderId = this.toolRegistry.getOAuthProviderIdForTool(tool.id);
+          const connection = oauthProviderId ? this.oauthManager.getConnection(userId, oauthProviderId) : null;
           if (connection) {
             availableTools.push(tool);
           } else {

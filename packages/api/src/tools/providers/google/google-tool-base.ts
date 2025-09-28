@@ -287,7 +287,6 @@ export abstract class GoogleToolBase implements ToolProvider {
       name: this.toolName,
       description: this.toolDescription,
       category: 'google',
-      providerId: 'google',
       requiresAuth: true,
       inputSchema: this.getInputSchema(),
       outputSchema: this.getOutputSchema(),

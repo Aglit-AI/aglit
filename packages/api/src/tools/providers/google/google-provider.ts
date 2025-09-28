@@ -43,7 +43,6 @@ export class GoogleProvider implements ToolProvider {
         category: 'Google Workspace',
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
-        providerId: this.name,
         requiresAuth: true
       });
     }

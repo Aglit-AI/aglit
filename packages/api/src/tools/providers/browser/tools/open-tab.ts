@@ -16,7 +16,7 @@ export class OpenTabTool {
   }
 
   get name(): string {
-    return 'open_tab';
+    return 'Open Tab';
   }
 
   get description(): string {

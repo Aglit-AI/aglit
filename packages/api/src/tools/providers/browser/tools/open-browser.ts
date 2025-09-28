@@ -40,11 +40,6 @@ export class OpenBrowserTool {
           description: 'Run browser in headless mode',
           default: false
         },
-        timeoutMs: {
-          type: 'number',
-          description: 'Timeout in milliseconds (defaults to 10 seconds)',
-          default: 10000
-        },
         url: {
           type: 'string',
           description: 'Optional URL to navigate to immediately after opening browser'
@@ -64,7 +59,7 @@ export class OpenBrowserTool {
 
       const options: BrowserSecurityOptions = {
         headless: args.headless ?? false,
-        timeoutMs: args.timeoutMs || this.suggestedTimeout,
+        timeoutMs: this.suggestedTimeout,
         browserProfileId: args.browserProfileId
       };
 

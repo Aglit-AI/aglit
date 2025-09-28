@@ -15,9 +15,6 @@ export class ExecuteJavaScriptTool extends BaseTool {
     return 'Execute JavaScript code in the browser context and return results';
   }
 
-  get category(): string {
-    return 'browser';
-  }
 
   get inputSchema() {
     return {

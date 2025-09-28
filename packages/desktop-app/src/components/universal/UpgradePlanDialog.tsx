@@ -269,29 +269,20 @@ export function UpgradePlanDialog({
                         className="w-full mt-auto flex items-center justify-center gap-2"
                         onClick={async () => {
                           try {
-                            // Determine if this is an upgrade or new subscription
-                            const isUpgrade = currentPlan && canUpgrade;
-
+                            // Always use checkout flow for both new subscriptions and upgrades
                             const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
                               method: 'POST',
-                              path: isUpgrade ? '/subscriptions/upgrade' : '/subscriptions/checkout',
-                              body: isUpgrade ? { userID: user?.id } : { plan: plan.id }
+                              path: '/subscriptions/checkout',
+                              body: { plan: plan.id }
                             });
 
                             if (response.url) {
-                              // Open Stripe checkout in new window (for new subscriptions)
+                              // Open Stripe checkout in new window
                               window.open(response.url, '_blank');
                               closeDialog();
-                            } else if (isUpgrade && response.message) {
-                              // For upgrades, show success message and close dialog
-                              alert(response.message);
-                              closeDialog();
-                              // Trigger subscription sync to update UI
-                              if (isAuthenticated) {
-                                await syncNow();
-                              }
                             } else {
                               console.error('No checkout URL returned:', response);
+                              alert('Failed to create checkout session. Please try again.');
                             }
                           } catch (error: any) {
                             console.error('Failed to create checkout:', error);

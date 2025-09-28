@@ -13,6 +13,7 @@ import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { AnalyzeTerminalHistoryTool } from './tools/analyze-terminal-history';
 import { TerminalFileAndFolderAnalysisTool } from './tools/terminal-file-and-folder-analysis-tool';
 import { CloseTerminalTool } from './tools/close-terminal';
+import { ViewTerminalTool } from './tools/view-terminal';
 import { TerminalService } from '../../../services/core/terminal-service';
 
 @injectable()
@@ -41,7 +42,8 @@ export class TerminalProvider implements ToolProvider {
       ExecuteCommandTool,
       { class: AnalyzeTerminalHistoryTool, params: [this.terminalService] },
       { class: TerminalFileAndFolderAnalysisTool, params: [this.terminalService] },
-      CloseTerminalTool
+      CloseTerminalTool,
+      ViewTerminalTool
     ]);
 
     console.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
@@ -217,8 +219,7 @@ export class TerminalProvider implements ToolProvider {
       name: tool.name, // Use the tool's display name (e.g., 'Open Terminal')
       description: tool.description,
       category: 'Terminal',
-      inputSchema: tool.inputSchema as any, // Cast to avoid complex schema type issues
-      providerId: this.name
+      inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
     }));
 
     // Add close_all_terminal_sessions as it's handled specially
@@ -231,8 +232,7 @@ export class TerminalProvider implements ToolProvider {
         type: 'object',
         properties: {},
         required: []
-      } as any,
-      providerId: this.name
+      } as any
     });
 
     return tools;

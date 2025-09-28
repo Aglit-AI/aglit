@@ -25,7 +25,6 @@ export class ClaudeCodeToolProvider implements ToolProvider {
         name: 'Claude Code',
         description: 'Execute complex coding tasks using Claude CLI through secure terminal execution. This tool can perform file operations, git commands, code generation, refactoring, and multi-step development workflows. Supports MCP server integration with --scope local flag.',
         category: 'anthropic',
-        providerId: 'Anthropic',
         inputSchema: {
           type: 'object',
           properties: {

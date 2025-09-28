@@ -11,7 +11,6 @@ import { TypeTool } from './tools/type';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { BrowserAnalyzeTool } from './tools/browser-analyze';
-import { ViewTerminalTool } from './tools/view-terminal';
 import { OpenBrowserTool } from './tools/open-browser';
 import { ListTabsTool } from './tools/list-tabs';
 import { OpenTabTool } from './tools/open-tab';
@@ -44,7 +43,6 @@ export class BrowserProvider implements ToolProvider {
       CloseBrowserTool,
       ExecuteJavaScriptTool,
       BrowserAnalyzeTool,
-      ViewTerminalTool,
       // Individual tab management tools (replaces TabActionTool)
       ListTabsTool,
       OpenTabTool,
@@ -235,8 +233,7 @@ export class BrowserProvider implements ToolProvider {
       name: tool.name, // Use the tool's display name (e.g., 'Open Browser')
       description: tool.description,
       category: 'Browser Automation',
-      inputSchema: tool.inputSchema as any, // Cast to avoid complex schema type issues
-      providerId: this.name
+      inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
     }));
   }
 

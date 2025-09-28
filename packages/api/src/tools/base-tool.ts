@@ -14,7 +14,6 @@ export abstract class BaseTool {
   abstract get id(): string;
   abstract get name(): string;
   abstract get description(): string;
-  abstract get category(): string;
   abstract get inputSchema(): ExtendedJSONSchema;
 
   // Optional getters with default implementations
