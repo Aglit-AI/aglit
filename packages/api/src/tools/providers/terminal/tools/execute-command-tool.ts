@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { TerminalSessionManager } from '../terminal-session-manager';
+import { TerminalService } from '../../../../services/core/terminal-service';
 
 export class ExecuteCommandTool {
   get name(): string {
@@ -49,7 +49,7 @@ export class ExecuteCommandTool {
     }
   }
 
-  async execute(sessionManager: TerminalSessionManager, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -58,7 +58,7 @@ export class ExecuteCommandTool {
       console.log(`📝 [ExecuteCommandTool] Executing command in session ${sessionId}: ${command}`);
 
       // Check if session exists
-      const session = sessionManager.getSession(sessionId);
+      const session = terminalService.getSession(sessionId);
       if (!session) {
         return {
           content: [{
@@ -96,7 +96,7 @@ Use \`open_terminal\` to create a new session.`
       }
 
       const startTime = Date.now();
-      const result = await sessionManager.executeCommand(sessionId, command, timeout);
+      const result = await terminalService.executeCommandInSession(sessionId, command, { timeoutMs: timeout });
       const duration = Date.now() - startTime;
 
       // Format output for display

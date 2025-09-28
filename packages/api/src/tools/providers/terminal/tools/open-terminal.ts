@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { TerminalSessionManager } from '../terminal-session-manager';
+import { TerminalService } from '../../../../services/core/terminal-service';
 
 export class OpenTerminalTool {
   get name(): string {
@@ -72,25 +72,23 @@ export class OpenTerminalTool {
     }
   }
 
-  async execute(sessionManager: TerminalSessionManager, args: any, context?: { agentId?: string }): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: { agentId?: string }): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
       console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
 
-      const session = await sessionManager.createSession({
-        sessionId: args.sessionId,
-        terminalProfile: args.terminalProfile,
-        workingDirectory: args.workingDirectory,
-        shell: args.shell,
-        terminalApp: args.terminalApp,
-        cols: args.cols,
-        rows: args.rows,
-        env: args.env,
-        agentId: context?.agentId
-      });
+      const sessionId = args.sessionId || terminalService.generateUniqueSessionId();
 
-      const availableApps = sessionManager.getAvailableApps();
+      // Create security options from the provided arguments
+      const securityOptions = {
+        workingDirectory: args.workingDirectory,
+        environmentVariables: args.env
+      };
+
+      const session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
+
+      const availableApps = ['terminal', 'iterm2', 'system'];
 
       return {
         content: [{
@@ -100,9 +98,9 @@ export class OpenTerminalTool {
 **Session ID:** \`${session.sessionId}\`
 **Shell:** ${session.shell}
 **Working Directory:** ${session.workingDirectory}
-**Terminal App:** ${session.terminalApp}
+**Terminal App:** ${args.terminalApp || 'terminal'}
 **Created:** ${session.createdAt.toISOString()}
-**History File:** ${session.historyFilePath}
+**Execution Mode:** ${session.executionMode}
 
 Use this session ID with other terminal tools:
 - \`execute_command\` - Run commands in this session
@@ -114,10 +112,10 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
         isError: false,
         _meta: {
           sessionId: session.sessionId,
-          terminalApp: session.terminalApp,
+          terminalApp: args.terminalApp || 'terminal',
           workingDirectory: session.workingDirectory,
           shell: session.shell,
-          historyFilePath: session.historyFilePath
+          executionMode: session.executionMode
         }
       };
     } catch (error: any) {

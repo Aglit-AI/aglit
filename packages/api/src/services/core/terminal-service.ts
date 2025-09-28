@@ -988,4 +988,11 @@ Remember: This data persists until the terminal session is closed. Use it to und
   getContainerManager() {
     return this.containerManager;
   }
+
+  /**
+   * Generate unique session ID for compatibility with terminal tools
+   */
+  generateUniqueSessionId(): string {
+    return `terminal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
 }

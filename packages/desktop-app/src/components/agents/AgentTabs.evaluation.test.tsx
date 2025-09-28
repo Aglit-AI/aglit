@@ -64,7 +64,7 @@ describe('AgentTabs Evaluation view', () => {
   };
 
   const noop = () => undefined;
-  const handleDetailsChange = (_field: string, _value: string) => undefined;
+  const handleDetailsChange = (_field: string, _value: string | string[]) => undefined;
 
   function renderEvaluationTab() {
     render(

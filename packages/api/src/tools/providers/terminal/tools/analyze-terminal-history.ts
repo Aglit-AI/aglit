@@ -4,7 +4,6 @@ import * as path from 'path';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { FileAndFolderAnalysisLLMActionTool } from '../../../file-and-folder-analysis-llm-action-tool';
-import { TerminalSessionManager } from '../terminal-session-manager';
 
 export class AnalyzeTerminalHistoryTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
@@ -50,7 +49,7 @@ export class AnalyzeTerminalHistoryTool {
     }
   }
 
-  async execute(sessionManager: TerminalSessionManager, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -59,7 +58,7 @@ export class AnalyzeTerminalHistoryTool {
       console.log(`🔍 [AnalyzeTerminalHistoryTool] Analyzing history for session ${sessionId} with query: ${query}`);
 
       // Check if session exists
-      const session = sessionManager.getSession(sessionId);
+      const session = terminalService.getSession(sessionId);
       if (!session) {
         return {
           content: [{
@@ -78,8 +77,8 @@ Use \`open_terminal\` to create a new session first.`
         };
       }
 
-      // Check if history file exists
-      if (!fs.existsSync(session.historyFilePath)) {
+      // Check if session has command history
+      if (!session.commandHistory || session.commandHistory.length === 0) {
         return {
           content: [{
             type: 'text',
@@ -98,22 +97,20 @@ No command history available yet. Use \`execute_command\` to run commands in thi
         };
       }
 
-      // Get the directory containing the history file for analysis
-      const historyDir = path.dirname(session.historyFilePath);
+      // Get session storage directory for analysis
+      const sessionPath = `/tmp/terminal-sessions/${session.agentId || 'default'}/${sessionId}`;
 
-      // Get LLM provider from terminal profile (default to claude if not set)
-      let provider: LLMProvider = 'claude';
-      if (session.terminalProfile && sessionManager.getTerminalProfileService()) {
-        try {
-          const profileService = sessionManager.getTerminalProfileService()!;
-          const profile = await profileService.getProfile(session.terminalProfile);
-          if (profile?.settings?.securitySettings?.primaryProvider) {
-            provider = profile.settings.securitySettings.primaryProvider;
-          }
-        } catch (error) {
-          console.warn(`⚠️ [AnalyzeTerminalHistoryTool] Failed to get terminal profile provider: ${error}`);
+      // Ensure directory exists
+      try {
+        if (!fs.existsSync(sessionPath)) {
+          fs.mkdirSync(sessionPath, { recursive: true });
         }
+      } catch (error) {
+        console.warn(`⚠️ [AnalyzeTerminalHistoryTool] Could not create session directory: ${error}`);
       }
+
+      // Use default provider for now (can be enhanced later with profile support)
+      let provider: LLMProvider = 'claude';
 
       // Build context description for terminal history
       const contextDescription = `terminal session history and output logs including:
@@ -125,44 +122,27 @@ No command history available yet. Use \`execute_command\` to run commands in thi
 Session Info:
 - Session ID: ${sessionId}
 - Created: ${session.createdAt.toISOString()}
-- Last Used: ${session.lastUsed.toISOString()}
+- Last Activity: ${session.lastActivity.toISOString()}
 - Status: ${session.isActive ? 'Active' : 'Inactive'}
 - Shell: ${session.shell}
 - Working Directory: ${session.workingDirectory}
+- Execution Mode: ${session.executionMode}
+- Command Count: ${session.commandHistory.length}
 - LLM Provider: ${provider}
 
 Available files:
-- \`history.log\` - Complete terminal session output with timestamps
-- \`*.bash_history\` - Command history files (if available)
+- \`command-history.json\` - Complete command history with metadata
+- \`commands/\` - Individual command execution logs
+- \`session-metadata.json\` - Session configuration and state
 
 Security Context:
-- Analysis runs within Firejail-secured terminal session
-- Access limited to allowed directories per terminal profile
+- Analysis runs within TerminalService sandboxed environment
+- Session execution mode: ${session.executionMode}
 - Commands executed via aglit CLI with provider: ${provider}`;
 
-      // Create execution function that uses the terminal session manager
-      const executeFn = async (command: string, timeout: number) => {
-        try {
-          const result = await sessionManager.executeCommand(sessionId, command, timeout);
-          return {
-            output: result.output,
-            error: result.error,
-            duration: result.duration,
-            exitCode: result.exitCode
-          };
-        } catch (executionError: any) {
-          return {
-            output: '',
-            error: executionError.message,
-            duration: 0,
-            exitCode: 1
-          };
-        }
-      };
-
-      // Use the FileAndFolderAnalysisLLMActionTool to perform the analysis with terminal profile settings
+      // Use the FileAndFolderAnalysisLLMActionTool to perform the analysis
       return await this.baseAnalysisTool.analyzeFolder({
-        folderPath: historyDir,
+        folderPath: sessionPath,
         query,
         contextDescription,
         timeoutMs: 60000, // 60 second timeout

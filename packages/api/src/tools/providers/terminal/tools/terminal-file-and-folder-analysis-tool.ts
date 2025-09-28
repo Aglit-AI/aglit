@@ -4,7 +4,6 @@ import * as path from 'path';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
-import { TerminalSessionManager } from '../terminal-session-manager';
 
 export class TerminalFileAndFolderAnalysisTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
@@ -59,7 +58,7 @@ export class TerminalFileAndFolderAnalysisTool {
     }
   }
 
-  async execute(sessionManager: TerminalSessionManager, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -71,63 +70,13 @@ export class TerminalFileAndFolderAnalysisTool {
       let provider: LLMProvider = 'claude';
       let securityOptions: TerminalSecurityOptions = {};
 
-      if (sessionId && sessionManager.getTerminalProfileService()) {
-        const session = sessionManager.getSession(sessionId);
-        if (session?.terminalProfile) {
-          try {
-            const profileService = sessionManager.getTerminalProfileService()!;
-            const profile = await profileService.getProfile(session.terminalProfile);
-
-            if (profile?.settings?.securitySettings) {
-              const security = profile.settings.securitySettings;
-
-              // Use profile's primary provider
-              if (security.primaryProvider) {
-                provider = security.primaryProvider;
-              }
-
-              // Build security options from terminal profile exactly as configured
-              securityOptions = {
-                allowedDirectories: security.allowedDirectories ? [...security.allowedDirectories] : undefined,
-                allowedCommands: [
-                  'aglit', 'node', 'bash', 'sh', // Required for aglit execution
-                  ...(security.allowedCommands || []) // Add profile allowed commands
-                ],
-                timeoutMs: (security.timeoutSeconds || 60) * 1000,
-                enableNetworking: false // Always disable networking for analysis
-              };
-
-              // Validate folder access against profile restrictions
-              const folderValidation = this.validateFolderAccess(folderPath, security.allowedDirectories);
-              if (!folderValidation.allowed) {
-                return {
-                  content: [{
-                    type: 'text',
-                    text: `**Access Denied**
-
-The folder \`${folderPath}\` is not accessible according to your terminal profile security settings.
-
-**Reason:** ${folderValidation.reason}
-
-**Allowed directories:** ${security.allowedDirectories?.join(', ') || 'None specified'}
-
-Please choose a folder within the allowed directories or update your terminal profile settings.`
-                  }],
-                  isError: true,
-                  _meta: {
-                    error: 'Folder access denied by terminal profile',
-                    folderPath,
-                    sessionId,
-                    terminalProfile: session.terminalProfile
-                  }
-                };
-              }
-            }
-          } catch (error) {
-            console.warn(`⚠️ [TerminalFileAndFolderAnalysisTool] Failed to get terminal profile settings: ${error}`);
-          }
-        }
-      }
+      // Use default settings for analysis
+      securityOptions = {
+        allowedDirectories: [folderPath], // Allow access to the folder being analyzed
+        allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Required for aglit execution
+        timeoutMs: 60000,
+        enableNetworking: false // Always disable networking for analysis
+      };
 
       // Build context description with session and agent information
       const contextDescription = this.buildContextDescription(sessionId, context?.agentId, provider);

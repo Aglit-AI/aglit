@@ -126,7 +126,7 @@ export function EnableLocallyModal({
                 in Claude's Tool section.
               </p>
               <GradientButton
-                variant="light"
+                variant="primary-light"
                 className="w-full shine-button"
                 size="md"
                 onClick={onEnableForClaude}
@@ -151,7 +151,7 @@ export function EnableLocallyModal({
                 a custom GPT with this agent's capabilities.
               </p>
               <GradientButton
-                variant="light"
+                variant="primary-light"
                 className="w-full shine-button"
                 size="md"
                 onClick={onEnableForChatGPT}
@@ -199,7 +199,7 @@ export function EnableLocallyModal({
                 enables testing your agent locally with Google's Gemini models.
               </p>
               <GradientButton
-                variant="light"
+                variant="primary-light"
                 className="w-full shine-button"
                 size="md"
                 onClick={onEnableForGemini}

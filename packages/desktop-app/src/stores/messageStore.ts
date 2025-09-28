@@ -273,6 +273,9 @@ interface MessageState {
   // Store exact requests sent to model for each chat
   lastModelRequests: Record<string, any>; // chatId -> last model request
 
+  // In-flight tools tracking
+  inFlightTools: Record<string, Set<string>>;
+
   // Core actions
   sendMessage: (options: Message) => Promise<void>;
   triggerAIResponse: (chatId: string) => Promise<void>;
@@ -281,6 +284,11 @@ interface MessageState {
   isStreaming: (chatId: string) => boolean;
   stopStream: (chatId: string, markStopped?: boolean) => Promise<void>;
   hasAnyActivity: (chatId: string) => boolean;
+
+  // In-flight tools management
+  hasInFlightTool: (chatId: string, key: string) => boolean;
+  addInFlightTool: (chatId: string, key: string) => void;
+  removeInFlightTool: (chatId: string, key: string) => void;
 
   // Variable management for context optimization
   replaceWithVariableValue: (data: any, chatId: string, schema?: ExtendedJSONSchema) => any;

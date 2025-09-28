@@ -67,17 +67,14 @@ export class NavigateTool {
       // Use default session ID if not provided
       const sessionId = args.sessionId || 'default';
 
-      // Get or create session
-      let session = this.browserService.getSession(sessionId);
+      // Get agent ID from context for proper session management
+      const agentId = args.agentId || context?.agentId;
 
-      if (!session) {
-        console.log(`🔧 [Navigate] Session ${sessionId} not found, creating new browser session`);
-        session = await this.browserService.getOrCreateSession(sessionId, {
-          headless: false,
-          browserProfileId: args.browserProfileId
-        }, args.agentId);
-        console.log(`✅ [Navigate] Created new browser session: ${sessionId}`);
-      }
+      // Get or create session (always use getOrCreateSession to handle agent ID updates)
+      const session = await this.browserService.getOrCreateSession(sessionId, {
+        headless: false,
+        browserProfileId: args.browserProfileId
+      }, agentId);
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${sessionId})`);
 
@@ -100,7 +97,6 @@ export class NavigateTool {
       let screenshotPath: string | null = null;
 
       // Get session path for proper file organization
-      const agentId = args.agentId || context?.agentId;
       let sessionPath: string | undefined;
       if (agentId) {
         const { container } = require('tsyringe');
@@ -108,24 +104,20 @@ export class NavigateTool {
         sessionPath = await storageManager.getBrowserSessionPath(sessionId, agentId);
       }
 
-      // Capture screenshot first (with correct session path)
-      console.log(`📸 [Navigate] Capturing screenshot for: ${currentUrl}`);
-      screenshotPath = await this.browserService.captureScreenshot(sessionId, sessionPath);
-
       // Extract page overview for analysis
       console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
       pageOverview = await this.browserService.extractPageOverview(sessionId);
 
-      // Always capture full page data (network requests, assets, etc.)
+      // Always capture full page data (network requests, assets, screenshots, etc.) - this creates the organized folder structure
       console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
       capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
+
+      // Screenshot is automatically saved as part of saveFullPageCapture()
+      screenshotPath = `${capturePath}/screenshot.png`;
 
       const sessionStats = this.browserService.getSessionStats(sessionId);
 
       console.log(`✅ [Navigate] Navigation completed: ${title}`);
-
-      // Save session logs to disk for analysis
-      await this.saveNavigationLogs(session, args.agentId, sessionPath);
 
       // Take trace snapshot after navigation
       await this.browserService.takeTraceSnapshot(sessionId);

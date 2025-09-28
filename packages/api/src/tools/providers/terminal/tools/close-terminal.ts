@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { TerminalSessionManager } from '../terminal-session-manager';
+import { TerminalService } from '../../../../services/core/terminal-service';
 
 export class CloseTerminalTool {
   get name(): string {
@@ -33,7 +33,7 @@ export class CloseTerminalTool {
     }
   }
 
-  async execute(sessionManager: TerminalSessionManager, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -42,7 +42,7 @@ export class CloseTerminalTool {
       console.log(`🔄 [CloseTerminalTool] Closing terminal session: ${sessionId}`);
 
       // Check if session exists
-      const session = sessionManager.getSession(sessionId);
+      const session = terminalService.getSession(sessionId);
       if (!session) {
         return {
           content: [{
@@ -66,15 +66,14 @@ No action needed - the session is already unavailable.`
         sessionId: session.sessionId,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
-        terminalApp: session.terminalApp,
+        executionMode: session.executionMode,
         createdAt: session.createdAt.toISOString(),
-        lastUsed: session.lastUsed.toISOString(),
-        isActive: session.isActive,
-        historyFilePath: session.historyFilePath
+        lastActivity: session.lastActivity.toISOString(),
+        isActive: session.isActive
       };
 
       // Close the session
-      await sessionManager.closeSession(sessionId);
+      await terminalService.closeSession(sessionId);
 
       return {
         content: [{
@@ -84,11 +83,10 @@ No action needed - the session is already unavailable.`
 **Session ID:** \`${sessionId}\`
 **Shell:** ${sessionInfo.shell}
 **Working Directory:** ${sessionInfo.workingDirectory}
-**Terminal App:** ${sessionInfo.terminalApp}
-**Duration:** ${sessionInfo.createdAt} → ${sessionInfo.lastUsed}
-**History Preserved:** \`${sessionInfo.historyFilePath}\`
+**Execution Mode:** ${sessionInfo.executionMode}
+**Duration:** ${sessionInfo.createdAt} → ${sessionInfo.lastActivity}
 
-The terminal session has been successfully closed and all resources have been cleaned up. The session history file remains available for future analysis.
+The terminal session has been successfully closed and all resources have been cleaned up. Session data has been preserved for future analysis.
 
 To start a new terminal session, use \`open_terminal\`.`
         }],

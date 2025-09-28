@@ -251,6 +251,46 @@ class UnifiedAPIService {
       body: { url },
     });
   }
+
+  // Convenience methods for backward compatibility with tests
+  async createChat(title?: string, initialMessage?: string, agentId?: string): Promise<{ chat: any }> {
+    return await this.call<{ chat: any }>({
+      method: 'POST',
+      path: '/chats',
+      body: { title, initialMessage, agentId }
+    });
+  }
+
+  async addMessage(chatId: string, message: any): Promise<{ success: boolean }> {
+    return await this.call<{ success: boolean }>({
+      method: 'POST',
+      path: `/chats/${chatId}/messages`,
+      body: { message }
+    });
+  }
+
+  async executeTool(toolId: string, args: any): Promise<any> {
+    return await this.call<any>({
+      method: 'POST',
+      path: '/tools/execute',
+      body: { toolId, args }
+    });
+  }
+
+  async showNotification(message: string, type?: string): Promise<{ success: boolean }> {
+    return await this.call<{ success: boolean }>({
+      method: 'POST',
+      path: '/system/notification',
+      body: { message, type }
+    });
+  }
+
+  async stopStream(): Promise<{ success: boolean }> {
+    return await this.call<{ success: boolean }>({
+      method: 'POST',
+      path: '/chats/stop-stream'
+    });
+  }
 }
 
 // Export singleton instance

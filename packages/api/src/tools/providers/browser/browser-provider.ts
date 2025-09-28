@@ -12,8 +12,11 @@ import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { BrowserAnalyzeTool } from './tools/browser-analyze';
 import { ViewTerminalTool } from './tools/view-terminal';
-import { TabActionTool } from './tools/tab-action';
 import { OpenBrowserTool } from './tools/open-browser';
+import { ListTabsTool } from './tools/list-tabs';
+import { OpenTabTool } from './tools/open-tab';
+import { CloseTabTool } from './tools/close-tab';
+import { SwitchTabTool } from './tools/switch-tab';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -42,7 +45,11 @@ export class BrowserProvider implements ToolProvider {
       ExecuteJavaScriptTool,
       BrowserAnalyzeTool,
       ViewTerminalTool,
-      TabActionTool
+      // Individual tab management tools (replaces TabActionTool)
+      ListTabsTool,
+      OpenTabTool,
+      CloseTabTool,
+      SwitchTabTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
