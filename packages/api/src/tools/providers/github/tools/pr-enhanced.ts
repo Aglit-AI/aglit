@@ -20,7 +20,6 @@ export class EnhancedPRTool {
       name: 'Create GitHub PR with Media',
       description: 'Create a GitHub pull request with automatic image/video compression and upload. Perfect for PRs that need screenshots, demos, or documentation images.',
       category: 'github',
-      providerId: 'GitHub',
       inputSchema: {
         type: 'object',
         properties: {

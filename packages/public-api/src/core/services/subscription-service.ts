@@ -61,11 +61,6 @@ export class SubscriptionService implements ISubscriptionService {
       return {
         errorCode: CheckoutErrorCode.ALREADY_ENTITLED,
       };
-    } else if (user.plan && user.plan !== 'Free') {
-      console.warn('Use the upgrade membership mutation instead.');
-      return {
-        errorCode: CheckoutErrorCode.INVALID_UPGRADE,
-      };
     }
 
     if (!user.email) {
@@ -100,18 +95,63 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Price ID not configured for plan: ${newPlan}`);
     }
 
-    const params: Stripe.Checkout.SessionCreateParams = {
-      customer_email: user.email.trim(),
-      success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}`,
-      cancel_url: `http://localhost:5173/subscription-cancelled`,
-      mode: 'subscription',
-      line_items: [
-        {
-          price: priceId,
-          quantity: 1,
+    // Check if this is an upgrade (user has existing subscription)
+    const isUpgrade = user.plan && user.plan !== 'Free' && user.subscriptionID;
+
+    let params: Stripe.Checkout.SessionCreateParams;
+
+    if (isUpgrade) {
+      // For upgrades, create a checkout session that updates the existing subscription
+      params = {
+        customer_email: user.email.trim(),
+        success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}&upgrade=true`,
+        cancel_url: `http://localhost:5173/subscription-cancelled`,
+        mode: 'subscription',
+        subscription_data: {
+          metadata: {
+            upgrade_from: user.plan,
+            user_id: userID
+          }
         },
-      ],
-    };
+        line_items: [
+          {
+            price: priceId,
+            quantity: 1,
+          },
+        ],
+        // Cancel the current subscription and create a new one
+        allow_promotion_codes: true,
+      };
+
+      // If we have an existing customer, retrieve and use their customer ID
+      try {
+        const userSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+        if (userSubscriptionData) {
+          const userSubscription: UserSubscriptionData = JSON.parse(userSubscriptionData);
+          const existingSubscription = await this.stripe.subscriptions.retrieve(userSubscription.subscriptionID);
+          if (existingSubscription.customer) {
+            params.customer = existingSubscription.customer as string;
+            delete params.customer_email; // Use customer instead of customer_email
+          }
+        }
+      } catch (error) {
+        console.warn('Could not retrieve existing customer, will create new one:', error);
+      }
+    } else {
+      // For new subscriptions, use the original flow
+      params = {
+        customer_email: user.email.trim(),
+        success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}`,
+        cancel_url: `http://localhost:5173/subscription-cancelled`,
+        mode: 'subscription',
+        line_items: [
+          {
+            price: priceId,
+            quantity: 1,
+          },
+        ],
+      };
+    }
 
     const checkoutSession: Stripe.Checkout.Session =
       await this.stripe.checkout.sessions.create(params);
@@ -223,7 +263,9 @@ export class SubscriptionService implements ISubscriptionService {
 
     const sessionMapping: StripeSessionIDToUserIDAndPlan = JSON.parse(sessionMappingData);
 
-    const session = await this.stripe.checkout.sessions.retrieve(sessionID);
+    const session = await this.stripe.checkout.sessions.retrieve(sessionID, {
+      expand: ['subscription']
+    });
     const userID = sessionMapping.userID;
     console.log(
       `Associating user ID ${userID} with Stripe session ID ${sessionID}`
@@ -235,6 +277,29 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('Session does not have an associated subscription.');
     }
 
+    // Check if this is an upgrade by looking at the subscription metadata
+    const subscription = session.subscription as Stripe.Subscription;
+    const isUpgrade = subscription.metadata?.upgrade_from && subscription.metadata?.user_id === userID;
+
+    if (isUpgrade) {
+      console.log(`Processing upgrade for user ${userID} from ${subscription.metadata.upgrade_from} to ${plan}`);
+
+      // Get the old subscription data before we update it
+      const oldUserSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+      if (oldUserSubscriptionData) {
+        const oldUserSubscription: UserSubscriptionData = JSON.parse(oldUserSubscriptionData);
+
+        try {
+          // Cancel the old subscription
+          await this.stripe.subscriptions.cancel(oldUserSubscription.subscriptionID);
+          console.log(`Cancelled old subscription ${oldUserSubscription.subscriptionID} for user ${userID}`);
+        } catch (error) {
+          console.warn(`Failed to cancel old subscription ${oldUserSubscription.subscriptionID}:`, error);
+          // Continue anyway, the new subscription is more important
+        }
+      }
+    }
+
     const userSubscription: UserSubscriptionData = {
       subscriptionID: subscriptionID as string,
       userID: userID,
@@ -243,6 +308,12 @@ export class SubscriptionService implements ISubscriptionService {
 
     await this.kv.put(
       `user_subscription:${userID}`,
+      JSON.stringify(userSubscription)
+    );
+
+    // Also store subscription mapping for future lookups
+    await this.kv.put(
+      `stripe_subscription:${subscriptionID}`,
       JSON.stringify(userSubscription)
     );
 

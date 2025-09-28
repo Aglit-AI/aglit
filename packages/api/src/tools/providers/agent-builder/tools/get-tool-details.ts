@@ -82,8 +82,7 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
             category: tool.category,
             inputSchema: tool.inputSchema,
             outputSchema: tool.outputSchema,
-            requiresAuth: tool.requiresAuth || false,
-            providerId: tool.providerId
+            requiresAuth: tool.requiresAuth || false
           };
           toolDetails.push(toolDetail);
         } else {

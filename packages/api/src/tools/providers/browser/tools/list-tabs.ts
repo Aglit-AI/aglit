@@ -16,7 +16,7 @@ export class ListTabsTool {
   }
 
   get name(): string {
-    return 'list_tabs';
+    return 'List Tabs';
   }
 
   get description(): string {

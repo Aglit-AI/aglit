@@ -94,8 +94,7 @@ export class AgentBuilderProvider implements ToolProvider {
       description: tool.description,
       category: 'agent-builder',
       inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema,
-      providerId: this.name
+      outputSchema: tool.outputSchema
     }));
   }
 

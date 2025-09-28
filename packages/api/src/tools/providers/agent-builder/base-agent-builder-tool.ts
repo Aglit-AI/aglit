@@ -11,10 +11,6 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   abstract get name(): string;
   abstract get description(): string;
 
-  // Category is always 'agent-builder' for agent builder tools
-  get category(): string {
-    return 'agent-builder';
-  }
 
   abstract get outputSchema(): ExtendedJSONSchema;
 

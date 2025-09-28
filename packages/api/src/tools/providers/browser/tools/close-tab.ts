@@ -16,7 +16,7 @@ export class CloseTabTool {
   }
 
   get name(): string {
-    return 'close_tab';
+    return 'Close Tab';
   }
 
   get description(): string {

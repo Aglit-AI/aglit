@@ -124,8 +124,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         testContext: testContext || null,
         toolInfo: {
           name: tool.id,
-          category: tool.category,
-          providerId: tool.providerId
+          category: tool.category
         }
       };
 

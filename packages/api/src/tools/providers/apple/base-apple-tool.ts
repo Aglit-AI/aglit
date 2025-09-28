@@ -21,10 +21,6 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     required?: string[];
   };
 
-  // Category is always 'Apple' for Apple Script tools
-  get category(): string {
-    return 'Apple';
-  }
 
   // Default suggested timeout for Apple Script operations
   get suggestedTimeout(): number {

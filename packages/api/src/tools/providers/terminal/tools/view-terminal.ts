@@ -15,9 +15,6 @@ export class ViewTerminalTool extends BaseTool {
     return 'View the output of a tmux terminal session to see LLM analysis progress or results. Use this to check what happened in terminal windows opened by browser_analyze or other LLM tools.';
   }
 
-  get category(): string {
-    return 'terminal';
-  }
 
   get inputSchema() {
     return {

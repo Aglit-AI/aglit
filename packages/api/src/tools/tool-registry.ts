@@ -20,7 +20,6 @@ export interface Tool {
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
   security?: ExtendedJSONSchema;
-  providerId?: string;
   requiresAuth?: boolean;
   maxTimeout?: number; // Maximum execution timeout in milliseconds
   defaultTimeout?: number; // Default execution timeout in milliseconds (fallback if maxTimeout not set)
@@ -75,6 +74,7 @@ export const TOOL_PROVIDERS = Symbol('TOOL_PROVIDERS');
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private providers: ToolProvider[] = [];
+  private toolToProviderMap = new Map<string, ToolProvider>(); // Map tool ID to its provider
   private oauthManager?: OAuthManager;
   private chatService?: ChatService;
   private agentManagementService?: any;
@@ -222,6 +222,7 @@ export class ToolRegistry {
       };
 
       this.registerTool(toolWithExecute);
+      this.toolToProviderMap.set(toolWithExecute.id, provider);
     }
 
     console.log(`🔧 Registered provider: ${provider.name} with ${tools.length} tools`);
@@ -229,6 +230,29 @@ export class ToolRegistry {
 
   getProviders(): ToolProvider[] {
     return this.providers;
+  }
+
+  /**
+   * Get the provider that registered a specific tool
+   */
+  getProviderForTool(toolId: string): ToolProvider | undefined {
+    return this.toolToProviderMap.get(toolId);
+  }
+
+  /**
+   * Get OAuth provider ID for a tool based on its provider
+   */
+  getOAuthProviderIdForTool(toolId: string): string | undefined {
+    const provider = this.getProviderForTool(toolId);
+    if (!provider) return undefined;
+
+    // Map provider names to OAuth provider IDs
+    const providerNameToOAuthId: Record<string, string> = {
+      'Google Workspace': 'google',
+      'Google Tools': 'google'
+    };
+
+    return providerNameToOAuthId[provider.name];
   }
 
   /**

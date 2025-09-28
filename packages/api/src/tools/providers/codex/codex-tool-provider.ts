@@ -72,8 +72,7 @@ export class CodexToolProvider implements ToolProvider {
       description: (tool as any).description,
       category: (tool as any).category,
       inputSchema: (tool as any).inputSchema,
-      outputSchema: (tool as any).outputSchema,
-      providerId: this.name
+      outputSchema: (tool as any).outputSchema
     }));
   }
 

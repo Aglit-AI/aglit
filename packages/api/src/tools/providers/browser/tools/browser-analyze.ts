@@ -36,9 +36,6 @@ export class BrowserAnalyzeTool extends BaseTool {
     return 'Analyze browser session data with organized structure: CURRENT PAGE data in session root (network-requests/ folder with individual HTTP files, console-logs.json, page-metadata.json, screenshot.png) for quick analysis, plus HISTORICAL PAGES in history/ folder. Network-requests/ contains individual HTTP files with complete request/response data, perfect for LLM analysis and reconstructing API calls as CURL commands. Console logs remain as single manageable JSON files. Provide a query to get intelligent analysis of the session data. Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
   }
 
-  get category(): string {
-    return 'browser';
-  }
 
   get inputSchema() {
     return {
@@ -490,7 +487,7 @@ Could not check the analysis status. This may be due to:
       const contextDescription = `browser automation session data with ORGANIZED STRUCTURE:
 
       CURRENT PAGE (session root):
-      - network-requests/ folder: Individual HTTP files with complete REQUEST/RESPONSE data (001-GET-example.com.txt, 002-POST-api.txt, etc.) - perfect for LLM analysis and reconstructing API calls as CURL commands
+      - network-requests/ folder: Individual HTTP files with complete REQUEST/RESPONSE data (001-GET-example.com.txt, 002-POST-api.txt, etc.)
       - console-logs.json: Browser console messages as single manageable file
       - page-metadata.json: Page metadata and session info
       - screenshot.png: Visual capture of current page
@@ -502,7 +499,7 @@ Could not check the analysis status. This may be due to:
         - page-metadata.json for that visit
         - screenshot.png for that visit
 
-      Network files contain complete HTTP data (URL, method, headers, body, status, response) ideal for API reconstruction. Session ID: ${sessionId}, Agent ID: ${agentId}. Analysis runs in sandboxed environment using Firejail with access restricted to session folder only, network access disabled for security, and commands executed via aglit CLI with provider: ${provider}.`;
+      Network files contain complete HTTP data (URL, method, headers, body, status, response) ideal for API reconstruction. When reconstructing APIs, make sure to use all the same query params. Things like crumb, token, and etc. may often be required.`;
 
       // Prepare analysis options for session folder
       const analysisOptions: FileAndFolderAnalysisOptions = {
