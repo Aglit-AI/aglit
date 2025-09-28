@@ -293,7 +293,7 @@ export function ToolTestModal({
                   <div>
                     <h3 className="font-semibold mb-3">Security</h3>
                     <div className="space-y-4">
-                      {isToolBrowserRelated(tool) && (
+                      {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
                           <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                               <Globe size={16} className="inline mr-1" />

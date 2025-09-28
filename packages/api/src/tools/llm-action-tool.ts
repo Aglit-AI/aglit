@@ -115,86 +115,37 @@ export class LLMActionTool {
         result = await this.executeWithSpawn(aglitCommand, executionOptions);
       } else {
         console.log(`🖥️ [LLMActionTool] Using visible mode - opening terminal window`);
-        // Create a pseudo-terminal to show analysis in real-time
-        console.log(`🚀 [BaseLLMActionTool] Creating pseudo-terminal for command: ${aglitCommand}`);
 
         try {
-          // Get workspace root once at the beginning
           const { exec } = require('child_process');
-          const workspaceRoot = PathManager.getAppInstallationPath();
 
-          // Step 1: Open terminal with simple command to avoid quote escaping issues
-          const simpleTerminalCommand = `osascript -e 'tell application "Terminal" to do script "cd \\"${workspaceRoot}\\""' -e 'tell application "Terminal" to activate'`;
+          // Generate unique session ID for this LLM action
+          const sessionId = `llm-action-${Date.now()}`;
 
-          console.log(`🖥️ [BaseLLMActionTool] Opening terminal with simple cd command`);
+          // Use TerminalService to open the visible terminal (this handles tmux session creation too)
+          console.log(`🚀 [LLMActionTool] Using TerminalService to open terminal for session: ${sessionId}`);
+          await this.terminalService.openVisibleTerminal(workingDirectory, sessionId);
 
-          // Execute the simple terminal opening command
-          await new Promise((resolve, reject) => {
-            exec(simpleTerminalCommand, (error: any, stdout: string, stderr: string) => {
-              if (error) {
-                console.error(`❌ [BaseLLMActionTool] osascript error:`, error.message);
-                console.error(`❌ [BaseLLMActionTool] osascript stderr:`, stderr);
-                reject(error);
-              } else {
-                console.log(`✅ [BaseLLMActionTool] Terminal opened successfully`);
-                resolve(stdout);
-              }
-            });
-          });
+          // Get the tmux session name that TerminalService created
+          const sessionName = `aglit-terminal-${sessionId}`;
 
-          // Step 2: Small delay to let terminal window open
-          console.log(`⏳ [BaseLLMActionTool] Waiting for terminal to be ready...`);
-          await new Promise(resolve => setTimeout(resolve, 1000));
-
-          // Step 3: Create a tmux session and control it via PTY
-          const aglitCliPath = PathManager.getAglitCliPath();
-          const nodeExecutable = PathManager.getNodeExecutablePath();
-          const sessionName = `aglit-session-${Date.now()}`;
-
-          console.log(`📝 [BaseLLMActionTool] Creating tmux session: ${sessionName}`);
-
-          // Create a new tmux session in the working directory
-          await new Promise((resolve, reject) => {
-            exec(`tmux new-session -d -s "${sessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
-              if (error) {
-                console.error(`❌ [BaseLLMActionTool] Failed to create tmux session:`, error.message);
-                reject(error);
-              } else {
-                console.log(`✅ [BaseLLMActionTool] tmux session created successfully`);
-                resolve(stdout);
-              }
-            });
-          });
-
-          // Open Terminal.app and attach to the tmux session (this makes it visible)
-          const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${sessionName}\\""' -e 'tell application "Terminal" to activate'`;
-
-          await new Promise((resolve, reject) => {
-            exec(attachCommand, (error: any, stdout: string, stderr: string) => {
-              if (error) {
-                console.error(`❌ [BaseLLMActionTool] Failed to attach to tmux session:`, error.message);
-                reject(error);
-              } else {
-                console.log(`✅ [BaseLLMActionTool] Terminal attached to tmux session`);
-                resolve(stdout);
-              }
-            });
-          });
-
-          // Small delay to let terminal open
-          await new Promise(resolve => setTimeout(resolve, 1000));
+          console.log(`📝 [LLMActionTool] Using tmux session: ${sessionName}`);
 
           // Send commands to the tmux session programmatically
-          console.log(`📝 [BaseLLMActionTool] Sending aglit command to tmux session`);
+          console.log(`📝 [LLMActionTool] Sending aglit command to tmux session`);
 
           // Create a temporary script file to avoid quote escaping issues
           const os = require('os');
           const fs = require('fs');
           const tempScriptPath = path.join(os.tmpdir(), `aglit-command-${Date.now()}.sh`);
+
+          // Get aglit CLI paths
+          const aglitCliPath = PathManager.getAglitCliPath();
+          const nodeExecutable = PathManager.getNodeExecutablePath();
           const aglitCommand = `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${prompt.replace(/"/g, '\\"')}" --verbose`;
 
-          console.log(`📝 [BaseLLMActionTool] Writing command to temp script: ${tempScriptPath}`);
-          console.log(`📝 [BaseLLMActionTool] Command: ${aglitCommand}`);
+          console.log(`📝 [LLMActionTool] Writing command to temp script: ${tempScriptPath}`);
+          console.log(`📝 [LLMActionTool] Command: ${aglitCommand}`);
 
           // Write the command to a temporary script file
           fs.writeFileSync(tempScriptPath, `#!/bin/bash\ncd "${workingDirectory}"\n${aglitCommand}\n`, { mode: 0o755 });
@@ -319,11 +270,11 @@ export class LLMActionTool {
           };
 
         } catch (terminalError: any) {
-          console.error(`❌ [BaseLLMActionTool] Failed to create PTY or open terminal:`, terminalError);
-          console.error(`❌ [BaseLLMActionTool] Stack trace:`, terminalError.stack);
-          console.log(`⚠️ [BaseLLMActionTool] Falling back to background execution`);
-          // Fallback to background execution if PTY fails
-          result = await this.terminalService.executeCommand(aglitCommand, executionOptions);
+          console.error(`❌ [LLMActionTool] Failed to open terminal or execute command:`, terminalError);
+          console.error(`❌ [LLMActionTool] Stack trace:`, terminalError.stack);
+          console.log(`⚠️ [LLMActionTool] Falling back to background execution`);
+          // Fallback to background execution if terminal opening or command execution fails
+          result = await this.executeWithSpawn(aglitCommand, executionOptions);
         }
       }
 
