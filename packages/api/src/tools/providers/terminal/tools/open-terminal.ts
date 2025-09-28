@@ -1,7 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
 import { TerminalService } from '../../../../services/core/terminal-service';
+import { TerminalProfileService } from '../../../../services/profile/terminal-profile-service';
+import { ToolExecutionContext } from '../../../tool-registry';
 
+@injectable()
 export class OpenTerminalTool {
+  constructor(
+    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService
+  ) {}
   get name(): string {
     return 'Open Terminal';
   }
@@ -22,38 +29,14 @@ export class OpenTerminalTool {
           type: 'string',
           description: 'Optional custom session ID. If not provided, a unique ID will be generated.'
         },
-        terminalProfile: {
-          type: 'string',
-          description: 'Optional terminal profile ID for security controls and shell configuration.'
-        },
         workingDirectory: {
           type: 'string',
-          description: 'Optional starting working directory. Defaults to home directory or profile setting.'
+          description: 'Optional starting working directory. Defaults to home directory or terminal profile setting.'
         },
-        shell: {
-          type: 'string',
-          description: 'Optional shell to use (bash, zsh, etc.). Defaults to profile setting or system shell.',
-          enum: ['bash', 'zsh', 'sh']
-        },
-        terminalApp: {
-          type: 'string',
-          description: 'Optional terminal application preference.',
-          enum: ['terminal', 'iterm2', 'system']
-        },
-        cols: {
-          type: 'number',
-          description: 'Optional terminal width in columns. Defaults to 80.'
-        },
-        rows: {
-          type: 'number',
-          description: 'Optional terminal height in rows. Defaults to 24.'
-        },
-        env: {
-          type: 'object',
-          description: 'Optional environment variables to set for the terminal session.',
-          additionalProperties: {
-            type: 'string'
-          }
+        headless: {
+          type: 'boolean',
+          description: 'Run terminal in headless mode without visible terminal window',
+          default: true
         }
       },
       required: []
@@ -61,18 +44,15 @@ export class OpenTerminalTool {
   }
 
   validateArgs(args: any): void {
-    if (args.cols && (typeof args.cols !== 'number' || args.cols < 10 || args.cols > 500)) {
-      throw new Error('cols must be a number between 10 and 500');
-    }
-    if (args.rows && (typeof args.rows !== 'number' || args.rows < 5 || args.rows > 200)) {
-      throw new Error('rows must be a number between 5 and 200');
-    }
     if (args.sessionId && typeof args.sessionId !== 'string') {
       throw new Error('sessionId must be a string');
     }
+    if (args.headless !== undefined && typeof args.headless !== 'boolean') {
+      throw new Error('headless must be a boolean');
+    }
   }
 
-  async execute(terminalService: TerminalService, args: any, context?: { agentId?: string }): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -80,10 +60,18 @@ export class OpenTerminalTool {
 
       const sessionId = args.sessionId || terminalService.generateUniqueSessionId();
 
+      // Extract browserProfile from agent tool context security settings
+      const browserProfile = context?.toolContext?.securitySettings?.browserProfile;
+      const headless = args.headless ?? true; // Default to headless
+      console.log(`🔍 [OpenTerminalTool] Browser profile from agent context:`, browserProfile);
+      console.log(`🔍 [OpenTerminalTool] Headless mode:`, headless);
+
       // Create security options from the provided arguments
+      // Terminal profile integration would be handled by the terminal service or agent context
       const securityOptions = {
         workingDirectory: args.workingDirectory,
-        environmentVariables: args.env
+        environmentVariables: {},
+        headless: headless
       };
 
       const session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
@@ -98,9 +86,10 @@ export class OpenTerminalTool {
 **Session ID:** \`${session.sessionId}\`
 **Shell:** ${session.shell}
 **Working Directory:** ${session.workingDirectory}
-**Terminal App:** ${args.terminalApp || 'terminal'}
+**Headless Mode:** ${headless ? 'Yes' : 'No'}
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
+${!headless ? '**Terminal Window:** Opened in Terminal.app' : ''}
 
 Use this session ID with other terminal tools:
 - \`execute_command\` - Run commands in this session
@@ -112,10 +101,13 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
         isError: false,
         _meta: {
           sessionId: session.sessionId,
-          terminalApp: args.terminalApp || 'terminal',
           workingDirectory: session.workingDirectory,
           shell: session.shell,
-          executionMode: session.executionMode
+          executionMode: session.executionMode,
+          headless: headless,
+          browserProfile: browserProfile, // Include browserProfile from agent context for security section display
+          agentId: context?.agentId,
+          terminalOpened: !headless
         }
       };
     } catch (error: any) {
@@ -133,13 +125,16 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
 - Insufficient permissions for working directory
 - Shell not available on system
 - Terminal app not installed
+- Unable to open terminal window (for non-headless mode)
 
 Please check your configuration and try again.`
         }],
         isError: true,
         _meta: {
           error: error.message,
-          toolName: 'open_terminal'
+          toolName: 'open_terminal',
+          headless: args.headless ?? true,
+          browserProfile: context?.toolContext?.securitySettings?.browserProfile
         }
       };
     }
