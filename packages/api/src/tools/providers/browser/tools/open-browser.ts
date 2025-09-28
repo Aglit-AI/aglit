@@ -82,26 +82,26 @@ export class OpenBrowserTool {
         agentId
       );
 
-      // Navigate to URL if provided
+      // Navigate to URL if provided (async, don't wait)
       let navigationText = 'The browser window is now open and ready for navigation. Use the `navigate` tool to go to a website.';
       if (args.url) {
         try {
-          console.log(`🌐 [OpenBrowser] Navigating to: ${args.url}`);
-          await session.page.goto(args.url, {
+          console.log(`🌐 [OpenBrowser] Starting navigation to: ${args.url}`);
+          // Start navigation but don't wait for completion - return immediately
+          session.page.goto(args.url, {
             waitUntil: 'domcontentloaded',
             timeout: options.timeoutMs
+          }).then(() => {
+            console.log(`✅ [OpenBrowser] Navigation completed to: ${args.url}`);
+          }).catch((navError) => {
+            console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
           });
-          const title = await session.page.title();
-          navigationText = `Automatically navigated to **${args.url}**\n**Page Title**: ${title}`;
-        } catch (navError) {
-          console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
-          navigationText = `⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}\n\nThe browser window is open but navigation failed. Use the \`navigate\` tool to try again.`;
-        }
-      }
 
-      // Save session logs if navigation occurred
-      if (args.url) {
-        await this.saveBrowserLogs(session, agentId);
+          navigationText = `Navigation started to **${args.url}**\n\n**Next Steps**:\n- Use \`navigate\` tool for full page capture and analysis\n- Use \`browser_analyze\` tool to analyze page content\n- Page will continue loading in the background`;
+        } catch (navError) {
+          console.error(`❌ [OpenBrowser] Navigation start error: ${navError}`);
+          navigationText = `⚠️ Failed to start navigation to ${args.url}: ${navError instanceof Error ? navError.message : navError}\n\nThe browser window is open but navigation failed to start. Use the \`navigate\` tool to try again.`;
+        }
       }
 
       const sessionStats = this.browserService.getSessionStats(sessionId);
@@ -137,64 +137,4 @@ ${navigationText}`
     }
   }
 
-  /**
-   * Save browser session logs to disk for analysis
-   */
-  private async saveBrowserLogs(session: any, agentId: string): Promise<void> {
-    try {
-      if (!agentId) {
-        console.warn(`⚠️ [OpenBrowser] No agentId provided, skipping log save`);
-        return;
-      }
-
-      // Get session folder path
-      const { container } = require('tsyringe');
-      const storageManager = container.resolve('StorageManager');
-      const sessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
-
-      // Ensure directory exists
-      await require('fs').promises.mkdir(sessionPath, { recursive: true });
-
-      // Prepare all file operations
-      const networkLogsPath = require('path').join(sessionPath, 'network-logs.json');
-      const consoleLogsPath = require('path').join(sessionPath, 'console-logs.json');
-      const metadataPath = require('path').join(sessionPath, 'page-metadata.json');
-
-      // Get page metadata (need to await these first)
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
-      const metadata = {
-        sessionId: session.sessionId,
-        agentId: agentId,
-        title,
-        url: currentUrl,
-        timestamp: new Date().toISOString(),
-        networkRequestsCount: session.networkLogs.length,
-        consoleLogsCount: session.consoleLogs.length
-      };
-
-      // Write all files in parallel
-      await Promise.all([
-        require('fs').promises.writeFile(
-          networkLogsPath,
-          JSON.stringify(session.networkLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          consoleLogsPath,
-          JSON.stringify(session.consoleLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          metadataPath,
-          JSON.stringify(metadata, null, 2),
-          'utf-8'
-        )
-      ]);
-
-      console.log(`📝 [OpenBrowser] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${sessionPath}`);
-    } catch (error) {
-      console.warn(`⚠️ [OpenBrowser] Failed to save session logs:`, error);
-    }
-  }
 }

@@ -25,6 +25,7 @@ export interface BrowserSession {
   browserProfileId?: string;
   networkLogs: NetworkLogEntry[];
   consoleLogs: ConsoleLogEntry[];
+  userActions: UserActionEntry[];
   agentId: string;
   createdAt: Date;
   traceDumpInterval?: NodeJS.Timeout;  // Periodic trace dump timer
@@ -51,6 +52,14 @@ export interface ConsoleLogEntry {
   text: string;
   location?: string;
   args: string[];
+}
+
+export interface UserActionEntry {
+  timestamp: number;
+  action: string;
+  target?: string;
+  value?: string;
+  url?: string;
 }
 
 export interface BrowserNavigationResult {
@@ -181,7 +190,12 @@ export class BrowserService {
     }
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
-      console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId}`);
+      // Update agentId if it's different from the requesting agent
+      if (existingSession.agentId !== agentId) {
+        console.log(`🔧 [BrowserService] Updating session ${sessionId} agentId: ${existingSession.agentId} → ${agentId}`);
+        existingSession.agentId = agentId;
+      }
+      console.log(`🔗 [BrowserService] Reusing existing session: ${sessionId} (agent: ${agentId})`);
       return existingSession;
     }
 
@@ -252,6 +266,7 @@ export class BrowserService {
         browserProfileId,
         networkLogs: [],
         consoleLogs: [],
+        userActions: [],
         agentId: agentId,
         createdAt: new Date()
       };
@@ -260,7 +275,6 @@ export class BrowserService {
       this.sessions.set(sessionId, session);
 
       // Set up logging
-      await this.setupNetworkLogging(session);
       await this.setupConsoleLogging(session);
 
       // Start native Playwright tracing for comprehensive interaction capture
@@ -356,21 +370,17 @@ export class BrowserService {
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const captureUrl = url || session.page.url();
-    const capturePath = await this.createCaptureFolder(sessionId, captureUrl, session.agentId);
 
-    // Capture all data in parallel
-    await Promise.all([
-      this.saveNetworkRequests(session, capturePath),
-      this.saveConsoleLogs(session, capturePath),
-      this.savePageMetadata(session, capturePath, captureUrl),
-      this.savePageAssets(session, capturePath)
-    ]);
+    // Move previous current logs to history if they exist
+    await this.moveCurrentLogsToHistory(sessionPath, captureUrl);
 
-    // Update session tracking
-    await this.updateSessionHistory(sessionPath, captureUrl, capturePath);
-    await this.generateClaudeAnalysisGuide(sessionPath);
+    // Save current page data to session root for quick analysis
+    await this.saveCurrentPageData(session, sessionPath, captureUrl);
 
-    console.log(`✅ [BrowserService] Full page capture completed: ${path.basename(capturePath)}`);
+    // Also create organized historical capture
+    const capturePath = await this.createHistoricalCapture(sessionId, captureUrl, session.agentId);
+
+    console.log(`✅ [BrowserService] Hybrid page capture completed: current logs in root, historical in ${path.basename(capturePath)}`);
     return capturePath;
   }
 
@@ -428,12 +438,13 @@ export class BrowserService {
       // Take trace dump (creates trace files)
       await this.takePeriodicTraceDump(sessionId);
 
-      // Generate full page capture with individual network request files
-      console.log(`📋 [BrowserService] Generating network request files for analysis...`);
-      const capturePath = await this.saveFullPageCapture(sessionId);
+      // Extract network data directly to session root for analysis
+      console.log(`📋 [BrowserService] Extracting network request files for analysis...`);
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      await this.saveNetworkRequests(session, sessionPath);
 
-      // Return the capture path which contains network-requests folder
-      return capturePath || this.getSessionFolderPath(sessionId, session.agentId);
+      // Return the session path which contains network-requests folder
+      return sessionPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Analysis trace dump failed for ${sessionId}:`, error);
       return null;
@@ -810,7 +821,7 @@ export class BrowserService {
     const sanitizedUrl = this.sanitizeUrlForFilename(url);
 
     const captureFolderName = `${captureNumber}-${timestamp}-${sanitizedUrl}`;
-    const capturePath = path.join(sessionPath, 'captures', captureFolderName);
+    const capturePath = path.join(sessionPath, 'history', captureFolderName);
 
     // Ensure all necessary directories exist
     await fs.promises.mkdir(capturePath, { recursive: true });
@@ -827,12 +838,12 @@ export class BrowserService {
    * Get capture number for sequential naming
    */
   private getCaptureNumber(sessionPath: string): string {
-    const capturesPath = path.join(sessionPath, 'captures');
-    if (!fs.existsSync(capturesPath)) {
+    const historyPath = path.join(sessionPath, 'history');
+    if (!fs.existsSync(historyPath)) {
       return '001';
     }
 
-    const captures = fs.readdirSync(capturesPath)
+    const captures = fs.readdirSync(historyPath)
       .filter(name => name.match(/^\d{3}-/))
       .sort();
 
@@ -842,6 +853,27 @@ export class BrowserService {
 
     const lastNumber = parseInt(captures[captures.length - 1].substring(0, 3));
     return String(lastNumber + 1).padStart(3, '0');
+  }
+
+  /**
+   * Get folder structure description for browser captures analysis
+   * Returns a mapping of folder/file paths to their descriptions
+   */
+  getCapturesFolderStructureDescription(): Record<string, string> {
+    return {
+      'history/': 'Root history directory containing all page visit captures',
+      'history/{number}-{timestamp}-{domain}/': 'Individual page capture folder with sequential number, timestamp, and domain',
+      'history/{capture}/network-requests/': 'Directory containing individual HTTP request/response files',
+      'history/{capture}/network-requests/{number}-{method}-{url}.txt': 'Individual network request file with complete REQUEST and RESPONSE sections plus metadata',
+      'history/{capture}/index.html': 'Complete HTML content of the captured page',
+      'history/{capture}/page-metadata.json': 'Page metadata including title, URL, timestamp, and viewport info',
+      'history/{capture}/console-logs.json': 'JavaScript console logs and errors from the page',
+      'history/{capture}/external-asset-references.json': 'References to external assets and resources',
+      'history/{capture}/styles/': 'CSS files and stylesheets extracted from the page',
+      'history/{capture}/scripts/': 'JavaScript files extracted from the page',
+      'history/{capture}/images/': 'Image files referenced or embedded in the page',
+      'history/{capture}/resources/': 'Other resources like fonts, manifests, etc.'
+    };
   }
 
   /**
@@ -897,67 +929,254 @@ export class BrowserService {
   }
 
   /**
-   * Save network requests to files
+   * Save network requests from Playwright trace to organized files
    */
   private async saveNetworkRequests(session: BrowserSession, capturePath: string): Promise<void> {
     const networkPath = path.join(capturePath, 'network-requests');
-    const requestsSummary: any[] = [];
+    await fs.promises.mkdir(networkPath, { recursive: true });
 
-    // Process each network log entry
-    for (let i = 0; i < session.networkLogs.length; i++) {
-      const log = session.networkLogs[i];
-      const filename = `${String(i + 1).padStart(3, '0')}-${log.method}-${this.sanitizeUrlForFilename(log.url)}.txt`;
-      const filePath = path.join(networkPath, filename);
+    try {
+      // Extract network data from the most recent trace file
+      await this.extractNetworkFromTrace(session, networkPath);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Network extraction error:`, error);
 
-      // Create detailed request/response file
-      const content = [
-        `=== REQUEST ===`,
-        `URL: ${log.url}`,
-        `Method: ${log.method}`,
-        `Resource Type: ${log.resourceType}`,
-        `Timestamp: ${new Date(log.timestamp).toISOString()}`,
-        ``,
-        `--- Request Headers ---`,
-        JSON.stringify(log.requestHeaders, null, 2),
-        ``,
-        `--- Request Body ---`,
-        log.requestBody || '(no body)',
-        ``,
-        `=== RESPONSE ===`,
-        `Status: ${log.status || 'pending'}`,
-        ``,
-        `--- Response Headers ---`,
-        JSON.stringify(log.responseHeaders || {}, null, 2),
-        ``,
-        `--- Response Body ---`,
-        log.responseBody || '(no body)',
-        ``,
-        `--- Metadata ---`,
-        `Size: ${log.size || 'unknown'} bytes`,
-        `ID: ${log.id}`
+      // Fallback: create info file explaining the situation
+      const infoContent = [
+        '=== NETWORK DATA CAPTURE ===',
+        '',
+        'Network requests are captured via Playwright\'s native tracing system.',
+        'Extraction failed - raw trace data contains the network information.',
+        '',
+        'Error: ' + (error instanceof Error ? error.message : String(error)),
+        'Timestamp: ' + new Date().toISOString(),
+        '',
+        'Raw trace files in session folder contain complete network data.',
+        'Use Playwright CLI for manual extraction: npx playwright show-trace <trace-file>'
       ].join('\n');
 
-      await fs.promises.writeFile(filePath, content, 'utf-8');
-
-      // Add to summary
-      requestsSummary.push({
-        sequence: i + 1,
-        filename,
-        url: log.url,
-        method: log.method,
-        status: log.status,
-        resourceType: log.resourceType,
-        timestamp: log.timestamp,
-        size: log.size
-      });
+      await fs.promises.writeFile(
+        path.join(networkPath, '_extraction_failed.txt'),
+        infoContent,
+        'utf-8'
+      );
     }
+  }
 
-    // Save requests summary index
-    await fs.promises.writeFile(
-      path.join(networkPath, 'requests-summary.json'),
-      JSON.stringify(requestsSummary, null, 2),
-      'utf-8'
-    );
+  /**
+   * Extract network requests from trace data and create organized files
+   */
+  private async extractNetworkFromTrace(session: BrowserSession, networkPath: string): Promise<void> {
+    try {
+      console.log(`📄 [BrowserService] Extracting network data from trace files for session ${session.sessionId}`);
+
+      // Find the most recent trace file with retry logic
+      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
+      const traceDataPath = path.join(sessionPath, 'trace-data');
+
+      // Wait for trace files to be available (up to 10 seconds)
+      let zipFiles: string[] = [];
+      let attempts = 0;
+      const maxAttempts = 20; // 10 seconds total (500ms * 20)
+
+      while (zipFiles.length === 0 && attempts < maxAttempts) {
+        try {
+          const traceFiles = await fs.promises.readdir(traceDataPath);
+          zipFiles = traceFiles.filter(f => f.endsWith('.zip')).sort().reverse();
+
+          if (zipFiles.length === 0) {
+            console.log(`📄 [BrowserService] Waiting for trace files... attempt ${attempts + 1}/${maxAttempts}`);
+            await new Promise(resolve => setTimeout(resolve, 500));
+            attempts++;
+          }
+        } catch (error) {
+          if (attempts === 0) {
+            console.log(`📄 [BrowserService] Trace directory not yet available, waiting...`);
+          }
+          await new Promise(resolve => setTimeout(resolve, 500));
+          attempts++;
+        }
+      }
+
+      if (zipFiles.length === 0) {
+        throw new Error(`No trace files found after ${attempts} attempts over ${attempts * 500}ms`);
+      }
+
+      const latestTraceFile = path.join(traceDataPath, zipFiles[0]);
+      console.log(`📄 [BrowserService] Extracting from trace file: ${zipFiles[0]}`);
+
+      // Extract trace.network from the zip file
+      const { exec } = require('child_process');
+      const { promisify } = require('util');
+      const execAsync = promisify(exec);
+
+      const tempDir = path.join(traceDataPath, 'temp-extract');
+      await fs.promises.mkdir(tempDir, { recursive: true });
+
+      try {
+        // Extract just the trace.network file
+        await execAsync(`unzip -j "${latestTraceFile}" trace.network -d "${tempDir}"`);
+
+        const networkTraceFile = path.join(tempDir, 'trace.network');
+        const exists = await fs.promises.access(networkTraceFile).then(() => true).catch(() => false);
+
+        if (!exists) {
+          throw new Error('trace.network file not found in trace archive');
+        }
+
+        // Parse the network trace file
+        await this.parseNetworkTraceFile(networkTraceFile, networkPath);
+
+        // Clean up temp directory
+        await fs.promises.rm(tempDir, { recursive: true });
+
+        // Clean up trace-data folder after successful extraction
+        console.log(`🗑️ [BrowserService] Cleaning up trace-data folder after extraction`);
+        await fs.promises.rm(traceDataPath, { recursive: true });
+
+      } catch (error) {
+        // Clean up temp directory on error
+        await fs.promises.rm(tempDir, { recursive: true }).catch(() => {});
+        throw error;
+      }
+
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to extract network data from trace:`, error);
+
+      // Fallback: create summary file
+      const summaryContent = {
+        note: "Network extraction failed - data available in trace files",
+        sessionId: session.sessionId,
+        timestamp: new Date().toISOString(),
+        error: error instanceof Error ? error.message : String(error),
+        fallback: "Use Playwright CLI to extract: npx playwright show-trace <trace-file>"
+      };
+
+      await fs.promises.writeFile(
+        path.join(networkPath, '_extraction_failed.json'),
+        JSON.stringify(summaryContent, null, 2),
+        'utf-8'
+      );
+    }
+  }
+
+  /**
+   * Parse network trace file and create individual request files
+   */
+  private async parseNetworkTraceFile(networkTraceFile: string, networkPath: string): Promise<void> {
+    const requestsSummary: any[] = [];
+    let requestIndex = 1;
+
+    try {
+      // Read the trace file line by line (each line is a JSON object)
+      const traceContent = await fs.promises.readFile(networkTraceFile, 'utf-8');
+      const lines = traceContent.trim().split('\n');
+
+      console.log(`📄 [BrowserService] Processing ${lines.length} network trace entries`);
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+
+        try {
+          const entry = JSON.parse(line);
+
+          // We're only interested in resource-snapshot entries
+          if (entry.type === 'resource-snapshot' && entry.snapshot) {
+            const snapshot = entry.snapshot;
+            const request = snapshot.request;
+            const response = snapshot.response;
+
+            if (!request || !request.url) continue;
+
+            // Create filename
+            const url = new URL(request.url);
+            const hostname = url.hostname.replace(/\./g, '-');
+            const pathname = url.pathname.replace(/[^a-zA-Z0-9]/g, '-').substring(0, 50);
+            const filename = `${String(requestIndex).padStart(3, '0')}-${request.method}-${hostname}${pathname}.txt`;
+            const filePath = path.join(networkPath, filename);
+
+            // Create request/response content
+            const content = [
+              `=== REQUEST ===`,
+              `URL: ${request.url}`,
+              `Method: ${request.method}`,
+              `Resource Type: ${snapshot.resourceType || 'unknown'}`,
+              `Timestamp: ${snapshot.startedDateTime}`,
+              ``,
+              `--- Request Headers ---`,
+              JSON.stringify(this.formatHeaders(request.headers), null, 2),
+              ``,
+              `--- Request Body ---`,
+              request.postData || '(no body)',
+              ``,
+              `=== RESPONSE ===`,
+              `Status: ${response?.status || 'unknown'}`,
+              response?.statusText ? `Status Text: ${response.statusText}` : '',
+              ``,
+              `--- Response Headers ---`,
+              response?.headers ? JSON.stringify(this.formatHeaders(response.headers), null, 2) : '(no headers)',
+              ``,
+              `--- Response Body ---`,
+              response?.content?.text || '(no body)',
+              ``,
+              `--- Metadata ---`,
+              `Size: ${response?.bodySize || 'unknown'} bytes`,
+              `Content Type: ${response?.content?.mimeType || 'unknown'}`,
+              `Timing: ${JSON.stringify(snapshot.timings || {}, null, 2)}`,
+              `ID: ${entry.snapshot._frameref || 'unknown'}`
+            ].filter(line => line !== '').join('\n');
+
+            await fs.promises.writeFile(filePath, content, 'utf-8');
+
+            // Add to summary
+            requestsSummary.push({
+              sequence: requestIndex,
+              filename,
+              url: request.url,
+              method: request.method,
+              status: response?.status,
+              resourceType: snapshot.resourceType,
+              timestamp: snapshot.startedDateTime,
+              size: response?.bodySize
+            });
+
+            requestIndex++;
+          }
+        } catch (parseError) {
+          console.warn(`⚠️ [BrowserService] Failed to parse trace entry:`, parseError);
+          continue;
+        }
+      }
+
+      // Create summary file
+      const summaryPath = path.join(networkPath, 'requests-summary.json');
+      await fs.promises.writeFile(
+        summaryPath,
+        JSON.stringify(requestsSummary, null, 2),
+        'utf-8'
+      );
+
+      console.log(`✅ [BrowserService] Extracted ${requestIndex - 1} network requests to ${networkPath}`);
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to parse network trace file:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Format headers array to object for better readability
+   */
+  private formatHeaders(headers: any[]): Record<string, string> {
+    if (!Array.isArray(headers)) return {};
+
+    const formatted: Record<string, string> = {};
+    for (const header of headers) {
+      if (header.name && header.value !== undefined) {
+        formatted[header.name] = header.value;
+      }
+    }
+    return formatted;
   }
 
   /**
@@ -993,7 +1212,7 @@ export class BrowserService {
         title,
         captureTime: new Date().toISOString(),
         sessionId: session.sessionId,
-        networkRequestsCount: session.networkLogs.length,
+        networkRequestsCount: 'captured_via_tracing',
         consoleLogsCount: session.consoleLogs.length
       };
 
@@ -1006,6 +1225,7 @@ export class BrowserService {
       console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
     }
   }
+
 
   /**
    * Save page assets (HTML, CSS, JS, etc.) without downloading external files
@@ -1100,7 +1320,7 @@ export class BrowserService {
    */
   private async updateSessionHistory(sessionPath: string, url: string, capturePath: string): Promise<void> {
     const historyFile = path.join(sessionPath, 'session-history.json');
-    let history: any = { captures: [], startTime: new Date().toISOString() };
+    let history: any = { visits: [], startTime: new Date().toISOString() };
 
     if (fs.existsSync(historyFile)) {
       try {
@@ -1110,7 +1330,7 @@ export class BrowserService {
       }
     }
 
-    history.captures.push({
+    history.visits.push({
       url,
       timestamp: new Date().toISOString(),
       capturePath: path.basename(capturePath)
@@ -1137,7 +1357,7 @@ This folder contains a complete capture of browser session activity including al
 
 ## Folder Structure
 
-### captures/
+### history/
 Each subfolder represents a page navigation with timestamp and URL:
 - \`index.html\` - Complete rendered HTML of the page
 - \`network-requests/\` - Individual files for each HTTP request/response
@@ -1207,52 +1427,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return sessionProfilePath;
   }
 
-  /**
-   * Set up network logging for the session
-   */
-  private async setupNetworkLogging(session: BrowserSession): Promise<void> {
-    session.page.on('request', (request) => {
-      const logEntry: NetworkLogEntry = {
-        id: `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        timestamp: Date.now(),
-        url: request.url(),
-        method: request.method(),
-        requestHeaders: request.headers(),
-        resourceType: request.resourceType(),
-        requestBody: request.postData() || undefined
-      };
-
-      session.networkLogs.push(logEntry);
-
-      // Maintain circular buffer
-      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
-        session.networkLogs.shift();
-      }
-    });
-
-    session.page.on('response', async (response) => {
-      const request = response.request();
-      const logEntry = session.networkLogs.find(log =>
-        log.url === request.url() && log.method === request.method()
-      );
-
-      if (logEntry) {
-        logEntry.status = response.status();
-        logEntry.responseHeaders = response.headers();
-
-        try {
-          const contentType = response.headers()['content-type'] || '';
-          if (contentType.includes('application/json') || contentType.includes('text/')) {
-            const body = await response.text();
-            // Store full response body regardless of size for complete API analysis
-            logEntry.responseBody = body;
-          }
-        } catch (error) {
-          // Ignore response body capture errors
-        }
-      }
-    });
-  }
 
   /**
    * Set up console logging for the session
@@ -1436,7 +1610,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         title,
         url: currentUrl,
         timestamp: new Date().toISOString(),
-        networkRequestsCount: session.networkLogs.length,
+        networkRequestsCount: 'captured_via_tracing',
         consoleLogsCount: session.consoleLogs.length,
         // Add screenshot hints for LLM
         latestScreenshot: latestScreenshotPath ? path.basename(latestScreenshotPath) : null,
@@ -1447,7 +1621,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       // Write all files in parallel
       await Promise.all([
-        fs.promises.writeFile(networkLogsPath, JSON.stringify(session.networkLogs, null, 2), 'utf-8'),
+        fs.promises.writeFile(networkLogsPath, JSON.stringify([{note: "Network data captured via Playwright tracing"}], null, 2), 'utf-8'),
         fs.promises.writeFile(consoleLogsPath, JSON.stringify(session.consoleLogs, null, 2), 'utf-8'),
         fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8')
       ]);
@@ -1504,7 +1678,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         browserProfileId: session.browserProfileId,
         createdAt: session.createdAt,
         currentUrl: session.page.url(),
-        networkRequests: session.networkLogs.length,
+        networkRequests: 'captured_via_tracing',
         consoleLogs: session.consoleLogs.length,
         isActive: true // All sessions in memory are active
       }));
@@ -1625,13 +1799,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       });
 
       // Get recent network activity
-      const recentRequests = session.networkLogs.slice(-10).map(log => ({
-        url: log.url,
-        method: log.method,
-        status: log.status,
-        resourceType: log.resourceType,
-        timestamp: new Date(log.timestamp).toISOString()
-      }));
+      const recentRequests = [{
+        note: "Network requests captured via Playwright tracing",
+        location: "See trace files in session folder"
+      }];
 
       // Get recent console activity
       const recentConsole = session.consoleLogs.slice(-10).map(log => ({
@@ -1652,7 +1823,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           consoleLogs: recentConsole
         },
         stats: {
-          totalNetworkRequests: session.networkLogs.length,
+          totalNetworkRequests: 'captured_via_tracing',
           totalConsoleLogs: session.consoleLogs.length,
           extractedAt: new Date().toISOString()
         }
@@ -1746,7 +1917,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         title,
         captureTime: new Date().toISOString(),
         sessionId: session.sessionId,
-        networkRequestsCount: session.networkLogs.length,
+        networkRequestsCount: 'captured_via_tracing',
         consoleLogsCount: session.consoleLogs.length,
         screenshot: screenshotPath ? path.basename(screenshotPath) : undefined
       };
@@ -1770,7 +1941,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const networkLogsPath = path.join(sessionPath, 'network-logs.json');
       await fs.promises.writeFile(
         networkLogsPath,
-        JSON.stringify(session.networkLogs, null, 2),
+        JSON.stringify([{note: "Network data captured via Playwright tracing"}], null, 2),
         'utf-8'
       );
 
@@ -1782,7 +1953,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         'utf-8'
       );
 
-      console.log(`📝 [BrowserService] Saved ${session.networkLogs.length} network logs and ${session.consoleLogs.length} console logs to ${sessionPath}`);
+      console.log(`📝 [BrowserService] Saved console logs (${session.consoleLogs.length}) to ${sessionPath}, network data captured via tracing`);
       console.log(`📝 [BrowserService] Session details: sessionId=${session.sessionId}, agentId=${session.agentId}`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save session logs:`, error);
@@ -1799,8 +1970,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
-      const screenshotName = `screenshot-${timestamp}.png`;
+      const screenshotName = `screenshot.png`;
       const screenshotPath = path.join(
         sessionPath || this.getSessionFolderPath(sessionId, session.agentId),
         screenshotName
@@ -2024,7 +2194,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       agentId: session.agentId,
       browserProfileId: session.browserProfileId,
       createdAt: session.createdAt,
-      networkRequests: session.networkLogs.length,
+      networkRequests: 'captured_via_tracing',
       consoleLogs: session.consoleLogs.length,
       currentUrl: session.page.url()
     };
@@ -2208,26 +2378,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Setup event listeners for a page (for network and console logging)
+   * Setup event listeners for a page (for console logging)
    */
   private setupPageEventListeners(page: any, session: BrowserSession): void {
-    // Setup network logging
-    page.on('request', (request: any) => {
-      const logEntry: NetworkLogEntry = {
-        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-        timestamp: Date.now(),
-        url: request.url(),
-        method: request.method(),
-        requestHeaders: request.headers(),
-        resourceType: request.resourceType()
-      };
-
-      session.networkLogs.push(logEntry);
-      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
-        session.networkLogs.shift();
-      }
-    });
-
     // Setup console logging
     page.on('console', (msg: any) => {
       const logEntry: ConsoleLogEntry = {
@@ -2253,5 +2406,136 @@ Remember: This data persists until the browser session is closed. Use it to unde
       .replace(/\\t/g, '\t')
       .replace(/\\r/g, '\r')
       .replace(/\\\\/g, '\\');
+  }
+
+  /**
+   * Move current logs to history folder before saving new current logs
+   */
+  private async moveCurrentLogsToHistory(sessionPath: string, newUrl: string): Promise<void> {
+    const currentNetworkRequestsPath = path.join(sessionPath, 'network-requests');
+    const currentConsoleLogsPath = path.join(sessionPath, 'console-logs.json');
+    const currentMetadataPath = path.join(sessionPath, 'page-metadata.json');
+    const currentScreenshotPath = path.join(sessionPath, 'screenshot.png');
+
+    // Check if current data exists (check for network-requests folder)
+    const hasCurrentData = await fs.promises.access(currentNetworkRequestsPath).then(() => true).catch(() => false);
+
+    if (!hasCurrentData) {
+      return; // No current data to move
+    }
+
+    // Create history folder
+    const historyPath = path.join(sessionPath, 'history');
+    await fs.promises.mkdir(historyPath, { recursive: true });
+
+    // Read current metadata to get the URL
+    let previousUrl = 'unknown';
+    try {
+      const metadata = JSON.parse(await fs.promises.readFile(currentMetadataPath, 'utf-8'));
+      previousUrl = metadata.url || 'unknown';
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Could not read previous metadata for history');
+    }
+
+    // Create timestamped history folder
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
+    const sanitizedUrl = this.sanitizeUrlForFilename(previousUrl);
+    const historyFolderName = `${timestamp}-${sanitizedUrl}`;
+    const historyFolderPath = path.join(historyPath, historyFolderName);
+
+    await fs.promises.mkdir(historyFolderPath, { recursive: true });
+
+    // Move current data to history (folders and files)
+    const itemsToMove = [
+      { from: currentNetworkRequestsPath, to: path.join(historyFolderPath, 'network-requests'), isFolder: true },
+      { from: currentConsoleLogsPath, to: path.join(historyFolderPath, 'console-logs.json'), isFolder: false },
+      { from: currentMetadataPath, to: path.join(historyFolderPath, 'page-metadata.json'), isFolder: false },
+      { from: currentScreenshotPath, to: path.join(historyFolderPath, 'screenshot.png'), isFolder: false }
+    ];
+
+    for (const { from, to, isFolder } of itemsToMove) {
+      try {
+        await fs.promises.access(from);
+        await fs.promises.rename(from, to);
+      } catch (error) {
+        // File/folder doesn't exist, continue
+      }
+    }
+
+    console.log(`📁 [BrowserService] Moved previous data to history: ${historyFolderName} (including network-requests/ folder)`);
+  }
+
+  /**
+   * Save current page data to session root for quick analysis
+   */
+  private async saveCurrentPageData(session: BrowserSession, sessionPath: string, url: string): Promise<void> {
+    // Create network-requests directory in session root (extraction happens during analysis)
+    const networkRequestsPath = path.join(sessionPath, 'network-requests');
+    await fs.promises.mkdir(networkRequestsPath, { recursive: true });
+
+    await Promise.all([
+      this.saveCurrentConsoleLogs(session, sessionPath),
+      this.saveUserActions(session, sessionPath),
+      this.captureScreenshot(session.sessionId, sessionPath)
+    ]);
+
+    console.log(`📄 [BrowserService] Saved current page data to session root: console-logs.json, user-actions.json, screenshot.png. Network extraction happens during analysis.`);
+  }
+
+  /**
+   * Create historical capture in organized folder structure
+   */
+  private async createHistoricalCapture(sessionId: string, url: string, agentId: string): Promise<string> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const capturePath = await this.createCaptureFolder(sessionId, url, agentId);
+
+    // Save organized historical data
+    await Promise.all([
+      this.saveNetworkRequests(session, capturePath),
+      this.saveConsoleLogs(session, capturePath),
+      this.captureScreenshot(sessionId, capturePath)
+    ]);
+
+    // Generate analysis guide (keep claude.md)
+    await this.generateClaudeAnalysisGuide(sessionPath);
+
+    return capturePath;
+  }
+
+
+  /**
+   * Save current console logs as JSON file to session root
+   */
+  private async saveCurrentConsoleLogs(session: BrowserSession, sessionPath: string): Promise<void> {
+    const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
+    await fs.promises.writeFile(
+      consoleLogsPath,
+      JSON.stringify(session.consoleLogs, null, 2),
+      'utf-8'
+    );
+  }
+
+  /**
+   * Save user actions to session root
+   */
+  private async saveUserActions(session: BrowserSession, sessionPath: string): Promise<void> {
+    const userActionsPath = path.join(sessionPath, 'user-actions.json');
+    const userActions = {
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+      timestamp: new Date().toISOString(),
+      actions: session.userActions || []
+    };
+
+    await fs.promises.writeFile(
+      userActionsPath,
+      JSON.stringify(userActions, null, 2),
+      'utf-8'
+    );
   }
 }
