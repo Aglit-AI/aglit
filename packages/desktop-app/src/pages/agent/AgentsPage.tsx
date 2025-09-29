@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Clock, Copy, Globe, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
@@ -10,7 +10,7 @@ import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, List
 import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
-import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../../hooks/useAgents';
+import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
 import { useClaudeDesktop } from '../../hooks/useClaudeDesktop';
 import { useGemini } from '../../hooks/useGemini';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
@@ -24,6 +24,7 @@ import {
 } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
+import type { Agent } from '../../stores/agentStore';
 import { useAgentUiStore } from '../../stores/agentUiStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
@@ -43,6 +44,128 @@ interface AgentListItem extends Agent, Omit<BaseListItem, 'id' | 'name'> {
     color?: string;
   }>;
 }
+
+type AgentDetailsFormData = {
+  name: string;
+  systemPrompt: string;
+  shortDescription: string;
+  picture: string;
+  categories: string[];
+};
+
+type AgentDetailsFormField = keyof AgentDetailsFormData;
+type AgentDetailsFormValue = string | string[];
+type AgentDetailsChangeHandler = (field: AgentDetailsFormField, value: AgentDetailsFormValue) => void;
+
+interface DetailsTabContentProps {
+  item: Agent;
+  formData: AgentDetailsFormData;
+  onFormChange: AgentDetailsChangeHandler;
+  onSave: () => void;
+  onRevert: () => void;
+  saveStatus: 'idle' | 'saving' | 'saved';
+  onSystemPromptChange: (systemPrompt: string) => void;
+  onModelChange: (model: string) => void;
+}
+
+const DetailsTabContent = ({
+  item,
+  formData,
+  onFormChange,
+  onSave,
+  onRevert,
+  saveStatus,
+  onSystemPromptChange,
+  onModelChange,
+}: DetailsTabContentProps) => (
+  <DetailsTab
+    item={item}
+    formData={formData}
+    onFormChange={(field, value) => onFormChange(field as AgentDetailsFormField, value as AgentDetailsFormValue)}
+    onSave={onSave}
+    onRevert={onRevert}
+    saveStatus={saveStatus}
+    onSystemPromptChange={onSystemPromptChange}
+    onModelChange={onModelChange}
+  />
+);
+
+interface ToolsTabContentProps {
+  item: Agent;
+  allTools: MCPTool[];
+  toolsLoading: boolean;
+  toolsError: Error | null;
+  selectedTools: Record<string, boolean>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
+  onToggleTool: (toolId: string) => void;
+  onToolContextChange: (toolId: string, context: Partial<AgentToolContext>) => void;
+  onTestTool: (tool: MCPTool) => Promise<unknown>;
+  onSave: () => void;
+  onRevert: () => void;
+  saveStatus: 'idle' | 'saving' | 'saved';
+}
+
+const ToolsTabContent = ({
+  item,
+  allTools,
+  toolsLoading,
+  toolsError,
+  selectedTools,
+  toolIdToAgentSpecificToolContext,
+  onToggleTool,
+  onToolContextChange,
+  onTestTool,
+  onSave,
+  onRevert,
+  saveStatus,
+}: ToolsTabContentProps) => (
+  <ToolsTab
+    item={item}
+    allTools={allTools}
+    toolsLoading={toolsLoading}
+    toolsError={toolsError}
+    selectedTools={selectedTools}
+    toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
+    onToggleTool={onToggleTool}
+    onToolContextChange={onToolContextChange}
+    onTestTool={onTestTool}
+    onSave={onSave}
+    onRevert={onRevert}
+    saveStatus={saveStatus}
+  />
+);
+
+interface SecurityTabContentProps {
+  item: Agent;
+  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
+  onSave: () => void;
+  onRevert: () => void;
+  saveStatus: 'idle' | 'saving' | 'saved';
+}
+
+const SecurityTabContent = ({
+  item,
+  onSecurityConfigChange,
+  onSave,
+  onRevert,
+  saveStatus,
+}: SecurityTabContentProps) => (
+  <SecurityTab
+    item={item}
+    onSecurityConfigChange={onSecurityConfigChange}
+    onSave={onSave}
+    onRevert={onRevert}
+    saveStatus={saveStatus}
+  />
+);
+
+const ApiKeysTabContent = ({ item }: { item: Agent }) => (
+  <ApiKeysTab item={item} />
+);
+
+const VersionsTabContent = ({ item }: { item: Agent }) => (
+  <VersionsTab agent={item} />
+);
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
@@ -173,6 +296,7 @@ export function AgentsPage() {
   const { data: backendAgents, isLoading: agentsLoading, error: agentsError } = useAgents();
   const createAgentMutation = useCreateAgent();
   const deleteAgentMutation = useDeleteAgent();
+  const updateAgentMutation = useUpdateAgent();
 
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
@@ -468,6 +592,21 @@ export function AgentsPage() {
     categories: [] as string[],
   });
 
+  const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
+    setDetailsFormData(prev => ({
+      ...prev,
+      [field]: value as AgentDetailsFormData[AgentDetailsFormField],
+    }));
+  }, []);
+
+  const handleDetailsSystemPromptChange = useCallback((systemPrompt: string) => {
+    setDetailsFormData(prev => ({ ...prev, systemPrompt }));
+  }, []);
+
+  const handleDetailsModelChange = useCallback((model: string) => {
+    console.log('Model change:', model);
+  }, []);
+
   // Check if details form has changes (after all useState declarations)
   const hasDetailsChanges = current && (
     detailsFormData.name !== (current.name || '') ||
@@ -762,22 +901,27 @@ export function AgentsPage() {
     setAgentDescription,
   ]);
 
-  const handleToggle = (name: string) => setSelected(s => ({ ...s, [name]: !s[name] }));
-  const handleToolContextChange = (toolId: string, context: Partial<AgentToolContext>) => {
-    settoolIdToAgentSpecificToolContext(prev => ({
-      ...prev,
-      [toolId]: { ...prev[toolId], ...context },
-    }));
-  };
+  const handleToggle = useCallback((name: string) => {
+    setSelected(prev => ({ ...prev, [name]: !prev[name] }));
+  }, []);
 
-  const handleSave = async () => {
+  const handleToolContextChange = useCallback(
+    (toolId: string, context: Partial<AgentToolContext>) => {
+      settoolIdToAgentSpecificToolContext(prev => ({
+        ...prev,
+        [toolId]: { ...prev[toolId], ...context },
+      }));
+    },
+    [],
+  );
+
+  const handleSave = useCallback(async () => {
     if (!current) return;
     setSaveStatus('saving');
     const names = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
     setAgentTools(current.id, names);
 
     try {
-      // Update agent tool contexts using the consolidated structure
       names.forEach(toolId => {
         const context = toolIdToAgentSpecificToolContext[toolId];
         if (context) {
@@ -804,19 +948,27 @@ export function AgentsPage() {
       void e;
       setSaveStatus('idle');
     }
-  };
+  }, [
+    current,
+    enhancedTools,
+    selected,
+    setAgentTools,
+    toolIdToAgentSpecificToolContext,
+    setAgentToolContext,
+    updateAgentTools,
+    settoolIdToAgentSpecificToolContext,
+  ]);
 
-  const handleRevert = async () => {
+  const handleRevert = useCallback(async () => {
     if (!current || !agentConfig) return;
 
     const sel: Record<string, boolean> = {};
     agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
     setSelected(sel);
 
-    // Revert to saved agent-specific tool context
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
     setSaveStatus('idle');
-  };
+  }, [agentConfig, current, setSelected, settoolIdToAgentSpecificToolContext, setSaveStatus]);
 
   const handleDelete = async () => {
     if (!current) return;
@@ -874,19 +1026,41 @@ export function AgentsPage() {
     }
   };
 
-  const handleDetailsSave = async () => {
+  const handleDetailsSave = useCallback(async () => {
     if (!current) return;
     setDetailsSaveStatus('saving');
 
     try {
-      // Save details to backend
-      if (detailsFormData.name !== current.name) {
-        renameAgent(current.id, detailsFormData.name);
-      }
-      setAgentDescription(current.id, detailsFormData.systemPrompt);
-      setAgentShortDescription(current.id, detailsFormData.shortDescription);
-      setAgentPicture(current.id, detailsFormData.picture);
-      setAgentCategories(current.id, detailsFormData.categories);
+      const updates = {
+        name: detailsFormData.name.trim() || current.name,
+        systemPrompt: detailsFormData.systemPrompt,
+        shortDescription: detailsFormData.shortDescription,
+        picture: detailsFormData.picture,
+        categories: detailsFormData.categories,
+      };
+
+      const updatedAgent = await updateAgentMutation.mutateAsync({
+        agentId: current.id,
+        updates,
+      });
+
+      // Sync local stores with the persisted agent
+      renameAgent(current.id, updatedAgent.name || updates.name);
+      setAgentDescription(current.id, updatedAgent.systemPrompt || updates.systemPrompt);
+      setAgentShortDescription(current.id, updatedAgent.shortDescription || updates.shortDescription);
+      setAgentPicture(current.id, updatedAgent.picture || updates.picture);
+      setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
+
+      setDetailsFormData({
+        name: updatedAgent.name || updates.name || '',
+        systemPrompt: updatedAgent.systemPrompt || updates.systemPrompt || '',
+        shortDescription: updatedAgent.shortDescription || updates.shortDescription || '',
+        picture: updatedAgent.picture || updates.picture || '',
+        categories: updatedAgent.categories || updates.categories || [],
+      });
+
+      // Refresh cached agent data to keep derived state in sync
+      await refetchAgentConfig();
 
       setDetailsSaveStatus('saved');
       setTimeout(() => setDetailsSaveStatus('idle'), 1500);
@@ -894,9 +1068,19 @@ export function AgentsPage() {
       console.error('Failed to save details:', e);
       setDetailsSaveStatus('idle');
     }
-  };
+  }, [
+    current,
+    detailsFormData,
+    renameAgent,
+    setAgentDescription,
+    setAgentShortDescription,
+    setAgentPicture,
+    setAgentCategories,
+    updateAgentMutation,
+    refetchAgentConfig,
+  ]);
 
-  const handleDetailsRevert = () => {
+  const handleDetailsRevert = useCallback(() => {
     if (!current || !agentConfig) return;
     setDetailsFormData({
       name: current.name || '',
@@ -906,14 +1090,13 @@ export function AgentsPage() {
       categories: agentConfig.categories || [],
     });
     setDetailsSaveStatus('idle');
-  };
+  }, [current, agentConfig]);
 
-  const handleSecuritySave = async () => {
+  const handleSecuritySave = useCallback(async () => {
     if (!current) return;
     setSecuritySaveStatus('saving');
 
     try {
-      // Save security configuration to backend
       setAgentSecurityConfig(current.id, current.securityConfig || {});
 
       setSecuritySaveStatus('saved');
@@ -922,19 +1105,18 @@ export function AgentsPage() {
       console.error('Failed to save security configuration:', e);
       setSecuritySaveStatus('idle');
     }
-  };
+  }, [current, setAgentSecurityConfig]);
 
-  const handleSecurityRevert = () => {
+  const handleSecurityRevert = useCallback(() => {
     if (!current || !agentConfig) return;
-    // Revert security config to original agent config
     setAgentSecurityConfig(current.id, agentConfig.securityConfig || {});
     setSecuritySaveStatus('idle');
-  };
+  }, [agentConfig, current, setAgentSecurityConfig]);
 
-  const onSecurityConfigChange = (securityConfig: AgentSecurityConfig) => {
+  const onSecurityConfigChange = useCallback((securityConfig: AgentSecurityConfig) => {
     if (!current) return;
     setAgentSecurityConfig(current.id, securityConfig);
-  };
+  }, [current, setAgentSecurityConfig]);
 
   const handleRenameAgent = async () => {
     if (!current || !editingName.trim()) return;
@@ -970,17 +1152,16 @@ export function AgentsPage() {
     }
   };
 
-  const handleTestTool = async (tool: MCPTool) => {
-    // For now, just test the tool with empty parameters
-    // In a real implementation, this would use the agent's tool execution
+  const handleTestTool = useCallback(async (tool: MCPTool) => {
     try {
-      const result = await executeAgentTool(current?.id || 'default', tool.id, {}, 'test-user');
+      const agentId = current?.id || 'default';
+      const result = await executeAgentTool(agentId, tool.id, {}, 'test-user');
       return result;
     } catch (error) {
       console.error('Tool test failed:', error);
       throw error;
     }
-  };
+  }, [current?.id, executeAgentTool]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = current ? [
@@ -1037,118 +1218,89 @@ export function AgentsPage() {
     }
   ] : [];
 
-  // Wrapper components for DetailPanel compatibility
-  const DetailsTabWrapper = React.useCallback(({ item }: { item: Agent }) => (
-    <DetailsTab
-      item={item}
-      formData={detailsFormData}
-      onFormChange={(field, value) => {
-        setDetailsFormData(prev => ({ ...prev, [field]: value }));
-      }}
-      onSave={handleDetailsSave}
-      onRevert={() => {
-        if (item) {
-          setDetailsFormData({
-            name: item.name || '',
-            systemPrompt: item.systemPrompt || '',
-            shortDescription: item.shortDescription || '',
-            picture: item.picture || '',
-            categories: item.categories || []
-          });
-        }
-        setDetailsSaveStatus('idle');
-      }}
-      saveStatus={detailsSaveStatus}
-      onSystemPromptChange={(systemPrompt) => {
-        setDetailsFormData(prev => ({ ...prev, systemPrompt }));
-      }}
-      onModelChange={(model) => {
-        // Handle model change
-        console.log('Model change:', model);
-      }}
-    />
-  ), [detailsFormData, detailsSaveStatus]);
-
-  const ToolsTabWrapper = React.useCallback(({ item }: { item: Agent }) => (
-    <ToolsTab
-      agent={item}
-      allTools={enhancedTools}
-      toolsLoading={toolsLoading}
-      toolsError={toolsError}
-      selectedTools={selected}
-      toolIdToAgentSpecificToolContext={toolIdToAgentSpecificToolContext}
-      onToggleTool={handleToggle}
-      onToolContextChange={handleToolContextChange}
-      onTestTool={handleTestTool}
-      handleSave={handleSave}
-      handleRevert={handleRevert}
-      hasUnsavedChanges={hasUnsavedChanges}
-      saveLoading={saveLoading}
-    />
-  ), [enhancedTools, toolsLoading, toolsError, selected, toolIdToAgentSpecificToolContext, hasUnsavedChanges, saveLoading]);
-
-  const SecurityTabWrapper = React.useCallback(({ item }: { item: Agent }) => (
-    <SecurityTab
-      item={item}
-      onSecurityConfigChange={onSecurityConfigChange}
-      onSave={handleSecuritySave}
-      onRevert={handleSecurityRevert}
-      saveStatus={securitySaveStatus}
-    />
-  ), [onSecurityConfigChange, handleSecuritySave, handleSecurityRevert, securitySaveStatus]);
-
-  const ApiKeysTabWrapper = React.useCallback(({ item }: { item: Agent }) => (
-    <ApiKeysTab
-      item={item}
-    />
-  ), []);
-
-  const VersionsTabWrapper = React.useCallback(({ item }: { item: Agent }) => (
-    <VersionsTab
-      agent={item}
-    />
-  ), []);
-
-  // Update tab configuration to use wrapper components
-  const tabs: TabConfig[] = [
+  const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'details',
       label: 'Details',
       icon: <Settings size={16} />,
-      component: DetailsTabWrapper
+      component: DetailsTabContent,
+      additionalProps: {
+        formData: detailsFormData,
+        onFormChange: handleDetailsFormChange,
+        onSave: handleDetailsSave,
+        onRevert: handleDetailsRevert,
+        saveStatus: detailsSaveStatus,
+        onSystemPromptChange: handleDetailsSystemPromptChange,
+        onModelChange: handleDetailsModelChange,
+      },
     },
     {
       id: 'tools',
       label: 'Tools',
       icon: <Wrench size={16} />,
-      component: ToolsTabWrapper
+      component: ToolsTabContent,
+      additionalProps: {
+        allTools: enhancedTools,
+        toolsLoading,
+        toolsError,
+        selectedTools: selected,
+        toolIdToAgentSpecificToolContext,
+        onToggleTool: handleToggle,
+        onToolContextChange: handleToolContextChange,
+        onTestTool: handleTestTool,
+        onSave: handleSave,
+        onRevert: handleRevert,
+        saveStatus,
+      },
     },
     {
       id: 'security',
       label: 'Security',
       icon: <Shield size={16} />,
-      component: SecurityTabWrapper
+      component: SecurityTabContent,
+      additionalProps: {
+        onSecurityConfigChange,
+        onSave: handleSecuritySave,
+        onRevert: handleSecurityRevert,
+        saveStatus: securitySaveStatus,
+      },
     },
     {
       id: 'api-keys',
       label: 'API Keys',
       icon: <Users size={16} />,
-      component: ApiKeysTabWrapper
+      component: ApiKeysTabContent,
     },
     {
       id: 'versions',
       label: 'Versions',
       icon: <Clock size={16} />,
-      component: VersionsTabWrapper
+      component: VersionsTabContent,
     },
-    // Evaluation tab temporarily hidden
-    // {
-    //   id: 'evaluation',
-    //   label: 'Evaluation',
-    //   icon: <BarChart3 size={16} />,
-    //   component: EvaluationTab
-    // }
-  ];
+  ], [
+    detailsFormData,
+    handleDetailsFormChange,
+    handleDetailsSave,
+    handleDetailsRevert,
+    detailsSaveStatus,
+    handleDetailsSystemPromptChange,
+    handleDetailsModelChange,
+    enhancedTools,
+    toolsLoading,
+    toolsError,
+    selected,
+    toolIdToAgentSpecificToolContext,
+    handleToggle,
+    handleToolContextChange,
+    handleTestTool,
+    handleSave,
+    handleRevert,
+    saveStatus,
+    onSecurityConfigChange,
+    handleSecuritySave,
+    handleSecurityRevert,
+    securitySaveStatus,
+  ]);
 
   // Custom render function for agent list items
   const renderAgentItem = React.useCallback((agent: AgentListItem, isSelected: boolean, onClick: () => void) => (

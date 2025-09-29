@@ -1,6 +1,7 @@
 import { inject, injectable } from 'tsyringe';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { auth, OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { OAuthClientInformation, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 // Dynamic import for BrowserOAuthClientProvider - imported in method where needed
@@ -679,7 +680,7 @@ export class ToolsProviderService {
       }
 
       // Store discovered tools
-      provider.tools = this.convertMCPToolsToFormat(tools, provider.id);
+      provider.tools = this.convertMCPToolsToFormat(tools, provider);
 
       await this.saveProviders();
       console.log(`✅ [ToolsProviderService] Connected to ${providerId} without auth, found ${tools.length} tools`);
@@ -1317,12 +1318,56 @@ export class ToolsProviderService {
     let tokens = null; // Declare at function scope for error handling
     let transportUrl: URL; // Declare at function scope for retry logic
 
+    const connectWithTransport = async (oauthProvider?: OAuthClientProvider) => {
+        const transportAttempts: Array<{ type: 'streamable-http' | 'sse'; create: () => SSEClientTransport | StreamableHTTPClientTransport }> = [
+          {
+            type: 'streamable-http',
+            create: () => oauthProvider
+              ? new StreamableHTTPClientTransport(transportUrl, { authProvider: oauthProvider })
+              : new StreamableHTTPClientTransport(transportUrl)
+          },
+          {
+            type: 'sse',
+            create: () => oauthProvider
+              ? new SSEClientTransport(transportUrl, { authProvider: oauthProvider })
+              : new SSEClientTransport(transportUrl)
+          }
+        ];
+
+        let lastError: unknown = null;
+
+        for (const attempt of transportAttempts) {
+          const transport = attempt.create();
+          const attemptClient = new Client({
+            name: 'aglit-mcp-client',
+            version: '1.0.0'
+          }, {
+            capabilities: {}
+          });
+
+          try {
+            await attemptClient.connect(transport);
+            console.log(`✅ [ToolsProviderService] Connected to MCP server using ${attempt.type.toUpperCase()} transport: ${provider.url}`);
+            return { client: attemptClient, transportType: attempt.type };
+          } catch (connectError) {
+            lastError = connectError;
+            try {
+              await attemptClient.close();
+            } catch (closeError) {
+              console.warn(`⚠️ [ToolsProviderService] Failed to close MCP client after ${attempt.type} attempt:`, closeError);
+            }
+          }
+        }
+
+        throw lastError ?? new Error(`Unable to connect to MCP server: ${provider.url}`);
+      };
+
     try {
       console.log(`🔗 [ToolsProviderService] Connecting to MCP server: ${provider.url}`);
       transportUrl = new URL(provider.url);
 
       // Check if we have OAuth tokens and validate/refresh if needed
-      let sseOptions: any = {};
+      let authProvider: OAuthClientProvider | undefined;
 
       try {
         tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
@@ -1343,13 +1388,10 @@ export class ToolsProviderService {
           }
 
           console.log(`🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`);
-          // Set Authorization header in EventSource init options
-          sseOptions.eventSourceInit = {
-            headers: {
-              'Authorization': `${tokens.token_type || 'Bearer'} ${tokens.access_token}`
-            }
-          };
-          console.log(`✅ [ToolsProviderService] OAuth token configured for SSE transport`);
+
+          // Use an OAuth client provider so the MCP SDK can attach Authorization headers
+          authProvider = this.createFallbackOAuthProvider(provider.id, provider.url);
+          console.log(`✅ [ToolsProviderService] OAuth provider configured for authenticated transport`);
         } else {
           console.log(`ℹ️ [ToolsProviderService] No stored OAuth tokens found for ${provider.id}`);
         }
@@ -1357,20 +1399,8 @@ export class ToolsProviderService {
         console.log(`ℹ️ [ToolsProviderService] No OAuth token storage for ${provider.id}:`, error);
       }
 
-      // Create authenticated SSE transport (transportUrl already declared above)
-      const transport = new SSEClientTransport(transportUrl, sseOptions);
-
-      // Create MCP client
-      client = new Client({
-        name: 'aglit-mcp-client',
-        version: '1.0.0'
-      }, {
-        capabilities: {}
-      });
-
-      // Connect to the MCP server
-      await client.connect(transport);
-      console.log(`✅ [ToolsProviderService] Connected to MCP server: ${provider.url}`);
+      const connection = await connectWithTransport(authProvider);
+      client = connection.client;
 
       // List tools using proper MCP protocol
       const result = await client.listTools();
@@ -1410,29 +1440,14 @@ export class ToolsProviderService {
             try {
               const refreshedTokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
 
-              // Update SSE options with new token
-              const retrySSEOptions: any = {};
+              let retryAuthProvider: OAuthClientProvider | undefined;
               if (refreshedTokens && refreshedTokens.access_token) {
-                retrySSEOptions.eventSourceInit = {
-                  headers: {
-                    'Authorization': `${refreshedTokens.token_type || 'Bearer'} ${refreshedTokens.access_token}`
-                  }
-                };
+                retryAuthProvider = this.createFallbackOAuthProvider(provider.id, provider.url);
                 console.log(`✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`);
               }
 
-              // Create new transport and client for retry
-              const retryTransport = new SSEClientTransport(new URL(provider.url), retrySSEOptions);
-              client = new Client({
-                name: 'aglit-mcp-client',
-                version: '1.0.0'
-              }, {
-                capabilities: {}
-              });
-
-              // Retry connection
-              await client.connect(retryTransport);
-              console.log(`✅ [ToolsProviderService] Retry successful - connected to MCP server: ${provider.url}`);
+              const retryConnection = await connectWithTransport(retryAuthProvider);
+              client = retryConnection.client;
 
               // Retry tool listing
               const retryResult = await client.listTools();
@@ -1495,32 +1510,35 @@ export class ToolsProviderService {
   /**
    * Convert MCP tools to our internal format
    */
-  private convertMCPToolsToFormat(mcpTools: any[], providerId: string): MCPTool[] {
+  private convertMCPToolsToFormat(mcpTools: any[], provider: MCPServerConfig): MCPTool[] {
+    const providerId = provider.id;
     return mcpTools.map(tool => ({
       id: tool.name || tool.id || `${providerId}-tool-${Date.now()}`,
       name: tool.name || tool.id || 'Unnamed Tool',
       description: tool.description || '',
       shortDescription: (tool.description || '').substring(0, 100),
-      categories: this.inferToolCategories(tool, providerId),
+      categories: this.inferToolCategories(tool, provider),
       providerId,
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
-      requiresAuth: false // Tools inherit provider auth, handled at execution time
+      requiresAuth: provider.requiresAuth ?? false // Execution path will enforce auth if needed
     }));
   }
 
   /**
    * Infer tool categories based on tool info and provider
    */
-  private inferToolCategories(tool: any, providerId: string): string[] {
+  private inferToolCategories(tool: any, provider: MCPServerConfig): string[] {
     const categories = ['External'];
 
+    const providerHints = `${provider.id} ${provider.name || ''} ${provider.url}`.toLowerCase();
+
     // Add provider-specific categories
-    if (providerId.includes('notion')) categories.push('Notion', 'Productivity');
-    else if (providerId.includes('github')) categories.push('GitHub', 'Development');
-    else if (providerId.includes('google')) categories.push('Google', 'Productivity');
-    else if (providerId.includes('slack')) categories.push('Slack', 'Communication');
-    else if (providerId.includes('apple')) categories.push('Apple', 'System Integration');
+    if (providerHints.includes('notion')) categories.push('Notion', 'Productivity');
+    else if (providerHints.includes('github')) categories.push('GitHub', 'Development');
+    else if (providerHints.includes('google')) categories.push('Google', 'Productivity');
+    else if (providerHints.includes('slack')) categories.push('Slack', 'Communication');
+    else if (providerHints.includes('apple')) categories.push('Apple', 'System Integration');
     else categories.push('MCP');
 
     // Add categories based on tool name/description

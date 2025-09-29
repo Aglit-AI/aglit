@@ -1,5 +1,5 @@
 import { Edit3, Globe, History, Info, Shield, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
@@ -24,6 +24,19 @@ interface BrowserProfile extends BaseListItem {
 }
 
 
+const ProfileInfoTabContent = ({ item }: { item: BrowserProfile }) => (
+  <ProfileInfoTab item={item} />
+);
+
+const SecuritySettingsTabContent = ({ item, onUpdate }: { item: BrowserProfile; onUpdate?: () => void }) => (
+  <SecuritySettingsTab item={item} onUpdate={onUpdate} />
+);
+
+const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
+  <SessionHistoryTab item={item} />
+);
+
+
 export function BrowserPage() {
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,12 +55,7 @@ export function BrowserPage() {
   const [editProfileCategory, setEditProfileCategory] = useState('');
   const [newProfileCategory, setNewProfileCategory] = useState('');
 
-  // Load profiles on component mount
-  useEffect(() => {
-    loadProfiles();
-  }, []);
-
-  const loadProfiles = async () => {
+  const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
       const response = await api.call<{ profiles: BrowserProfile[] }>({
@@ -74,7 +82,12 @@ export function BrowserPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [setLoading, setProfiles, setSelectedProfileId]);
+
+  // Load profiles on component mount
+  useEffect(() => {
+    loadProfiles();
+  }, [loadProfiles]);
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -101,30 +114,29 @@ export function BrowserPage() {
     { id: 'all', label: 'All Profiles', count: profiles.length }
   ];
 
-  // Tab configuration for detail panel
-  const tabs: TabConfig[] = [
+  const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'info',
       label: 'Profile Info',
       icon: <Info size={16} />,
-      component: ProfileInfoTab
+      component: ProfileInfoTabContent,
     },
     {
       id: 'security',
       label: 'Security',
       icon: <Shield size={16} />,
-      component: SecuritySettingsTab,
+      component: SecuritySettingsTabContent,
       additionalProps: {
-        onUpdate: loadProfiles
-      }
+        onUpdate: loadProfiles,
+      },
     },
     {
       id: 'history',
       label: 'Sessions',
       icon: <History size={16} />,
-      component: SessionHistoryTab
-    }
-  ];
+      component: SessionHistoryTabContent,
+    },
+  ], [loadProfiles]);
 
   // Action handlers
   const handleLaunchProfile = async (profileId: string) => {

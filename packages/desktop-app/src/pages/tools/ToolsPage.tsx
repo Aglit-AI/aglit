@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Code, Edit, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
@@ -46,6 +46,140 @@ type ExtendedToolListItem = ToolListItem & Omit<BaseListItem, 'id' | 'name' | 'd
     color?: string;
   }>;
 }
+
+type DetailsFormData = {
+  name: string;
+  shortDescription: string;
+  description: string;
+  category: string;
+};
+
+type ToolFieldChangeHandler = <K extends keyof ToolFormState>(field: K, value: ToolFormState[K]) => void;
+
+interface DetailsTabContentProps {
+  item: ExtendedToolListItem;
+  detailsFormData: DetailsFormData;
+  onDetailsChange: React.Dispatch<React.SetStateAction<DetailsFormData>>;
+  formState?: ToolFormState | null;
+  onFormChange?: ToolFieldChangeHandler;
+}
+
+const DetailsTabContent = ({
+  item,
+  detailsFormData,
+  onDetailsChange,
+  formState,
+  onFormChange,
+}: DetailsTabContentProps) => {
+  const syncFieldChange = useCallback(
+    (field: keyof DetailsFormData, value: string) => {
+      onDetailsChange(prev => ({ ...prev, [field]: value }));
+
+      if (!onFormChange || !formState || !item.isCustom) return;
+
+      if (field === 'name' || field === 'description' || field === 'category') {
+        onFormChange(field as keyof ToolFormState, value as ToolFormState[keyof ToolFormState]);
+      }
+    },
+    [onDetailsChange, onFormChange, formState, item.isCustom],
+  );
+
+  return (
+  <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+    <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
+      {/* Tool Name */}
+      <div className="mb-6">
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Tool Name</h4>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+          Display name for this tool
+        </p>
+        <input
+          type="text"
+          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+          value={detailsFormData.name}
+          onChange={(e) => syncFieldChange('name', e.target.value)}
+          disabled={item.isDefault}
+          placeholder="Enter tool name..."
+        />
+      </div>
+
+      {/* Short Description */}
+      <div className="mb-6">
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Short Description</h4>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+          Brief summary shown in the tool list and header
+        </p>
+        <input
+          type="text"
+          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+          value={detailsFormData.shortDescription}
+          onChange={(e) => syncFieldChange('shortDescription', e.target.value)}
+          disabled={item.isDefault}
+          placeholder="Brief tool summary..."
+        />
+      </div>
+
+      {/* Description */}
+      <div className="mb-6">
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Description</h4>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+          Detailed description of how this tool works - this is how the tool will be described to the LLM
+        </p>
+        <textarea
+          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+          value={detailsFormData.description}
+          onChange={(e) => syncFieldChange('description', e.target.value)}
+          disabled={item.isDefault}
+          rows={4}
+          placeholder="Detailed description for the LLM..."
+        />
+      </div>
+
+      {/* Category */}
+      <div className="mb-6">
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Category</h4>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+          Tool category for organization and filtering
+        </p>
+        <input
+          type="text"
+          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+          value={detailsFormData.category}
+          onChange={(e) => syncFieldChange('category', e.target.value)}
+          disabled={item.isDefault}
+          placeholder="e.g., Browser Automation, File Operations..."
+        />
+      </div>
+    </div>
+  </div>
+  );
+};
+
+const ImplementationTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+  <ImplementationTab tool={item} />
+);
+
+const SetupTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+  <SetupTab tool={item} />
+);
+
+interface SchemaTabContentProps {
+  item: ExtendedToolListItem;
+  formState: ToolFormState | null;
+  onFormChange: ToolFieldChangeHandler;
+}
+
+const InputTabContent = ({ item, formState, onFormChange }: SchemaTabContentProps) => (
+  <InputParametersTab tool={item} formState={formState} onFormChange={onFormChange} />
+);
+
+const OutputTabContent = ({ item, formState, onFormChange }: SchemaTabContentProps) => (
+  <OutputStructureTab tool={item} formState={formState} onFormChange={onFormChange} />
+);
+
+const VersionsTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+  <VersionsTab tool={item} />
+);
 
 const getToolIcon = (tool: ToolListItem) => {
   if (tool.type === 'browser' || tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
@@ -129,7 +263,7 @@ export function ToolsPage() {
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [detailsFormData, setDetailsFormData] = useState({
+  const [detailsFormData, setDetailsFormData] = useState<DetailsFormData>({
     name: '',
     shortDescription: '',
     description: '',
@@ -306,19 +440,25 @@ export function ToolsPage() {
   // Combined unsaved changes state
   const hasAnyUnsavedChanges = hasChanges || hasDetailsChanges || detailsSaveStatus === 'saving';
 
-  const handleFieldChange = <K extends keyof ToolFormState>(field: K, value: ToolFormState[K]) => {
-    setFormState(prev => (prev ? { ...prev, [field]: value } : prev));
-    setValidationErrors(prevErrors => {
-      if (!prevErrors[field]) return prevErrors;
-      const next = { ...prevErrors };
-      delete next[field];
-      return next;
-    });
-    if (saveStatus === 'error') {
-      setSaveStatus('idle');
-      setSaveError(null);
-    }
-  };
+  const handleFieldChange: ToolFieldChangeHandler = useCallback(
+    (field, value) => {
+      setFormState(prev => (prev ? { ...prev, [field]: value } : prev));
+      setValidationErrors(prevErrors => {
+        if (!prevErrors[field]) return prevErrors;
+        const next = { ...prevErrors };
+        delete next[field];
+        return next;
+      });
+      setSaveStatus(prevStatus => {
+        if (prevStatus === 'error') {
+          setSaveError(null);
+          return 'idle';
+        }
+        return prevStatus;
+      });
+    },
+    [setFormState, setValidationErrors, setSaveError]
+  );
 
   const handleCreateTool = () => {
     const { tool, form, meta } = createDraftTool();
@@ -481,20 +621,61 @@ export function ToolsPage() {
     setIsTestModalOpen(true);
   };
 
-  // Details save and revert functions (similar to AgentsPage)
+  // Details save function keeps state in sync and lets handleSave persist data
   const handleDetailsSave = async () => {
-    if (!selectedTool) return;
+    if (!selectedTool || !formState) return;
     setDetailsSaveStatus('saving');
 
     try {
-      // For now, just update local state - in a real implementation, this would save to backend
-      console.log('Saving tool details:', detailsFormData);
+      const normalizedDetails = {
+        name: detailsFormData.name.trim() || formState.name,
+        description: detailsFormData.description.trim(),
+        category: detailsFormData.category.trim() || formState.category,
+        shortDescription: detailsFormData.shortDescription.trim(),
+      };
+
+      // Keep list state aligned so sidebar reflects latest values immediately
+      setTools(prev =>
+        prev.map(tool =>
+          tool.id === selectedTool.id
+            ? {
+                ...tool,
+                name: normalizedDetails.name,
+                description: normalizedDetails.description,
+                shortDescription: normalizedDetails.shortDescription,
+                categories: normalizedDetails.category
+                  ? [normalizedDetails.category]
+                  : tool.categories,
+              }
+            : tool,
+        ),
+      );
+
+      // Keep form state in sync so subsequent handleSave persists these edits
+      setFormState(prev =>
+        prev
+          ? {
+              ...prev,
+              name: normalizedDetails.name,
+              description: normalizedDetails.description,
+              category: normalizedDetails.category,
+            }
+          : prev,
+      );
+
+      setDetailsFormData({
+        name: normalizedDetails.name,
+        shortDescription: normalizedDetails.shortDescription,
+        description: normalizedDetails.description,
+        category: normalizedDetails.category,
+      });
 
       setDetailsSaveStatus('saved');
       setTimeout(() => setDetailsSaveStatus('idle'), 1500);
     } catch (e) {
       console.error('Failed to save details:', e);
       setDetailsSaveStatus('idle');
+      setSaveError('Failed to save tool details. Please try again.');
     }
   };
 
@@ -510,15 +691,27 @@ export function ToolsPage() {
   };
 
   const handleCombinedSave = async () => {
+    console.log('[handleCombinedSave] Starting save...', {
+      hasDetailsChanges,
+      hasChanges,
+      selectedTool: selectedTool?.id,
+      detailsFormData,
+      formState
+    });
+
     // Save details if there are changes
     if (hasDetailsChanges) {
+      console.log('[handleCombinedSave] Calling handleDetailsSave...');
       await handleDetailsSave();
     }
 
     // Save tools if there are changes
     if (hasChanges) {
+      console.log('[handleCombinedSave] Calling handleSave...');
       await handleSave();
     }
+
+    console.log('[handleCombinedSave] Save complete');
   };
 
   const handleCombinedRevert = async () => {
@@ -629,155 +822,63 @@ export function ToolsPage() {
   ] : [];
 
   // Tab wrapper components (like AgentsPage)
-  const DetailsTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-      <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
-        {/* Tool Name */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Tool Name</h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Display name for this tool
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.name}
-            onChange={(e) => setDetailsFormData(prev => ({ ...prev, name: e.target.value }))}
-            disabled={item.isDefault}
-            placeholder="Enter tool name..."
-          />
-        </div>
-
-        {/* Short Description */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Short Description</h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Brief summary shown in the tool list and header
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.shortDescription}
-            onChange={(e) => setDetailsFormData(prev => ({ ...prev, shortDescription: e.target.value }))}
-            disabled={item.isDefault}
-            placeholder="Brief tool summary..."
-          />
-        </div>
-
-        {/* Description */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Description</h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Detailed description of how this tool works - this is how the tool will be described to the LLM
-          </p>
-          <textarea
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
-            value={detailsFormData.description}
-            onChange={(e) => setDetailsFormData(prev => ({ ...prev, description: e.target.value }))}
-            disabled={item.isDefault}
-            rows={4}
-            placeholder="Detailed description for the LLM..."
-          />
-        </div>
-
-        {/* Category */}
-        <div className="mb-6">
-          <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Category</h4>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-            Tool category for organization and filtering
-          </p>
-          <input
-            type="text"
-            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            value={detailsFormData.category}
-            onChange={(e) => setDetailsFormData(prev => ({ ...prev, category: e.target.value }))}
-            disabled={item.isDefault}
-            placeholder="e.g., Browser Automation, File Operations..."
-          />
-        </div>
-      </div>
-    </div>
-  ), [detailsFormData, setDetailsFormData]);
-
-  const ImplementationTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <ImplementationTab tool={item} />
-  ), []);
-
-  const InputTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <InputParametersTab
-      tool={item}
-      formState={formState}
-      onFormChange={handleFieldChange}
-    />
-  ), [formState, handleFieldChange]);
-
-  const OutputTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <OutputStructureTab
-      tool={item}
-      formState={formState}
-      onFormChange={handleFieldChange}
-    />
-  ), [formState, handleFieldChange]);
-
-  const SetupTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <SetupTab tool={item} />
-  ), []);
-
-  const VersionsTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <VersionsTab tool={item} />
-  ), []);
-
-
   // Tab configuration for detail panel (like AgentsPage)
   const tabs: TabConfig[] = useMemo(() => {
     if (!selectedTool) return [];
 
-    const tabs = [
+    return [
       {
         id: 'details',
         label: 'Details',
         icon: <FileText size={16} />,
-        component: DetailsTabWrapper
+        component: DetailsTabContent,
+        additionalProps: {
+          detailsFormData,
+          onDetailsChange: setDetailsFormData,
+          formState,
+          onFormChange: handleFieldChange,
+        },
       },
       {
         id: 'setup',
         label: 'Setup',
         icon: <Settings size={16} />,
-        component: SetupTabWrapper
-      }
-    ];
-
-    // Add remaining tabs
-    tabs.push(
+        component: SetupTabContent,
+      },
       {
         id: 'implementation',
         label: 'Implementation',
         icon: <Code size={16} />,
-        component: ImplementationTabWrapper
+        component: ImplementationTabContent,
       },
       {
         id: 'input',
         label: 'Input',
         icon: <SlidersHorizontal size={16} />,
-        component: InputTabWrapper
+        component: InputTabContent,
+        additionalProps: {
+          formState,
+          onFormChange: handleFieldChange,
+        },
       },
       {
         id: 'output',
         label: 'Output',
         icon: <SlidersHorizontal size={16} />,
-        component: OutputTabWrapper
+        component: OutputTabContent,
+        additionalProps: {
+          formState,
+          onFormChange: handleFieldChange,
+        },
       },
-      // Versions tab for all tools (moved to far right)
       {
         id: 'versions',
         label: 'Versions',
         icon: <History size={16} />,
-        component: VersionsTabWrapper
-      }
-    );
-
-    return tabs;
-  }, [selectedTool, formState, DetailsTabWrapper, SetupTabWrapper, VersionsTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper]);
+        component: VersionsTabContent,
+      },
+    ];
+  }, [selectedTool, detailsFormData, setDetailsFormData, formState, handleFieldChange]);
 
   // Custom list item renderer - Memoized for performance
   const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {

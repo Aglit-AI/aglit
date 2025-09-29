@@ -1,5 +1,5 @@
 import { Info, Lock, Shield, Terminal, History } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   TERMINAL_SECURITY_PRESETS,
@@ -20,6 +20,22 @@ interface TerminalProfile extends BaseListItem {
   };
 }
 
+const TerminalProfileInfoTabContent = ({ item }: { item: TerminalProfile }) => (
+  <ProfileInfoTab item={item} />
+);
+
+const TerminalSecurityPresetsTabContent = ({ item }: { item: TerminalProfile }) => (
+  <SecurityPresetsTab item={item} />
+);
+
+const TerminalAccessControlsTabContent = ({ item }: { item: TerminalProfile }) => (
+  <AccessControlsTab item={item} />
+);
+
+const TerminalSessionHistoryTabContent = ({ item }: { item: TerminalProfile }) => (
+  <SessionHistoryTab item={item} />
+);
+
 export function TerminalPage() {
   const [profiles, setProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,15 +54,30 @@ export function TerminalPage() {
     allowedCommands: [],
   });
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
-  const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('container');
+  const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
 
-  // Load profiles on component mount and create default containerized profile
-  useEffect(() => {
-    loadProfiles();
-    createDefaultContainerProfile();
-  }, []);
+  const loadProfiles = useCallback(async () => {
+    try {
+      setLoading(true);
+      const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
+      const profileList = response.profiles || [];
+      setProfiles(profileList);
 
-  const createDefaultContainerProfile = async () => {
+      // Set initial selection
+      setSelectedProfileId(prev => {
+        if (prev && profileList.some((profile: TerminalProfile) => profile.id === prev)) {
+          return prev;
+        }
+        return profileList.length > 0 ? profileList[0].id : null;
+      });
+    } catch (error) {
+      console.error('Failed to load terminal profiles:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [setLoading, setProfiles, setSelectedProfileId]);
+
+  const createDefaultContainerProfile = useCallback(async () => {
     try {
       // Check if we already have a containerized profile
       const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
@@ -82,28 +113,13 @@ export function TerminalPage() {
     } catch (error) {
       console.log('Note: Could not create default container profile (backend may not be running)');
     }
-  };
+  }, [loadProfiles]);
 
-  const loadProfiles = async () => {
-    try {
-      setLoading(true);
-      const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = response.profiles || [];
-      setProfiles(profileList);
-
-      // Set initial selection
-      setSelectedProfileId(prev => {
-        if (prev && profileList.some((profile: TerminalProfile) => profile.id === prev)) {
-          return prev;
-        }
-        return profileList.length > 0 ? profileList[0].id : null;
-      });
-    } catch (error) {
-      console.error('Failed to load terminal profiles:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Load profiles on component mount and create default containerized profile
+  useEffect(() => {
+    loadProfiles();
+    createDefaultContainerProfile();
+  }, [loadProfiles, createDefaultContainerProfile]);
 
   const handlePresetSelection = (presetName: string) => {
     setSelectedPreset(presetName);
@@ -166,7 +182,6 @@ export function TerminalPage() {
         path: '/terminals/profiles/:profileId/launch',
         params: { profileId },
         body: {
-          command: 'echo "Terminal session started"',
           executionMode: executionMode
         }
       });
@@ -245,34 +260,33 @@ export function TerminalPage() {
     { id: 'inactive', label: 'Inactive', count: counts.inactive },
   ];
 
-  // Tab configuration for detail panel
-  const tabs: TabConfig[] = [
+  const tabs: TabConfig[] = useMemo(() => [
     {
       id: 'info',
       label: 'Profile Info',
       icon: <Info size={16} />,
-      component: ProfileInfoTab
+      component: TerminalProfileInfoTabContent,
     },
     {
       id: 'presets',
       label: 'Security Presets',
       icon: <Shield size={16} />,
-      component: SecurityPresetsTab
+      component: TerminalSecurityPresetsTabContent,
     },
     {
       id: 'access',
       label: 'Access Controls',
       icon: <Lock size={16} />,
-      component: AccessControlsTab,
-      badge: selectedProfile?.settings?.accessControls ? '⚡' : undefined
+      component: TerminalAccessControlsTabContent,
+      badge: selectedProfile?.settings?.accessControls ? '⚡' : undefined,
     },
     {
       id: 'sessions',
       label: 'Sessions',
       icon: <History size={16} />,
-      component: SessionHistoryTab
-    }
-  ];
+      component: TerminalSessionHistoryTabContent,
+    },
+  ], [selectedProfile?.settings?.accessControls]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [

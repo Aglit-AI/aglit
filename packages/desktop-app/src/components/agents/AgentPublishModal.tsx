@@ -119,40 +119,31 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   const handleEnableForClaudeCode = useCallback(async () => {
     setClaudeCodeConfigStatus('configuring');
     try {
-      // Launch terminal with aglit CLI command directly (skip profile lookup for speed)
+      // Get available terminal profiles
+      const profilesResponse = await api.call<{ profiles: any[] }>({
+        method: 'GET',
+        path: '/terminals/profiles'
+      });
+
+      const profileId = profilesResponse.profiles?.[0]?.id;
+      if (!profileId) {
+        throw new Error('No terminal profiles available');
+      }
+
+      // Launch terminal so user can run aglit CLI manually
       await api.call({
         method: 'POST',
-        path: '/terminals/profiles/default/launch',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
         body: {
-          command: `aglit -p claude -a ${agent.id}`,
-          executionMode: 'unrestricted'
+          executionMode: 'unrestricted',
+          autoRunCommand: `aglit -p claude -a ${agent.id}`
         }
       });
       setClaudeCodeConfigStatus('success');
     } catch (error) {
-      // Fallback: try with profile lookup if direct approach fails
-      try {
-        const profilesResponse = await api.call<{ profiles: any[] }>({
-          method: 'GET',
-          path: '/terminals/profiles'
-        });
-
-        const profileId = profilesResponse.profiles?.[0]?.id || 'default';
-
-        await api.call({
-          method: 'POST',
-          path: '/terminals/profiles/:profileId/launch',
-          params: { profileId },
-          body: {
-            command: `aglit -p claude -a ${agent.id}`,
-            executionMode: 'unrestricted'
-          }
-        });
-        setClaudeCodeConfigStatus('success');
-      } catch (fallbackError) {
-        console.error('Failed to open terminal for Claude Code configuration:', fallbackError);
-        setClaudeCodeConfigStatus('error');
-      }
+      console.error('Failed to open terminal for Claude Code configuration:', error);
+      setClaudeCodeConfigStatus('error');
     }
   }, [agent.id]);
 
@@ -595,13 +586,34 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                     <div className="text-xs text-neutral-600 dark:text-neutral-400">
                       <p className="mb-2 font-medium">Setup Instructions:</p>
                       <ol className="list-decimal list-inside space-y-1 ml-2">
-                        <li>Click the Configure button below to open a terminal</li>
+                        <li>Click the Launch button below to open a terminal and run the command automatically</li>
+                        <li>Alternatively, copy the command and run it in an existing terminal</li>
                         <li>Follow the CLI prompts to configure this agent for Claude Code</li>
                         <li>The aglit CLI will guide you through the setup process</li>
                       </ol>
                     </div>
+
+                    {/* Command snippet */}
+                    <div className="mt-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+                      <div className="flex items-center justify-between">
+                        <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
+                          aglit -p claude -a {agent.id}
+                        </code>
+                        <button
+                          onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`, 'Command copied to clipboard!')}
+                          className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          title="Copy command"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+
                     <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-3">
-                      The Configure button will open a terminal with the aglit CLI for easy setup.
+                      The Launch button opens a terminal, sets the working directory, and runs the command above for you.
+                      Copying the command is handy if you prefer to use an existing terminal.
                     </p>
                   </div>
                 )}
