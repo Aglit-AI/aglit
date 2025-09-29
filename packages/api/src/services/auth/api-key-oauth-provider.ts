@@ -184,161 +184,14 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           const redirectUrl = await this.processAuthorizationForm(req.query, req);
           console.log(`🔑 [OAuth] Generated redirect URL: ${redirectUrl}`);
 
-          // Check if this might be a popup request by examining headers
-          const userAgent = req.headers['user-agent'] || '';
-          const referer = req.headers.referer || '';
-          const acceptHeader = req.headers.accept || '';
+          // Always do a standard OAuth 302 redirect - no special popup handling needed
+          // The client (Cloudflare AI Playground) will handle the popup callback with use-mcp
 
-          // Let MCP SDK handle OAuth flow natively - no custom popup handling needed
-          if (false && redirectUrl.includes('code=')) {
-            // Extract the authorization code and state for popup communication
-            const url = new URL(redirectUrl);
-            const code = url.searchParams.get('code');
-            const state = url.searchParams.get('state');
-            const scope = url.searchParams.get('scope');
+          // CRITICAL: Set COOP to unsafe-none to preserve window.opener relationship
+          // This allows the Cloudflare callback page to communicate back to the parent window
+          res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
 
-            console.log(`🔑 [OAuth] Detected popup flow, showing success page instead of redirect`);
-
-            // Show popup success page that communicates with parent
-            const successPageHtml = `
-              <!DOCTYPE html>
-              <html lang="en">
-              <head>
-                <title>Authorization Successful</title>
-                <style>
-                  body {
-                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-                    text-align: center;
-                    padding: 2rem;
-                    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                    color: white;
-                    margin: 0;
-                    min-height: 100vh;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                  }
-                  .container {
-                    background: rgba(255, 255, 255, 0.1);
-                    backdrop-filter: blur(10px);
-                    border-radius: 20px;
-                    padding: 3rem;
-                    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-                  }
-                  .success-icon {
-                    font-size: 4rem;
-                    margin-bottom: 1rem;
-                    animation: bounce 1s ease-in-out;
-                  }
-                  @keyframes bounce {
-                    0%, 20%, 50%, 80%, 100% { transform: translateY(0); }
-                    40% { transform: translateY(-20px); }
-                    60% { transform: translateY(-10px); }
-                  }
-                  h1 { font-size: 2rem; margin-bottom: 1rem; }
-                  p { font-size: 1.2rem; margin-bottom: 2rem; opacity: 0.9; }
-                  .countdown { font-size: 1rem; opacity: 0.7; }
-                </style>
-              </head>
-              <body>
-                <div class="container">
-                  <div class="success-icon">✅</div>
-                  <h1>Authorization Successful!</h1>
-                  <p>You have successfully authorized the MCP connection.</p>
-                  <div class="countdown">This window will close automatically in <span id="countdown">3</span> seconds...</div>
-                </div>
-
-                <script>
-                  console.log('OAuth Success: Starting popup completion flow');
-
-                  const authData = {
-                    code: '${code}',
-                    state: '${state}',
-                    scope: '${scope}'
-                  };
-
-                  console.log('OAuth Success: Authorization data:', authData);
-
-                  // Try to communicate with parent window if this is a popup
-                  if (window.opener && window.opener !== window) {
-                    console.log('OAuth Success: Popup detected, sending message to parent');
-
-                    // Create the callback URL that the parent window expects
-                    const callbackUrl = new URL('${redirectUrl}');
-
-                    // Try different postMessage approaches
-                    setTimeout(() => {
-                      // Approach 1: Send the complete callback URL
-                      try {
-                        window.opener.postMessage({
-                          type: 'oauth_callback',
-                          url: callbackUrl.toString()
-                        }, 'https://playground.ai.cloudflare.com');
-                        console.log('OAuth Success: Sent callback URL to parent');
-                      } catch (e) {
-                        console.log('OAuth Success: Failed to send callback URL:', e);
-                      }
-
-                      // Approach 2: Send individual parameters
-                      try {
-                        window.opener.postMessage({
-                          type: 'oauth_success',
-                          code: authData.code,
-                          state: authData.state,
-                          scope: authData.scope
-                        }, 'https://playground.ai.cloudflare.com');
-                        console.log('OAuth Success: Sent auth data to parent');
-                      } catch (e) {
-                        console.log('OAuth Success: Failed to send auth data:', e);
-                      }
-
-                      // Approach 3: Try to call parent's callback function directly
-                      try {
-                        if (window.opener.onMcpAuthorization) {
-                          window.opener.onMcpAuthorization();
-                          console.log('OAuth Success: Called parent onMcpAuthorization');
-                        }
-                      } catch (e) {
-                        console.log('OAuth Success: No onMcpAuthorization function:', e);
-                      }
-                    }, 100);
-
-                    // Close popup after delay
-                    setTimeout(() => {
-                      console.log('OAuth Success: Closing popup window');
-                      window.close();
-                    }, 3000);
-
-                  } else {
-                    console.log('OAuth Success: Not a popup, redirecting normally');
-                    setTimeout(() => {
-                      window.location.href = '${redirectUrl}';
-                    }, 3000);
-                  }
-
-                  // Countdown timer
-                  let timeLeft = 3;
-                  const countdownEl = document.getElementById('countdown');
-                  const timer = setInterval(() => {
-                    timeLeft--;
-                    if (countdownEl) countdownEl.textContent = timeLeft;
-                    if (timeLeft <= 0) {
-                      clearInterval(timer);
-                    }
-                  }, 1000);
-                </script>
-              </body>
-              </html>
-            `;
-
-            res.setHeader('Content-Type', 'text/html');
-            res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
-            res.send(successPageHtml);
-            return;
-          }
-
-          // Not a popup or error case - redirect normally
-          console.log(`🔑 [OAuth] Standard redirect to: ${redirectUrl}`);
+          console.log(`🔑 [OAuth] Standard OAuth 302 redirect to: ${redirectUrl}`);
           res.redirect(redirectUrl);
           console.log(`🔑 [OAuth] Redirect response sent`);
           return;
@@ -353,6 +206,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
       // Otherwise, show the authorization form (GET request)
       console.log(`🔑 [OAuth] Showing authorization form for agent: ${agentId}`);
+
+      // CRITICAL: Set COOP to unsafe-none to preserve window.opener relationship
+      res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
 
       // Generate state for CSRF protection
       const state = params.state || crypto.randomUUID();
@@ -620,9 +476,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
                 urlParams.set('resource', '${params.resource?.toString() || ''}');
                 urlParams.set('api_key', apiKey);
 
-                // Force full page redirect (no popup mode) - navigate parent window
-                // This ensures consistent behavior across all OAuth clients
-                window.top.location.href = window.location.origin + '/authorize?' + urlParams.toString();
+                // Navigate to the authorize endpoint with absolute URL
+                // This will be handled by the MCP SDK's OAuth flow
+                window.location.href = window.location.origin + '/authorize?' + urlParams.toString();
               }
 
               // Allow Enter key to submit
@@ -638,21 +494,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       `;
 
       res.setHeader('Content-Type', 'text/html');
-      // Force break out of popup frames - redirect to full page
-      res.setHeader('X-Frame-Options', 'DENY');
-      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-
-      // Add JavaScript to break out of popup if opened in one
-      const frameBreakScript = `
-        <script>
-          // Break out of popup/iframe and force full page
-          if (window.top !== window.self || window.opener) {
-            window.top.location.href = window.location.href;
-          }
-        </script>
-      `;
-
-      res.send(frameBreakScript + authFormHtml);
+      // Allow window.opener communication for popup OAuth flows
+      res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+      res.send(authFormHtml);
     } catch (error) {
       console.error('[OAuth] Authorization error:', error);
       const errorUrl = `${params.redirectUri}?error=server_error&state=${params.state || ''}`;
