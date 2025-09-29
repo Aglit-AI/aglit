@@ -32,7 +32,7 @@ export const typography = {
   code: 'font-mono text-xs bg-neutral-50 dark:bg-neutral-800 p-2 rounded border',
 
   // Inline code
-  codeInline: 'font-mono text-xs px-1 py-0.5 bg-neutral-100 dark:bg-neutral-700 rounded',
+  codeInline: 'font-mono text-xs px-1 py-0.5 bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-200 rounded',
 
   // Status indicators
   status: {

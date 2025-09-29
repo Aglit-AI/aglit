@@ -238,7 +238,7 @@ export class BrowserProvider implements ToolProvider {
       name: tool.name, // Use the tool's display name (e.g., 'Open Browser')
       description: tool.description,
       shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
-      categories: ['Browser Automation'],
+      categories: ['Browser'],
       providerId: 'browser-provider',
       inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
     }));
@@ -252,7 +252,7 @@ export class BrowserProvider implements ToolProvider {
   getSetupConfig(): ManualSetupConfig {
     return {
       type: 'manual',
-      name: 'Browser Automation',
+      name: 'Browser',
       description: 'Browser automation tools with Playwright integration',
       guide: `Browser automation tools are ready to use immediately with no additional setup required!
 

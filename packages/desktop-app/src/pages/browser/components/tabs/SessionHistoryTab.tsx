@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Globe } from 'lucide-react';
+import { Clock, Globe, X } from 'lucide-react';
 import { typography } from '../../../../components/layouts';
 import api from '../../../../hooks/api';
 
@@ -18,6 +18,7 @@ interface SessionHistoryEntry {
   url: string;
   duration: string;
   profileId: string;
+  folder?: string;
 }
 
 interface SessionHistoryTabProps {
@@ -41,6 +42,9 @@ function formatRelativeTime(dateString: string): string {
 export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [sessions, setSessions] = useState<SessionHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isClosingAll, setIsClosingAll] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [sessionsPerPage] = useState(10);
 
   useEffect(() => {
     loadSessionHistory();
@@ -64,7 +68,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             startTime: session.createdAt || session.startTime,
             url: session.currentUrl || session.url || 'https://google.com',
             duration: session.isActive ? 'Current session' : 'Completed',
-            profileId: item.id
+            profileId: item.id,
+            folder: session.workingDirectory || session.folder
           }));
 
           setSessions(sessionEntries);
@@ -85,7 +90,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           startTime: item.lastUsed || new Date().toISOString(),
           url: 'https://google.com', // Default URL from launch
           duration: 'Active session',
-          profileId: item.id
+          profileId: item.id,
+          folder: 'Default'
         });
       }
 
@@ -97,7 +103,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           startTime: item.lastUsed,
           url: 'Previously visited site',
           duration: 'Session completed',
-          profileId: item.id
+          profileId: item.id,
+          folder: 'Default'
         });
       }
 
@@ -110,14 +117,67 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     }
   };
 
+  const handleCloseAllBrowsers = async () => {
+    try {
+      setIsClosingAll(true);
+      console.log('Closing all browser sessions...');
+
+      await api.call({
+        method: 'POST',
+        path: '/agents/root-agent/tools/execute',
+        body: {
+          params: {
+            name: 'close_browser',
+            arguments: {
+              closeAll: true
+            }
+          }
+        }
+      });
+
+      console.log('✅ All browser sessions closed successfully');
+      await loadSessionHistory();
+    } catch (error) {
+      console.error('Failed to close browsers:', error);
+    } finally {
+      setIsClosingAll(false);
+    }
+  };
+
+  // Pagination logic
+  const indexOfLastSession = currentPage * sessionsPerPage;
+  const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
+  const currentSessions = sessions.slice(indexOfFirstSession, indexOfLastSession);
+  const totalPages = Math.ceil(sessions.length / sessionsPerPage);
+
+  // Group sessions by folder for organization
+  const sessionsByFolder = currentSessions.reduce((acc, session) => {
+    const folder = session.folder || 'Unknown';
+    if (!acc[folder]) {
+      acc[folder] = [];
+    }
+    acc[folder].push(session);
+    return acc;
+  }, {} as Record<string, SessionHistoryEntry[]>);
+
   return (
     <div className={typography.container}>
       <div className={typography.section}>
         <div>
-          <h3 className={typography.sectionHeader}>
-            <Clock size={20} className="text-purple-500" />
-            Session History
-          </h3>
+          <div className="flex justify-between items-center mb-4">
+            <h3 className={typography.sectionHeader}>
+              <Clock size={20} className="text-purple-500" />
+              Session History
+            </h3>
+            <button
+              onClick={handleCloseAllBrowsers}
+              disabled={isClosingAll || sessions.filter(s => s.status === 'active').length === 0}
+              className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-red-600 hover:text-red-700 disabled:text-neutral-400 disabled:cursor-not-allowed border border-red-300 hover:border-red-400 disabled:border-neutral-300 rounded-lg transition-colors"
+            >
+              <X size={16} />
+              {isClosingAll ? 'Closing...' : 'Close All'}
+            </button>
+          </div>
 
           {loading ? (
             <div className="flex items-center justify-center py-8">
@@ -135,53 +195,87 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
-              {sessions.map(session => (
-                <div
-                  key={session.id}
-                  className={typography.cardBordered}
-                >
-                  <div className="flex items-center gap-4">
-                    <div className={`p-2 rounded-lg ${
-                      session.status === 'active'
-                        ? 'bg-green-100 dark:bg-green-900/20'
-                        : 'bg-neutral-100 dark:bg-neutral-800'
-                    }`}>
-                      <Globe className={`w-5 h-5 ${
-                        session.status === 'active'
-                          ? 'text-green-600 dark:text-green-400'
-                          : 'text-neutral-600 dark:text-neutral-400'
-                      }`} />
-                    </div>
+            <>
+              <div className="space-y-4">
+                {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
+                  <div key={folder} className="space-y-3">
+                    <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 border-b border-neutral-200 dark:border-neutral-700 pb-1">
+                      📁 {folder}
+                    </h4>
+                    {folderSessions.map(session => (
+                      <div
+                        key={session.id}
+                        className={typography.cardBordered}
+                      >
+                        <div className="flex items-center gap-4">
+                          <div className={`p-2 rounded-lg ${
+                            session.status === 'active'
+                              ? 'bg-green-100 dark:bg-green-900/20'
+                              : 'bg-neutral-100 dark:bg-neutral-800'
+                          }`}>
+                            <Globe className={`w-5 h-5 ${
+                              session.status === 'active'
+                                ? 'text-green-600 dark:text-green-400'
+                                : 'text-neutral-600 dark:text-neutral-400'
+                            }`} />
+                          </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className={typography.fieldValueEmphasized}>
-                          {session.status === 'active' ? 'Active Session' : 'Previous Session'}
-                        </span>
-                        {session.status === 'active' && (
-                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}>
-                            Live
-                          </span>
-                        )}
-                      </div>
-                      <div className={`${typography.small} mt-1`}>
-                        Started {formatRelativeTime(session.startTime)}
-                      </div>
-                      <div className="mt-1 text-sm text-blue-600 dark:text-blue-400 font-mono">
-                        {session.url}
-                      </div>
-                    </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className={typography.fieldValueEmphasized}>
+                                {session.status === 'active' ? 'Active Session' : 'Previous Session'}
+                              </span>
+                              {session.status === 'active' && (
+                                <span className={`px-2 py-1 rounded-full text-xs font-medium ${typography.tag.green}`}>
+                                  Live
+                                </span>
+                              )}
+                            </div>
+                            <div className={`${typography.small} mt-1`}>
+                              Started {formatRelativeTime(session.startTime)}
+                            </div>
+                            <div className="mt-1 text-sm text-blue-600 dark:text-blue-400 font-mono">
+                              {session.url}
+                            </div>
+                          </div>
 
-                    <div className="text-right">
-                      <div className={typography.fieldValueEmphasized}>
-                        {session.duration}
+                          <div className="text-right">
+                            <div className={typography.fieldValueEmphasized}>
+                              {session.duration}
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    ))}
                   </div>
+                ))}
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex justify-center items-center gap-2 mt-6">
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    disabled={currentPage === 1}
+                    className="px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  >
+                    Previous
+                  </button>
+
+                  <span className="px-3 py-2 text-sm text-neutral-600 dark:text-neutral-400">
+                    Page {currentPage} of {totalPages}
+                  </span>
+
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    disabled={currentPage === totalPages}
+                    className="px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  >
+                    Next
+                  </button>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
 
@@ -189,11 +283,17 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           <h3 className={typography.subsectionHeader}>
             Usage Statistics
           </h3>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
             <div className={typography.card}>
               <div className={typography.small}>Total Sessions</div>
               <div className={typography.largeValue}>
                 {sessions.length}
+              </div>
+            </div>
+            <div className={typography.card}>
+              <div className={typography.small}>Active Sessions</div>
+              <div className={typography.largeValue}>
+                {sessions.filter(s => s.status === 'active').length}
               </div>
             </div>
             <div className={typography.card}>

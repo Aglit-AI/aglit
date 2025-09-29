@@ -117,7 +117,7 @@ export function DetailPanel<T>({
       {/* Tab Content */}
       <div className="flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 px-12">
         {TabComponent ? (
-          <TabComponent item={item} />
+          <TabComponent item={item} {...(activeTabConfig?.additionalProps || {})} />
         ) : (
           <div className="p-6">
             <div className="text-center text-neutral-500 dark:text-neutral-400">

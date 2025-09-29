@@ -1,4 +1,4 @@
-import { Info, Lock, Shield, Terminal } from 'lucide-react';
+import { Info, Lock, Shield, Terminal, History } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
@@ -10,6 +10,7 @@ import api from '../../hooks/api';
 import { AccessControlsTab } from './components/tabs/AccessControlsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecurityPresetsTab } from './components/tabs/SecurityPresetsTab';
+import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
 // Terminal Profile interface extending BaseListItem
 interface TerminalProfile extends BaseListItem {
@@ -36,7 +37,6 @@ export function TerminalPage() {
     allowedDirectories: [],
     allowedCommands: [],
   });
-  const [isClosingAll, setIsClosingAll] = useState(false);
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('container');
 
@@ -205,27 +205,6 @@ export function TerminalPage() {
     }
   };
 
-  const handleCloseAllTerminals = async () => {
-    try {
-      setIsClosingAll(true);
-      console.log('Closing all terminal sessions...');
-
-      // TODO: Implement closeAllTerminalSessions endpoint in backend
-      // This was a wrapper method that doesn't have a direct backend implementation
-      const response = { isError: false, message: 'No terminal sessions to close' };
-
-      if (!response.isError) {
-        console.log('✅ All terminal sessions closed successfully');
-        await loadProfiles();
-      } else {
-        console.error('❌ Failed to close all terminal sessions:', response.content);
-      }
-    } catch (error) {
-      console.error('Failed to close all terminal sessions:', error);
-    } finally {
-      setIsClosingAll(false);
-    }
-  };
 
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
@@ -286,18 +265,17 @@ export function TerminalPage() {
       icon: <Lock size={16} />,
       component: AccessControlsTab,
       badge: selectedProfile?.settings?.accessControls ? '⚡' : undefined
+    },
+    {
+      id: 'sessions',
+      label: 'Sessions',
+      icon: <History size={16} />,
+      component: SessionHistoryTab
     }
   ];
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [
-    {
-      id: 'close-all',
-      label: isClosingAll ? 'Closing...' : 'Close All',
-      variant: 'secondary',
-      loading: isClosingAll,
-      onClick: handleCloseAllTerminals
-    },
     {
       id: 'launch',
       label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch Terminal',

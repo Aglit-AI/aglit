@@ -15,6 +15,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   abstract get id(): string;
   abstract get name(): string;
   abstract get description(): string;
+  abstract get categories(): string[];
   abstract get inputSchema(): {
     type: 'object';
     properties: Record<string, any>;

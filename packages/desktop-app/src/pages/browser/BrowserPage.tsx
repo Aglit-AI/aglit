@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { TabContent } from '../../components/universal/TabContent';
 import api from '../../hooks/api';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -34,7 +33,6 @@ export function BrowserPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileDescription, setNewProfileDescription] = useState('');
-  const [isClosingAll, setIsClosingAll] = useState(false);
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
@@ -115,7 +113,10 @@ export function BrowserPage() {
       id: 'security',
       label: 'Security',
       icon: <Shield size={16} />,
-      component: SecuritySettingsTab
+      component: SecuritySettingsTab,
+      additionalProps: {
+        onUpdate: loadProfiles
+      }
     },
     {
       id: 'history',
@@ -162,28 +163,6 @@ export function BrowserPage() {
     }
   };
 
-  const handleCloseAllBrowsers = async () => {
-    setIsClosingAll(true);
-    try {
-      await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: 'close_browser',
-            arguments: {
-              closeAll: true
-            }
-          }
-        }
-      });
-      console.log('✅ All browser sessions closed successfully');
-    } catch (error) {
-      console.error('Failed to close browsers:', error);
-    } finally {
-      setIsClosingAll(false);
-    }
-  };
 
 
   const handleEditProfile = () => {
@@ -315,13 +294,6 @@ export function BrowserPage() {
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile ? [
     {
-      id: 'close-all',
-      label: isClosingAll ? 'Closing...' : 'Close All',
-      variant: 'secondary',
-      loading: isClosingAll,
-      onClick: handleCloseAllBrowsers
-    },
-    {
       id: 'delete',
       label: 'Delete Profile',
       variant: 'destructive',
@@ -336,7 +308,7 @@ export function BrowserPage() {
     },
     {
       id: 'launch',
-      label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch Browser',
+      label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
       variant: 'primary',
       icon: <Globe size={16} />,
       loading: launchingProfiles.has(selectedProfile.id),
@@ -392,7 +364,7 @@ export function BrowserPage() {
     <div className="h-full">
       <TwoPaneLayout>
         <ListSidebar
-          title="Browser Profiles"
+          title="Browsers"
           description="Manage browser profiles and security settings for automated browser tasks"
           items={filteredProfiles}
           selectedId={selectedProfileId}

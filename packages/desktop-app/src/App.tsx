@@ -203,7 +203,7 @@ export default function App() {
 
       {/* Main Content Area with Arc-style card layout */}
       <main
-        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-64'} p-4 pl-0 h-full transition-all duration-300`}
+        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-48'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
         <div className="h-full flex flex-col bg-neutral-50/95 dark:bg-[#101f38]/90 rounded-xl shadow-xl relative overflow-hidden backdrop-blur-lg">
@@ -243,11 +243,13 @@ export default function App() {
                 <BrowserPage />
               </div>
             )}
+            {/* Temporarily hidden - Terminal page
             {currentView === 'terminal' && (
               <div className="absolute inset-0 animate-page-transition">
                 <TerminalPage />
               </div>
             )}
+            */}
             {currentView === 'virtual-machine' && (
               <div className="absolute inset-0 animate-page-transition">
                 <VMPage />

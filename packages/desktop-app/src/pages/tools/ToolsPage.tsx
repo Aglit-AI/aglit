@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-import { Code, FileText, Globe, Settings, Shield, SlidersHorizontal, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, Edit, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
+import { InputSchemaEditorTab } from '../../components/tools/tabs/InputSchemaEditorTab';
+import { OutputSchemaEditorTab } from '../../components/tools/tabs/OutputSchemaEditorTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
 import { SetupTab } from '../../components/tools/tabs/SetupTab';
+import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
 import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
 import {
@@ -28,7 +32,7 @@ import {
   validateFormState,
 } from './utils';
 
-type ToolFilter = 'all' | 'code' | 'browser' | 'terminal';
+type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 // Extend ToolListItem to match BaseListItem interface
@@ -60,14 +64,8 @@ const getToolIcon = (tool: ToolListItem) => {
 };
 
 const getProviderName = (tool: ToolListItem) => {
-  if (tool.providerId?.includes('google')) return 'Google Workspace';
-  if (tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
-    return 'Browser';
-  if (tool.categories?.includes('Terminal') || tool.providerId?.includes('terminal'))
-    return 'Terminal';
-  if (tool.categories?.includes('System')) return 'System Tools';
-  if (tool.categories?.includes('Agent')) return 'Agent Builder';
-  return 'User Tool';
+  // Return the first category, or a reasonable default
+  return tool.categories?.[0] || 'Uncategorized';
 };
 
 const buildSavePayload = (
@@ -129,6 +127,7 @@ export function ToolsPage() {
   const [isTesting, setIsTesting] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
+  const [showEnhanceModal, setShowEnhanceModal] = useState(false);
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -252,24 +251,10 @@ export function ToolsPage() {
   const filteredTools = useMemo(() => {
     let filtered = [...tools];
 
-    if (filter === 'code') {
+    // Filter by category if not 'all'
+    if (filter !== 'all') {
       filtered = filtered.filter(tool =>
-        (tool.type || 'code') === 'code' &&
-        !tool.categories?.includes('Browser Automation') &&
-        !tool.categories?.includes('Terminal') &&
-        !tool.providerId?.includes('browser') &&
-        !tool.providerId?.includes('terminal')
-      );
-    } else if (filter === 'browser') {
-      filtered = filtered.filter(tool =>
-        tool.type === 'browser' ||
-        tool.categories?.includes('Browser Automation') ||
-        tool.providerId?.includes('browser')
-      );
-    } else if (filter === 'terminal') {
-      filtered = filtered.filter(tool =>
-        tool.categories?.includes('Terminal') ||
-        tool.providerId?.includes('terminal')
+        tool.categories?.includes(filter) || getProviderName(tool) === filter
       );
     }
 
@@ -287,25 +272,24 @@ export function ToolsPage() {
     return filtered;
   }, [tools, filter, searchQuery]);
 
-  const counts = useMemo(() => {
-    const all = tools.length;
-    const code = tools.filter(tool =>
-      (tool.type || 'code') === 'code' &&
-      !tool.categories?.includes('Browser Automation') &&
-      !tool.categories?.includes('Terminal') &&
-      !tool.providerId?.includes('browser') &&
-      !tool.providerId?.includes('terminal')
-    ).length;
-    const browser = tools.filter(tool =>
-      tool.type === 'browser' ||
-      tool.categories?.includes('Browser Automation') ||
-      tool.providerId?.includes('browser')
-    ).length;
-    const terminal = tools.filter(tool =>
-      tool.categories?.includes('Terminal') ||
-      tool.providerId?.includes('terminal')
-    ).length;
-    return { all, code, browser, terminal };
+  const categoriesAndCounts = useMemo(() => {
+    // Collect all unique categories from tools
+    const categorySet = new Set<string>();
+    const categoryCounts: Record<string, number> = {};
+
+    tools.forEach(tool => {
+      const providerName = getProviderName(tool);
+      categorySet.add(providerName);
+      categoryCounts[providerName] = (categoryCounts[providerName] || 0) + 1;
+    });
+
+    // Convert to sorted array with 'All' first
+    const categories = ['all', ...Array.from(categorySet).sort()];
+
+    // Create counts object with 'all' count
+    const counts = { all: tools.length, ...categoryCounts };
+
+    return { categories, counts };
   }, [tools]);
 
   const hasChanges = useMemo(() => {
@@ -587,30 +571,22 @@ export function ToolsPage() {
     }
   };
 
-  // Filter pills configuration
-  const filters: FilterPill[] = [
-    { id: 'all', label: 'All', count: counts.all },
-    { id: 'code', label: 'Code', count: counts.code },
-    { id: 'browser', label: 'Browser', count: counts.browser },
-    { id: 'terminal', label: 'Terminal', count: counts.terminal },
-  ];
+  // Filter pills configuration - dynamically generated from available categories
+  const filters: FilterPill[] = categoriesAndCounts.categories.map(categoryId => ({
+    id: categoryId,
+    label: categoryId === 'all' ? 'All' : categoryId,
+    count: categoriesAndCounts.counts[categoryId] || 0,
+  }));
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool ? [
     {
-      id: 'delete',
-      label: 'Delete',
+      id: 'enhance',
+      label: 'Enhance',
       variant: 'secondary',
-      icon: <Trash2 size={16} />,
-      onClick: handleDelete,
-      disabled: !selectedTool.isCustom
-    },
-    {
-      id: 'test',
-      label: isTesting ? 'Testing...' : 'Test Tool',
-      variant: 'primary',
-      loading: isTesting,
-      onClick: () => handleTestTool(selectedTool.id)
+      icon: <Sparkles size={16} />,
+      onClick: () => setShowEnhanceModal(true),
+      disabled: selectedTool.isDefault
     }
   ] : [];
 
@@ -619,6 +595,14 @@ export function ToolsPage() {
 
   const leftFooterActions: FooterAction[] = selectedTool ? [
     {
+      id: 'play',
+      label: isTesting ? 'Testing...' : 'Play',
+      variant: 'primary',
+      icon: <Play size={16} />,
+      loading: isTesting,
+      onClick: () => handleTestTool(selectedTool.id)
+    },
+    {
       id: 'revert',
       label: 'Revert',
       variant: 'secondary',
@@ -626,10 +610,10 @@ export function ToolsPage() {
       disabled: !hasAnyUnsavedChanges || isAnySaving
     },
     {
-      id: 'delete',
-      label: 'Delete',
-      variant: 'danger',
-      onClick: () => { handleDelete(); },
+      id: 'enhance',
+      label: 'Enhance',
+      variant: 'secondary',
+      onClick: () => setShowEnhanceModal(true),
       disabled: selectedTool.isDefault || isAnySaving
     }
   ] : [];
@@ -714,7 +698,7 @@ export function ToolsPage() {
         </div>
       </div>
     </div>
-  ), [detailsFormData]);
+  ), []); // Remove detailsFormData dependency to prevent re-creation on every state change
 
   const ImplementationTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
     <ImplementationTab tool={item} />
@@ -732,12 +716,29 @@ export function ToolsPage() {
     <SetupTab tool={item} />
   ), []);
 
+  const VersionsTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
+    <VersionsTab tool={item} />
+  ), []);
+
+  const InputSchemaEditorTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
+    <InputSchemaEditorTab
+      formState={formState}
+      onFormChange={handleFieldChange}
+    />
+  ), [formState, handleFieldChange]);
+
+  const OutputSchemaEditorTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
+    <OutputSchemaEditorTab
+      formState={formState}
+      onFormChange={handleFieldChange}
+    />
+  ), [formState, handleFieldChange]);
 
   // Tab configuration for detail panel (like AgentsPage)
   const tabs: TabConfig[] = useMemo(() => {
     if (!selectedTool) return [];
 
-    const baseTabs = [
+    const tabs = [
       {
         id: 'details',
         label: 'Details',
@@ -749,7 +750,39 @@ export function ToolsPage() {
         label: 'Setup',
         icon: <Settings size={16} />,
         component: SetupTabWrapper
-      },
+      }
+    ];
+
+    // Add versions tab for custom tools
+    if (selectedTool.isCustom) {
+      tabs.push({
+        id: 'versions',
+        label: 'Versions',
+        icon: <History size={16} />,
+        component: VersionsTabWrapper
+      });
+    }
+
+    // Add schema editor tabs for custom tools only (before implementation)
+    if (selectedTool.isCustom && formState) {
+      tabs.push(
+        {
+          id: 'input-editor',
+          label: 'Edit Input Schema',
+          icon: <Edit size={16} />,
+          component: InputSchemaEditorTabWrapper
+        },
+        {
+          id: 'output-editor',
+          label: 'Edit Output Schema',
+          icon: <Edit size={16} />,
+          component: OutputSchemaEditorTabWrapper
+        }
+      );
+    }
+
+    // Add remaining tabs
+    tabs.push(
       {
         id: 'implementation',
         label: 'Implementation',
@@ -767,11 +800,11 @@ export function ToolsPage() {
         label: 'Output',
         icon: <SlidersHorizontal size={16} />,
         component: OutputTabWrapper
-      },
-    ];
+      }
+    );
 
-    return baseTabs;
-  }, [selectedTool, DetailsTabWrapper, SetupTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper]);
+    return tabs;
+  }, [selectedTool, formState, DetailsTabWrapper, SetupTabWrapper, VersionsTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper, InputSchemaEditorTabWrapper, OutputSchemaEditorTabWrapper]);
 
   // Custom list item renderer - Memoized for performance
   const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
@@ -898,6 +931,17 @@ export function ToolsPage() {
         isOpen={isMcpSettingsOpen}
         onClose={() => setIsMcpSettingsOpen(false)}
       />
+
+      {/* Enhance Modal */}
+      {selectedTool && (
+        <EnhanceModal
+          isOpen={showEnhanceModal}
+          onClose={() => setShowEnhanceModal(false)}
+          itemType="tool"
+          itemId={selectedTool.id}
+          itemName={selectedTool.name}
+        />
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
+export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } from './routers/vm-router';

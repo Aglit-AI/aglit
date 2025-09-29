@@ -51,7 +51,7 @@ export class GitHubOperationsTool {
       id: 'github_operations',
       name: 'GitHub Operations',
       description: 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and GitHub release asset upload',
-      category: 'github',
+      category: 'GitHub',
       inputSchema: {
         type: 'object',
         properties: {

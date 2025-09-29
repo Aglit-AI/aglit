@@ -51,6 +51,7 @@ import {
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalProfileRouter,
+  createTerminalSessionsRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
@@ -751,6 +752,11 @@ Disallow: /
       // Create and mount the terminal profile router
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService,
+        terminalService
+      });
+
+      // Create and mount the terminal sessions router
+      const terminalSessionsRouter = createTerminalSessionsRouter({
         terminalService
       });
 
