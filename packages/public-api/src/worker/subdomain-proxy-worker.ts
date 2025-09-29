@@ -5,15 +5,15 @@
  * It looks up registered subdomains and proxies requests to their corresponding tunnel URLs.
  */
 
-import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import {
   SubdomainRegistration
 } from '@aglit-ai/types';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 
 // Import Cloudflare Workers types
-import type { KVNamespace, ExecutionContext, AnalyticsEngineDataset } from '@cloudflare/workers-types';
+import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
@@ -87,7 +87,7 @@ app.get('/health', async (c) => {
 });
 
 // Main subdomain proxy handler - catch all routes for subdomain access
-app.get('*', async (c) => {
+app.all('*', async (c) => {
   const startTime = Date.now();
   const url = new URL(c.req.url);
   const hostname = url.hostname;
@@ -158,7 +158,7 @@ app.get('*', async (c) => {
       hostname,
       subdomainHash,
       status: registration.status,
-      tunnelUrl: registration.tunnelUrl
+      tunnelUrl: registration.mcpServerInfo?.tunnelUrl
     });
 
     if (registration.status !== 'active') {
@@ -177,8 +177,8 @@ app.get('*', async (c) => {
     }
 
     // Check if we have a tunnel URL to proxy to
-    // The tunnel URL can be in tunnelUrl or mcpServerInfo.trycloudflareUrl
-    let tunnelUrl = registration.tunnelUrl || registration.mcpServerInfo?.trycloudflareUrl;
+    // The tunnel URL is stored in mcpServerInfo.tunnelUrl
+    let tunnelUrl = registration.mcpServerInfo?.tunnelUrl;
 
     if (!tunnelUrl) {
       logEvent(c, 'NO_TUNNEL_URL', {

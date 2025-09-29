@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { FlexibleTabs } from '../universal/FlexibleTabs';
+import { FlexibleTabs, Tab } from '../universal/FlexibleTabs';
 import { TabContent } from '../universal/TabContent';
 
 interface RemoteSdkSnippetsProps {
@@ -153,7 +153,7 @@ export function RemoteSdkSnippets({ agentId, domain, subdomain }: RemoteSdkSnipp
     return null;
   }
 
-  const tabConfig = [
+  const tabConfig: Tab[] = [
     {
       id: 'anthropic',
       name: 'Anthropic',

@@ -296,17 +296,15 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         });
       }
 
-      // Get the current request URL (what the client actually accessed)
-      const protocol = req.protocol || 'https';
-      const host = req.get('host') || req.hostname;
-      const currentUrl = `${protocol}://${host}/`;
-
-      console.log(`🔑 [OAuth PRM] Using current request URL: ${currentUrl}`);
+      const remoteAccessService = container.resolve('RemoteAccessService') as any;
+      const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
+      const stableAuthServer = `${resourceUrl}`;
+      console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
 
       const prm = {
-        resource: currentUrl,
+        resource: resourceUrl,
         resource_name: `${agentId} MCP Server`,
-        authorization_servers: [currentUrl],
+        authorization_servers: [stableAuthServer],
         scopes_supported: ["mcp:read", "mcp:execute"],
         bearer_methods_supported: ["header"]
       };

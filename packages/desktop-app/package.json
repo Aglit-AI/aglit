@@ -17,7 +17,7 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "bundle:node": "node scripts/bundle-node.js",
-    "build": "npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run rebuild",
+    "build": "npm run type-check && npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run rebuild",
     "rebuild": "electron-rebuild -f -w node-pty --force-abi",
     "rebuild:dev": "electron-rebuild -f -w node-pty --force-abi",
     "postinstall": "npm run rebuild",

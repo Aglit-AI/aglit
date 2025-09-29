@@ -29,7 +29,7 @@ export const ToolOutput: React.FC<ToolOutputProps> = ({ result, toolName, classN
       displayContent = actualResult.content;
     } else if (Array.isArray(actualResult.content)) {
       // Legacy format: content is an array of content blocks
-      displayContent = actualResult.content.map(block => {
+      displayContent = actualResult.content.map((block: any) => {
         if (block.type === 'text') return block.text;
         return JSON.stringify(block, null, 2);
       }).join('\n');

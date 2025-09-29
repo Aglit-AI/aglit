@@ -41,7 +41,11 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       try {
         setVersionsLoading(true);
         setVersionsError(null);
-        const data = await api.call({ method: 'GET', path: `/agents/${agent.id}/versions` });
+        const data = await api.call<{
+          agentId: string;
+          versions: Array<{ version: number; createdAt: string; createdBy: string; changelog?: string }>;
+          currentVersion: number;
+        }>({ method: 'GET', path: `/agents/${agent.id}/versions` });
         if (aborted) return;
         setVersionHistory(data);
 

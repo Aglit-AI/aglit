@@ -129,7 +129,7 @@ export function ChatInput({
     if (!currentChatId) {
       try {
         const { createChat } = useChatStateStore.getState();
-        await createChat(contentToSend, currentAgentId);
+        await createChat(contentToSend, currentAgentId || undefined);
         return;
       } catch (error) {
         console.error('Failed to create new chat:', error);

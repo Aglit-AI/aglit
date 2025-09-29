@@ -4,7 +4,7 @@ compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
-# Routes for production (default environment)
+# Routes for main API worker
 routes = [
   # User management routes
   { pattern = "aglit.ai/api/users*", zone_name = "aglit.ai" },
@@ -14,32 +14,29 @@ routes = [
   { pattern = "aglit.ai/api/subscriptions*", zone_name = "aglit.ai" }
 ]
 
-# Enable observability logs
-[observability]
-enabled = true
-
-# Environment variables (default is now production)
+# Environment variables for main API worker
 [vars]
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
-# Stripe configuration (secrets to be set via wrangler secret put)
 STRIPE_PRO_PRICE_ID = "price_1SCPsiEwtBHbiQViKPvondU6"
 STRIPE_BUSINESS_PRICE_ID = "price_1SCPsjEwtBHbiQVi4CwzGOYf"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SCPsjEwtBHbiQViwsmjCY21"
 DOMAIN_NAME = "aglit.ai"
 
-# KV storage for user data (default environment)
+# KV namespaces for main API worker
 [[kv_namespaces]]
 binding = "USER_REGISTRY"
 id = "5d7cc882e6d54b7ba1e6a108e79055e7"
 
-# KV storage for subdomain registrations (default environment)
 [[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"
 id = "4124fec10b344c7faf0a7c7236bd7d17"
 
-# KV storage for subscription data (default environment)
 [[kv_namespaces]]
 binding = "SUBSCRIPTION_REGISTRY"
 id = "8b7cbaf8212d47cfa5841df12e3f057f"
+
+# Enable observability logs
+[observability]
+enabled = true

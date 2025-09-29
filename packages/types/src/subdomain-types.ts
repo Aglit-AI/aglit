@@ -43,7 +43,7 @@ export type SubdomainRegistration = {
   verificationMethod: 'rsa-sha256';
   mcpServerInfo: {
     localPort: number;
-    trycloudflareUrl: string;
+    tunnelUrl: string;
     tunnelStartedAt: string;
     lastHeartbeat: string;
     tunnelStatus: 'active' | 'inactive' | 'error';
@@ -62,7 +62,7 @@ export type SubdomainRegistrationRequest = {
   allowedAgents?: string[];
   mcpServerInfo?: {
     localPort?: number;
-    trycloudflareUrl?: string;
+    tunnelUrl?: string;
     tunnelStartedAt?: string;
     tunnelStatus?: 'active' | 'inactive' | 'error';
   };
