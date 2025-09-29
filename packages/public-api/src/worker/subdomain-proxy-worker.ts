@@ -139,7 +139,7 @@ app.get('*', async (c) => {
   // Look up subdomain registration
   try {
     const storage = c.get('storage');
-    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
+    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', subdomainHash);
 
     if (!registration) {
       logEvent(c, 'SUBDOMAIN_NOT_FOUND', {
@@ -228,6 +228,10 @@ app.get('*', async (c) => {
         headers.set(key, value);
       }
     }
+
+    // Set x-forwarded-host to preserve the original subdomain hostname
+    // This allows the backend to know what URL the client originally accessed
+    headers.set('x-forwarded-host', hostname);
 
     // Make the proxied request
     const proxyStartTime = Date.now();
