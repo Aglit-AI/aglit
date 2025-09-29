@@ -115,7 +115,7 @@ export class SubdomainManagementService {
         verificationMethod: 'rsa-sha256',
         mcpServerInfo: {
           localPort: request.mcpServerInfo?.localPort || 8081,
-          trycloudflareUrl: request.mcpServerInfo?.trycloudflareUrl || '',
+          tunnelUrl: request.mcpServerInfo?.tunnelUrl || '',
           tunnelStartedAt: request.mcpServerInfo?.tunnelStartedAt || new Date().toISOString(),
           lastHeartbeat: new Date().toISOString(),
           tunnelStatus: request.mcpServerInfo?.tunnelStatus || 'active'

@@ -364,35 +364,35 @@ export function ChatMessage({
               ? 'text-red-800 dark:text-red-200'
               : 'text-warm-900 dark:text-dark-bg-800';
             const markdownComponents = {
-              h1: ({ children }) => (
+              h1: ({ children }: { children: React.ReactNode }) => (
                 <h1 className={`text-2xl font-semibold tracking-tight mb-2 mt-4 ${textColor}`}>
                   {children}
                 </h1>
               ),
-              h2: ({ children }) => (
+              h2: ({ children }: { children: React.ReactNode }) => (
                 <h2 className={`text-xl font-semibold tracking-tight mb-2 mt-3 ${textColor}`}>
                   {children}
                 </h2>
               ),
-              h3: ({ children }) => (
+              h3: ({ children }: { children: React.ReactNode }) => (
                 <h3 className={`text-lg font-medium tracking-tight mb-2 mt-2 ${textColor}`}>
                   {children}
                 </h3>
               ),
-              p: ({ children }) => <p className="mb-2 leading-relaxed text-[15px]">{children}</p>,
-              ul: ({ children }) => (
+              p: ({ children }: { children: React.ReactNode }) => <p className="mb-2 leading-relaxed text-[15px]">{children}</p>,
+              ul: ({ children }: { children: React.ReactNode }) => (
                 <ul className="list-disc list-inside mb-2 space-y-1">{children}</ul>
               ),
-              ol: ({ children }) => (
+              ol: ({ children }: { children: React.ReactNode }) => (
                 <ol className="list-decimal list-outside mb-2 space-y-1 ml-6">{children}</ol>
               ),
-              li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-              blockquote: ({ children }) => (
+              li: ({ children }: { children: React.ReactNode }) => <li className="leading-relaxed">{children}</li>,
+              blockquote: ({ children }: { children: React.ReactNode }) => (
                 <blockquote className="border-l-4 border-warm-400 dark:border-dark-surface-400 pl-4 italic text-warm-600 dark:text-dark-surface-600 mb-2">
                   {children}
                 </blockquote>
               ),
-              code: ({ children, className }) => {
+              code: ({ children, className }: { children: React.ReactNode; className?: string }) => {
                 const isInline = !className;
 
                 // Filter out tool_call code blocks since we handle them as action proposals
@@ -422,7 +422,7 @@ export function ChatMessage({
                   </pre>
                 );
               },
-              pre: ({ children }) => {
+              pre: ({ children }: { children: React.ReactNode }) => {
                 // Filter out empty pre blocks
                 if (
                   !children ||
@@ -434,7 +434,7 @@ export function ChatMessage({
                 }
                 return <pre>{children}</pre>;
               },
-              a: ({ children, href }) => (
+              a: ({ children, href }: { children: React.ReactNode; href?: string }) => (
                 <a
                   href={href}
                   target="_blank"
@@ -444,34 +444,34 @@ export function ChatMessage({
                   {children}
                 </a>
               ),
-              strong: ({ children }) => (
+              strong: ({ children }: { children: React.ReactNode }) => (
                 <strong className={`font-semibold ${textColor}`}>{children}</strong>
               ),
-              em: ({ children }) => <em className="italic">{children}</em>,
-              table: ({ children }) => (
+              em: ({ children }: { children: React.ReactNode }) => <em className="italic">{children}</em>,
+              table: ({ children }: { children: React.ReactNode }) => (
                 <div className="overflow-x-auto mb-4">
                   <table className="min-w-full border-collapse border border-gray-300 dark:border-gray-600 rounded-lg">
                     {children}
                   </table>
                 </div>
               ),
-              thead: ({ children }) => (
+              thead: ({ children }: { children: React.ReactNode }) => (
                 <thead className="bg-gray-100 dark:bg-gray-800">{children}</thead>
               ),
-              tbody: ({ children }) => (
+              tbody: ({ children }: { children: React.ReactNode }) => (
                 <tbody className="bg-white dark:bg-gray-900">{children}</tbody>
               ),
-              tr: ({ children }) => (
+              tr: ({ children }: { children: React.ReactNode }) => (
                 <tr className="border-b border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800">
                   {children}
                 </tr>
               ),
-              th: ({ children }) => (
+              th: ({ children }: { children: React.ReactNode }) => (
                 <th className="px-4 py-3 text-left font-semibold text-gray-900 dark:text-gray-100 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
                   {children}
                 </th>
               ),
-              td: ({ children }) => (
+              td: ({ children }: { children: React.ReactNode }) => (
                 <td className="px-4 py-3 text-gray-800 dark:text-gray-200 border-r border-gray-300 dark:border-gray-600 last:border-r-0">
                   {children}
                 </td>

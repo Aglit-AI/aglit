@@ -54,8 +54,10 @@ export function BrowserView({
             bounds: { x: 0, y: 0, width: 800, height: 600 },
             userProfilePath: process.env.BROWSER_PROFILE_PATH // Pass user profile path for cookies/history
           });
-          setCurrentViewId(currentViewId);
-          onViewIdCreated?.(currentViewId);
+          setCurrentViewId(currentViewId || null);
+          if (currentViewId) {
+            onViewIdCreated?.(currentViewId);
+          }
         }
 
         // Set the bounds to match our container

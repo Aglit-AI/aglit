@@ -51,13 +51,13 @@ export function ApiKeyGenerator({
       setGenerating(true);
       setError(null);
 
-      const response = await api.call({
+      const response = await api.call<{ id: string; key: string; name: string; agentId: string; createdAt: string } | { data: { id: string; key: string; name: string; agentId: string; createdAt: string } }>({
         method: 'POST',
         path: `/agents/${agentId}/api-keys`,
         body: { name: finalKeyName }
       });
 
-      const newKey = response.data || response;
+      const newKey = (response as any).data || response;
 
       // Validate response structure
       if (!newKey || !newKey.id || !newKey.key) {
@@ -222,7 +222,7 @@ export function ApiKeyGenerator({
                           handleCancel();
                         }
                       }}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white text-gray-900 dark:bg-gray-800 dark:text-white dark:border-gray-600"
                       autoFocus
                     />
                   </div>

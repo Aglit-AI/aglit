@@ -52,7 +52,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     const loadConfig = async () => {
       try {
         setLoading(true);
-        const response = await api.call({ method: 'GET', path: `/agents/${agent.id}/api-keys` });
+        const response = await api.call<ApiKeysConfig>({ method: 'GET', path: `/agents/${agent.id}/api-keys` });
         setConfig(response);
       } catch (err) {
         console.warn('API keys config not found, using defaults');
