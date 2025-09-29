@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
 import { Edit, Eye } from 'lucide-react';
+import { useState } from 'react';
 
 import { SchemaEditor } from '../schema/SchemaEditor';
-import type { ToolListItem, ToolFormState } from '../types';
+import type { ToolFormState, ToolListItem } from '../types';
 
 interface OutputStructureTabProps {
   tool: ToolListItem;
@@ -19,15 +19,6 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
     return (
       <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
         <div className="max-w-4xl mx-auto py-8 px-8 space-y-6">
-          <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
-              Output Structure
-            </h3>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-              This tool returns data in the following format:
-            </p>
-          </div>
-
           {tool.outputSchema ? (
             <div className="space-y-4">
               {/* Schema Overview */}
@@ -119,11 +110,8 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
             </div>
           ) : (
             <div className="text-center py-12">
-              <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-                No output schema available
-              </div>
-              <div className="text-sm text-neutral-400 dark:text-neutral-500">
-                This tool may return unstructured data or the output schema is not defined.
+              <div className="text-neutral-500 dark:text-neutral-400">
+                This tool does not return structured output
               </div>
             </div>
           )}
@@ -301,11 +289,8 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
             </div>
           ) : (
             <div className="text-center py-12">
-              <div className="text-neutral-500 dark:text-neutral-400 mb-2">
-                No output schema defined
-              </div>
-              <div className="text-sm text-neutral-400 dark:text-neutral-500">
-                Switch to edit mode to define the output structure for this tool.
+              <div className="text-neutral-500 dark:text-neutral-400">
+                This tool does not return structured output
               </div>
             </div>
           )
