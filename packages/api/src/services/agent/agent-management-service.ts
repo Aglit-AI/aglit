@@ -65,6 +65,10 @@ const AGENT_BUILDER: AgentConfig = {
     'search_network_logs',
     'close_browser_session',
     'execute_javascript',
+    // Apple/macOS Tools
+    'execute_applescript',
+    'send_message',
+    'make_call',
   ],
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
@@ -85,6 +89,10 @@ const AGENT_BUILDER: AgentConfig = {
     search_network_logs: { autoExecute: true, customDescription: 'Search network logs for API discovery' },
     close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions cleanly' },
     execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced automation' },
+    // Apple/macOS tool contexts
+    execute_applescript: { autoExecute: true, customDescription: 'Execute AppleScript for macOS automation and testing' },
+    send_message: { autoExecute: true, customDescription: 'Send messages via Apple Messages for testing' },
+    make_call: { autoExecute: true, customDescription: 'Make phone calls via macOS for testing' },
   },
 }
 
@@ -103,22 +111,19 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     'conversation_complete',
     // Terminal tools for command execution
     'execute_command',
-    // GitHub tools for repository operations and PR creation with media
-    'github_operations',
-    'github_create_pr_with_media',
-    // Browser automation tools for testing
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'get_console_logs',
-    'close_browser_session',
-    'execute_javascript',
-    'start_record',
-    'end_record',
+    // Browser automation tools for testing (all except execute_javascript)
+    'open_browser',
+    'navigate',
+    'click',
+    'type',
+    'close_browser',
+    'browser_analyze',
+    'list_tabs',
+    'open_tab',
+    'close_tab',
+    'switch_tab',
+    'start_recording',
+    'stop_recording',
     // Background monitoring tools for terminal command management
     'tool_output',
     'kill_tool_execution',
@@ -137,25 +142,18 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
         maxTimeout: 300 // 5 minutes maximum
       }
     },
-    github_operations: {
-      autoExecute: false, // Require approval for GitHub operations
-      customDescription: 'Execute GitHub CLI operations including PR/issue creation, repository management, and media upload'
-    },
-    github_create_pr_with_media: {
-      autoExecute: false, // Require approval for PR creation
-      customDescription: 'Create GitHub pull requests with automatic image/video compression and upload - perfect for showcasing development progress'
-    },
-    browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
-    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
-    click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
-    input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
-    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
-    extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
-    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
-    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
-    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
-    start_record: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
-    end_record: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
+    open_browser: { autoExecute: true, customDescription: 'Open browser sessions for testing' },
+    navigate: { autoExecute: true, customDescription: 'Navigate to websites for testing and validation' },
+    click: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
+    type: { autoExecute: true, customDescription: 'Input text for form testing' },
+    close_browser: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
+    browser_analyze: { autoExecute: true, customDescription: 'Analyze browser session data for insights' },
+    list_tabs: { autoExecute: true, customDescription: 'List browser tabs for management' },
+    open_tab: { autoExecute: true, customDescription: 'Open new browser tabs' },
+    close_tab: { autoExecute: true, customDescription: 'Close browser tabs' },
+    switch_tab: { autoExecute: true, customDescription: 'Switch between browser tabs' },
+    start_recording: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
+    stop_recording: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
   },
 }
 

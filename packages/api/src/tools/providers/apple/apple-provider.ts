@@ -6,6 +6,13 @@ import { AppleTool } from './types';
 import { SendMessageTool } from './tools/send-message';
 import { MakeCallTool } from './tools/make-call';
 import { ExecuteAppleScriptTool } from './tools/execute-applescript';
+import { ContactsTool } from './tools/contacts';
+import { MailTool } from './tools/mail';
+import { NotesTool } from './tools/notes';
+import { RemindersTool } from './tools/reminders';
+import { CalendarTool } from './tools/calendar';
+import { PhotosTool } from './tools/photos';
+import { MapsTool } from './tools/maps';
 import { ERROR_MESSAGES, REQUIRED_PERMISSIONS } from './constants';
 
 @injectable()
@@ -19,7 +26,14 @@ export class AppleProvider implements ToolProvider {
     this.registerTools([
       SendMessageTool,
       MakeCallTool,
-      ExecuteAppleScriptTool
+      ExecuteAppleScriptTool,
+      ContactsTool,
+      MailTool,
+      NotesTool,
+      RemindersTool,
+      CalendarTool,
+      PhotosTool,
+      MapsTool
     ]);
 
     console.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);

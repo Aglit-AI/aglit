@@ -1,9 +1,9 @@
+import { StorageInterface } from '@aglit-ai/types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
 import { injectable } from 'tsyringe';
-import { StorageInterface } from '@aglit-ai/types';
 
 export interface StoragePaths {
   userData: string;
@@ -104,23 +104,6 @@ export class FileStorageManager implements StorageInterface {
     return this.paths.userData;
   }
 
-  /**
-   * Get or create browser session directory path
-   * @param sessionId Browser session ID
-   * @param agentId Optional agent ID for session isolation
-   * @returns Full path to the session directory
-   */
-  async getBrowserSessionPath(sessionId: string, agentId: string): Promise<string> {
-    if (!agentId) {
-      throw new Error('Agent ID is required for browser session path');
-    }
-    const baseDir = path.join(this.paths.userData, 'browser-sessions', agentId, sessionId);
-
-    // Ensure directory exists
-    await fsPromises.mkdir(baseDir, { recursive: true });
-
-    return baseDir;
-  }
 
   // ===============================
   // DATABASE-STYLE ASYNC STORAGE METHODS

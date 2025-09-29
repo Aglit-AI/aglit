@@ -129,7 +129,11 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       script.includes('tell process') ||
       script.includes('set ') ||
       script.includes('get ') ||
-      script.includes('return ');
+      script.includes('return ') ||
+      script.includes('say ') ||
+      script.includes('beep') ||
+      script.includes('display dialog') ||
+      script.includes('display notification');
 
     return hasBasicStructure;
   }
@@ -267,7 +271,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   /**
    * Escape string for use in Apple Script
    */
-  private escapeAppleScriptString(value: string): string {
+  protected escapeAppleScriptString(value: string): string {
     return value
       .replace(/\\/g, '\\\\')
       .replace(/"/g, '\\"')

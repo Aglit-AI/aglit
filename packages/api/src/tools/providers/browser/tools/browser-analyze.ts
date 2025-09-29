@@ -1,5 +1,6 @@
 import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
 import { promises as fsPromises } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { BrowserService } from '../../../../services/core/browser-service';
@@ -90,9 +91,30 @@ export class BrowserAnalyzeTool extends BaseTool {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    const sessionPath = await this.storageManager.getBrowserSessionPath(sessionId, agentId);
+    const sessionPath = await this.getBrowserSessionPath(sessionId, agentId);
 
     console.log(`🔍 [BrowserAnalyzeTool] Using session path for agent '${agentId}': ${sessionPath}`);
+    return sessionPath;
+  }
+
+  /**
+   * Get or create browser session directory path
+   * @param sessionId Browser session ID
+   * @param agentId Agent ID for session isolation
+   * @returns Full path to the session directory
+   */
+  private async getBrowserSessionPath(sessionId: string, agentId: string): Promise<string> {
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session path');
+    }
+
+    // Get the base user data path from storage manager
+    const baseUserDataPath = this.storageManager.userDataPath;
+    const sessionPath = path.join(baseUserDataPath, 'browser-sessions', agentId, sessionId);
+
+    // Ensure directory exists
+    await fsPromises.mkdir(sessionPath, { recursive: true });
+
     return sessionPath;
   }
 

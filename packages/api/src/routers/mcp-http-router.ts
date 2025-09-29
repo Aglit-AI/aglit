@@ -392,11 +392,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         scopes_supported: ["mcp:read", "mcp:execute"],
         revocation_endpoint: `${baseUrl}/revoke`,
         revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
-        registration_endpoint: `${baseUrl}/register`,
-        // Disable popup flows - force redirect mode only
-        ui_locales_supported: [],
-        display_values_supported: ["page"],
-        prompt_values_supported: ["consent"]
+        registration_endpoint: `${baseUrl}/register`
       };
 
       res.set({
