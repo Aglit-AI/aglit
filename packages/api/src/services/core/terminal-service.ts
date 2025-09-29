@@ -1133,30 +1133,7 @@ Remember: This data persists until the terminal session is closed. Use it to und
     try {
       console.log(`🖥️ [TerminalService] Opening terminal window in: ${workingDirectory}`);
 
-      // Step 1: Open terminal with cd to working directory
-      const terminalCommand = `osascript -e 'tell application "Terminal" to do script "cd \\"${workingDirectory}\\""' -e 'tell application "Terminal" to activate'`;
-
-      console.log(`🖥️ [TerminalService] Executing osascript command`);
-
-      // Execute the terminal opening command
-      await new Promise((resolve, reject) => {
-        exec(terminalCommand, (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            console.error(`❌ [TerminalService] osascript error:`, error.message);
-            console.error(`❌ [TerminalService] osascript stderr:`, stderr);
-            reject(error);
-          } else {
-            console.log(`✅ [TerminalService] Terminal opened successfully`);
-            resolve(stdout);
-          }
-        });
-      });
-
-      // Step 2: Small delay to let terminal window open
-      console.log(`⏳ [TerminalService] Waiting for terminal to be ready...`);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Step 3: Create a tmux session for this terminal session
+      // Create a tmux session for this terminal session
       const tmuxSessionName = `aglit-terminal-${sessionId}`;
 
       console.log(`📝 [TerminalService] Creating tmux session: ${tmuxSessionName}`);
@@ -1165,9 +1142,8 @@ Remember: This data persists until the terminal session is closed. Use it to und
       await new Promise((resolve, reject) => {
         exec(`tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`, (error: any, stdout: string, stderr: string) => {
           if (error) {
-            console.warn(`⚠️ [TerminalService] tmux session creation failed (terminal still opened):`, error.message);
-            // Don't reject - terminal window is still opened, just without tmux
-            resolve(stdout);
+            console.error(`❌ [TerminalService] tmux session creation failed:`, error.message);
+            reject(error);
           } else {
             console.log(`✅ [TerminalService] tmux session created successfully`);
             resolve(stdout);
@@ -1175,25 +1151,20 @@ Remember: This data persists until the terminal session is closed. Use it to und
         });
       });
 
-      // Step 4: Try to attach Terminal.app to the tmux session (optional)
-      try {
-        const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""' -e 'tell application "Terminal" to activate'`;
+      // Open Terminal.app and attach to the tmux session
+      const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""' -e 'tell application "Terminal" to activate'`;
 
-        await new Promise((resolve, reject) => {
-          exec(attachCommand, (error: any, stdout: string, stderr: string) => {
-            if (error) {
-              console.warn(`⚠️ [TerminalService] tmux attach failed (basic terminal still available):`, error.message);
-              // Don't reject - basic terminal is still available
-              resolve(stdout);
-            } else {
-              console.log(`✅ [TerminalService] Terminal attached to tmux session`);
-              resolve(stdout);
-            }
-          });
+      await new Promise((resolve, reject) => {
+        exec(attachCommand, (error: any, stdout: string, stderr: string) => {
+          if (error) {
+            console.error(`❌ [TerminalService] Failed to attach terminal to tmux:`, error.message);
+            reject(error);
+          } else {
+            console.log(`✅ [TerminalService] Terminal attached to tmux session`);
+            resolve(stdout);
+          }
         });
-      } catch (attachError) {
-        console.warn(`⚠️ [TerminalService] tmux attach attempt failed, continuing with basic terminal:`, attachError);
-      }
+      });
 
       console.log(`🎉 [TerminalService] Terminal window opened successfully for session: ${sessionId}`);
 

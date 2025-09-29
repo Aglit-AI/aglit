@@ -6,6 +6,34 @@
 const path = require('path');
 const fs = require('fs');
 
+function resolveWorkspaceRoot(startDir) {
+  let currentDir = startDir;
+  while (currentDir && currentDir !== path.dirname(currentDir)) {
+    try {
+      const hasPackages = fs.existsSync(path.join(currentDir, 'packages'));
+      const hasPackageJson = fs.existsSync(path.join(currentDir, 'package.json'));
+      if (hasPackages && hasPackageJson) {
+        return currentDir;
+      }
+    } catch {
+      // Ignore file system errors and continue walking up
+    }
+    currentDir = path.dirname(currentDir);
+  }
+  return null;
+}
+
+// Prefer the monorepo root when the CLI is executed from the workspace
+const scriptWorkspaceRoot = resolveWorkspaceRoot(path.resolve(__dirname, '..', '..'));
+if (scriptWorkspaceRoot && !process.env.AGLIT_AI_PATH) {
+  process.env.AGLIT_AI_PATH = scriptWorkspaceRoot;
+}
+
+// Default to development mode when running from source (keeps path detection consistent)
+if (scriptWorkspaceRoot && !process.env.NODE_ENV) {
+  process.env.NODE_ENV = 'development';
+}
+
 // Use system node when in Electron context for spawning processes
 function getNodeExecutablePath() {
   // Check if we're running inside Electron
