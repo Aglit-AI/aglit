@@ -5,19 +5,18 @@
  * Uses the comprehensive SubdomainManagementService with Hono for clean routing.
  */
 
-import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,
   SubdomainUnregistrationRequest
 } from '@aglit-ai/types';
-import { SubdomainManagementService } from '../core/services/subdomain-management-service';
+import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
+import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 // import { UserInformationService } from '../user-information-service'; // Temporarily disabled
 
 // Import Cloudflare Workers types
-import type { KVNamespace, ExecutionContext } from '@cloudflare/workers-types';
+import type { KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
@@ -105,34 +104,15 @@ app.get('/health', async (c) => {
 app.get('*', async (c) => {
   const hostname = new URL(c.req.url).hostname;
 
-  // Skip main worker domain
-  if (hostname === 'subdomain-manager.aglit-ai.workers.dev' ||
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1') {
-    return c.json({ error: 'Not found' }, 404);
-  }
-
   // Extract subdomain hash from hostname
   let subdomainHash: string;
   if (hostname.endsWith('.aglit.ai')) {
     subdomainHash = hostname.replace('.aglit.ai', '');
-  } else if (hostname.endsWith('.aglit-ai.workers.dev')) {
-    // Handle preview URLs like abc123.subdomain-manager.aglit-ai.workers.dev
-    const parts = hostname.split('.');
-    if (parts.length >= 4 && parts[1] === 'subdomain-manager') {
-      subdomainHash = parts[0];
-    } else {
-      return c.json({
-        error: 'Invalid subdomain format',
-        hostname,
-        expected: 'hash.subdomain-manager.aglit-ai.workers.dev or hash.aglit.ai'
-      }, 400);
-    }
   } else {
     return c.json({
       error: 'Invalid domain',
       hostname,
-      allowedDomains: ['*.aglit.ai', '*.aglit-ai.workers.dev']
+      allowedDomains: ['*.aglit.ai']
     }, 400);
   }
 
@@ -145,7 +125,7 @@ app.get('*', async (c) => {
       apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
       kv: c.env.SUBDOMAIN_REGISTRY
     });
-    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', `subdomain:${subdomainHash}`);
+    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', `${subdomainHash}`);
 
     if (!registration || registration.status !== 'active') {
       return c.json({

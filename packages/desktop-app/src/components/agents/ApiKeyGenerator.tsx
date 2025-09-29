@@ -1,5 +1,6 @@
 import { AlertTriangle, Copy, Key, Plus } from 'lucide-react';
 import { useState } from 'react';
+import ReactDOM from 'react-dom';
 import api from '../../hooks/api';
 
 interface ApiKey {
@@ -189,7 +190,7 @@ export function ApiKeyGenerator({
         </div>
 
         {/* Dialog overlay for naming and showing generated key */}
-        {showNameDialog && (
+        {showNameDialog && ReactDOM.createPortal(
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg shadow-xl p-6 w-96 max-w-md mx-4">
               {!generatedKey ? (
@@ -295,7 +296,8 @@ export function ApiKeyGenerator({
                 </>
               )}
             </div>
-          </div>
+          </div>,
+          document.body
         )}
       </>
     );

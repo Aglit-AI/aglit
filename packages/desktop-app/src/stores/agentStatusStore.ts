@@ -6,7 +6,7 @@ export interface AgentStatus {
   lastHeartbeat?: string;
   remoteAccessEnabled: boolean;
   remoteAccessDomain: string | null;
-  trycloudflareUrl: string | null;
+  tunnelUrl: string | null;
   isActive: boolean;
   tunnelStatus: string | null;
 }

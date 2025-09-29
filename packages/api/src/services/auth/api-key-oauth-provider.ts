@@ -458,8 +458,8 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
                 urlParams.set('resource', '${params.resource?.toString() || ''}');
                 urlParams.set('api_key', apiKey);
 
-                // Navigate to the authorize endpoint with parameters
-                window.location.href = 'authorize?' + urlParams.toString();
+                // Navigate to the authorize endpoint with absolute URL
+                window.location.href = window.location.origin + '/authorize?' + urlParams.toString();
               }
 
               // Allow Enter key to submit
@@ -475,6 +475,8 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       `;
 
       res.setHeader('Content-Type', 'text/html');
+      // Allow window.opener communication for popup OAuth flows
+      res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
       res.send(authFormHtml);
     } catch (error) {
       console.error('[OAuth] Authorization error:', error);

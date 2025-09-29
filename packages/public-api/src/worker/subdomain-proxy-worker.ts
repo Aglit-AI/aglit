@@ -102,18 +102,6 @@ app.all('*', async (c) => {
     ip: c.req.header('cf-connecting-ip')
   });
 
-  // Skip main worker domain and localhost
-  if (hostname === 'subdomain-proxy.aglit-ai.workers.dev' ||
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1') {
-    logEvent(c, 'REQUEST_BLOCKED', {
-      hostname,
-      reason: 'main_worker_domain',
-      responseTime: Date.now() - startTime
-    });
-    return c.json({ error: 'Not found' }, 404);
-  }
-
   // Extract subdomain hash from hostname
   let subdomainHash: string;
   if (hostname.endsWith('.aglit.ai')) {
