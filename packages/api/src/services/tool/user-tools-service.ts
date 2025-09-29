@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 
@@ -227,55 +226,7 @@ export class UserToolsService {
     }
   }
 
-  // Legacy method for backward compatibility - loads from new versioned structure
-  private async loadCustomToolsStorage(): Promise<CustomToolsStorage> {
-    // This method now provides backward compatibility by loading the latest versions
-    // of all tools in the old format
-    const storage: CustomToolsStorage = {};
-
-    try {
-      // Get all user directories under tools/
-      const toolsPath = path.join(this.userData, 'tools');
-      if (!fs.existsSync(toolsPath)) {
-        return storage;
-      }
-
-      const users = fs.readdirSync(toolsPath, { withFileTypes: true })
-        .filter(dirent => dirent.isDirectory())
-        .map(dirent => dirent.name);
-
-      for (const userId of users) {
-        storage[userId] = {};
-
-        // Get all tools for this user
-        const userToolsPath = path.join(toolsPath, userId);
-        if (!fs.existsSync(userToolsPath)) {
-          continue;
-        }
-
-        const toolFiles = fs.readdirSync(userToolsPath, { withFileTypes: true })
-          .filter(dirent => dirent.isFile() && dirent.name.endsWith('.json'))
-          .map(dirent => path.basename(dirent.name, '.json'));
-
-        for (const toolId of toolFiles) {
-          const latestVersion = await this.getLatestToolVersion(userId, toolId);
-          if (latestVersion) {
-            storage[userId][toolId] = latestVersion;
-          }
-        }
-      }
-    } catch (error) {
-      console.error('Failed to load custom tools storage:', error);
-    }
-
-    return storage;
-  }
-
-  // Legacy method for backward compatibility - now creates new versioned tool
-  private async saveCustomToolsStorage(storage: CustomToolsStorage): Promise<void> {
-    // This is now deprecated - individual tools should use the versioned save methods
-    console.warn('saveCustomToolsStorage is deprecated - use versioned tool methods instead');
-  }
+  // Removed legacy file system scanning methods - now using StorageManager directly
 
   private getCodeFileExtension(language?: string): string {
     const normalized = (language || '').toLowerCase();
@@ -286,40 +237,8 @@ export class UserToolsService {
     return 'ts';
   }
 
-  private persistToolCode(toolId: string, code: string, language?: string): string {
-    const extension = this.getCodeFileExtension(language);
-    const customToolsDir = path.join(this.userData, 'custom-tools');
-
-    // Ensure directory exists
-    if (!fs.existsSync(customToolsDir)) {
-      fs.mkdirSync(customToolsDir, { recursive: true });
-    }
-
-    const filePath = path.join(customToolsDir, `${toolId}.${extension}`);
-    fs.writeFileSync(filePath, code ?? '', 'utf8');
-    return filePath;
-  }
-
-  private readToolCode(filePath?: string): string {
-    if (!filePath) return '';
-    try {
-      return fs.readFileSync(filePath, 'utf8');
-    } catch (error) {
-      console.warn(`Failed to read tool code from ${filePath}:`, error);
-      return '';
-    }
-  }
-
-  private deleteToolCodeFile(filePath?: string): void {
-    if (!filePath) return;
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    } catch (error) {
-      console.warn(`Failed to delete tool code file ${filePath}:`, error);
-    }
-  }
+  // Code is now stored directly in tool body JSON - these methods are no longer needed
+  // Kept as no-ops for backwards compatibility
 
   private coerceToolType(rawType: any): ToolType {
     if (!rawType) return 'code';
@@ -444,24 +363,19 @@ export class UserToolsService {
       const code =
         typeof body.code === 'string'
           ? body.code
-          : existingCodeBody
-            ? this.readToolCode(existingCodeBody.filePath)
-            : undefined;
+          : existingCodeBody?.code; // Code is already in body
 
       if (code === undefined) {
         throw new Error('Code content is required for code tools');
       }
 
-      const filePath = this.persistToolCode(toolId, code, body.language || existingCodeBody?.language);
-
-      const { code: _removed, ...rest } = body;
-
+      // Store code directly in body - no separate files needed
       return {
         ...tool,
         id: toolId,
         body: {
-          ...rest,
-          filePath,
+          ...body,
+          code, // Store code directly in JSON
           kind: 'code',
         },
       };
@@ -482,22 +396,10 @@ export class UserToolsService {
   }
 
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
-    const tool = record.tool;
-    let enrichedBody: ToolBody = tool.body;
-
-    if (tool.type === 'code' && tool.body.kind === 'code') {
-      enrichedBody = {
-        ...tool.body,
-        code: this.readToolCode(tool.body.filePath),
-      };
-    }
-
+    // Code is already stored in tool.body, no need to read from files
     return {
       id: record.id,
-      tool: {
-        ...tool,
-        body: enrichedBody,
-      },
+      tool: record.tool,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       testCases: record.testCases,
@@ -594,11 +496,18 @@ export class UserToolsService {
   }
 
   async getCustomTools(userId: string): Promise<CustomToolApiModel[]> {
-    const storage = await this.loadCustomToolsStorage();
-    const userTools = storage[userId] || {};
-    return Object.values(userTools)
-      .map(record => this.toApiModel(record))
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    // Get all tool IDs for this user
+    const toolIds = await this.storageManager.list(`tools/${userId}`);
+
+    const tools: CustomToolApiModel[] = [];
+    for (const toolId of toolIds) {
+      const record = await this.getLatestToolVersion(userId, toolId);
+      if (record) {
+        tools.push(this.toApiModel(record));
+      }
+    }
+
+    return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   async getCustomTool(userId: string, toolId: string, version?: number): Promise<CustomToolApiModel | null> {
@@ -629,10 +538,7 @@ export class UserToolsService {
       // Delete the version file
       await this.deleteToolVersion(userId, toolId, version);
 
-      // Clean up code file if it's a code tool
-      if (record.tool.type === 'code' && record.tool.body.kind === 'code') {
-        this.deleteToolCodeFile(record.tool.body.filePath);
-      }
+      // Code is stored in JSON, no separate file cleanup needed
 
       // Update metadata
       delete metadata.versions[version];
@@ -665,12 +571,7 @@ export class UserToolsService {
       // Delete entire tool (all versions)
       const allVersions = await this.getAllToolVersions(userId, toolId);
 
-      // Delete all code files
-      for (const record of allVersions) {
-        if (record.tool.type === 'code' && record.tool.body.kind === 'code') {
-          this.deleteToolCodeFile(record.tool.body.filePath);
-        }
-      }
+      // Code is stored in JSON, no separate file cleanup needed
 
       // Delete the entire tool directory
       try {
