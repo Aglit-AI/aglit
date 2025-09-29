@@ -135,11 +135,6 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
     poll();
   }, [pollingTempUrl, agent, setAgentRemoteAccess, onSuccess]);
 
-  // Early return if agent is not provided
-  if (!agent) {
-    return null;
-  }
-
   useEffect(() => {
     if (!isOpen) {
       resetDomainSetup();
@@ -181,7 +176,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
       }
       const timer = setTimeout(() => {
         // For free tier users, start polling but stay in setting-up state
-        if (subscription.tier === 'free') {
+        if (!subscription.tier || subscription.tier === 'free') {
           if (agent?.id) {
             useAgentStatusStore.getState().refreshAgent(agent.id);
           }
@@ -209,6 +204,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
     }
   }, [domainStatus, onSuccess, remoteAccessResult, agent, setAgentRemoteAccess, subscription.tier, pollForTempUrl]);
 
+
   const handleEnableRemote = useCallback(async () => {
     if (domainStatus === 'running') return;
     const result = await setupRemoteAccess();
@@ -223,6 +219,8 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
   }, [resetDomainSetup]);
 
   const handleDisable = useCallback(async () => {
+    if (!agent?.id) return;
+
     setCurrentStep('disabling');
     try {
       // Call backend API to unpublish the agent
@@ -248,7 +246,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
       console.error('Failed to disable remote access:', error);
       setCurrentStep('error');
     }
-  }, [agent.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, onClose]);
+  }, [agent?.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, onClose]);
 
   const handleClose = useCallback(() => {
     if (currentStep === 'setting-up') return; // Prevent closing during setup
@@ -256,8 +254,10 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
     onClose();
   }, [currentStep, onClose, resetDomainSetup]);
 
-
-  if (!isOpen) return null;
+  // Early returns after all hooks
+  if (!agent || !isOpen) {
+    return null;
+  }
 
   return ReactDOM.createPortal(
     <div
@@ -294,7 +294,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
         <div className="max-h-[calc(90vh-160px)] overflow-y-auto">
           {currentStep === 'confirm' && (
             <div className="space-y-4">
-              {subscription.tier === 'free' && (
+              {(!subscription.tier || subscription.tier === 'free') && (
               <div className="mx-6 mt-6 p-4 bg-blue-50 rounded-lg border border-blue-200">
                 <div className="flex items-start space-x-3">
                   <Sparkles className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
@@ -342,7 +342,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                 </div>
                 <h4 className="font-medium text-neutral-900 dark:text-neutral-100 mb-2">Publishing agent</h4>
                 <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                  {subscription.tier === 'free' && pollingTempUrl
+                  {(!subscription.tier || subscription.tier === 'free') && pollingTempUrl
                     ? 'Generating temporary endpoint...'
                     : 'This may take a few moments...'
                   }
@@ -370,7 +370,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
           {currentStep === 'success' && (
             <>
               {/* Show endpoint information based on user plan and available data */}
-              {(remoteAccessResult || trycloudflareUrl || subscription.tier === 'free') && (
+              {(remoteAccessResult || trycloudflareUrl || !subscription.tier || subscription.tier === 'free') && (
                 <TabContent className="space-y-0">
                   {/* Company Tabs */}
                   <FlexibleTabs
@@ -394,10 +394,10 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                   {/* Content based on company + implementation */}
                   <div className="p-4 space-y-4">
                     {/* Implementation Pills */}
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap">
                       <button
                         onClick={() => setActiveImplementation('website')}
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex-shrink-0 whitespace-nowrap ${
                           activeImplementation === 'website'
                             ? 'bg-blue-100 text-blue-700'
                             : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -408,7 +408,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                       </button>
                       <button
                         onClick={() => setActiveImplementation('sdk')}
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex-shrink-0 whitespace-nowrap ${
                           activeImplementation === 'sdk'
                             ? 'bg-blue-100 text-blue-700'
                             : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -423,8 +423,8 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                       let displayUrl: string | null = null;
                       let isTemporary = false;
 
-                      if (subscription.tier === 'free') {
-                        // Free tier: Only show temporary cloudflare URL
+                      if (!subscription.tier || subscription.tier === 'free') {
+                        // Free tier or unauthenticated users: Show temporary cloudflare URL
                         if (trycloudflareUrl) {
                           displayUrl = `https://${trycloudflareUrl}`;
                           isTemporary = true;
