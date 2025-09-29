@@ -52,19 +52,40 @@ export class ClaudeCliHandler extends BaseCommandHandler {
   }
 
   private async removeExistingServers(): Promise<void> {
-    this.log('Removing existing aglit MCP servers for clean setup');
+    this.log('Backing up and removing all existing MCP servers for clean setup');
 
     try {
-      // Get list of existing aglit-prefixed servers and remove them only
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      // Backup the current config to ~/.aglit/backups/claude-cli
+      const configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = path.join(backupDir, `config.backup.${timestamp}.json`);
+
+      if (fs.existsSync(configPath)) {
+        // Ensure backup directory exists
+        fs.mkdirSync(backupDir, { recursive: true });
+
+        // Copy config to backup location
+        fs.copyFileSync(configPath, backupPath);
+        this.log(`✅ Backed up config to: ${backupPath}`);
+      } else {
+        this.log('No existing Claude CLI config found to backup');
+      }
+
+      // Get list of ALL MCP servers and remove them
       const claudeCommand = this.getClaudeCliPath();
-      const listCommand = `${claudeCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | grep "^aglit-" | while read -r server; do
+      const listCommand = `${claudeCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
   ${claudeCommand} mcp remove "$server"
 done`;
 
-      await this.runCommand(listCommand, 'Removing existing aglit MCP servers');
-      this.log('Successfully removed existing aglit MCP servers');
+      await this.runCommand(listCommand, 'Removing all existing MCP servers');
+      this.log('Successfully removed all existing MCP servers');
     } catch (error) {
-      this.warn('Failed to remove existing aglit servers (this may be normal if no aglit servers exist)');
+      this.warn('Failed to remove existing servers (this may be normal if no servers exist)');
     }
   }
 
@@ -236,5 +257,62 @@ done`;
         console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
       }
     });
+  }
+
+  static async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
+      const backupPath = path.join(backupDir, backupFilename);
+      const configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+
+      // Security check
+      if (backupFilename.includes('..') || backupFilename.includes('/')) {
+        return {
+          success: false,
+          message: 'Invalid backup filename',
+          error: 'Security: path traversal detected'
+        };
+      }
+
+      // Check if backup exists
+      if (!fs.existsSync(backupPath)) {
+        return {
+          success: false,
+          message: 'Backup file not found',
+          error: `Backup ${backupFilename} does not exist`
+        };
+      }
+
+      // Create pre-restore backup
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+      if (fs.existsSync(configPath)) {
+        fs.copyFileSync(configPath, preRestoreBackupPath);
+        console.log(`📦 [Claude CLI] Created pre-restore backup at: ${preRestoreBackupPath}`);
+      } else {
+        console.log('ℹ️ [Claude CLI] No existing config to backup before restore');
+      }
+
+      // Restore the backup
+      fs.copyFileSync(backupPath, configPath);
+      console.log(`✅ [Claude CLI] Restored backup ${backupFilename}`);
+
+      return {
+        success: true,
+        message: `Backup restored successfully from ${backupFilename}`
+      };
+    } catch (error) {
+      console.error('❌ [Claude CLI] Failed to restore backup:', error);
+      return {
+        success: false,
+        message: 'Failed to restore backup',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
   }
 }

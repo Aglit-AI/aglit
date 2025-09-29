@@ -610,7 +610,7 @@ export function ToolsPage() {
     {
       id: 'delete',
       label: 'Delete',
-      variant: 'destructive',
+      variant: 'danger',
       icon: <Trash2 size={16} />,
       onClick: handleDelete,
       disabled: selectedTool.isDefault || isAnySaving
@@ -697,7 +697,7 @@ export function ToolsPage() {
         </div>
       </div>
     </div>
-  ), []); // Remove detailsFormData dependency to prevent re-creation on every state change
+  ), [detailsFormData, setDetailsFormData]);
 
   const ImplementationTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
     <ImplementationTab tool={item} />

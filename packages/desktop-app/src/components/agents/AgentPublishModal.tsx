@@ -13,6 +13,7 @@ import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
 import { TabContent } from '../universal/TabContent';
+import { BackupRestoreButton } from './BackupRestoreButton';
 
 interface AgentPublishModalProps {
   agent: AgentConfig;
@@ -116,25 +117,44 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   }, [agent.id]);
 
   const handleEnableForClaudeCode = useCallback(async () => {
+    setClaudeCodeConfigStatus('configuring');
     try {
-      // Open terminal with aglit CLI for Claude Code configuration
-      const response = await api.call<{ success: boolean; error?: string }>({
+      // Launch terminal with aglit CLI command directly (skip profile lookup for speed)
+      await api.call({
         method: 'POST',
-        path: '/system/open-terminal',
+        path: '/terminals/profiles/default/launch',
         body: {
-          command: 'aglit',
-          args: ['mcp', 'add', agent.id],
-          title: `Configure ${agent.name || agent.id} for Claude Code`
+          command: `aglit -p claude -a ${agent.id}`,
+          executionMode: 'unrestricted'
         }
       });
-
-      if (!response.success) {
-        console.error('Failed to open terminal:', response.error);
-      }
+      setClaudeCodeConfigStatus('success');
     } catch (error) {
-      console.error('Failed to open terminal for Claude Code configuration:', error);
+      // Fallback: try with profile lookup if direct approach fails
+      try {
+        const profilesResponse = await api.call<{ profiles: any[] }>({
+          method: 'GET',
+          path: '/terminals/profiles'
+        });
+
+        const profileId = profilesResponse.profiles?.[0]?.id || 'default';
+
+        await api.call({
+          method: 'POST',
+          path: '/terminals/profiles/:profileId/launch',
+          params: { profileId },
+          body: {
+            command: `aglit -p claude -a ${agent.id}`,
+            executionMode: 'unrestricted'
+          }
+        });
+        setClaudeCodeConfigStatus('success');
+      } catch (fallbackError) {
+        console.error('Failed to open terminal for Claude Code configuration:', fallbackError);
+        setClaudeCodeConfigStatus('error');
+      }
     }
-  }, [agent.id, agent.name]);
+  }, [agent.id]);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
@@ -727,7 +747,8 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-desktop' && (
           <div className="flex-shrink-0">
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-end min-h-[40px] items-center">
+              <div className="flex justify-between min-h-[40px] items-center">
+                <BackupRestoreButton provider="claude-desktop" />
                 <GradientButton
                   onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
                   disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
@@ -735,10 +756,10 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                   className="shine-button"
                   size="md"
                 >
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Configuring...'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Configured'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
                   {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Configure'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Launch'}
                 </GradientButton>
               </div>
             </div>
@@ -749,14 +770,19 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-code' && (
           <div className="flex-shrink-0">
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-end min-h-[40px] items-center">
+              <div className="flex justify-between min-h-[40px] items-center">
+                <BackupRestoreButton provider="claude-cli" />
                 <GradientButton
                   onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
+                  disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
                   variant="primary"
                   className="shine-button"
                   size="md"
                 >
-                  Configure
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Launch'}
                 </GradientButton>
               </div>
             </div>

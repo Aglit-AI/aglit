@@ -249,22 +249,40 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         config = { mcpServers: {} };
       }
 
-      // Remove legacy MCP server references (cleanup old proxy/script entries)
+      // Remove all existing Aglit agents and legacy MCP server references
       const legacyScripts = [
         path.join(process.cwd(), 'scripts', 'mcp-server.js'),
         path.join(process.cwd(), 'scripts', 'mcp-proxy.js')
       ];
       const removedServers: string[] = [];
+
       for (const [serverName, serverConfig] of Object.entries(config.mcpServers)) {
         const typedServerConfig = serverConfig as any;
+        let shouldRemove = false;
+
+        // Remove legacy scripts
         if (typedServerConfig.args) {
           const hasLegacyScript = legacyScripts.some(script =>
             typedServerConfig.args.includes(script)
           );
           if (hasLegacyScript) {
-            delete config.mcpServers[serverName];
-            removedServers.push(serverName);
+            shouldRemove = true;
           }
+
+          // Remove any existing Aglit agents (check for mcp-stdio-server.js with --agent-id)
+          const isAglitAgent = typedServerConfig.args.some((arg: string, index: number) =>
+            arg.includes('mcp-stdio-server.js') ||
+            (arg === '--agent-id' && index < typedServerConfig.args.length - 1)
+          );
+
+          if (isAglitAgent) {
+            shouldRemove = true;
+          }
+        }
+
+        if (shouldRemove) {
+          delete config.mcpServers[serverName];
+          removedServers.push(serverName);
         }
       }
 
