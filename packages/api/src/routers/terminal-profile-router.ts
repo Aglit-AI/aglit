@@ -19,54 +19,76 @@ export interface TerminalProfileRouterDependencies {
  * Open a terminal window with the specified working directory and optional initial command
  */
 async function openTerminalWindow(workingDirectory: string, initialCommand?: string): Promise<void> {
-  let terminalCommand: string = '';
-
   // Expand tilde before quoting to ensure shell expansion works
   const homeDir = os.homedir();
   const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
 
   if (process.platform === 'darwin') {
-    // macOS: Use Terminal.app with AppleScript
+    // macOS: Use Terminal.app with AppleScript - MAKE IT NON-BLOCKING
     const cdCommand = `cd "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
 
     // Escape quotes for AppleScript
     const escapedCommand = fullCommand.replace(/"/g, '\\"');
-    terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
+    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
+
+    // Execute asynchronously without waiting - this makes it FAST
+    exec(terminalCommand, (error) => {
+      if (error) {
+        console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
+      } else {
+        console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
+      }
+    });
+
+    // Return immediately without waiting for terminal to open
+    return;
   } else if (process.platform === 'win32') {
-    // Windows: Use cmd
+    // Windows: Use cmd - NON-BLOCKING
     const cdCommand = `cd /d "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-    terminalCommand = `start cmd /k "${fullCommand}"`;
-  } else {
-    // Linux: Try common terminal emulators
-    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-    let foundTerminal = false;
+    const terminalCommand = `start cmd /k "${fullCommand}"`;
 
-    for (const terminal of terminals) {
-      try {
-        await execAsync(`which ${terminal}`);
-        const cdCommand = `cd "${expandedWorkingDir}"`;
-        const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-        terminalCommand = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c '${fullCommand}; exec bash'"`;
-        foundTerminal = true;
-        break;
-      } catch {
-        // Terminal not found, try next
+    exec(terminalCommand, (error) => {
+      if (error) {
+        console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
+      } else {
+        console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
       }
-    }
+    });
+    return;
+  } else {
+    // Linux: Try common terminal emulators - NON-BLOCKING
+    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
 
-    if (!foundTerminal) {
-      throw new Error('No suitable terminal emulator found');
-    }
+    // Find first available terminal asynchronously
+    const findAndOpenTerminal = async () => {
+      for (const terminal of terminals) {
+        try {
+          await execAsync(`which ${terminal}`);
+          const cdCommand = `cd "${expandedWorkingDir}"`;
+          const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
+          const terminalCommand = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c '${fullCommand}; exec bash'"`;
+
+          exec(terminalCommand, (error) => {
+            if (error) {
+              console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
+            } else {
+              console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
+            }
+          });
+          return;
+        } catch {
+          // Terminal not found, try next
+        }
+      }
+      console.error('❌ [TerminalProfileRouter] No suitable terminal emulator found');
+    };
+
+    // Start terminal opening process without waiting
+    findAndOpenTerminal();
+    return;
   }
-
-  if (!terminalCommand) {
-    throw new Error('Failed to determine terminal command for platform');
-  }
-
-  console.log(`🖥️ [TerminalProfileRouter] Opening terminal window: ${terminalCommand}`);
-  await execAsync(terminalCommand);
 }
 
 /**
@@ -346,11 +368,32 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { workingDirectory, command, executionMode } = req.body;
+      const { workingDirectory, executionMode, autoRunCommand } = req.body;
+      const deprecatedCommand = typeof req.body.command === 'string' ? req.body.command : undefined;
+      const launchCommandRaw = typeof autoRunCommand === 'string' ? autoRunCommand : deprecatedCommand;
+      const launchCommand = launchCommandRaw && typeof launchCommandRaw === 'string'
+        ? launchCommandRaw.trim()
+        : undefined;
+
+      if (deprecatedCommand && !autoRunCommand) {
+        console.warn('⚠️ [TerminalProfileRouter] Deprecated launch parameter "command" detected. Please migrate to "autoRunCommand".');
+      }
 
       console.log(`🔍 [TerminalProfileRouter] Launch handler called with profileId: "${profileId}"`);
       console.log(`🔍 [TerminalProfileRouter] Request params:`, req.params);
       console.log(`🔍 [TerminalProfileRouter] Request body:`, req.body);
+
+      const launchStartedAt = Date.now();
+      let lastCheckpoint = launchStartedAt;
+      const logCheckpoint = (stage: string) => {
+        const now = Date.now();
+        const delta = now - lastCheckpoint;
+        const total = now - launchStartedAt;
+        console.log(`⏱️ [TerminalProfileRouter] ${stage} (+${delta}ms | total ${total}ms)`);
+        lastCheckpoint = now;
+      };
+
+      logCheckpoint('handler-start');
 
       // Load the terminal profile
       const profile = await deps.terminalProfileService.getProfile(profileId);
@@ -360,15 +403,17 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       }
 
       console.log(`🚀 [TerminalProfileRouter] Launching terminal with profile: ${profile.name} (${profileId})`);
+      logCheckpoint('profile-loaded');
 
       // Mark profile as used
       await deps.terminalProfileService.markProfileAsUsed(profileId);
+      logCheckpoint('profile-marked-active');
 
       // Extract security settings from profile
       const securitySettings = profile.settings?.securitySettings || {};
 
       // Determine execution mode: container by default for security, unrestricted if explicitly requested
-      const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'unrestricted' ? 'unrestricted' : 'container';
+      const selectedExecutionMode: 'container' | 'unrestricted' = executionMode === 'container' ? 'container' : 'unrestricted';
 
       console.log(`🔐 [TerminalProfileRouter] Execution mode: ${selectedExecutionMode}`);
 
@@ -389,6 +434,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           return;
         }
       }
+      logCheckpoint('execution-mode-ready');
 
       // Prepare terminal options from profile settings
       const options: TerminalSecurityOptions = {
@@ -409,12 +455,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         options,
         'terminal-profile' // agentId for terminal profile sessions
       );
-
-      // If command provided, execute it
-      let executionResult;
-      if (command && typeof command === 'string') {
-        executionResult = await deps.terminalService.executeCommandInSession(sessionId, command, options);
-      }
+      logCheckpoint('session-ready');
 
       // Open terminal window with rbash sandboxing for LLM safety
       try {
@@ -426,6 +467,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
         if (isContainerMode) {
           // For container mode, open a terminal that connects to the Docker container
+          if (launchCommand) {
+            console.warn('⚠️ [TerminalProfileRouter] autoRunCommand ignored in container execution mode.');
+          }
           const containerSession = session.containerSession;
           if (containerSession) {
             const backend = await deps.terminalService.getContainerManager().getBackend();
@@ -435,12 +479,25 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           }
         } else {
           // For unrestricted mode, use regular terminal window
-          // If command is provided, use it as the initial command, otherwise show welcome message
-          const initialCommand = command || `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})" && echo "⚡ Session: ${sessionId}"`;
+          const commandSegments = [
+            `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})"`,
+            `echo "⚡ Session: ${sessionId}"`
+          ];
+
+          if (launchCommand) {
+            commandSegments.push(launchCommand);
+          }
+
+          const initialCommand = commandSegments.join(' && ');
           await openTerminalWindow(terminalWorkingDir, initialCommand);
+
+          if (launchCommand) {
+            logCheckpoint('auto-command-scheduled');
+          }
         }
 
         console.log(`✅ [TerminalProfileRouter] Terminal window opened for profile: ${profile.name}`);
+        logCheckpoint('terminal-window-opened');
 
         // Send welcome message via PTY showing the actual execution mode
         const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
@@ -449,6 +506,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         try {
           await deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options);
           console.log(`📝 [TerminalProfileRouter] Welcome message sent via PTY`);
+          logCheckpoint('welcome-message-sent');
         } catch (ptyError) {
           console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message via PTY: ${ptyError}`);
         }
@@ -489,6 +547,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       }
 
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
+      logCheckpoint('session-stats-ready');
 
       res.json({
         success: true,
@@ -514,9 +573,14 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
             options.allowedDirectories?.length
           )
         },
-        execution: executionResult,
+        execution: launchCommand ? {
+          command: launchCommand,
+          scheduled: true,
+          mode: selectedExecutionMode
+        } : undefined,
         stats: sessionStats
       });
+      logCheckpoint('response-sent');
 
     } catch (error) {
       console.error('Launch terminal profile error:', error);
@@ -525,6 +589,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         error: 'Failed to launch terminal with profile',
         details: errorMessage
       });
+      console.log('⏱️ [TerminalProfileRouter] handler failed');
     }
   };
 
