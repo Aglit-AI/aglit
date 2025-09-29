@@ -428,6 +428,9 @@ export function ToolsPage() {
       categoryCounts[providerName] = (categoryCounts[providerName] || 0) + 1;
     });
 
+    // Remove 'custom' from categorySet if it exists to avoid duplicates
+    categorySet.delete('custom');
+
     // Convert to sorted array with 'All' first, then 'Custom', then the rest
     const categories = ['all', 'custom', ...Array.from(categorySet).sort()];
 
