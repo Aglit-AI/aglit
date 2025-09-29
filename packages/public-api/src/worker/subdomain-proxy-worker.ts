@@ -9,7 +9,6 @@ import {
   SubdomainRegistration
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 
 // Import Cloudflare Workers types
@@ -57,12 +56,7 @@ function logEvent(c: any, eventType: string, data: any) {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// Enable CORS for all requests
-app.use('*', cors({
-  origin: '*',
-  allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization'],
-}));
+// Remove global CORS middleware for exact pass-through - let proxied services handle CORS
 
 // Initialize storage middleware
 app.use('*', async (c, next) => {
@@ -204,29 +198,43 @@ app.all('*', async (c) => {
       tunnelUrl: tunnelUrl
     });
 
-    // Proxy the request
+    // Proxy the request with exact pass-through
     const headers = new Headers();
 
-    // Copy relevant headers from the original request
-    // Use c.req.raw.headers which is the standard Headers object
+    // Copy ALL request headers verbatim - only skip Cloudflare internal headers
     const requestHeaders = c.req.raw.headers;
     for (const [key, value] of requestHeaders.entries()) {
-      // Skip host header and other headers that might cause issues
-      if (!['host', 'cf-ray', 'cf-connecting-ip', 'cf-ipcountry', 'cf-visitor'].includes(key.toLowerCase())) {
+      // Only skip Cloudflare internal headers that would cause proxy loops or errors
+      if (!['cf-ray', 'cf-connecting-ip', 'cf-ipcountry', 'cf-visitor', 'cf-worker'].includes(key.toLowerCase())) {
         headers.set(key, value);
       }
     }
 
-    // Set x-forwarded-host to preserve the original subdomain hostname
-    // This allows the backend to know what URL the client originally accessed
-    headers.set('x-forwarded-host', hostname);
+    // Update host header to target server
+    const targetHost = new URL(proxyUrl).host;
+    headers.set('host', targetHost);
 
-    // Make the proxied request
+    // Preserve original hostname for the backend to know the original request
+    headers.set('x-forwarded-host', hostname);
+    headers.set('x-forwarded-proto', 'https');
+
+    // Make the proxied request with exact body pass-through
     const proxyStartTime = Date.now();
+
+    // Get request body for all methods that can have a body
+    let body = null;
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
+      // Use the raw body stream for exact pass-through
+      body = c.req.raw.body;
+    }
+
     const response = await fetch(proxyUrl, {
       method: c.req.method,
       headers,
-      body: c.req.method !== 'GET' && c.req.method !== 'HEAD' ? await c.req.arrayBuffer() : undefined,
+      body,
+      // Don't follow redirects automatically - we want to handle them manually
+      // so we can rewrite Location headers appropriately
+      redirect: 'manual'
     });
     const proxyEndTime = Date.now();
 
@@ -243,17 +251,54 @@ app.all('*', async (c) => {
     // Create a new response with the proxied content
     const responseHeaders = new Headers();
 
-    // Copy response headers, but skip some that might cause issues
+    // Copy ALL response headers verbatim - no filtering or overrides
     for (const [key, value] of response.headers) {
-      if (!['content-encoding', 'content-length', 'transfer-encoding'].includes(key.toLowerCase())) {
-        responseHeaders.set(key, value);
-      }
+      responseHeaders.set(key, value);
     }
 
-    // Add CORS headers for browser requests
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    responseHeaders.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    // Special handling for redirects (3xx status codes)
+    if (response.status >= 300 && response.status < 400) {
+      const locationHeader = response.headers.get('location');
+      if (locationHeader) {
+        logEvent(c, 'REDIRECT_DETECTED', {
+          hostname,
+          subdomainHash,
+          originalLocation: locationHeader,
+          status: response.status
+        });
+
+        // For OAuth flows and external redirects, we want the client to be redirected
+        // to the actual destination, not through our proxy
+
+        // Check if this is an external redirect (different domain than our tunnel)
+        const locationUrl = new URL(locationHeader, proxyUrl);
+        const tunnelHost = new URL(proxyUrl).host;
+
+        if (locationUrl.host !== tunnelHost) {
+          // This is an external redirect (likely OAuth) - pass through as-is
+          logEvent(c, 'EXTERNAL_REDIRECT_PASSTHROUGH', {
+            hostname,
+            subdomainHash,
+            locationUrl: locationUrl.toString(),
+            tunnelHost
+          });
+        } else {
+          // This is an internal redirect - rewrite to use subdomain
+          const rewrittenLocation = locationHeader.replace(
+            new URL(proxyUrl).origin,
+            `https://${hostname}`
+          );
+          responseHeaders.set('location', rewrittenLocation);
+
+          logEvent(c, 'INTERNAL_REDIRECT_REWRITTEN', {
+            hostname,
+            subdomainHash,
+            originalLocation: locationHeader,
+            rewrittenLocation
+          });
+        }
+      }
+    }
 
     logEvent(c, 'REQUEST_COMPLETE', {
       hostname,
@@ -286,14 +331,7 @@ app.all('*', async (c) => {
   }
 });
 
-// Handle OPTIONS requests for CORS
-app.options('*', (c) => {
-  return c.text('', 204, {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  });
-});
+// Remove OPTIONS handler - let it be proxied like any other request for exact pass-through
 
 // 404 handler
 app.notFound((c) => {

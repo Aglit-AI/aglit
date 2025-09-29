@@ -192,7 +192,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   public handleOAuthRequest(agentId: string, req: any, res: any, next: any): boolean {
     // Check if this is an MCP discovery endpoint that should be served at root level
-    if (req.path === '/.well-known/oauth-protected-resource') {
+    if (req.path === '/.well-known/oauth-protected-resource' || req.path === '/.well-known/oauth-authorization-server') {
       console.log(`🔍 [MCP Discovery] Handling discovery endpoint ${req.path} for agent: ${agentId}`);
       const mcpRouter = this.getAgentMCPRouter(agentId);
       if (mcpRouter) {
