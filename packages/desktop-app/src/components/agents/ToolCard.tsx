@@ -143,7 +143,7 @@ export function ToolCard({
 
   return (
     <div
-      className={`min-w-56 rounded-lg transition-all duration-200 group border flex flex-col ${
+      className={`rounded-lg transition-all duration-200 group border flex flex-col ${
         disabled
           ? 'bg-neutral-50/50 dark:bg-neutral-800/20 border-neutral-200 dark:border-neutral-700 opacity-60 cursor-not-allowed'
           : isSelected

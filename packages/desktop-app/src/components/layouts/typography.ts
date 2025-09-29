@@ -23,10 +23,10 @@ export const typography = {
   fieldValueEmphasized: 'text-sm font-medium text-neutral-900 dark:text-neutral-100 mt-1',
 
   // Grid container for field pairs
-  fieldGrid: 'grid grid-cols-2 gap-4',
+  fieldGrid: 'grid grid-cols-1 sm:grid-cols-2 gap-4',
 
   // Full-width field container
-  fieldFull: 'col-span-2',
+  fieldFull: 'col-span-1 sm:col-span-2',
 
   // Code/monospace text (for paths, commands, etc.)
   code: 'font-mono text-xs bg-neutral-50 dark:bg-neutral-800 p-2 rounded border',

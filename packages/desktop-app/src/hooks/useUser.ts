@@ -161,7 +161,9 @@ function userTierToPlan(tier: UserTier): Plan | undefined {
 }
 
 interface UserContextState {
-  subscription: UserSubscriptionData;
+  subscription: UserSubscriptionData & {
+    tier: UserTier; // Computed property for backward compatibility
+  };
   setUserTier: (tier: UserTier) => void;
   syncSubscriptionStatus: () => Promise<void>;
   clearSubscriptionData: () => void;
@@ -190,6 +192,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
     subscriptionID: '',
     userID: '',
     plan: 'Free' as Plan | 'Free',
+    tier: 'free', // Computed from plan
     isActive: false,
   },
   isLoading: false,
@@ -200,6 +203,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       subscription: {
         ...get().subscription,
         plan: plan as Plan | 'Free',
+        tier, // Keep tier in sync
       },
     });
   },
@@ -213,13 +217,17 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         path: '/subscriptions/status',
       });
 
-      // Update subscription with data from API
+      // Update subscription with data from API, adding computed tier property
+      const tier = planToTier(response.subscription.plan);
       set({
-        subscription: response.subscription,
+        subscription: {
+          ...response.subscription,
+          tier, // Add computed tier for backward compatibility
+        },
         lastSyncAt: Date.now(),
       });
 
-      console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan);
+      console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan, `(tier: ${tier})`);
     } catch (error: any) {
       // Check if it's an authentication error
       const isAuthError =
@@ -244,6 +252,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         subscriptionID: '',
         userID: '',
         plan: 'Free' as Plan | 'Free',
+        tier: 'free', // Reset tier to free
         isActive: false,
       },
       isLoading: false,

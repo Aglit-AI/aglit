@@ -238,7 +238,7 @@ export function AgentToolSelection({
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col">
       {/* Header with search and category badges */}
       <div className="pb-4 space-y-3">
         {/* Search bar */}
@@ -284,7 +284,7 @@ export function AgentToolSelection({
         ) : (
           <>
             <div className="flex-1 overflow-auto">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {paginatedTools.map(tool => (
                   <ToolCard
                     key={tool.id}

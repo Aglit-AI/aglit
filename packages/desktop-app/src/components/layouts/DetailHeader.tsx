@@ -19,10 +19,10 @@ export function DetailHeader({
   children
 }: DetailHeaderProps) {
   return (
-    <div className="px-6 pt-6 pb-4">
-      <div className="flex items-start gap-4">
-        {/* Header content - takes 2/3 of available space */}
-        <div className="flex-1 min-w-0 max-w-[66.67%]">
+    <div className="px-4 sm:px-6 pt-6 pb-4">
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
+        {/* Header content - flexible, allows content to expand naturally */}
+        <div className="flex-1 min-w-0">
           <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2 truncate">
             {title}
           </h1>
@@ -34,9 +34,9 @@ export function DetailHeader({
           {children}
         </div>
 
-        {/* Action buttons - takes 1/3 of available space */}
+        {/* Action buttons - fixed to the right, no width constraints */}
         {actions.length > 0 && (
-          <div className="flex items-center justify-end gap-2 flex-shrink-0 w-[33.33%]">
+          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
             {actions.map(action => (
               <ActionButton key={action.id} action={action} />
             ))}

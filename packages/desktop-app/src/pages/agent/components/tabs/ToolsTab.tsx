@@ -37,8 +37,8 @@ export function ToolsTab({
   saveStatus,
 }: ToolsTabProps) {
   return (
-    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
-      <div className={typography.section}>
+    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="py-4 sm:py-6 space-y-6">
         <AgentToolSelection
           tools={allTools}
           selectedTools={selectedTools}

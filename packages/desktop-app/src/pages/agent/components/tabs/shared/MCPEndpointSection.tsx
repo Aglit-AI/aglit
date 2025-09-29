@@ -8,6 +8,7 @@ interface MCPEndpointSectionProps {
   copyToClipboard: (text: string) => void;
   truncateUrl: (url: string, length: number) => string;
   variant?: 'anthropic' | 'openai';
+  isLoadingSubscription?: boolean;
 }
 
 export function MCPEndpointSection({
@@ -16,9 +17,11 @@ export function MCPEndpointSection({
   subscription,
   copyToClipboard,
   truncateUrl,
-  variant = 'anthropic'
+  variant = 'anthropic',
+  isLoadingSubscription = false
 }: MCPEndpointSectionProps) {
-  const showUpgradeButton = !subscription.tier || subscription.tier === 'free';
+  // Don't show upgrade button while loading or if user has paid tier
+  const showUpgradeButton = !isLoadingSubscription && (!subscription.tier || subscription.tier === 'free');
 
   if (variant === 'openai') {
     return (
