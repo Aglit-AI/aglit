@@ -390,9 +390,14 @@ export function ToolsPage() {
 
     // Filter by category if not 'all'
     if (filter !== 'all') {
-      filtered = filtered.filter(tool =>
-        tool.categories?.includes(filter) || getProviderName(tool) === filter
-      );
+      if (filter === 'custom') {
+        // Special filter for custom tools
+        filtered = filtered.filter(tool => tool.isCustom);
+      } else {
+        filtered = filtered.filter(tool =>
+          tool.categories?.includes(filter) || getProviderName(tool) === filter
+        );
+      }
     }
 
     const query = searchQuery.trim().toLowerCase();
@@ -414,17 +419,20 @@ export function ToolsPage() {
     const categorySet = new Set<string>();
     const categoryCounts: Record<string, number> = {};
 
+    // Count custom tools
+    const customCount = tools.filter(tool => tool.isCustom).length;
+
     tools.forEach(tool => {
       const providerName = getProviderName(tool);
       categorySet.add(providerName);
       categoryCounts[providerName] = (categoryCounts[providerName] || 0) + 1;
     });
 
-    // Convert to sorted array with 'All' first
-    const categories = ['all', ...Array.from(categorySet).sort()];
+    // Convert to sorted array with 'All' first, then 'Custom', then the rest
+    const categories = ['all', 'custom', ...Array.from(categorySet).sort()];
 
-    // Create counts object with 'all' count
-    const counts = { all: tools.length, ...categoryCounts };
+    // Create counts object with 'all' and 'custom' counts
+    const counts = { all: tools.length, custom: customCount, ...categoryCounts };
 
     return { categories, counts };
   }, [tools]);
@@ -770,15 +778,15 @@ export function ToolsPage() {
   // Filter pills configuration - dynamically generated from available categories
   const filters: FilterPill[] = categoriesAndCounts.categories.map(categoryId => ({
     id: categoryId,
-    label: categoryId === 'all' ? 'All' : categoryId,
+    label: categoryId === 'all' ? 'All' : categoryId === 'custom' ? 'Custom' : categoryId,
     count: categoriesAndCounts.counts[categoryId] || 0,
   }));
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool ? [
     {
-      id: 'play',
-      label: isTesting ? 'Testing...' : 'Play',
+      id: 'invoke',
+      label: isTesting ? 'Invoking...' : 'Invoke',
       variant: 'primary',
       icon: <Play size={16} />,
       loading: isTesting,
