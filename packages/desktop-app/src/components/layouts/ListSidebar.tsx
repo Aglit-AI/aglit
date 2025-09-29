@@ -1,7 +1,7 @@
-import React from 'react';
 import { Plus, Search } from 'lucide-react';
-import { GradientButton } from '../universal/GradientButton';
+import React from 'react';
 import { useVirtualization, VirtualizedContainer } from '../../hooks/useVirtualization';
+import { GradientButton } from '../universal/GradientButton';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 
@@ -37,7 +37,7 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
             {icon}
           </div>
         )}
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 overflow-hidden">
           <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
             {item.name}
           </div>

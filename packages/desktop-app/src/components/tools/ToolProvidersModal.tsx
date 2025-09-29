@@ -199,6 +199,25 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     }
   };
 
+  const handleReconnect = async (providerId: string) => {
+    try {
+      setLoading(true);
+      await call({
+        method: 'POST',
+        path: '/tool-providers/:providerId/reconnect',
+        params: { providerId }
+      });
+
+      await loadProviders();
+      await loadStatus();
+    } catch (error) {
+      console.error('Failed to reconnect:', error);
+      alert('Failed to reconnect. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'connected':
@@ -463,6 +482,15 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                 className="px-3 py-1 text-xs font-medium text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 bg-sky-100 dark:bg-sky-900/20 hover:bg-sky-200 dark:hover:bg-sky-900/40 rounded-md transition-colors"
                               >
                                 Authenticate
+                              </button>
+                            )}
+
+                            {provider.status === 'disconnected' && (
+                              <button
+                                onClick={() => handleReconnect(provider.id)}
+                                className="px-3 py-1 text-xs font-medium text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/40 rounded-md transition-colors"
+                              >
+                                Reconnect
                               </button>
                             )}
 

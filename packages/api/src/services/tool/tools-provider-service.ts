@@ -1,9 +1,9 @@
-import { inject, injectable } from 'tsyringe';
+import { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { auth, OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { OAuthClientInformation, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { inject, injectable } from 'tsyringe';
 // Dynamic import for BrowserOAuthClientProvider - imported in method where needed
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthCredentialService } from '../remote/oauth-credential-service';
@@ -343,7 +343,7 @@ export class ToolsProviderService {
       const tokens = await tokenResponse.json();
       console.log(`✅ [ToolsProviderService] Successfully exchanged authorization code for tokens`);
 
-      // Store the tokens
+      // Store the tokens using OAuth provider method (includes client_id for validation)
       const tokenData = {
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
@@ -360,11 +360,13 @@ export class ToolsProviderService {
         scope: tokenData.scope
       });
 
-      await this.storageManager.put(`mcp-oauth/${providerId}`, 'tokens', tokenData);
+      // Use OAuth provider's saveTokens to include client_id
+      const oauthProvider = this.create3PMCPOAuthProvider(providerId, authenticatingProvider.url);
+      await oauthProvider.saveTokens(tokenData);
 
       // Verify storage worked
       try {
-        const storedTokens = await this.storageManager.get(`mcp-oauth/${providerId}`, 'tokens');
+        const storedTokens = await oauthProvider.tokens();
         console.log(`✅ [ToolsProviderService] Verified tokens stored successfully for ${providerId}`);
       } catch (verifyError) {
         console.error(`❌ [ToolsProviderService] Failed to verify token storage for ${providerId}:`, verifyError);
@@ -386,7 +388,15 @@ export class ToolsProviderService {
       }
 
       // Try to connect and discover tools
-      await this.connectAndDiscoverTools(providerId);
+      try {
+        await this.connectAndDiscoverTools(providerId);
+        console.log(`🎉 [ToolsProviderService] Successfully connected after OAuth for ${providerId}`);
+      } catch (connectError) {
+        console.error(`❌ [ToolsProviderService] Failed to connect after OAuth for ${providerId}:`, connectError);
+        authenticatingProvider.status = 'error';
+        authenticatingProvider.errorMessage = `Connected but failed to list tools: ${connectError instanceof Error ? connectError.message : 'Unknown error'}`;
+        await this.saveProviders();
+      }
 
     } catch (error) {
       console.error(`❌ [ToolsProviderService] OAuth callback processing failed for ${providerId}:`, error);
@@ -543,6 +553,86 @@ export class ToolsProviderService {
     }
 
     return allTools;
+  }
+
+  /**
+   * Execute a tool from a specific MCP provider
+   */
+  async executeProviderTool(providerId: string, toolName: string, args: any): Promise<any> {
+    const provider = this.providers.get(providerId);
+    if (!provider) {
+      throw new Error(`Provider ${providerId} not found`);
+    }
+
+    if (provider.status !== 'connected') {
+      throw new Error(`Provider ${providerId} is not connected`);
+    }
+
+    console.log(`🔧 [ToolsProviderService] Executing tool ${toolName} on provider ${providerId}`);
+
+    try {
+      // Use the MCP SDK client to call the tool
+      const result = await this.attemptToolCall(provider, toolName, args);
+      return result;
+    } catch (error) {
+      console.error(`❌ [ToolsProviderService] Tool execution failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Call a tool on an MCP provider
+   */
+  private async attemptToolCall(provider: MCPServerConfig, toolName: string, args: any): Promise<any> {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+
+    // Get stored tokens if available
+    let tokens: any = null;
+    try {
+      tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+    } catch (error) {
+      // No tokens stored
+    }
+
+    // Create transport with auth if we have tokens
+    let oauthProvider: OAuthClientProvider | undefined;
+    if (tokens) {
+      // Create a minimal OAuth provider that returns the stored token
+      oauthProvider = {
+        get redirectUrl() { return new URL('http://localhost:49117/tool-providers/oauth/callback'); },
+        get clientMetadata() {
+          return {
+            redirect_uris: ['http://localhost:49117/tool-providers/oauth/callback']
+          };
+        },
+        async codeVerifier() { return ''; },
+        async clientInformation() { return undefined; },
+        async saveClientInformation() {},
+        async tokens() { return tokens; },
+        async saveTokens() {},
+        async revokeTokens() {},
+        async authenticateViaServer() { return tokens; },
+        async redirectToAuthorization() {},
+        async saveCodeVerifier() {}
+      } as OAuthClientProvider;
+    }
+
+    const transport = new StreamableHTTPClientTransport(
+      new URL(provider.url),
+      oauthProvider ? { authProvider: oauthProvider } : undefined
+    );
+    const client = new Client({ name: 'aglit-mcp-client', version: '1.0.0' }, { capabilities: {} });
+
+    await client.connect(transport);
+
+    try {
+      // Pass arguments directly to MCP SDK without transformation
+      const result = await client.callTool({ name: toolName, arguments: args });
+      return result;
+    } finally {
+      await client.close();
+    }
   }
 
   // Private helper methods
@@ -760,7 +850,7 @@ export class ToolsProviderService {
 
       try {
         // Create OAuth provider for MCP server
-        const oauthProvider = await this.createElectronOAuthProvider(providerId, provider.url);
+        const oauthProvider = this.create3PMCPOAuthProvider(providerId, provider.url);
 
         // Since use-mcp is browser-oriented, implement our own OAuth flow following MCP patterns
         // but adapted for Node.js/Electron environment
@@ -861,17 +951,9 @@ export class ToolsProviderService {
   }
 
   /**
-   * Create an Electron-compatible OAuth client provider using use-mcp library
+   * Create OAuth provider for 3rd party MCP servers
    */
-  private async createElectronOAuthProvider(providerId: string, serverUrl: string): Promise<OAuthClientProvider> {
-    // Just use the fallback provider which integrates with our storage system
-    return this.createFallbackOAuthProvider(providerId, serverUrl);
-  }
-
-  /**
-   * Fallback OAuth provider if use-mcp fails to load
-   */
-  private createFallbackOAuthProvider(providerId: string, serverUrl: string): OAuthClientProvider {
+  private create3PMCPOAuthProvider(providerId: string, serverUrl: string): OAuthClientProvider {
     const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
     const storageManager = this.storageManager;
     const self = this; // Capture 'this' reference for use in methods
@@ -898,20 +980,39 @@ export class ToolsProviderService {
       },
 
       async saveClientInformation(clientInfo) {
+        // When saving new client info, clear any existing tokens (they're for old client)
+        await storageManager.delete(`mcp-oauth/${providerId}`, 'tokens');
         await storageManager.put(`mcp-oauth/${providerId}`, 'client-info', clientInfo);
+        console.log(`🔄 [ToolsProviderService] Saved new client info for ${providerId}, cleared old tokens`);
       },
 
       async tokens(): Promise<OAuthTokens | undefined> {
         try {
-          const saved = await storageManager.get(`mcp-oauth/${providerId}`, 'tokens');
-          return saved as OAuthTokens || undefined;
+          const saved = await storageManager.get(`mcp-oauth/${providerId}`, 'tokens') as any;
+          if (!saved) return undefined;
+
+          // Validate that tokens match current client_id
+          const clientInfo = await storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+          if (clientInfo && saved.client_id && saved.client_id !== clientInfo.client_id) {
+            console.warn(`⚠️ [ToolsProviderService] Token client_id mismatch for ${providerId}, clearing tokens`);
+            await storageManager.delete(`mcp-oauth/${providerId}`, 'tokens');
+            return undefined;
+          }
+
+          return saved as OAuthTokens;
         } catch {
           return undefined;
         }
       },
 
       async saveTokens(tokens: OAuthTokens) {
-        await storageManager.put(`mcp-oauth/${providerId}`, 'tokens', tokens);
+        // Store tokens with their associated client_id for validation
+        const clientInfo = await storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+        const tokensWithClientId = {
+          ...tokens,
+          client_id: clientInfo?.client_id
+        };
+        await storageManager.put(`mcp-oauth/${providerId}`, 'tokens', tokensWithClientId);
       },
 
       async redirectToAuthorization(authUrl) {
@@ -955,18 +1056,6 @@ export class ToolsProviderService {
         }
       }
     };
-  }
-
-  /**
-   * Generate a random string for state parameters
-   */
-  private generateRandomString(length: number): string {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let result = '';
-    for (let i = 0; i < length; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
   }
 
   /**
@@ -1390,7 +1479,7 @@ export class ToolsProviderService {
           console.log(`🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`);
 
           // Use an OAuth client provider so the MCP SDK can attach Authorization headers
-          authProvider = this.createFallbackOAuthProvider(provider.id, provider.url);
+          authProvider = this.create3PMCPOAuthProvider(provider.id, provider.url);
           console.log(`✅ [ToolsProviderService] OAuth provider configured for authenticated transport`);
         } else {
           console.log(`ℹ️ [ToolsProviderService] No stored OAuth tokens found for ${provider.id}`);
@@ -1442,7 +1531,7 @@ export class ToolsProviderService {
 
               let retryAuthProvider: OAuthClientProvider | undefined;
               if (refreshedTokens && refreshedTokens.access_token) {
-                retryAuthProvider = this.createFallbackOAuthProvider(provider.id, provider.url);
+                retryAuthProvider = this.create3PMCPOAuthProvider(provider.id, provider.url);
                 console.log(`✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`);
               }
 
@@ -1534,12 +1623,10 @@ export class ToolsProviderService {
     const providerHints = `${provider.id} ${provider.name || ''} ${provider.url}`.toLowerCase();
 
     // Add provider-specific categories
-    if (providerHints.includes('notion')) categories.push('Notion', 'Productivity');
-    else if (providerHints.includes('github')) categories.push('GitHub', 'Development');
+    if (providerHints.includes('github')) categories.push('GitHub', 'Development');
     else if (providerHints.includes('google')) categories.push('Google', 'Productivity');
     else if (providerHints.includes('slack')) categories.push('Slack', 'Communication');
     else if (providerHints.includes('apple')) categories.push('Apple', 'System Integration');
-    else categories.push('MCP');
 
     // Add categories based on tool name/description
     const text = `${tool.name} ${tool.description}`.toLowerCase();
@@ -1568,6 +1655,44 @@ export class ToolsProviderService {
     await this.saveProviders();
 
     console.log(`🔌 [ToolsProviderService] Disconnected provider: ${providerId}`);
+  }
+
+  /**
+   * Reconnect to an existing provider and refresh tools
+   */
+  async reconnectProvider(providerId: string): Promise<MCPServerConfig> {
+    const provider = this.providers.get(providerId);
+    if (!provider) {
+      throw new Error(`Provider ${providerId} not found`);
+    }
+
+    console.log(`🔄 [ToolsProviderService] Reconnecting to provider: ${providerId}`);
+
+    // Reset status
+    provider.status = 'disconnected';
+    provider.errorMessage = undefined;
+    provider.tools = [];
+    await this.saveProviders();
+
+    // Attempt to connect and discover tools
+    try {
+      await this.connectAndDiscoverTools(providerId);
+      console.log(`✅ [ToolsProviderService] Successfully reconnected to ${providerId}`);
+    } catch (error) {
+      console.warn(`⚠️ [ToolsProviderService] Failed to reconnect to provider ${providerId}:`, error);
+
+      // If connection fails, check if it's due to auth requirements
+      if (this.isAuthError(error)) {
+        await this.handleAuthRequirement(providerId, error);
+      } else {
+        // Update status to error for non-auth failures
+        provider.status = 'error';
+        provider.errorMessage = error instanceof Error ? error.message : 'Reconnection failed';
+        await this.saveProviders();
+      }
+    }
+
+    return this.providers.get(providerId) || provider;
   }
 
   private async discoverMCPCapabilities(provider: MCPServerConfig): Promise<string[]> {
@@ -1661,14 +1786,14 @@ export class ToolsProviderService {
       const tokenData = await tokenResponse.json();
       console.log(`✅ [ToolsProviderService] Successfully obtained OAuth tokens for ${providerId}`);
 
-      // Store the tokens
-      await this.storageManager.put(`mcp-oauth/${providerId}`, 'tokens', {
+      // Store the tokens using OAuth provider (includes client_id)
+      const oauthProvider = this.create3PMCPOAuthProvider(providerId, provider.url);
+      await oauthProvider.saveTokens({
         access_token: tokenData.access_token,
         token_type: tokenData.token_type || 'Bearer',
         refresh_token: tokenData.refresh_token,
         expires_in: tokenData.expires_in,
-        scope: tokenData.scope,
-        obtained_at: new Date().toISOString()
+        scope: tokenData.scope
       });
 
       // Clean up temporary auth data
@@ -1811,7 +1936,12 @@ export class ToolsProviderService {
 
       // First try to get it from provider's authConfig
       const mcpProvider = this.providers.get(providerId);
-      if (mcpProvider?.authConfig?.tokenUrl) {
+      if (!mcpProvider) {
+        console.warn(`⚠️ [ToolsProviderService] Provider ${providerId} not found`);
+        return false;
+      }
+
+      if (mcpProvider.authConfig?.tokenUrl) {
         tokenEndpoint = mcpProvider.authConfig.tokenUrl;
         console.log(`🔍 [ToolsProviderService] Using stored token endpoint for ${providerId}: ${tokenEndpoint}`);
       } else {
@@ -1862,8 +1992,8 @@ export class ToolsProviderService {
 
       // Update stored tokens with new access token and timestamp
       const updatedTokens = {
-        ...tokenData,
         access_token: newTokens.access_token,
+        token_type: tokenData.token_type || 'Bearer',
         expires_in: newTokens.expires_in || tokenData.expires_in,
         timestamp: Date.now(), // Reset timestamp for new expiry calculation
         // Keep refresh token (it may or may not be rotated)
@@ -1871,7 +2001,9 @@ export class ToolsProviderService {
         scope: newTokens.scope || tokenData.scope
       };
 
-      await this.storageManager.put(`mcp-oauth/${providerId}`, 'tokens', updatedTokens);
+      // Use OAuth provider's saveTokens (includes client_id)
+      const oauthProvider = this.create3PMCPOAuthProvider(providerId, mcpProvider.url);
+      await oauthProvider.saveTokens(updatedTokens);
       console.log(`💾 [ToolsProviderService] Updated tokens stored for ${providerId}`);
 
       return true;

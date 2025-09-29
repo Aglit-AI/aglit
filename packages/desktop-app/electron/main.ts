@@ -397,6 +397,10 @@ async function initializeServices() {
       container.registerInstance('ToolsProviderService', toolsProviderService);
       console.log('✅ Tools provider service created');
 
+      // Set ToolsProviderService reference in ToolRegistry for MCP tool execution
+      (toolRegistry as any).toolsProviderService = toolsProviderService;
+      console.log('✅ ToolsProviderService linked to ToolRegistry');
+
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);

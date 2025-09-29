@@ -201,10 +201,67 @@ export function ToolTestModal({
   };
 
   const updateParameter = (key: string, value: any) => {
-    setParameters(prev => ({ ...prev, [key]: value }));
+    // Handle nested paths (e.g., "params.user_id")
+    if (key.includes('.')) {
+      setParameters(prev => {
+        const newParams = { ...prev };
+        const keys = key.split('.');
+        let current: any = newParams;
+
+        // Navigate to the nested object, creating objects as needed
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (!current[keys[i]] || typeof current[keys[i]] !== 'object') {
+            current[keys[i]] = {};
+          }
+          current = current[keys[i]];
+        }
+
+        // Set the final value
+        current[keys[keys.length - 1]] = value;
+        return newParams;
+      });
+    } else {
+      setParameters(prev => ({ ...prev, [key]: value }));
+    }
   };
 
+  // Flatten nested schema properties into dot notation
+  const flattenSchema = (schema: any, prefix = ''): Array<{ key: string; schema: any; required: boolean }> => {
+    if (!schema?.properties) return [];
+
+    const flattened: Array<{ key: string; schema: any; required: boolean }> = [];
+
+    Object.entries(schema.properties).forEach(([key, propSchema]: [string, any]) => {
+      const fullKey = prefix ? `${prefix}.${key}` : key;
+      const isRequired = schema.required?.includes(key) || false;
+
+      if (propSchema.type === 'object' && propSchema.properties) {
+        // Recursively flatten nested objects
+        flattened.push(...flattenSchema(propSchema, fullKey));
+      } else {
+        flattened.push({ key: fullKey, schema: propSchema, required: isRequired });
+      }
+    });
+
+    return flattened;
+  };
+
+  // Early return if modal is not open or tool is null
   if (!isOpen || !tool) return null;
+
+  // Get flattened parameters for display
+  const flattenedParams = tool.inputSchema ? flattenSchema(tool.inputSchema) : [];
+
+  // Helper to get nested value from parameters
+  const getNestedValue = (obj: any, path: string): any => {
+    const keys = path.split('.');
+    let current = obj;
+    for (const key of keys) {
+      if (current === undefined || current === null) return '';
+      current = current[key];
+    }
+    return current ?? '';
+  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -213,7 +270,7 @@ export function ToolTestModal({
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
           <div>
             <h2 className="text-xl font-semibold">{tool.name}</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{tool.description}</p>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">{tool.description}</p>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors">
             <X size={20} />
@@ -231,60 +288,63 @@ export function ToolTestModal({
                   <div>
                     <h3 className="font-semibold mb-3">Parameters</h3>
                     <div className="space-y-3">
-                      {tool.inputSchema?.properties ? (
-                        Object.entries(tool.inputSchema.properties).map(
-                          ([key, schema]: [string, any]) => (
-                            <div key={key} className="space-y-1">
-                              {schema.type === 'boolean' ? (
-                                <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={parameters[key] ?? false}
-                                    onChange={e => updateParameter(key, e.target.checked)}
-                                    className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
-                                  />
-                                  {key}
-                                  {tool.inputSchema?.required?.includes(key) && (
-                                    <span className="text-red-500 ml-1">*</span>
-                                  )}
-                                </label>
-                              ) : (
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                                  {key}
-                                  {tool.inputSchema?.required?.includes(key) && (
-                                    <span className="text-red-500 ml-1">*</span>
-                                  )}
-                                </label>
-                              )}
-                              <div className="relative">
-                                {schema.type !== 'boolean' && (
-                                  <input
-                                    type={schema.type === 'number' ? 'number' : 'text'}
-                                    value={parameters[key] ?? ''}
-                                    onChange={e =>
-                                      updateParameter(
-                                        key,
-                                        schema.type === 'number' ? Number(e.target.value) : e.target.value
-                                      )
-                                    }
-                                    placeholder={schema.description || `Enter ${key}`}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                  />
+                      {flattenedParams.length > 0 ? (
+                        flattenedParams.map(
+                          (param) => {
+                            const currentValue = getNestedValue(parameters, param.key);
+                            return (
+                              <div key={param.key} className="space-y-1">
+                                {param.schema.type === 'boolean' ? (
+                                  <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={currentValue ?? false}
+                                      onChange={e => updateParameter(param.key, e.target.checked)}
+                                      className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
+                                    />
+                                    {param.key}
+                                    {param.required && (
+                                      <span className="text-red-500 ml-1">*</span>
+                                    )}
+                                  </label>
+                                ) : (
+                                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    {param.key}
+                                    {param.required && (
+                                      <span className="text-red-500 ml-1">*</span>
+                                    )}
+                                  </label>
                                 )}
-                                {/* Show variable substitution preview if value contains variables */}
-                                {typeof parameters[key] === 'string' &&
-                                  hasVariables(parameters[key]) && (
-                                    <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
-                                      <span className="font-medium">Preview:</span>{' '}
-                                      {substituteVariables(parameters[key])}
-                                    </div>
+                                <div className="relative">
+                                  {param.schema.type !== 'boolean' && (
+                                    <input
+                                      type={param.schema.type === 'number' ? 'number' : 'text'}
+                                      value={currentValue ?? ''}
+                                      onChange={e =>
+                                        updateParameter(
+                                          param.key,
+                                          param.schema.type === 'number' ? Number(e.target.value) : e.target.value
+                                        )
+                                      }
+                                      placeholder={param.schema.description || `Enter ${param.key}`}
+                                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                    />
                                   )}
+                                  {/* Show variable substitution preview if value contains variables */}
+                                  {typeof currentValue === 'string' &&
+                                    hasVariables(currentValue) && (
+                                      <div className="mt-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded text-xs text-blue-700 dark:text-blue-300">
+                                        <span className="font-medium">Preview:</span>{' '}
+                                        {substituteVariables(currentValue)}
+                                      </div>
+                                    )}
+                                </div>
+                                {param.schema.description && (
+                                  <p className="text-xs text-gray-500 dark:text-gray-400">{param.schema.description}</p>
+                                )}
                               </div>
-                              {schema.description && (
-                                <p className="text-xs text-gray-500 dark:text-gray-400">{schema.description}</p>
-                              )}
-                            </div>
-                          )
+                            );
+                          }
                         )
                       ) : (
                         <p className="text-sm text-gray-600 dark:text-gray-400">No parameters required</p>

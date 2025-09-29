@@ -306,6 +306,26 @@ export function createToolProvidersRouter(
     }
   };
 
+  // Reconnect to a provider and refresh tool list
+  const reconnectProviderHandler = async (req: any, res: any) => {
+    try {
+      const { providerId } = req.params;
+      const updatedProvider = await toolsProviderService.reconnectProvider(providerId);
+
+      res.json({
+        success: true,
+        provider: updatedProvider,
+        message: `Provider ${providerId} reconnected successfully`
+      });
+    } catch (error) {
+      console.error('❌ [ToolProvidersRouter] Error reconnecting provider:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to reconnect provider'
+      });
+    }
+  };
+
 
   const routes: RouteDefinition[] = [
     {
@@ -357,6 +377,11 @@ export function createToolProvidersRouter(
       path: '/tools',
       method: 'GET',
       handler: getProviderToolsHandler
+    },
+    {
+      path: '/:providerId/reconnect',
+      method: 'POST',
+      handler: reconnectProviderHandler
     }
   ];
 
