@@ -14,7 +14,7 @@ export function AnthropicTab({
     return (
       <div className="text-center text-gray-500">
         <p>
-          {subscription.tier === 'free'
+          {(!subscription.tier || subscription.tier === 'free')
             ? 'Generating temporary endpoint... This may take a moment.'
             : 'No endpoint available yet. Please try publishing again.'
           }

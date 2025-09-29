@@ -18,7 +18,7 @@ export function MCPEndpointSection({
   truncateUrl,
   variant = 'anthropic'
 }: MCPEndpointSectionProps) {
-  const showUpgradeButton = subscription.tier === 'free';
+  const showUpgradeButton = !subscription.tier || subscription.tier === 'free';
 
   if (variant === 'openai') {
     return (
