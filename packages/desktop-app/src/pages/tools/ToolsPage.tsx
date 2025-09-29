@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Code, Edit, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
-import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
 import { SetupTab } from '../../components/tools/tabs/SetupTab';
 import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
-import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
+import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import {
   CustomToolType,
   ToolFormErrors,
@@ -18,6 +17,7 @@ import {
   ToolListItem,
   ToolMetaInfo,
 } from '../../components/tools/types';
+import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import api from '../../hooks/api';
 import {
   CustomToolApiModel,
@@ -155,13 +155,15 @@ const DetailsTabContent = ({
   );
 };
 
-const ImplementationTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+const ImplementationTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
   <ImplementationTab tool={item} />
-);
+));
+ImplementationTabContent.displayName = 'ImplementationTabContent';
 
-const SetupTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+const SetupTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
   <SetupTab tool={item} />
-);
+));
+SetupTabContent.displayName = 'SetupTabContent';
 
 interface SchemaTabContentProps {
   item: ExtendedToolListItem;
@@ -169,17 +171,20 @@ interface SchemaTabContentProps {
   onFormChange: ToolFieldChangeHandler;
 }
 
-const InputTabContent = ({ item, formState, onFormChange }: SchemaTabContentProps) => (
+const InputTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
   <InputParametersTab tool={item} formState={formState} onFormChange={onFormChange} />
-);
+));
+InputTabContent.displayName = 'InputTabContent';
 
-const OutputTabContent = ({ item, formState, onFormChange }: SchemaTabContentProps) => (
+const OutputTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
   <OutputStructureTab tool={item} formState={formState} onFormChange={onFormChange} />
-);
+));
+OutputTabContent.displayName = 'OutputTabContent';
 
-const VersionsTabContent = ({ item }: { item: ExtendedToolListItem }) => (
+const VersionsTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
   <VersionsTab tool={item} />
-);
+));
+VersionsTabContent.displayName = 'VersionsTabContent';
 
 const getToolIcon = (tool: ToolListItem) => {
   if (tool.type === 'browser' || tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
@@ -888,16 +893,16 @@ export function ToolsPage() {
     return (
       <div
         key={item.id}
-        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+        className={`w-full px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
           isSelected
             ? 'sidebar-selected text-white shadow-lg'
             : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
         }`}
         onClick={onClick}
       >
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 w-full">
           <div
-            className={`p-2 rounded-lg ${
+            className={`p-2 rounded-lg flex-shrink-0 ${
               isSelected
                 ? 'bg-white/15 text-white'
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
@@ -906,12 +911,12 @@ export function ToolsPage() {
             {getToolIcon(item)}
           </div>
           <div className="flex-1 min-w-0">
-            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+            <div className={`font-medium ${isSelected ? 'text-white' : ''}`}>
               {displayName}
             </div>
             <div
-              className={`text-xs leading-relaxed line-clamp-2 ${
-                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+              className={`text-xs line-clamp-2 text-neutral-500  wrap ${
+                isSelected ? 'text-white' : ''
               }`}
             >
               {displayDescription || 'No description available'}
