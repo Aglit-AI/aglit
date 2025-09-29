@@ -9,6 +9,7 @@ interface SchemaEditorProps {
   placeholder?: string;
   title?: string;
   description?: string;
+  readOnly?: boolean;
 }
 
 interface JSONSchema {
@@ -23,7 +24,8 @@ export function SchemaEditor({
   onChange,
   placeholder = '{}',
   title = 'Schema',
-  description
+  description,
+  readOnly = false
 }: SchemaEditorProps) {
   const [fields, setFields] = useState<Record<string, SchemaField>>({});
   const [requiredFields, setRequiredFields] = useState<string[]>([]);
@@ -321,13 +323,15 @@ export function SchemaEditor({
             )}
 
             {/* Add Field Button */}
-            <button
-              onClick={addField}
-              className="flex items-center gap-2 px-4 py-2 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 border-2 border-dashed border-sky-300 dark:border-sky-700 rounded-lg transition-colors w-full justify-center"
-            >
-              <Plus size={16} />
-              Add Field
-            </button>
+            {!readOnly && (
+              <button
+                onClick={addField}
+                className="flex items-center gap-2 px-4 py-2 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 border-2 border-dashed border-sky-300 dark:border-sky-700 rounded-lg transition-colors w-full justify-center"
+              >
+                <Plus size={16} />
+                Add Field
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -336,11 +340,12 @@ export function SchemaEditor({
                 JSON Schema
               </label>
               <textarea
-                className="w-full px-3 py-3 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none"
+                className="w-full px-3 py-3 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
                 rows={20}
                 value={jsonInput}
                 onChange={(e) => handleJsonChange(e.target.value)}
                 placeholder={placeholder}
+                disabled={readOnly}
               />
             </div>
 
