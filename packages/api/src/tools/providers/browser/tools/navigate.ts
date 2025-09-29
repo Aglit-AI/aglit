@@ -101,30 +101,29 @@ export class NavigateTool {
       let screenshotPath: string | null = null;
 
       // Get session path for proper file organization
-      let sessionPath: string | undefined;
-      if (agentId) {
-        const { container } = require('tsyringe');
-        const storageManager = container.resolve('StorageManager');
-        sessionPath = await storageManager.getBrowserSessionPath(sessionId, agentId);
-      }
+      // let sessionPath: string | undefined;
+      // if (agentId) {
+      //   // Note: getBrowserSessionPath has been moved to browser-analyze tool
+      //   // If needed here, implement locally or create a shared utility
+      // }
 
-      // Extract page overview for analysis
-      console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
-      pageOverview = await this.browserService.extractPageOverview(sessionId);
+      // // Extract page overview for analysis
+      // console.log(`🔍 [Navigate] Extracting page overview for: ${currentUrl}`);
+      // pageOverview = await this.browserService.extractPageOverview(sessionId);
 
-      // Always capture full page data (network requests, assets, screenshots, etc.) - this creates the organized folder structure
-      console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
-      capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
+      // // Always capture full page data (network requests, assets, screenshots, etc.) - this creates the organized folder structure
+      // console.log(`📄 [Navigate] Capturing page data for: ${currentUrl}`);
+      // capturePath = await this.browserService.saveFullPageCapture(sessionId, args.url);
 
-      // Screenshot is automatically saved as part of saveFullPageCapture()
-      screenshotPath = `${capturePath}/screenshot.png`;
+      // // Screenshot is automatically saved as part of saveFullPageCapture()
+      // screenshotPath = `${capturePath}/screenshot.png`;
 
-      const sessionStats = this.browserService.getSessionStats(sessionId);
+      // const sessionStats = this.browserService.getSessionStats(sessionId);
 
-      console.log(`✅ [Navigate] Navigation completed: ${title}`);
+      // console.log(`✅ [Navigate] Navigation completed: ${title}`);
 
-      // Take trace snapshot after navigation
-      await this.browserService.takeTraceSnapshot(sessionId);
+      // // Take trace snapshot after navigation
+      // await this.browserService.takeTraceSnapshot(sessionId);
 
       // Format page overview for display
       const overviewText = pageOverview ? `
@@ -140,7 +139,6 @@ export class NavigateTool {
 - Network requests: ${pageOverview.activity.networkRequests.length} recent
 - Console logs: ${pageOverview.activity.consoleLogs.length} recent` : '';
 
-      const screenshotText = screenshotPath ? `\n**Screenshot**: ${screenshotPath.split('/').pop()} (captured for visual analysis)` : '';
 
       return {
         content: [{
@@ -149,13 +147,10 @@ export class NavigateTool {
 
 **Page**: ${title}
 **URL**: ${currentUrl}
-**Session**: ${sessionId}${screenshotText}
 ${overviewText}
 
 **Page Data Captured**:
 - HTML content saved
-- Network requests: ${sessionStats?.networkRequests || 0}
-- Console logs: ${sessionStats?.consoleLogs || 0}
 - Inline styles and scripts extracted
 - External asset references catalogued
 - Screenshot captured
@@ -171,7 +166,6 @@ The page is now loaded and ready for interaction. Use \`browser-analyze\` to ana
           title,
           capturePath,
           screenshotPath,
-          sessionStats,
           pageOverview
         }
       };
@@ -185,70 +179,6 @@ The page is now loaded and ready for interaction. Use \`browser-analyze\` to ana
         }],
         isError: true
       };
-    }
-  }
-
-  /**
-   * Save navigation session logs to disk for analysis
-   */
-  private async saveNavigationLogs(session: any, agentId: string, sessionPath?: string): Promise<void> {
-    try {
-      if (!agentId) {
-        console.warn(`⚠️ [Navigate] No agentId provided, skipping log save`);
-        return;
-      }
-
-      // Get session folder path if not provided
-      let resolvedSessionPath = sessionPath;
-      if (!resolvedSessionPath) {
-        const { container } = require('tsyringe');
-        const storageManager = container.resolve('StorageManager');
-        resolvedSessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
-      }
-
-      // Ensure directory exists
-      await require('fs').promises.mkdir(resolvedSessionPath, { recursive: true });
-
-      // Prepare all file operations
-      const networkLogsPath = require('path').join(resolvedSessionPath, 'network-logs.json');
-      const consoleLogsPath = require('path').join(resolvedSessionPath, 'console-logs.json');
-      const metadataPath = require('path').join(resolvedSessionPath, 'page-metadata.json');
-
-      // Get page metadata (need to await these first)
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
-      const metadata = {
-        sessionId: session.sessionId,
-        agentId: agentId,
-        title,
-        url: currentUrl,
-        timestamp: new Date().toISOString(),
-        networkRequestsCount: session.networkLogs.length,
-        consoleLogsCount: session.consoleLogs.length
-      };
-
-      // Write all files in parallel
-      await Promise.all([
-        require('fs').promises.writeFile(
-          networkLogsPath,
-          JSON.stringify(session.networkLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          consoleLogsPath,
-          JSON.stringify(session.consoleLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          metadataPath,
-          JSON.stringify(metadata, null, 2),
-          'utf-8'
-        )
-      ]);
-
-      console.log(`📝 [Navigate] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${resolvedSessionPath}`);
-    } catch (error) {
-      console.warn(`⚠️ [Navigate] Failed to save session logs:`, error);
     }
   }
 }

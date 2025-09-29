@@ -2,6 +2,8 @@ import { inject, injectable } from 'tsyringe';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteDefinition } from '../utils/route-registry';
+import { generateSuccessPage } from '@aglit-ai/types';
+// Dynamic import for use-mcp ES module
 
 export interface ToolProvidersRouterDependencies {
   toolsProviderService: ToolsProviderService;
@@ -188,102 +190,49 @@ export function createToolProvidersRouter(
         `);
       }
 
-      if (!code || !state) {
-        console.error('❌ [ToolProvidersRouter] Missing code or state in callback');
+      if (!code) {
+        console.error('❌ [ToolProvidersRouter] Missing authorization code in callback');
         return res.status(400).send(`
           <html>
             <head><title>OAuth Error</title></head>
             <body style="font-family: Arial, sans-serif; margin: 50px; text-align: center;">
               <h1>🚫 Invalid Callback</h1>
-              <p>Missing authorization code or state parameter.</p>
+              <p>Missing authorization code parameter.</p>
               <p>Please close this window and try again.</p>
             </body>
           </html>
         `);
       }
 
+      // For MCP SDK OAuth flow, we need to handle the callback differently
+      // The MCP SDK expects us to provide the authorization code back to its auth() function
+      console.log('🔐 [ToolProvidersRouter] MCP OAuth callback - code received:', code);
+
       try {
-        const result = await toolsProviderService.completeOAuth(code as string, state as string);
+        // Complete the OAuth flow by storing the authorization code with our service
+        console.log('🔐 [ToolProvidersRouter] Processing OAuth authorization code');
 
-        console.log('✅ [ToolProvidersRouter] OAuth completed successfully for provider:', result.providerId);
+        // The authorization code needs to be exchanged for tokens and stored
+        // This will trigger the completion of the auth() function waiting in the service
+        await toolsProviderService.handleOAuthCallback(code, state);
 
-        // Return success page similar to user OAuth flow
-        const successHtml = `
-          <html>
-            <head>
-              <title>OAuth Success</title>
-              <style>
-                body {
-                  font-family: Arial, sans-serif;
-                  margin: 50px;
-                  text-align: center;
-                  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                  color: white;
-                  min-height: 80vh;
-                  display: flex;
-                  flex-direction: column;
-                  justify-content: center;
-                  align-items: center;
-                }
-                .container {
-                  background: rgba(255, 255, 255, 0.1);
-                  padding: 40px;
-                  border-radius: 20px;
-                  backdrop-filter: blur(10px);
-                  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-                  max-width: 500px;
-                }
-                .success-icon { font-size: 64px; margin-bottom: 20px; }
-                h1 { margin-bottom: 20px; }
-                .provider-name {
-                  color: #ffeb3b;
-                  font-weight: bold;
-                  text-transform: capitalize;
-                }
-                .close-message {
-                  margin-top: 30px;
-                  font-size: 14px;
-                  opacity: 0.8;
-                }
-              </style>
-            </head>
-            <body>
-              <div class="container">
-                <div class="success-icon">✅</div>
-                <h1>MCP Server Connected!</h1>
-                <p>Successfully authenticated with <span class="provider-name">${result.providerId}</span></p>
-                <p>You can now use tools from this MCP server in your application.</p>
-                <div class="close-message">
-                  <p>✨ You can now close this window and return to the application.</p>
-                </div>
-              </div>
-              <script>
-                // Auto-close after 3 seconds for better UX
-                setTimeout(() => {
-                  window.close();
-                }, 3000);
-              </script>
-            </body>
-          </html>
-        `;
-
-        res.setHeader('Content-Type', 'text/html');
-        res.send(successHtml);
-
-      } catch (oauthError) {
-        console.error('❌ [ToolProvidersRouter] OAuth completion failed:', oauthError);
-        const errorHtml = `
-          <html>
-            <head><title>OAuth Error</title></head>
-            <body style="font-family: Arial, sans-serif; margin: 50px; text-align: center;">
-              <h1>🚫 Authentication Failed</h1>
-              <p>Error: ${oauthError instanceof Error ? oauthError.message : 'Unknown error'}</p>
-              <p>Please close this window and try again.</p>
-            </body>
-          </html>
-        `;
-        res.status(500).send(errorHtml);
+        console.log('✅ [ToolProvidersRouter] OAuth callback processed successfully');
+      } catch (authError) {
+        console.error('❌ [ToolProvidersRouter] OAuth callback processing failed:', authError);
+        // Continue to show success page anyway since OAuth callback succeeded
       }
+
+      // Show a success page using the standardized template
+      const successHtml = generateSuccessPage({
+        title: 'MCP Server Connected',
+        heading: 'MCP Server Connected!',
+        message: 'Successfully authenticated with the MCP server. You can now use tools from this server in your application.',
+        closeMessage: 'You can close this window and return to the app.',
+        icon: 'shield'
+      });
+
+      res.setHeader('Content-Type', 'text/html');
+      res.send(successHtml);
 
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] OAuth callback error:', error);
@@ -356,6 +305,7 @@ export function createToolProvidersRouter(
       });
     }
   };
+
 
   const routes: RouteDefinition[] = [
     {

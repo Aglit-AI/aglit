@@ -1330,6 +1330,122 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Save individual agent remote access configuration file
+   * @param agentId Agent identifier
+   * @param config Configuration data to save
+   */
+  async saveAgentConfig(agentId: string, config: RemoteAccessMapping): Promise<void> {
+    try {
+      await this.storageManager.put('remote-access', agentId, config);
+      console.log(`💾 [RemoteAccess] Saved individual config for agent: ${agentId}`);
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to save individual config for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Read individual agent remote access configuration file
+   * @param agentId Agent identifier
+   * @returns Configuration data or null if not found
+   */
+  async readAgentConfig(agentId: string): Promise<RemoteAccessMapping | null> {
+    try {
+      const config = await this.storageManager.get<RemoteAccessMapping>('remote-access', agentId);
+      if (config) {
+        console.log(`📖 [RemoteAccess] Read individual config for agent: ${agentId}`);
+      }
+      return config;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to read individual config for agent ${agentId}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Delete individual agent remote access configuration file
+   * @param agentId Agent identifier
+   */
+  async deleteAgentConfig(agentId: string): Promise<void> {
+    try {
+      await this.storageManager.delete('remote-access', agentId);
+      console.log(`🗑️ [RemoteAccess] Deleted individual config for agent: ${agentId}`);
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to delete individual config for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * List all individual agent configuration files
+   * @returns Array of agent IDs that have individual config files
+   */
+  async listAgentConfigs(): Promise<string[]> {
+    try {
+      const agentIds = await this.storageManager.list('remote-access');
+      console.log(`📋 [RemoteAccess] Found ${agentIds.length} individual agent configs`);
+      return agentIds;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to list individual agent configs:`, error);
+      return [];
+    }
+  }
+
+  /**
+   * Migrate old remote-access-{agentId}.json files to new structure
+   * Removes the "remote-access-" prefix and moves files to the remote-access folder
+   * @returns Migration result with counts of renamed and skipped files
+   */
+  async migrateRemoteAccessFiles(): Promise<{ renamed: string[], skipped: string[] }> {
+    const renamed: string[] = [];
+    const skipped: string[] = [];
+
+    try {
+      console.log('🔄 [RemoteAccess] Starting migration of remote-access files...');
+
+      // Check for old format files in the user data directory
+      const userDataPath = this.storageManager.userDataPath;
+      const files = await fs.promises.readdir(userDataPath);
+
+      const remoteAccessFiles = files.filter(file =>
+        file.startsWith('remote-access-') && file.endsWith('.json')
+      );
+
+      console.log(`📋 [RemoteAccess] Found ${remoteAccessFiles.length} files to migrate`);
+
+      for (const oldFilename of remoteAccessFiles) {
+        try {
+          // Extract agent ID from filename (remove "remote-access-" prefix and ".json" suffix)
+          const agentId = oldFilename.replace('remote-access-', '').replace('.json', '');
+
+          // Read the old file
+          const oldFilePath = path.join(userDataPath, oldFilename);
+          const content = await fs.promises.readFile(oldFilePath, 'utf8');
+          const config = JSON.parse(content);
+
+          // Save to new location using StorageManager
+          await this.saveAgentConfig(agentId, config);
+
+          // Delete the old file
+          await fs.promises.unlink(oldFilePath);
+
+          renamed.push(`${oldFilename} → remote-access/${agentId}.json`);
+          console.log(`✅ [RemoteAccess] Migrated: ${oldFilename} → remote-access/${agentId}.json`);
+        } catch (error) {
+          console.error(`❌ [RemoteAccess] Failed to migrate ${oldFilename}:`, error);
+          skipped.push(oldFilename);
+        }
+      }
+
+      console.log(`🔄 [RemoteAccess] Migration complete. Renamed: ${renamed.length}, Skipped: ${skipped.length}`);
+      return { renamed, skipped };
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to migrate remote-access files:`, error);
+      return { renamed, skipped };
+    }
+  }
+
+  /**
    * Clean up orphaned remote access mappings for deleted agents
    */
   private async cleanupOrphanedMappings(mappings: RemoteAccessMapping[]): Promise<void> {
