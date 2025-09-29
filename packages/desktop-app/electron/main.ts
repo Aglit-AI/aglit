@@ -564,7 +564,11 @@ async function initializeServices() {
       );
       expressApp.use(
         cors({
-          origin: [`http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`, 'http://localhost:3000'],
+          origin: [
+            `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+            'http://localhost:3000',
+            'https://playground.ai.cloudflare.com'
+          ],
           credentials: true,
         })
       );

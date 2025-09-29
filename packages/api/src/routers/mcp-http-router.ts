@@ -59,8 +59,48 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     });
   };
 
-  // Note: OAuth endpoints should be mounted at app level using mcpAuthRouter
-  // The authHandler is not mounted here to avoid conflicts
+  // Helper function to get the appropriate base URL for responses
+  const getResponseBaseUrl = async (req: any) => {
+    const host = req.get('Host') || req.headers.host;
+    const forwardedHost = req.get('X-Forwarded-Host') || req.headers['x-forwarded-host'];
+    console.log(`🔍 [getResponseBaseUrl] Host: ${host}, X-Forwarded-Host: ${forwardedHost}`);
+
+    // If there's a forwarded host, that's the original URL the client used
+    if (forwardedHost) {
+      const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
+      const originalUrl = `${protocol}://${forwardedHost}`;
+      console.log(`🔄 [getResponseBaseUrl] Using forwarded host: ${originalUrl}`);
+      return originalUrl;
+    }
+
+    if (host) {
+      // If request is via Cloudflare tunnel (trycloudflare.com), use the tunnel URL
+      if (host.includes('trycloudflare.com')) {
+        const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
+        const tunnelUrl = `${protocol}://${host}`;
+        console.log(`🌐 [getResponseBaseUrl] Tunnel detected, returning: ${tunnelUrl}`);
+        return tunnelUrl;
+      }
+
+      // If request is via stable subdomain (*.aglit.ai), use the stable subdomain URL
+      if (host.includes('aglit.ai')) {
+        const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
+        const stableUrl = `${protocol}://${host}`;
+        console.log(`🔒 [getResponseBaseUrl] Stable subdomain detected, returning: ${stableUrl}`);
+        return stableUrl;
+      }
+    }
+
+    // For localhost or other cases, fall back to the stable subdomain URL
+    console.log(`🏠 [getResponseBaseUrl] No host match, falling back to stable subdomain`);
+    const remoteAccessService = container.resolve('RemoteAccessService') as any;
+    const fallbackUrl = await remoteAccessService.getStableSubdomainUrl(req);
+    console.log(`🔄 [getResponseBaseUrl] Fallback URL: ${fallbackUrl}`);
+    return fallbackUrl;
+  };
+
+  // Note: OAuth endpoints are handled by mcpAuthRouter at app level
+  // Let the MCP SDK handle OAuth flow with built-in popup support
 
   // Add request/response logging middleware
   router.use((req: any, res: any, next: any) => {
@@ -187,11 +227,10 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         console.log(`❌ [MCP Auth] No Bearer token found - Agent: ${resolvedAgentId}`);
-        const remoteAccessService = container.resolve('RemoteAccessService') as any;
-        const baseUrl = await remoteAccessService.getStableSubdomainUrl(req);
-        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}.well-known/oauth-protected-resource`);
+        const baseUrl = await getResponseBaseUrl(req);
+        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}/.well-known/oauth-protected-resource`);
 
-        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}.well-known/oauth-protected-resource"`);
+        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`);
         return res.status(401).json({
           error: 'authentication_required',
           message: 'Bearer token required in Authorization header'
@@ -232,11 +271,10 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         console.log(`⏰ [MCP Auth] Token expired or invalid - sending 401 response`);
 
         // Set WWW-Authenticate header to trigger re-authentication
-        const remoteAccessService = container.resolve('RemoteAccessService') as any;
-        const baseUrl = await remoteAccessService.getStableSubdomainUrl(req);
-        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}.well-known/oauth-protected-resource`);
+        const baseUrl = await getResponseBaseUrl(req);
+        console.log(`🔗 [MCP Auth] Sending WWW-Authenticate header with resource: ${baseUrl}/.well-known/oauth-protected-resource`);
 
-        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}.well-known/oauth-protected-resource"`);
+        res.set('WWW-Authenticate', `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`);
         return res.status(401).json({
           error: 'invalid_token',
           message: error.message
@@ -296,8 +334,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         });
       }
 
-      const remoteAccessService = container.resolve('RemoteAccessService') as any;
-      const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
+      const resourceUrl = await getResponseBaseUrl(req);
       const stableAuthServer = `${resourceUrl}`;
       console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
 
@@ -311,7 +348,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
       res.set({
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
         'Access-Control-Allow-Origin': '*'
       });
 
@@ -323,6 +360,59 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       res.status(500).json({
         error: 'server_error',
         message: 'Failed to generate protected resource metadata'
+      });
+    }
+  });
+
+  // OAuth Authorization Server metadata endpoint
+  router.get('/.well-known/oauth-authorization-server', async (req: any, res: any) => {
+    try {
+      // Set CORS headers first
+      setCORSHeaders(res, req);
+
+      const agentId = req.agentId || await getResolvedAgentId(req);
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'invalid_request',
+          message: 'Agent ID is required'
+        });
+      }
+
+      const baseUrl = await getResponseBaseUrl(req);
+      console.log(`🔑 [OAuth AS] Authorization Server Metadata for agent: ${agentId}, Base URL: ${baseUrl}`);
+
+      const authServerMetadata = {
+        issuer: `${baseUrl}/`,
+        authorization_endpoint: `${baseUrl}/authorize`,
+        token_endpoint: `${baseUrl}/token`,
+        token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        scopes_supported: ["mcp:read", "mcp:execute"],
+        revocation_endpoint: `${baseUrl}/revoke`,
+        revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+        registration_endpoint: `${baseUrl}/register`,
+        // Disable popup flows - force redirect mode only
+        ui_locales_supported: [],
+        display_values_supported: ["page"],
+        prompt_values_supported: ["consent"]
+      };
+
+      res.set({
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache, no-store, must-revalidate'
+      });
+
+      console.log(`🔍 [OAuth AS] Served Authorization Server Metadata for agent ${agentId}`);
+      console.log(`🔍 [OAuth AS] Issuer: ${authServerMetadata.issuer}, Token Endpoint: ${authServerMetadata.token_endpoint}`);
+      res.json(authServerMetadata);
+    } catch (error) {
+      console.error('OAuth AS error:', error);
+      setCORSHeaders(res, req);
+      res.status(500).json({
+        error: 'server_error',
+        message: 'Failed to generate authorization server metadata'
       });
     }
   });
