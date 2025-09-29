@@ -1,19 +1,18 @@
-import { AlertCircle, Check, Code, Globe, Loader2, Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { FlexibleTabs } from '../universal/FlexibleTabs';
-import { GradientButton } from '../universal/GradientButton';
-import { TabContent } from '../universal/TabContent';
-import { UpgradePlanDialog } from '../universal/UpgradePlanDialog';
+import { AgentConfig } from '../../../shared/types/agent-types';
 import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useUserContext } from '../../hooks/useUser';
+import { MCPEndpointSection } from '../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
-import { AgentConfig } from '../../../shared/types/agent-types';
-import { AnthropicTab, OpenAITab } from '../../pages/agent/components/tabs/remote-access-modal';
+import { FlexibleTabs } from '../universal/FlexibleTabs';
+import { GradientButton } from '../universal/GradientButton';
+import { TabContent } from '../universal/TabContent';
 
 interface AgentPublishModalProps {
   agent: AgentConfig;
@@ -23,33 +22,33 @@ interface AgentPublishModalProps {
 }
 
 type ModalStep = 'confirm' | 'setting-up' | 'success' | 'error' | 'disable-confirm' | 'disabling';
-type MainTab = 'local' | 'remote';
-type Provider = 'claude' | 'claude-desktop' | 'claude-code' | 'chatgpt' | 'codex';
 type CompanyTab = 'anthropic' | 'openai';
+type AnthropicProvider = 'claude-web' | 'claude-desktop' | 'claude-code';
+type OpenAIProvider = 'chatgpt' | 'codex';
 type ImplementationType = 'website' | 'sdk';
 
 export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPublishModalProps) {
-  // Main tab state
-  const [activeMainTab, setActiveMainTab] = useState<MainTab>('local');
+  // Company tab state
+  const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
 
-  // Local tab state
-  const [activeProvider, setActiveProvider] = useState<Provider>('claude');
-  const [claudeConfigStatus, setClaudeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
+  // Provider states
+  const [activeAnthropicProvider, setActiveAnthropicProvider] = useState<AnthropicProvider>('claude-web');
+  const [activeOpenAIProvider, setActiveOpenAIProvider] = useState<OpenAIProvider>('chatgpt');
+  const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [chatgptConfigStatus, setChatgptConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [codexConfigStatus, setCodexConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
-  // Remote tab state
+  // Remote access state (for ChatGPT/Codex remote integration)
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
-  const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
   const [activeImplementation, setActiveImplementation] = useState<ImplementationType>('website');
   const [pollingTempUrl, setPollingTempUrl] = useState(false);
 
   // Get user subscription info
-  const { subscription } = useUserContext();
+  const { subscription, isLoading: isLoadingSubscription, syncSubscriptionStatus } = useUserContext();
 
   // Get agent status from store
   const agentStatus = useAgentStatusStore(state =>
@@ -74,76 +73,75 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
     error,
   } = useDomainSetup(agent?.id);
 
-  // Local provider enable handlers
-  const handleEnableForClaude = useCallback(async () => {
-    setClaudeConfigStatus('configuring');
+  // Provider enable handlers
+  const handleEnableForClaudeWeb = useCallback(async () => {
+    setClaudeWebConfigStatus('configuring');
     try {
-      const response = await api.call({
+      const response = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: '/configure-claude-desktop',
-        body: { agentId: agent.id }
+        path: `/agents/${agent.id}/configure-claude`,
       });
 
       if (response.success) {
-        setClaudeConfigStatus('success');
+        setClaudeWebConfigStatus('success');
       } else {
-        setClaudeConfigStatus('error');
+        setClaudeWebConfigStatus('error');
       }
     } catch (error) {
-      console.error('Failed to configure Claude:', error);
-      setClaudeConfigStatus('error');
+      console.error('Failed to configure Claude Web/Mobile:', error);
+      setClaudeWebConfigStatus('error');
     }
   }, [agent.id]);
 
   const handleEnableForClaudeDesktop = useCallback(async () => {
     setClaudeDesktopConfigStatus('configuring');
     try {
-      // Similar to Claude but for Desktop version
-      const response = await api.call({
+      const response = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: '/configure-claude-desktop',
-        body: { agentId: agent.id, variant: 'desktop' }
+        path: `/agents/${agent.id}/configure-claude`,
+        body: { autoRestart: true }
       });
 
-      if (response.success) {
+      // Check for success in the response (could be response.success or just a successful HTTP response)
+      if (response?.success !== false) {
         setClaudeDesktopConfigStatus('success');
       } else {
+        console.error('❌ [PublishModal] Claude Desktop config failed:', response);
         setClaudeDesktopConfigStatus('error');
       }
     } catch (error) {
-      console.error('Failed to configure Claude Desktop:', error);
+      console.error('❌ [PublishModal] Failed to configure Claude Desktop:', error);
       setClaudeDesktopConfigStatus('error');
     }
   }, [agent.id]);
 
   const handleEnableForClaudeCode = useCallback(async () => {
-    setClaudeCodeConfigStatus('configuring');
     try {
-      // Similar to Claude but for Code version
-      const response = await api.call({
+      // Open terminal with aglit CLI for Claude Code configuration
+      const response = await api.call<{ success: boolean; error?: string }>({
         method: 'POST',
-        path: '/configure-claude-code',
-        body: { agentId: agent.id }
+        path: '/system/open-terminal',
+        body: {
+          command: 'aglit',
+          args: ['mcp', 'add', agent.id],
+          title: `Configure ${agent.name || agent.id} for Claude Code`
+        }
       });
 
-      if (response.success) {
-        setClaudeCodeConfigStatus('success');
-      } else {
-        setClaudeCodeConfigStatus('error');
+      if (!response.success) {
+        console.error('Failed to open terminal:', response.error);
       }
     } catch (error) {
-      console.error('Failed to configure Claude Code:', error);
-      setClaudeCodeConfigStatus('error');
+      console.error('Failed to open terminal for Claude Code configuration:', error);
     }
-  }, [agent.id]);
+  }, [agent.id, agent.name]);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
     try {
-      const response = await api.call({
+      const response = await api.call<{ success: boolean; instructions?: string }>({
         method: 'POST',
-        path: '/generate-chatgpt-instructions',
-        body: { agentId: agent.id }
+        path: `/agents/${agent.id}/configure-chatgpt`,
       });
 
       if (response.success && response.instructions) {
@@ -161,10 +159,9 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   const handleEnableForCodex = useCallback(async () => {
     setCodexConfigStatus('configuring');
     try {
-      const response = await api.call({
+      const response = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: '/configure-codex',
-        body: { agentId: agent.id }
+        path: `/agents/${agent.id}/configure-chatgpt`, // Using same endpoint as ChatGPT for now
       });
 
       if (response.success) {
@@ -243,32 +240,28 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   useEffect(() => {
     if (!isOpen) {
       resetDomainSetup();
-      // Reset local states
-      setClaudeConfigStatus('idle');
+      // Reset provider states
+      setClaudeWebConfigStatus('idle');
       setClaudeDesktopConfigStatus('idle');
       setClaudeCodeConfigStatus('idle');
       setChatgptConfigStatus('idle');
       setCodexConfigStatus('idle');
       setLocalInstructions('');
+      setCurrentStep('confirm');
     } else {
-      if (remoteAccessEnabled) {
-        setActiveMainTab('remote');
+      // Sync subscription status when modal opens to ensure we have latest data
+      syncSubscriptionStatus().catch(error => {
+        console.warn('Failed to sync subscription on modal open:', error);
+      });
+
+      // Set initial step based on agent status
+      if (remoteAccessEnabled || tunnelUrl || remoteAccessDomain) {
         setCurrentStep('success');
-        if (remoteAccessDomain) {
-          setRemoteAccessResult({
-            domain: remoteAccessDomain,
-            subdomain: remoteAccessDomain.split('.')[0],
-            publicKey: '',
-          });
-        }
-        if (agent?.id) {
-          useAgentStatusStore.getState().refreshAgent(agent.id);
-        }
       } else {
         setCurrentStep('confirm');
       }
     }
-  }, [isOpen, remoteAccessEnabled, remoteAccessDomain, resetDomainSetup]);
+  }, [isOpen, resetDomainSetup, remoteAccessEnabled, tunnelUrl, remoteAccessDomain, syncSubscriptionStatus]);
 
   useEffect(() => {
     if (domainStatus === 'idle') return;
@@ -341,45 +334,59 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   }, [agent?.id, unpublishRemoteAccess, setAgentRemoteAccess, refreshAgents, onClose]);
 
   const handleClose = useCallback(() => {
-    if (activeMainTab === 'remote' && currentStep === 'setting-up') return;
     resetDomainSetup();
     onClose();
-  }, [activeMainTab, currentStep, onClose, resetDomainSetup]);
+  }, [onClose, resetDomainSetup]);
 
   if (!agent || !isOpen) {
     return null;
   }
 
-  const getProviderIcon = (provider: Provider) => {
+  const getAnthropicProviderIcon = (provider: AnthropicProvider) => {
     switch (provider) {
-      case 'claude':
-        return <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">C</span>;
+      case 'claude-web':
+        return <img src="/claude.png" alt="Claude Web/Mobile" className="w-5 h-5 rounded" />;
       case 'claude-desktop':
-        return <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-orange-100 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 text-[10px] font-bold">CD</span>;
+        return <img src="/claude.png" alt="Claude Desktop" className="w-5 h-5 rounded" />;
       case 'claude-code':
-        return <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-purple-100 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400 text-[10px] font-bold">CC</span>;
-      case 'chatgpt':
-        return <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-400 text-[10px] font-bold">G</span>;
-      case 'codex':
-        return <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 text-[10px] font-bold">CX</span>;
+        return <img src="/claude.png" alt="Claude Code" className="w-5 h-5 rounded" />;
     }
   };
 
-  const getProviderStatus = (provider: Provider) => {
+  const getOpenAIProviderIcon = (provider: OpenAIProvider) => {
     switch (provider) {
-      case 'claude': return claudeConfigStatus;
+      case 'chatgpt':
+        return <img src="/chat-gpt.png" alt="ChatGPT" className="w-5 h-5 rounded" />;
+      case 'codex':
+        return <img src="/chat-gpt.png" alt="OpenAI Codex" className="w-5 h-5 rounded" />;
+    }
+  };
+
+  const getAnthropicProviderStatus = (provider: AnthropicProvider) => {
+    switch (provider) {
+      case 'claude-web': return claudeWebConfigStatus;
       case 'claude-desktop': return claudeDesktopConfigStatus;
       case 'claude-code': return claudeCodeConfigStatus;
+    }
+  };
+
+  const getOpenAIProviderStatus = (provider: OpenAIProvider) => {
+    switch (provider) {
       case 'chatgpt': return chatgptConfigStatus;
       case 'codex': return codexConfigStatus;
     }
   };
 
-  const getProviderHandler = (provider: Provider) => {
+  const getAnthropicProviderHandler = (provider: AnthropicProvider) => {
     switch (provider) {
-      case 'claude': return handleEnableForClaude;
+      case 'claude-web': return handleEnableForClaudeWeb;
       case 'claude-desktop': return handleEnableForClaudeDesktop;
       case 'claude-code': return handleEnableForClaudeCode;
+    }
+  };
+
+  const getOpenAIProviderHandler = (provider: OpenAIProvider) => {
+    switch (provider) {
       case 'chatgpt': return handleEnableForChatGPT;
       case 'codex': return handleEnableForCodex;
     }
@@ -391,149 +398,221 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
       onClick={handleClose}
     >
       <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden"
+        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div className="relative pt-6 pl-6 pr-6 dark:border-neutral-700">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {activeMainTab === 'local' ? 'Test Agent' : (currentStep === 'success' || remoteAccessEnabled ? agent.name || agent.id : 'Publish Agent')}
+            Publish Agent
           </h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-            {activeMainTab === 'local'
-              ? 'Test your agent locally with your favorite LLM providers.'
-              : remoteAccessEnabled
-              ? 'Your agent is now securely published and accessible by any LLM.'
-              : 'Create a secure tunnel to your agent and make it accessible to external LLM providers via MCP protocol.'
-            }
+            Configure your agent for different platforms and providers.
           </p>
-          {(activeMainTab === 'local' || currentStep !== 'setting-up') && (
-            <button
-              onClick={handleClose}
-              className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-              aria-label="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            onClick={handleClose}
+            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {/* Main Tab Navigation */}
+        {/* Company Tab Navigation */}
         <FlexibleTabs
           tabs={[
             {
-              id: 'local',
-              name: 'Local',
-              icon: <Code className="w-4 h-4" />,
+              id: 'anthropic',
+              name: 'Anthropic',
+              icon: <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 rounded" />,
             },
             {
-              id: 'remote',
-              name: 'Remote',
-              icon: <Globe className="w-4 h-4" />,
+              id: 'openai',
+              name: 'OpenAI',
+              icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 rounded" />,
             },
           ]}
-          activeTab={activeMainTab}
-          onTabChange={tabId => setActiveMainTab(tabId as MainTab)}
+          activeTab={activeCompanyTab}
+          onTabChange={tabId => setActiveCompanyTab(tabId as CompanyTab)}
           variant="pills"
         />
 
         {/* Content */}
-        <TabContent>
-          {activeMainTab === 'local' && (
-            <div className="space-y-6">
-              {/* Provider Pills */}
+        <div className="flex-1 overflow-y-auto">
+          <TabContent className="px-6 py-4">
+          {activeCompanyTab === 'anthropic' && (
+            <div className="space-y-4">
+              {/* Anthropic Provider Pills */}
               <div className="flex flex-wrap gap-2">
-                {(['claude', 'claude-desktop', 'claude-code', 'chatgpt', 'codex'] as Provider[]).map((provider) => (
+                {(['claude-web', 'claude-desktop', 'claude-code'] as AnthropicProvider[]).map((provider) => (
                   <button
                     key={provider}
-                    onClick={() => setActiveProvider(provider)}
+                    onClick={() => setActiveAnthropicProvider(provider)}
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                      activeProvider === provider
+                      activeAnthropicProvider === provider
                         ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
                     }`}
                   >
-                    {getProviderIcon(provider)}
-                    {provider === 'claude-desktop' ? 'Claude (Desktop)' :
-                     provider === 'claude-code' ? 'Claude Code' :
-                     provider.charAt(0).toUpperCase() + provider.slice(1)}
+                    {getAnthropicProviderIcon(provider)}
+                    {provider === 'claude-web' ? 'Claude Web/Mobile' :
+                     provider === 'claude-desktop' ? 'Claude Desktop' :
+                     provider === 'claude-code' ? 'Claude Code' : provider}
                   </button>
                 ))}
               </div>
 
-              {/* Provider Content */}
+              {/* Anthropic Provider Content */}
               <div className="space-y-4">
-                {activeProvider === 'claude' && (
+                {activeAnthropicProvider === 'claude-web' && (
                   <div>
-                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                      Claude (MCP Server)
-                    </h3>
-                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                      Enabling will restart Claude Desktop. After it restarts, manually enable this agent
-                      in Claude's Tool section.
-                    </p>
-                    <GradientButton
-                      variant="primary-light"
-                      className="w-full shine-button"
-                      size="md"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      {getProviderStatus(activeProvider) === 'configuring' && 'Publishing & Restarting...'}
-                      {getProviderStatus(activeProvider) === 'success' && '✅ Published to Claude'}
-                      {getProviderStatus(activeProvider) === 'error' && '❌ Enable Failed - Try Again'}
-                      {getProviderStatus(activeProvider) === 'idle' && 'Enable for Claude'}
-                    </GradientButton>
+                    {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+                      <div className="space-y-3">
+                        <MCPEndpointSection
+                          displayUrl={
+                            // For paid users, prioritize stable domain over temporary tunnel
+                            subscription.tier !== 'free' && remoteAccessDomain
+                              ? `https://${remoteAccessDomain}`
+                              : tunnelUrl
+                              ? `https://${tunnelUrl}`
+                              : remoteAccessDomain
+                              ? `https://${remoteAccessDomain}`
+                              : ''
+                          }
+                          agentId={agent.id}
+                          subscription={subscription}
+                          copyToClipboard={copyToClipboard}
+                          truncateUrl={truncateUrl}
+                          variant="anthropic"
+                          isLoadingSubscription={isLoadingSubscription}
+                        />
+                        <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                          <p className="mb-2 font-medium">Setup Instructions:</p>
+                          <ol className="list-decimal list-inside space-y-1 ml-2">
+                            <li>
+                              Go to{' '}
+                              <a
+                                href="https://claude.ai/settings/connectors"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                              >
+                                claude.ai/settings/connectors
+                              </a>
+                            </li>
+                            <li>Click "Add custom connector"</li>
+                            <li>Enter the MCP endpoint above</li>
+                            <br/>
+                            <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
+                          </ol>
+                        </div>
+                        <div className="mt-4">
+                          <img
+                            src="/anthropic-remote-guide.png"
+                            alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
+                            className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                          Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.
+                        </p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          Use the "Publish" button below to create an MCP endpoint.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {activeProvider === 'claude-desktop' && (
+                {activeAnthropicProvider === 'claude-desktop' && (
                   <div>
-                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                      Claude (Desktop)
-                    </h3>
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                      <p className="mb-2 font-medium">Setup Instructions:</p>
+                      <ol className="list-decimal list-inside space-y-1 ml-2">
+                        <li>
+                          Press the Configure button in the bottom right
+                        </li>
+                        <li>Click "Add custom connector"</li>
+                        <li>Enter the MCP endpoint above</li>
+                        <br/>
+                        <i>Note: We recommend disabling your other connectors to avoid confusing the LLM.</i>
+                      </ol>
+                    </div>
                     <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
                       Configure this agent for Claude Desktop application.
                     </p>
-                    <GradientButton
-                      variant="primary-light"
-                      className="w-full shine-button"
-                      size="md"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
-                      {getProviderStatus(activeProvider) === 'success' && '✅ Configured for Claude Desktop'}
-                      {getProviderStatus(activeProvider) === 'error' && '❌ Configuration Failed - Try Again'}
-                      {getProviderStatus(activeProvider) === 'idle' && 'Configure for Claude Desktop'}
-                    </GradientButton>
-                  </div>
-                )}
-
-                {activeProvider === 'claude-code' && (
-                  <div>
-                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                      Claude Code
-                    </h3>
-                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                      Configure this agent for Claude Code integration.
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && (
+                      <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                        <div className="flex items-center space-x-2">
+                          <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                          <span className="text-sm font-medium text-green-800 dark:text-green-300">✅ Successfully configured for Claude Desktop</span>
+                        </div>
+                      </div>
+                    )}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && (
+                      <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                        <span className="text-sm text-red-800 dark:text-red-300">❌ Configuration failed. Use the Configure button below to try again.</span>
+                      </div>
+                    )}
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-3">
+                      Use the "Configure" button below to set up this agent for Claude Desktop.
                     </p>
-                    <GradientButton
-                      variant="primary-light"
-                      className="w-full shine-button"
-                      size="md"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
-                      {getProviderStatus(activeProvider) === 'success' && '✅ Configured for Claude Code'}
-                      {getProviderStatus(activeProvider) === 'error' && '❌ Configuration Failed - Try Again'}
-                      {getProviderStatus(activeProvider) === 'idle' && 'Configure for Claude Code'}
-                    </GradientButton>
+                    <div className="mt-4">
+                      <img
+                        src="/anthropic-local-guide.png"
+                        alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
+                        className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                      />
+                    </div>
                   </div>
                 )}
 
-                {activeProvider === 'chatgpt' && (
+                {activeAnthropicProvider === 'claude-code' && (
+                  <div>
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                      <p className="mb-2 font-medium">Setup Instructions:</p>
+                      <ol className="list-decimal list-inside space-y-1 ml-2">
+                        <li>Click the Configure button below to open a terminal</li>
+                        <li>Follow the CLI prompts to configure this agent for Claude Code</li>
+                        <li>The aglit CLI will guide you through the setup process</li>
+                      </ol>
+                    </div>
+                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-3">
+                      The Configure button will open a terminal with the aglit CLI for easy setup.
+                    </p>
+                  </div>
+                )}
+
+              </div>
+            </div>
+          )}
+
+          {activeCompanyTab === 'openai' && (
+            <div className="space-y-4">
+              {/* OpenAI Provider Pills */}
+              <div className="flex flex-wrap gap-2">
+                {(['chatgpt', 'codex'] as OpenAIProvider[]).map((provider) => (
+                  <button
+                    key={provider}
+                    onClick={() => setActiveOpenAIProvider(provider)}
+                    className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                      activeOpenAIProvider === provider
+                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
+                    }`}
+                  >
+                    {getOpenAIProviderIcon(provider)}
+                    {provider === 'chatgpt' ? 'ChatGPT' : 'Codex'}
+                  </button>
+                ))}
+              </div>
+
+              {/* OpenAI Provider Content */}
+              <div className="space-y-4">
+                {activeOpenAIProvider === 'chatgpt' && (
                   <div>
                     <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                       ChatGPT (Custom Instructions)
@@ -546,16 +625,16 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                       variant="primary-light"
                       className="w-full shine-button"
                       size="md"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
+                      onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
+                      disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
                     >
-                      {getProviderStatus(activeProvider) === 'configuring' && 'Generating Instructions...'}
-                      {getProviderStatus(activeProvider) === 'success' && '✅ Instructions Generated'}
-                      {getProviderStatus(activeProvider) === 'error' && '❌ Generation Failed - Try Again'}
-                      {getProviderStatus(activeProvider) === 'idle' && 'Generate ChatGPT Instructions'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Generating Instructions...'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Instructions Generated'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && '❌ Generation Failed - Try Again'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Generate ChatGPT Instructions'}
                     </GradientButton>
 
-                    {getProviderStatus(activeProvider) === 'success' && localInstructions && (
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && localInstructions && (
                       <div className="mt-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
                         <div className="flex items-center justify-between mb-2">
                           <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
@@ -579,7 +658,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                   </div>
                 )}
 
-                {activeProvider === 'codex' && (
+                {activeOpenAIProvider === 'codex' && (
                   <div>
                     <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                       Codex
@@ -591,13 +670,13 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                       variant="primary-light"
                       className="w-full shine-button"
                       size="md"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
+                      onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
+                      disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
                     >
-                      {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
-                      {getProviderStatus(activeProvider) === 'success' && '✅ Configured for Codex'}
-                      {getProviderStatus(activeProvider) === 'error' && '❌ Configuration Failed - Try Again'}
-                      {getProviderStatus(activeProvider) === 'idle' && 'Configure for Codex'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Configuring...'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Configured for Codex'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && '❌ Configuration Failed - Try Again'}
+                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Configure for Codex'}
                     </GradientButton>
                   </div>
                 )}
@@ -605,287 +684,125 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
             </div>
           )}
 
-          {activeMainTab === 'remote' && (
-            <div className="max-h-[calc(90vh-200px)] overflow-y-auto">
-              {currentStep === 'confirm' && (
-                <div className="space-y-4">
-                  {(!subscription.tier || subscription.tier === 'free') && (
-                    <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-                      <div className="flex items-start space-x-3">
-                        <Sparkles className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                        <div>
-                          <h4 className="font-medium text-blue-900 mb-1">Free Plan - Temporary Endpoint</h4>
-                          <p className="text-sm text-blue-800 mb-2">
-                            Your agent will be published with a temporary endpoint.
-                            Upgrade for a permanent domain.
-                          </p>
-                          <UpgradePlanDialog
-                            currentTier={subscription.tier}
-                            variant="primary-light"
-                            size="sm"
-                            className="text-xs shine-button"
-                          >
-                            Learn about Paid Plans →
-                          </UpgradePlanDialog>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+          </TabContent>
+        </div>
 
-                  <div className="space-y-2 text-sm text-neutral-600 dark:text-neutral-400">
-                    <div className="flex items-center space-x-2">
-                      <Check className="h-4 w-4 text-green-500" />
-                      <span>Creates a secure tunnel to your computer</span>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Check className="h-4 w-4 text-green-500" />
-                      <span>Guarded by OAuth and API Key</span>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Check className="h-4 w-4 text-green-500" />
-                      <span>Creates an MCP compliant server</span>
-                    </div>
-                  </div>
+        {/* Footer - Only for Claude Web/Mobile */}
+        {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-web' && (
+          <div className="flex-shrink-0">
+            {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+              <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+                <div className="flex justify-between items-center min-h-[40px]">
+                  <span className="text-sm text-neutral-600 dark:text-neutral-400">
+                    Agent is live and reachable securely by external LLMs.
+                  </span>
+                  <button
+                    onClick={handleDisable}
+                    className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+                    disabled={currentStep === 'disabling'}
+                  >
+                    {currentStep === 'disabling' ? 'Unpublishing...' : 'Unpublish'}
+                  </button>
                 </div>
-              )}
-
-              {currentStep === 'setting-up' && (
-                <div className="space-y-6">
-                  <div className="text-center">
-                    <div className="mx-auto w-16 h-16 bg-blue-100 dark:bg-blue-900/20 rounded-full flex items-center justify-center mb-4">
-                      <Loader2 className="h-8 w-8 text-blue-600 dark:text-blue-400 animate-spin" />
-                    </div>
-                    <h4 className="font-medium text-neutral-900 dark:text-neutral-100 mb-2">Publishing agent</h4>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                      {(!subscription.tier || subscription.tier === 'free') && pollingTempUrl
-                        ? 'Generating temporary endpoint...'
-                        : 'This may take a few moments...'
-                      }
-                    </p>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-neutral-600 dark:text-neutral-400">Progress</span>
-                      <span className="text-neutral-900 dark:text-neutral-100">{progress}%</span>
-                    </div>
-                    <div className="w-full bg-neutral-200 dark:bg-neutral-700 rounded-full h-2">
-                      <div
-                        className="bg-blue-600 dark:bg-blue-500 h-2 rounded-full transition-all duration-500"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    {statusMessage && (
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400 text-center">{statusMessage}</p>
-                    )}
-                  </div>
+              </div>
+            ) : (
+              <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+                <div className="flex justify-end min-h-[40px] items-center">
+                  <GradientButton
+                    onClick={handleEnableRemote}
+                    disabled={domainStatus === 'running'}
+                    variant="primary"
+                    className="shine-button"
+                    size="md"
+                  >
+                    {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
+                  </GradientButton>
                 </div>
-              )}
+              </div>
+            )}
+          </div>
+        )}
 
-              {currentStep === 'success' && (
-                <>
-                  {(remoteAccessResult || tunnelUrl || !subscription.tier || subscription.tier === 'free') && (
-                    <div className="space-y-0">
-                      {/* Company Tabs */}
-                      <FlexibleTabs
-                        tabs={[
-                          {
-                            id: 'anthropic',
-                            name: 'Anthropic',
-                            icon: <img src="/anthropic.png" alt="Anthropic" className="w-5 h-5 rounded" />,
-                          },
-                          {
-                            id: 'openai',
-                            name: 'OpenAI',
-                            icon: <img src="/chat-gpt.png" alt="OpenAI" className="w-5 h-5 rounded" />,
-                          },
-                        ]}
-                        activeTab={activeCompanyTab}
-                        onTabChange={tabId => setActiveCompanyTab(tabId as CompanyTab)}
-                        variant="pills"
-                      />
-
-                      {/* Content based on company + implementation */}
-                      <div className="p-4 space-y-4">
-                        {/* Implementation Pills */}
-                        <div className="flex gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap">
-                          <button
-                            onClick={() => setActiveImplementation('website')}
-                            className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex-shrink-0 whitespace-nowrap ${
-                              activeImplementation === 'website'
-                                ? 'bg-blue-100 text-blue-700'
-                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                            }`}
-                          >
-                            <Globe className="h-3 w-3" />
-                            Website
-                          </button>
-                          <button
-                            onClick={() => setActiveImplementation('sdk')}
-                            className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors flex-shrink-0 whitespace-nowrap ${
-                              activeImplementation === 'sdk'
-                                ? 'bg-blue-100 text-blue-700'
-                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                            }`}
-                          >
-                            <Code className="h-3 w-3" />
-                            SDK
-                          </button>
-                        </div>
-                        {(() => {
-                          let displayUrl: string | null = null;
-                          let isTemporary = false;
-
-                          if (!subscription.tier || subscription.tier === 'free') {
-                            if (tunnelUrl) {
-                              displayUrl = `https://${tunnelUrl}`;
-                              isTemporary = true;
-                            }
-                          } else {
-                            if (remoteAccessResult?.domain) {
-                              displayUrl = `https://${remoteAccessResult.domain}`;
-                              isTemporary = false;
-                            }
-                            else if (remoteAccessDomain && remoteAccessDomain.includes('.aglit.ai')) {
-                              displayUrl = `https://${remoteAccessDomain}`;
-                              isTemporary = false;
-                            }
-                            else if (tunnelUrl) {
-                              displayUrl = `https://${tunnelUrl}`;
-                              isTemporary = true;
-                            }
-                          }
-
-                          const tabProps = {
-                            agent,
-                            displayUrl,
-                            isTemporary,
-                            activeImplementation,
-                            subscription,
-                            remoteAccessResult,
-                            remoteAccessDomain,
-                            tunnelUrl,
-                            copyToClipboard,
-                            truncateUrl,
-                          };
-
-                          return (
-                            <>
-                              {activeCompanyTab === 'anthropic' && <AnthropicTab {...tabProps} />}
-                              {activeCompanyTab === 'openai' && <OpenAITab {...tabProps} />}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  )}
-
-                  {isOnline && (
-                    <div className="px-6 pb-6">
-                      <div className="p-3 bg-green-50 rounded-lg">
-                        <div className="flex items-center space-x-2">
-                          <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
-                          <span className="text-sm font-medium text-green-800">Agent is online</span>
-                        </div>
-                        {lastHeartbeat && (
-                          <p className="text-xs text-green-600 mt-1">
-                            Last seen: {new Date(lastHeartbeat).toLocaleTimeString()}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {currentStep === 'disabling' && (
-                <div className="space-y-6">
-                  <div className="text-center">
-                    <div className="mx-auto w-16 h-16 bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center mb-4">
-                      <Loader2 className="h-8 w-8 text-red-600 dark:text-red-400 animate-spin" />
-                    </div>
-                    <h4 className="font-medium text-neutral-900 dark:text-neutral-100 mb-2">Unpublishing agent</h4>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">Taking your agent offline...</p>
-                  </div>
-                </div>
-              )}
-
-              {currentStep === 'error' && (
-                <div className="space-y-4">
-                  <div className="text-center">
-                    <div className="mx-auto w-16 h-16 bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center mb-4">
-                      <AlertCircle className="h-8 w-8 text-red-600 dark:text-red-400" />
-                    </div>
-                    <h4 className="font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-                      {error?.includes('Rate limited') ? 'Rate limited' : 'Setup failed'}
-                    </h4>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-                      {error?.includes('Rate limited')
-                        ? 'Too many requests have been made recently. Please wait before trying again to avoid overloading the verification service.'
-                        : error?.includes('Registration failed')
-                        ? 'The domain registration service is temporarily unavailable. This usually resolves quickly.'
-                        : error?.includes('Tunnel setup failed')
-                        ? 'Your agent was published successfully, but the tunnel connection failed. You can try refreshing or the tunnel may reconnect automatically.'
-                        : error || 'An unexpected error occurred while setting up remote access.'
-                      }
-                    </p>
-                    {error?.includes('Rate limited') && (
-                      <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3 mb-4">
-                        <p className="text-xs text-blue-700 dark:text-blue-300">
-                          💡 <strong>Tip:</strong> Rate limiting protects the service from overload.
-                          The wait time increases with repeated attempts, so waiting longer before retrying helps.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex space-x-3">
-                    <button
-                      onClick={handleClose}
-                      className="flex-1 px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-md text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <GradientButton
-                      onClick={handleRetry}
-                      variant="light"
-                      className="flex-1 shine-button"
-                      size="md"
-                    >
-                      Try Again
-                    </GradientButton>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </TabContent>
-
-        {/* Footer */}
-        {activeMainTab === 'remote' && currentStep === 'confirm' && (
-          <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-            <div className="flex justify-end">
-              <GradientButton
-                onClick={handleEnableRemote}
-                disabled={domainStatus === 'running'}
-                variant="primary"
-                className="shine-button"
-                size="md"
-              >
-                {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
-              </GradientButton>
+        {/* Custom Footer for Claude Desktop */}
+        {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-desktop' && (
+          <div className="flex-shrink-0">
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+              <div className="flex justify-end min-h-[40px] items-center">
+                <GradientButton
+                  onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
+                  disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
+                  variant="primary"
+                  className="shine-button"
+                  size="md"
+                >
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Configuring...'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Configured'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
+                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Configure'}
+                </GradientButton>
+              </div>
             </div>
           </div>
         )}
-        {activeMainTab === 'remote' && currentStep === 'success' && (
-          <div className="p-6 border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
-            <div className="flex justify-end">
-              <button
-                onClick={handleDisable}
-                className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
-              >
-                Unpublish
-              </button>
+
+        {/* Custom Footer for Claude Code */}
+        {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-code' && (
+          <div className="flex-shrink-0">
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+              <div className="flex justify-end min-h-[40px] items-center">
+                <GradientButton
+                  onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
+                  variant="primary"
+                  className="shine-button"
+                  size="md"
+                >
+                  Configure
+                </GradientButton>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Footer for ChatGPT */}
+        {activeCompanyTab === 'openai' && activeOpenAIProvider === 'chatgpt' && (
+          <div className="flex-shrink-0">
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+              <div className="flex justify-end min-h-[40px] items-center">
+                <GradientButton
+                  onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
+                  disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
+                  variant="primary"
+                  className="shine-button"
+                  size="md"
+                >
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Generating...'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Generated'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Generate Instructions'}
+                </GradientButton>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Footer for Codex */}
+        {activeCompanyTab === 'openai' && activeOpenAIProvider === 'codex' && (
+          <div className="flex-shrink-0">
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+              <div className="flex justify-end min-h-[40px] items-center">
+                <GradientButton
+                  onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
+                  disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
+                  variant="primary"
+                  className="shine-button"
+                  size="md"
+                >
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Configuring...'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Configured'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Configure'}
+                </GradientButton>
+              </div>
             </div>
           </div>
         )}

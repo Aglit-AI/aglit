@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Globe, Settings, Shield, Sparkles, Terminal, Upload, Users, Wrench } from 'lucide-react';
+import { Clock, Copy, Globe, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared/types/agent-types';
 import { AgentPublishModal } from '../../components/agents/AgentPublishModal';
@@ -390,11 +390,33 @@ export function AgentsPage() {
     disableClaudeDesktop,
   } = useClaudeDesktop();
 
-  // Check status when Publish modal opens or company/product changes
+  // Throttle status checks to once per minute per agent/product combination
+  const lastStatusCheckRef = useRef<Record<string, number>>({});
+
+  // Check status when Publish modal opens or company/product changes (throttled)
   useEffect(() => {
     if (showPublishModal && current?.id) {
       const checkCurrentProductStatus = async () => {
         try {
+          const currentProduct = activeCompanyTab === 'anthropic'
+            ? activeProducts.anthropic
+            : activeCompanyTab === 'google'
+            ? activeProducts.google
+            : activeCompanyTab === 'openai'
+            ? activeProducts.openai
+            : activeProducts.xai;
+
+          const statusKey = `${current.id}-${activeCompanyTab}-${currentProduct}`;
+          const now = Date.now();
+          const lastCheck = lastStatusCheckRef.current[statusKey] || 0;
+
+          // Only check if it's been more than 60 seconds since last check
+          if (now - lastCheck < 60000) {
+            return;
+          }
+
+          lastStatusCheckRef.current[statusKey] = now;
+
           if (activeCompanyTab === 'anthropic' && activeProducts.anthropic === 'claude-desktop') {
             await checkClaudeDesktopStatus(current.id);
           } else if (activeCompanyTab === 'google' && activeProducts.google === 'gemini-cli') {
@@ -964,7 +986,7 @@ export function AgentsPage() {
   const actions: ActionConfig[] = current ? [
     {
       id: 'test-publish',
-      label: remoteAccessEnabled ? 'Published' : 'Test & Publish',
+      label: remoteAccessEnabled ? 'Published' : 'Publish',
       variant: remoteAccessEnabled ? 'primary-light' : 'primary',
       size: 'md',
       icon: remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
@@ -993,12 +1015,13 @@ export function AgentsPage() {
       tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined
     },
     {
-      id: 'enhance',
-      label: 'Enhance',
-      variant: 'secondary',
-      onClick: () => setShowEnhanceModal(true),
+      id: 'delete',
+      label: 'Delete',
+      variant: 'destructive',
+      icon: <Trash2 size={16} />,
+      onClick: handleDelete,
       disabled: isAnySaving || current.isDefault,
-      tooltip: current.isDefault ? 'Default agents cannot be enhanced' : undefined
+      tooltip: current.isDefault ? 'Default agents cannot be deleted' : undefined
     }
   ] : [];
 

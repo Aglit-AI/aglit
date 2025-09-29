@@ -6,8 +6,6 @@ import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, List
 import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
 import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
-import { InputSchemaEditorTab } from '../../components/tools/tabs/InputSchemaEditorTab';
-import { OutputSchemaEditorTab } from '../../components/tools/tabs/OutputSchemaEditorTab';
 import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
 import { SetupTab } from '../../components/tools/tabs/SetupTab';
 import { VersionsTab } from '../../components/tools/tabs/VersionsTab';
@@ -581,6 +579,14 @@ export function ToolsPage() {
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool ? [
     {
+      id: 'play',
+      label: isTesting ? 'Testing...' : 'Play',
+      variant: 'primary',
+      icon: <Play size={16} />,
+      loading: isTesting,
+      onClick: () => handleTestTool(selectedTool.id)
+    },
+    {
       id: 'enhance',
       label: 'Enhance',
       variant: 'secondary',
@@ -595,14 +601,6 @@ export function ToolsPage() {
 
   const leftFooterActions: FooterAction[] = selectedTool ? [
     {
-      id: 'play',
-      label: isTesting ? 'Testing...' : 'Play',
-      variant: 'primary',
-      icon: <Play size={16} />,
-      loading: isTesting,
-      onClick: () => handleTestTool(selectedTool.id)
-    },
-    {
       id: 'revert',
       label: 'Revert',
       variant: 'secondary',
@@ -610,10 +608,11 @@ export function ToolsPage() {
       disabled: !hasAnyUnsavedChanges || isAnySaving
     },
     {
-      id: 'enhance',
-      label: 'Enhance',
-      variant: 'secondary',
-      onClick: () => setShowEnhanceModal(true),
+      id: 'delete',
+      label: 'Delete',
+      variant: 'destructive',
+      icon: <Trash2 size={16} />,
+      onClick: handleDelete,
       disabled: selectedTool.isDefault || isAnySaving
     }
   ] : [];
@@ -632,7 +631,7 @@ export function ToolsPage() {
   // Tab wrapper components (like AgentsPage)
   const DetailsTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
     <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-      <div className="max-w-2xl mx-auto py-8 px-8 space-y-8">
+      <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
         {/* Tool Name */}
         <div className="mb-6">
           <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Tool Name</h4>
@@ -705,12 +704,20 @@ export function ToolsPage() {
   ), []);
 
   const InputTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <InputParametersTab tool={item} />
-  ), []);
+    <InputParametersTab
+      tool={item}
+      formState={formState}
+      onFormChange={handleFieldChange}
+    />
+  ), [formState, handleFieldChange]);
 
   const OutputTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <OutputStructureTab tool={item} />
-  ), []);
+    <OutputStructureTab
+      tool={item}
+      formState={formState}
+      onFormChange={handleFieldChange}
+    />
+  ), [formState, handleFieldChange]);
 
   const SetupTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
     <SetupTab tool={item} />
@@ -720,19 +727,6 @@ export function ToolsPage() {
     <VersionsTab tool={item} />
   ), []);
 
-  const InputSchemaEditorTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <InputSchemaEditorTab
-      formState={formState}
-      onFormChange={handleFieldChange}
-    />
-  ), [formState, handleFieldChange]);
-
-  const OutputSchemaEditorTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
-    <OutputSchemaEditorTab
-      formState={formState}
-      onFormChange={handleFieldChange}
-    />
-  ), [formState, handleFieldChange]);
 
   // Tab configuration for detail panel (like AgentsPage)
   const tabs: TabConfig[] = useMemo(() => {
@@ -753,34 +747,6 @@ export function ToolsPage() {
       }
     ];
 
-    // Add versions tab for custom tools
-    if (selectedTool.isCustom) {
-      tabs.push({
-        id: 'versions',
-        label: 'Versions',
-        icon: <History size={16} />,
-        component: VersionsTabWrapper
-      });
-    }
-
-    // Add schema editor tabs for custom tools only (before implementation)
-    if (selectedTool.isCustom && formState) {
-      tabs.push(
-        {
-          id: 'input-editor',
-          label: 'Edit Input Schema',
-          icon: <Edit size={16} />,
-          component: InputSchemaEditorTabWrapper
-        },
-        {
-          id: 'output-editor',
-          label: 'Edit Output Schema',
-          icon: <Edit size={16} />,
-          component: OutputSchemaEditorTabWrapper
-        }
-      );
-    }
-
     // Add remaining tabs
     tabs.push(
       {
@@ -800,11 +766,18 @@ export function ToolsPage() {
         label: 'Output',
         icon: <SlidersHorizontal size={16} />,
         component: OutputTabWrapper
+      },
+      // Versions tab for all tools (moved to far right)
+      {
+        id: 'versions',
+        label: 'Versions',
+        icon: <History size={16} />,
+        component: VersionsTabWrapper
       }
     );
 
     return tabs;
-  }, [selectedTool, formState, DetailsTabWrapper, SetupTabWrapper, VersionsTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper, InputSchemaEditorTabWrapper, OutputSchemaEditorTabWrapper]);
+  }, [selectedTool, formState, DetailsTabWrapper, SetupTabWrapper, VersionsTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper]);
 
   // Custom list item renderer - Memoized for performance
   const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {

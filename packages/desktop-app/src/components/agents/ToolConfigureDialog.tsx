@@ -65,15 +65,15 @@ export function ToolConfigureDialog({
     const inputSchema = tool?.inputSchema;
     const fixedInputs = localToolContext.fixedInputs || {};
 
-    if (!inputSchema || !inputSchema.properties) {
+    if (!inputSchema || !inputSchema.properties || Object.keys(inputSchema.properties).length === 0) {
       return (
         <div className="text-center py-6">
           <Lock className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
           <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            No Input Schema Available
+            No Parameters Available
           </h3>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            This tool doesn't have an input schema defined, so fixed inputs cannot be configured.
+            This tool doesn't have any configurable input parameters, so fixed inputs cannot be set.
           </p>
         </div>
       );
