@@ -19,7 +19,7 @@ export function DetailHeader({
   children
 }: DetailHeaderProps) {
   return (
-    <div className="px-4 sm:px-6 pt-6 pb-4">
+    <div className="px-12 sm:px-16 lg:px-20 pt-6 pb-4">
       <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Header content - flexible, allows content to expand naturally */}
         <div className="flex-1 min-w-0">

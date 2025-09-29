@@ -6,13 +6,50 @@ import { AppleTool } from './types';
 import { SendMessageTool } from './tools/send-message';
 import { MakeCallTool } from './tools/make-call';
 import { ExecuteAppleScriptTool } from './tools/execute-applescript';
-import { ContactsTool } from './tools/contacts';
 import { MailTool } from './tools/mail';
-import { NotesTool } from './tools/notes';
-import { RemindersTool } from './tools/reminders';
 import { CalendarTool } from './tools/calendar';
 import { PhotosTool } from './tools/photos';
-import { MapsTool } from './tools/maps';
+
+// Modular Contacts Tools
+import { SearchContactsTool } from './tools/search-contacts';
+import { CreateContactTool } from './tools/create-contact';
+import { GetContactDetailsTool } from './tools/get-contact-details';
+import { ListContactsTool } from './tools/list-contacts';
+
+// Modular Maps Tools
+import { SearchMapsTool } from './tools/search-maps';
+import { GetDirectionsTool } from './tools/get-directions';
+import { OpenLocationTool } from './tools/open-location';
+import { SearchNearbyTool } from './tools/search-nearby';
+
+// Modular Notes Tools
+import { ListNotesTool } from './tools/list-notes';
+import { ReadNoteTool } from './tools/read-note';
+import { CreateNoteTool } from './tools/create-note';
+import { SearchNotesTool } from './tools/search-notes';
+import { UpdateNoteTool } from './tools/update-note';
+import { DeleteNoteTool } from './tools/delete-note';
+import { ListNoteFoldersTool } from './tools/list-note-folders';
+
+// Modular Reminders Tools
+import { CreateReminderTool } from './tools/create-reminder';
+import { ListRemindersTool } from './tools/list-reminders';
+import { SearchRemindersTool } from './tools/search-reminders';
+import { CompleteReminderTool } from './tools/complete-reminder';
+import { DeleteReminderTool } from './tools/delete-reminder';
+import { ListReminderListsTool } from './tools/list-reminder-lists';
+import { CreateReminderListTool } from './tools/create-reminder-list';
+
+// Modular Calendar Tools
+import { CreateCalendarEventTool } from './tools/create-calendar-event';
+import { ListCalendarEventsTool } from './tools/list-calendar-events';
+import { SearchCalendarEventsTool } from './tools/search-calendar-events';
+import { DeleteCalendarEventTool } from './tools/delete-calendar-event';
+import { ListCalendarsTool } from './tools/list-calendars';
+
+// Modular Mail Tools
+import { SendEmailTool } from './tools/send-email';
+
 import { ERROR_MESSAGES, REQUIRED_PERMISSIONS } from './constants';
 
 @injectable()
@@ -27,13 +64,41 @@ export class AppleProvider implements ToolProvider {
       SendMessageTool,
       MakeCallTool,
       ExecuteAppleScriptTool,
-      ContactsTool,
-      MailTool,
-      NotesTool,
-      RemindersTool,
-      CalendarTool,
       PhotosTool,
-      MapsTool
+      // Modular Maps Tools - HIDDEN FOR NOW
+      // SearchMapsTool,
+      // GetDirectionsTool,
+      // OpenLocationTool,
+      // SearchNearbyTool,
+      // Modular Contacts Tools
+      SearchContactsTool,
+      CreateContactTool,
+      GetContactDetailsTool,
+      ListContactsTool,
+      // Modular Notes Tools
+      ListNotesTool,
+      ReadNoteTool,
+      CreateNoteTool,
+      SearchNotesTool,
+      UpdateNoteTool,
+      DeleteNoteTool,
+      ListNoteFoldersTool,
+      // Modular Reminders Tools
+      CreateReminderTool,
+      ListRemindersTool,
+      SearchRemindersTool,
+      CompleteReminderTool,
+      DeleteReminderTool,
+      ListReminderListsTool,
+      CreateReminderListTool,
+      // Modular Calendar Tools
+      CreateCalendarEventTool,
+      ListCalendarEventsTool,
+      SearchCalendarEventsTool,
+      DeleteCalendarEventTool,
+      ListCalendarsTool,
+      // Modular Mail Tools
+      SendEmailTool
     ]);
 
     console.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);

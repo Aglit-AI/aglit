@@ -101,12 +101,22 @@ export class UserToolsService {
       };
 
       if (tool.requiresAuth) {
-        const oauthProviderId = this.toolRegistry.getOAuthProviderIdForTool(tool.id);
-        const connection = oauthProviderId ? this.oauthManager.getConnection(userId, oauthProviderId) : null;
-        if (connection) {
+        // Check if this is a 3rd-party MCP tool (has providerId that's not a built-in provider)
+        const is3PMCPTool = tool.providerId && !this.toolRegistry.getProviders().some(p => p.name === tool.providerId);
+
+        if (is3PMCPTool) {
+          // For MCP tools, they're already filtered by getAllProviderTools() based on connection status
+          // If we got them, they're available
           availableTools.push(serializableTool);
         } else {
-          unavailableTools.push({ ...serializableTool, reason: 'Authentication required' });
+          // For built-in tools, check ToolRegistry OAuth
+          const oauthProviderId = this.toolRegistry.getOAuthProviderIdForTool(tool.id);
+          const connection = oauthProviderId ? this.oauthManager.getConnection(userId, oauthProviderId) : null;
+          if (connection) {
+            availableTools.push(serializableTool);
+          } else {
+            unavailableTools.push({ ...serializableTool, reason: 'Authentication required' });
+          }
         }
       } else {
         availableTools.push(serializableTool);

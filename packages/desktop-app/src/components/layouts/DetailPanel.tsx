@@ -10,7 +10,7 @@ interface TabNavigationProps {
 
 function TabNavigation({ tabs, activeTab, onTabChange }: TabNavigationProps) {
   return (
-    <div className="px-6 border-b border-neutral-200/60 dark:border-neutral-800/60">
+    <div className="px-12 sm:px-16 lg:px-20 border-b border-neutral-200/60 dark:border-neutral-800/60">
       <div className="flex space-x-8">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
@@ -115,7 +115,7 @@ export function DetailPanel<T>({
       )}
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 px-4 sm:px-6 lg:px-8">
+      <div className="flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 px-12 sm:px-16 lg:px-20">
         {TabComponent ? (
           <TabComponent key={activeTab} item={item} {...(activeTabConfig?.additionalProps || {})} />
         ) : (

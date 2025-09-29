@@ -79,13 +79,16 @@ export class ToolRegistry {
   private oauthManager?: OAuthManager;
   private chatService?: ChatService;
   private agentManagementService?: any;
+  private toolsProviderService?: any; // ToolsProviderService for MCP tool execution
 
   constructor(
     @inject('OAuthManager') oauthManager?: OAuthManager,
-    @inject('ChatService') chatService?: ChatService
+    @inject('ChatService') chatService?: ChatService,
+    @inject('ToolsProviderService') toolsProviderService?: any
   ) {
     this.oauthManager = oauthManager;
     this.chatService = chatService;
+    this.toolsProviderService = toolsProviderService;
 
     console.log('🔧 ToolRegistry initialized with DI');
   }
@@ -337,6 +340,22 @@ export class ToolRegistry {
   async executeTool(params: ToolExecutionParams): Promise<CallToolResult> {
     const tool = this.getTool(params.name);
     if (!tool) {
+      // Check if this is an MCP tool
+      if (this.toolsProviderService) {
+        try {
+          const mcpTools = await this.toolsProviderService.getAllProviderTools();
+          const mcpTool = mcpTools.find((t: any) => t.id === params.name || t.name === params.name);
+
+          if (mcpTool) {
+            // Execute MCP tool via ToolsProviderService
+            console.log(`🔧 [ToolRegistry] Routing ${params.name} to MCP provider: ${mcpTool.providerId}`);
+            return await this.toolsProviderService.executeProviderTool(mcpTool.providerId, params.name, params.arguments);
+          }
+        } catch (mcpError) {
+          console.error(`❌ [ToolRegistry] MCP tool lookup error:`, mcpError);
+        }
+      }
+
       return {
         content: [{ type: 'text', text: `Tool '${params.name}' not found`, mimeType: 'text/markdown' }],
         isError: true

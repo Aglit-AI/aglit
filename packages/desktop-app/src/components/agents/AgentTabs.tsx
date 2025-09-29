@@ -110,7 +110,7 @@ export function AgentTabs({
       <TabContent className="flex-1 min-h-0 flex flex-col">
         {activeTab === 'details' && (
           <div className="flex-1 min-h-0 flex flex-col">
-            <div className="flex-1 min-h-0 px-8 pt-8 pb-0 space-y-8">
+            <div className="flex-1 min-h-0 px-16 sm:px-20 lg:px-24 pt-8 pb-0 space-y-8">
               <div className="max-w-4xl">
                 <div className="mb-6">
                   <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
@@ -266,7 +266,7 @@ export function AgentTabs({
               </div>
             ) : (
               <>
-                <div className="flex-1 min-h-0 px-8 pt-8 pb-0">
+                <div className="flex-1 min-h-0 px-12 sm:px-16 lg:px-20 pt-8 pb-0">
                   <AgentToolSelection
                     tools={allTools}
                     selectedTools={selectedTools}

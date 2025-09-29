@@ -37,7 +37,7 @@ export function PageFooter({ leftActions = [], rightActions = [], className = ''
   };
 
   return (
-    <div className={`px-6 flex items-center ${className}`}>
+    <div className={`px-12 sm:px-16 lg:px-20 flex items-center ${className}`}>
       <div className="flex items-center justify-between w-full">
         {/* Left Actions */}
         <div className="flex items-center gap-3">
