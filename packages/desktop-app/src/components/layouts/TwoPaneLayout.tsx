@@ -1,4 +1,3 @@
-import React from 'react';
 import { TwoPaneLayoutProps } from './types';
 
 /**
@@ -6,7 +5,7 @@ import { TwoPaneLayoutProps } from './types';
  */
 export function TwoPaneLayout({
   children,
-  sidebarWidth = 320,
+  sidebarWidth = 260,
   className = ''
 }: TwoPaneLayoutProps) {
   const [sidebar, detailPanel] = children;

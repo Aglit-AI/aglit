@@ -302,7 +302,7 @@ export function Sidebar({
   return (
     <>
       <aside
-        className={`h-full ${collapsed ? 'w-14' : 'w-64'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 sidebar-surface ${className}`}
+        className={`h-full ${collapsed ? 'w-14' : 'w-48'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 sidebar-surface ${className}`}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         {/* Collapse Toggle Button */}
@@ -363,6 +363,7 @@ export function Sidebar({
             <Globe size={14} />
             {!collapsed && 'Browsers'}
           </button>
+          {/* Temporarily hidden - Terminal Page
           <button
             onClick={() => onNavigate?.('terminal')}
             className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('terminal') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
@@ -371,6 +372,7 @@ export function Sidebar({
             <Terminal size={14} />
             {!collapsed && 'Terminals'}
           </button>
+          */}
           {/*
           <button
             onClick={() => onNavigate?.('virtual-machine')}

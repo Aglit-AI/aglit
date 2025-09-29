@@ -1,12 +1,13 @@
 /* eslint-disable max-lines */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Globe, Settings, Shield, Terminal, Upload, Users, Wrench } from 'lucide-react';
+import { Clock, Copy, Globe, Settings, Shield, Sparkles, Terminal, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared/types/agent-types';
-import { EnableLocallyModal } from '../../components/agents/EnableLocallyModal';
+import { AgentPublishModal } from '../../components/agents/AgentPublishModal';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgentTools } from '../../hooks/useAgents';
@@ -27,7 +28,6 @@ import { useAgentUiStore } from '../../stores/agentUiStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
-import { RemoteAccessModal } from './components/tabs/RemoteAccessModal';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
@@ -328,11 +328,8 @@ export function AgentsPage() {
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
-  // Publish modal state
+  // Consolidated Publish modal state
   const [showPublishModal, setShowPublishModal] = useState(false);
-
-  // Local Test modal state
-  const [showEnableLocallyModal, setShowEnableLocallyModal] = useState(false);
   const [activeCompanyTab, setActiveCompanyTab] = useState<
     'anthropic' | 'openai' | 'google' | 'xai'
   >('anthropic');
@@ -359,11 +356,7 @@ export function AgentsPage() {
         setCurrentAgent(agentId);
       }
 
-      if (action === 'enableLocally') {
-        setShowEnableLocallyModal(true);
-      }
-
-      if (action === 'enableRemotely') {
+      if (action === 'enableLocally' || action === 'enableRemotely') {
         setShowPublishModal(true);
       }
     }
@@ -374,7 +367,6 @@ export function AgentsPage() {
     currentAgentId,
     setCurrentAgent,
     clearPendingAction,
-    setShowEnableLocallyModal,
     setShowPublishModal,
   ]);
 
@@ -398,9 +390,9 @@ export function AgentsPage() {
     disableClaudeDesktop,
   } = useClaudeDesktop();
 
-  // Check status when Local Test modal opens or company/product changes
+  // Check status when Publish modal opens or company/product changes
   useEffect(() => {
-    if (showEnableLocallyModal && current?.id) {
+    if (showPublishModal && current?.id) {
       const checkCurrentProductStatus = async () => {
         try {
           if (activeCompanyTab === 'anthropic' && activeProducts.anthropic === 'claude-desktop') {
@@ -425,7 +417,7 @@ export function AgentsPage() {
       return () => clearTimeout(timeoutId);
     }
   }, [
-    showEnableLocallyModal,
+    showPublishModal,
     current?.id,
     activeCompanyTab,
     activeProducts,
@@ -437,10 +429,12 @@ export function AgentsPage() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [editingName, setEditingName] = useState('');
   const [toolTestModalState, setToolTestModalState] = useState<{ isOpen: boolean; tool?: any }>({ isOpen: false });
-  const [remoteAccessModalOpen, setRemoteAccessModalOpen] = useState(false);
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
+
+  // Enhance Modal state
+  const [showEnhanceModal, setShowEnhanceModal] = useState(false);
 
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -969,18 +963,20 @@ export function AgentsPage() {
   // Actions for detail panel
   const actions: ActionConfig[] = current ? [
     {
-      id: 'enable-locally',
-      label: 'Test Locally',
-      variant: 'secondary',
-      onClick: () => setShowEnableLocallyModal(true)
-    },
-    {
-      id: 'publish',
-      label: remoteAccessEnabled ? 'Published' : 'Publish',
+      id: 'test-publish',
+      label: remoteAccessEnabled ? 'Published' : 'Test & Publish',
       variant: remoteAccessEnabled ? 'primary-light' : 'primary',
       size: 'md',
       icon: remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
-      onClick: () => setRemoteAccessModalOpen(true)
+      onClick: () => setShowPublishModal(true)
+    },
+    {
+      id: 'enhance',
+      label: 'Enhance',
+      variant: 'secondary',
+      icon: <Sparkles size={16} />,
+      onClick: () => setShowEnhanceModal(true),
+      disabled: current.isDefault
     }
   ] : [];
 
@@ -997,12 +993,12 @@ export function AgentsPage() {
       tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined
     },
     {
-      id: 'delete',
-      label: 'Delete',
-      variant: 'danger',
-      onClick: handleDelete,
+      id: 'enhance',
+      label: 'Enhance',
+      variant: 'secondary',
+      onClick: () => setShowEnhanceModal(true),
       disabled: isAnySaving || current.isDefault,
-      tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined
+      tooltip: current.isDefault ? 'Default agents cannot be enhanced' : undefined
     }
   ] : [];
 
@@ -1277,20 +1273,20 @@ export function AgentsPage() {
         </div>
       </TwoPaneLayout>
 
-      {/* Enable Locally Modal */}
-      <EnableLocallyModal
-        isOpen={showEnableLocallyModal}
-        onClose={() => setShowEnableLocallyModal(false)}
-        onEnableForClaude={() => enableForClaude()}
-        agent={current}
-      />
-
-      {/* Remote Access Modal */}
-      <RemoteAccessModal
-        isOpen={remoteAccessModalOpen}
-        onClose={() => setRemoteAccessModalOpen(false)}
-        agent={current}
-      />
+      {/* Agent Publish Modal (Test & Publish) */}
+      {current && (
+        <AgentPublishModal
+          isOpen={showPublishModal}
+          onClose={() => setShowPublishModal(false)}
+          agent={current}
+          onSuccess={() => {
+            // Refresh agent status when remote access is enabled
+            if (current.id) {
+              useAgentStatusStore.getState().refreshAgent(current.id);
+            }
+          }}
+        />
+      )}
 
       {/* Clone Agent Modal */}
       {showCloneModal && (
@@ -1339,6 +1335,17 @@ export function AgentsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Enhance Modal */}
+      {current && (
+        <EnhanceModal
+          isOpen={showEnhanceModal}
+          onClose={() => setShowEnhanceModal(false)}
+          itemType="agent"
+          itemId={current.id}
+          itemName={current.name}
+        />
       )}
     </div>
   );

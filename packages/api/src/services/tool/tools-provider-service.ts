@@ -53,6 +53,7 @@ export interface MCPProviderStatus {
 export class ToolsProviderService {
   private providers: Map<string, MCPServerConfig> = new Map();
   private storageKey = 'mcp-providers';
+  private pendingOAuthCallbacks?: Map<string, { resolve: Function; reject: Function }>;
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -359,11 +360,28 @@ export class ToolsProviderService {
 
       console.log(`✅ [ToolsProviderService] OAuth callback processed for ${providerId}`);
 
+      // Resolve any pending OAuth promises (for MCP SDK integration)
+      if (this.pendingOAuthCallbacks?.has(providerId)) {
+        const { resolve } = this.pendingOAuthCallbacks.get(providerId)!;
+        this.pendingOAuthCallbacks.delete(providerId);
+        resolve();
+        console.log(`✅ [ToolsProviderService] Resolved pending OAuth promise for ${providerId}`);
+      }
+
       // Try to connect and discover tools
       await this.connectAndDiscoverTools(providerId);
 
     } catch (error) {
       console.error(`❌ [ToolsProviderService] OAuth callback processing failed for ${providerId}:`, error);
+
+      // Reject any pending OAuth promises (for MCP SDK integration)
+      if (this.pendingOAuthCallbacks?.has(providerId)) {
+        const { reject } = this.pendingOAuthCallbacks.get(providerId)!;
+        this.pendingOAuthCallbacks.delete(providerId);
+        reject(error);
+        console.log(`❌ [ToolsProviderService] Rejected pending OAuth promise for ${providerId}`);
+      }
+
       authenticatingProvider.status = 'error';
       authenticatingProvider.errorMessage = `OAuth callback failed: ${error instanceof Error ? error.message : 'Unknown error'}`;
       await this.saveProviders();
@@ -715,50 +733,103 @@ export class ToolsProviderService {
         }
       }
 
-      // No existing tokens or they failed, start new OAuth flow
-      console.log(`🔄 [ToolsProviderService] Starting new OAuth flow for ${providerId}`);
+      // No existing tokens or they failed, start new MCP OAuth flow using use-mcp library
+      console.log(`🔄 [ToolsProviderService] Starting use-mcp OAuth flow for ${providerId}`);
       provider.status = 'authenticating';
       provider.requiresAuth = true;
       provider.authType = 'oauth';
-      provider.errorMessage = `Initiating OAuth flow...`;
+      provider.errorMessage = `Starting OAuth with use-mcp library...`;
       await this.saveProviders();
 
-      // Discover OAuth configuration from the MCP server
-      console.log(`🔍 [ToolsProviderService] Discovering OAuth configuration for ${providerId}`);
-      const oauthConfig = await this.discoverMCPOAuthConfig(provider.url);
+      try {
+        // Create OAuth provider for MCP server
+        const oauthProvider = await this.createElectronOAuthProvider(providerId, provider.url);
 
-      if (!oauthConfig) {
-        throw new Error(`Failed to discover OAuth configuration for ${provider.url}`);
+        // Since use-mcp is browser-oriented, implement our own OAuth flow following MCP patterns
+        // but adapted for Node.js/Electron environment
+
+        try {
+          // Check if we already have tokens
+          const existingTokens = await oauthProvider.tokens();
+          if (existingTokens) {
+            console.log(`✅ [ToolsProviderService] Found existing tokens for ${providerId}, skipping OAuth`);
+            provider.status = 'connected';
+            provider.errorMessage = undefined;
+            await this.saveProviders();
+            await this.connectAndDiscoverTools(providerId);
+            return;
+          }
+
+          // Start OAuth flow using our Electron-compatible implementation
+          console.log(`🌐 [ToolsProviderService] Starting OAuth flow for ${providerId}`);
+
+          // Discover OAuth configuration from the MCP server
+          const oauthConfig = await this.discoverMCPOAuthConfig(provider.url);
+          if (!oauthConfig) {
+            throw new Error('No OAuth configuration found for MCP server');
+          }
+
+          console.log(`🔍 [ToolsProviderService] Discovered OAuth config for ${providerId}`);
+
+          // Store OAuth config on provider for token exchange
+          provider.authConfig = {
+            authUrl: oauthConfig.authUrl,
+            tokenUrl: oauthConfig.tokenUrl,
+            clientId: oauthConfig.clientId,
+            clientSecret: oauthConfig.clientSecret,
+            scopes: oauthConfig.scopes
+          };
+
+          // Generate PKCE parameters
+          const codeVerifier = this.generateCodeVerifier();
+          const codeChallenge = await this.generateCodeChallenge(codeVerifier);
+          const state = `${providerId}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
+          // Store PKCE parameters and state for callback
+          await this.storageManager.put(`mcp-oauth/${providerId}`, 'code-verifier', codeVerifier);
+          await this.storageManager.put('oauth-states', state, {
+            providerId: providerId,
+            timestamp: Date.now(),
+            expiresAt: Date.now() + 600000 // 10 minutes
+          });
+
+          // Build authorization URL
+          const authUrlParams = new URLSearchParams({
+            client_id: oauthConfig.clientId,
+            response_type: 'code',
+            redirect_uri: oauthProvider.redirectUrl.toString(),
+            state: state,
+            code_challenge: codeChallenge,
+            code_challenge_method: 'S256',
+            scope: oauthConfig.scopes.join(' ')
+          });
+
+          const authUrl = `${oauthConfig.authUrl}?${authUrlParams.toString()}`;
+          console.log(`🌐 [ToolsProviderService] Opening OAuth URL: ${authUrl}`);
+
+          // Open the URL in external browser (this will handle the OAuth flow)
+          await oauthProvider.redirectToAuthorization(new URL(authUrl));
+
+          console.log(`🔄 [ToolsProviderService] OAuth flow initiated for ${providerId}, waiting for callback...`);
+
+        } catch (oauthError) {
+          console.error(`❌ [ToolsProviderService] OAuth flow error for ${providerId}:`, oauthError);
+          throw oauthError;
+        }
+
+        // OAuth completed successfully
+        console.log(`✅ [ToolsProviderService] use-mcp OAuth completed for ${providerId}`);
+        provider.status = 'connected';
+        provider.errorMessage = undefined;
+        await this.saveProviders();
+
+        // Try to connect and discover tools
+        await this.connectAndDiscoverTools(providerId);
+
+      } catch (authError) {
+        console.error(`❌ [ToolsProviderService] use-mcp OAuth failed for ${providerId}:`, authError);
+        throw authError;
       }
-
-      // Store OAuth configuration
-      provider.authConfig = {
-        clientId: oauthConfig.clientId,
-        clientSecret: oauthConfig.clientSecret,
-        authUrl: oauthConfig.authUrl,
-        tokenUrl: oauthConfig.tokenUrl,
-        scopes: oauthConfig.scopes
-      };
-
-      // Generate state parameter for security
-      const state = this.generateRandomString(32);
-      await this.storageManager.put('oauth-states', state, { providerId, timestamp: Date.now() });
-
-      // Build authorization URL
-      const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
-      const authUrl = new URL(oauthConfig.authUrl);
-      authUrl.searchParams.set('client_id', oauthConfig.clientId);
-      authUrl.searchParams.set('redirect_uri', redirectUrl);
-      authUrl.searchParams.set('scope', oauthConfig.scopes.join(' '));
-      authUrl.searchParams.set('state', state);
-      authUrl.searchParams.set('response_type', 'code');
-
-      console.log(`🌐 [ToolsProviderService] Opening OAuth authorization URL for ${providerId}`);
-      const { shell } = require('electron');
-      await shell.openExternal(authUrl.toString());
-
-      provider.errorMessage = `OAuth authentication in progress... Complete the flow in your browser.`;
-      await this.saveProviders();
 
     } catch (authError) {
       console.error(`❌ [ToolsProviderService] OAuth flow failed for ${providerId}:`, authError);
@@ -770,34 +841,11 @@ export class ToolsProviderService {
   }
 
   /**
-   * Create an Electron-compatible OAuth client provider
+   * Create an Electron-compatible OAuth client provider using use-mcp library
    */
   private async createElectronOAuthProvider(providerId: string, serverUrl: string): Promise<OAuthClientProvider> {
-    const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
-
-    try {
-      // Use the BrowserOAuthClientProvider from use-mcp but adapt it for Electron
-      // @ts-ignore - Dynamic import of ES module
-      const { BrowserOAuthClientProvider } = await import('use-mcp');
-      const browserProvider = new BrowserOAuthClientProvider(serverUrl, {
-        clientName: 'Aglit MCP Client',
-        clientUri: 'https://aglit.ai',
-        callbackUrl: redirectUrl,
-        preventAutoAuth: false, // Allow automatic auth flow
-        onPopupWindow: (url: string, features: string, window: Window | null) => {
-          // For Electron, open in external browser instead of popup
-          console.log(`🌐 [ToolsProviderService] Opening OAuth URL in external browser: ${url}`);
-          const { shell } = require('electron');
-          shell.openExternal(url);
-        }
-      });
-
-      return browserProvider;
-    } catch (error) {
-      console.error('❌ [ToolsProviderService] Failed to load BrowserOAuthClientProvider:', error);
-      // Fallback to custom implementation if use-mcp fails to load
-      return this.createFallbackOAuthProvider(providerId, serverUrl);
-    }
+    // Just use the fallback provider which integrates with our storage system
+    return this.createFallbackOAuthProvider(providerId, serverUrl);
   }
 
   /**
@@ -806,6 +854,7 @@ export class ToolsProviderService {
   private createFallbackOAuthProvider(providerId: string, serverUrl: string): OAuthClientProvider {
     const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
     const storageManager = this.storageManager;
+    const self = this; // Capture 'this' reference for use in methods
 
     return {
       get redirectUrl() { return redirectUrl; },
@@ -849,6 +898,21 @@ export class ToolsProviderService {
         console.log(`🌐 [ToolsProviderService] Opening OAuth authorization URL: ${authUrl}`);
         const { shell } = require('electron');
         await shell.openExternal(authUrl.toString());
+
+        // Return a promise that resolves when the OAuth callback is received
+        return new Promise((resolve, reject) => {
+          // Set up a callback handler that will be triggered by handleOAuthCallback
+          self.pendingOAuthCallbacks = self.pendingOAuthCallbacks || new Map();
+          self.pendingOAuthCallbacks.set(providerId, { resolve, reject });
+
+          // Set a timeout in case OAuth never completes
+          setTimeout(() => {
+            if (self.pendingOAuthCallbacks?.has(providerId)) {
+              self.pendingOAuthCallbacks.delete(providerId);
+              reject(new Error('OAuth flow timed out'));
+            }
+          }, 300000); // 5 minute timeout
+        });
       },
 
       async saveCodeVerifier(verifier) {
@@ -1509,4 +1573,26 @@ export class ToolsProviderService {
       return false;
     }
   }
+
+  /**
+   * Generate a PKCE code verifier
+   */
+  private generateCodeVerifier(): string {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+    let result = '';
+    for (let i = 0; i < 128; i++) {
+      result += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return result;
+  }
+
+  /**
+   * Generate a PKCE code challenge from a verifier
+   */
+  private async generateCodeChallenge(verifier: string): Promise<string> {
+    const crypto = require('crypto');
+    const hash = crypto.createHash('sha256').update(verifier).digest();
+    return hash.toString('base64url');
+  }
+
 }

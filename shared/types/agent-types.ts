@@ -54,7 +54,7 @@ export type ToolName =
   | 'search_network_logs'
   | 'get_network_log_details'
   | 'get_accessibility_tree'
-  // New Comprehensive Browser Automation tools
+  // New Comprehensive Browser tools
   | 'get_page_elements'
   | 'input_text'
   | 'scroll_page'

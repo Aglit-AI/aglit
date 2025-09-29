@@ -301,6 +301,47 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
     }
   };
 
+  // Get sessions for a specific terminal profile
+  const getProfileSessionsHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+
+      // Get the profile to ensure it exists
+      const profile = await deps.terminalProfileService.getProfile(profileId);
+      if (!profile) {
+        return res.status(404).json({ error: 'Terminal profile not found' });
+      }
+
+      // Get all sessions from the terminal service
+      const allSessions = deps.terminalService.listSessions();
+
+      // Filter sessions that belong to this profile
+      // Sessions created for profiles have sessionId format: profileId-timestamp-random
+      const profileSessions = allSessions.filter(session =>
+        session.sessionId.startsWith(`${profileId}-`) ||
+        session.agentId === 'terminal-profile'
+      );
+
+      // Transform sessions for the response
+      const sessions = profileSessions.map(session => ({
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        createdAt: session.createdAt,
+        lastActivity: session.lastActivity,
+        isActive: session.isActive,
+        workingDirectory: session.workingDirectory,
+        shell: session.shell,
+        executionMode: session.executionMode,
+        commandHistory: session.commandHistory
+      }));
+
+      res.json({ sessions });
+    } catch (error) {
+      console.error('Get profile sessions error:', error);
+      res.status(500).json({ error: 'Failed to get profile sessions' });
+    }
+  };
+
   // Launch terminal with specific profile
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
@@ -518,6 +559,11 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       path: '/:profileId',
       method: 'DELETE',
       handler: deleteProfileHandler,
+    },
+    {
+      path: '/:profileId/sessions',
+      method: 'GET',
+      handler: getProfileSessionsHandler,
     },
     {
       path: '/:profileId/launch',

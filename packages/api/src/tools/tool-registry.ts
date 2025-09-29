@@ -10,6 +10,7 @@ import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { GoogleProvider } from '../tools/providers/google/google-provider';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
 import { TerminalProvider } from '../tools/providers/terminal/terminal-provider';
+import { UserToolsProvider } from '../tools/providers/user-tools/user-tools-provider';
 
 export interface Tool {
   id: string;
@@ -126,6 +127,7 @@ export class ToolRegistry {
         TerminalProvider,
         AgentBuilderProvider,
         SystemToolsProvider3P,
+        UserToolsProvider,
       ];
 
       // Register each provider with the DI container and tool registry

@@ -1,6 +1,4 @@
 import { Request, Response } from 'express';
-import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import {
@@ -10,7 +8,6 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
-  PathManager,
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
@@ -30,9 +27,22 @@ const DEFAULT_SYSTEM_TOOL_CONTEXT: Record<string, AgentToolContext> = {
 const AGENT_BUILDER: AgentConfig = {
   id: 'agent-builder',
   name: 'Agent Builder',
-  shortDescription: 'Design, test, and validate AI agents with hands-on analysis',
+  shortDescription: 'Design, test, and validate AI agents with specialized tools',
   systemPrompt:
-    'You are an advanced agent builder specialist with active testing capabilities. Your role is to help users design, improve, and validate AI agents through hands-on analysis and testing. You actively test integrations before recommending them. You have full browser automation access to learn from network requests, user interactions, and workflows to create sophisticated automation tools. You should generally prefer inspecting network logs over browser automation. As a rule of thumb, if a user is trying to find a specific detail on the page, search the network logs for keywords.',
+    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents. Your role is to:\n\n' +
+    '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
+    '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
+    '3. **Test Tool Execution**: Use `execute_tool` to test tools and verify they work as expected\n' +
+    '4. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
+    '5. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n\n' +
+    'When helping users build agents, always:\n' +
+    '- Start by understanding their goals and use cases\n' +
+    '- Explore available tools to find the best fit\n' +
+    '- Test tools to ensure they work properly\n' +
+    '- Create clear, focused system prompts\n' +
+    '- Select minimal but sufficient tool sets\n' +
+    '- Validate the agent works as intended\n\n' +
+    'Focus on creating agents that are purpose-built, efficient, and reliable.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -41,58 +51,22 @@ const AGENT_BUILDER: AgentConfig = {
     'get_system_prompt',
     'conversation_complete',
     'prompt_user',
-    // Background monitoring tools
-    'tool_output',
-    'kill_tool_execution',
-    'list_active_tools',
-    // Tool discovery and analysis tools
+    // Agent Builder specific tools
     'list_tool_names',
     'get_tool_details',
-    // Meta tool for active testing
     'execute_tool',
-    // Agent management tools
     'create_agent',
     'update_agent',
-    // Custom tool generation
-    'create_tool',
-    // Comprehensive Browser Automation Tools (superset of Browser Explorer)
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'close_browser_session',
-    'execute_javascript',
-    // Apple/macOS Tools
-    'execute_applescript',
-    'send_message',
-    'make_call',
   ],
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
     prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
-    list_tool_names: { autoExecute: true, customDescription: 'List available tools for agent building' },
-    get_tool_details: { autoExecute: true, customDescription: 'Get detailed tool specifications' },
-    execute_tool: { autoExecute: true, customDescription: 'Execute tools for active testing' },
-    create_agent: { autoExecute: true, customDescription: 'Create new AI agents' },
-    update_agent: { autoExecute: true, customDescription: 'Update existing AI agents' },
-    create_tool: { autoExecute: true, customDescription: 'Create custom tools for agents' },
-    browse_website: { autoExecute: true, customDescription: 'Browse websites for integration research' },
-    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for automation' },
-    click_element: { autoExecute: true, customDescription: 'Click elements for workflow testing' },
-    input_text: { autoExecute: true, customDescription: 'Input text for form automation' },
-    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for content discovery' },
-    extract_page_content: { autoExecute: true, customDescription: 'Extract content for analysis' },
-    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for API discovery' },
-    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions cleanly' },
-    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced automation' },
-    // Apple/macOS tool contexts
-    execute_applescript: { autoExecute: true, customDescription: 'Execute AppleScript for macOS automation and testing' },
-    send_message: { autoExecute: true, customDescription: 'Send messages via Apple Messages for testing' },
-    make_call: { autoExecute: true, customDescription: 'Make phone calls via macOS for testing' },
+    list_tool_names: { autoExecute: true, customDescription: 'Discover available tools for agent building' },
+    get_tool_details: { autoExecute: true, customDescription: 'Get detailed specifications of tools' },
+    execute_tool: { autoExecute: true, customDescription: 'Test tool execution to verify functionality' },
+    create_agent: { autoExecute: true, customDescription: 'Create new AI agents with custom configurations' },
+    update_agent: { autoExecute: true, customDescription: 'Update existing agent configurations and capabilities' },
   },
 }
 
@@ -171,7 +145,7 @@ const BROWSER_EXPLORER: AgentConfig = {
     // Core system tools (automatically injected)
     'get_system_prompt',
     'conversation_complete',
-    // Available Browser Automation Tools
+    // Available Browser Tools
     'open_browser',
     'navigate',
     'click',
@@ -259,6 +233,77 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
 }
 
 // Root agent with dynamic tool access - gets all available tools from ToolRegistry
+const TOOL_BUILDER: AgentConfig = {
+  id: 'tool-builder',
+  name: 'Tool Builder',
+  shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
+  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. You have full access to the browser and terminal. You can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
+  model: 'qwen3:4b-instruct',
+  isDefault: true,
+  tags: ['default'],
+  toolIds: [
+    // Core system tools
+    'get_system_prompt',
+    'conversation_complete',
+    'prompt_user',
+    // Background monitoring tools
+    'tool_output',
+    'kill_tool_execution',
+    'list_active_tools',
+    // User tools service integration
+    'list_user_tools',
+    'get_user_tool',
+    'update_user_tool',
+    // All browser tools for recording and automation
+    'open_browser',
+    'navigate',
+    'click',
+    'type',
+    'close_browser',
+    'execute_javascript',
+    'browser_analyze',
+    'list_tabs',
+    'open_tab',
+    'close_tab',
+    'switch_tab',
+    'start_recording',
+    'stop_recording',
+    // Terminal tools for development and testing
+    'execute_command',
+  ],
+  toolIdToAgentSpecificToolContext: {
+    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for tool building context' },
+    conversation_complete: { autoExecute: true, customDescription: 'Mark tool building sessions as complete' },
+    prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
+    list_user_tools: { autoExecute: true, customDescription: 'List all available user tools for analysis and building' },
+    get_user_tool: { autoExecute: true, customDescription: 'Get detailed information about specific tools' },
+    update_user_tool: { autoExecute: true, customDescription: 'Update and modify existing user tools' },
+    open_browser: { autoExecute: true, customDescription: 'Open browser sessions for workflow recording and testing' },
+    navigate: { autoExecute: true, customDescription: 'Navigate to websites for workflow recording' },
+    click: { autoExecute: true, customDescription: 'Click elements during workflow recording' },
+    type: { autoExecute: true, customDescription: 'Input text during workflow recording' },
+    close_browser: { autoExecute: true, customDescription: 'Close browser sessions after recording' },
+    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced tool development' },
+    browser_analyze: { autoExecute: true, customDescription: 'Analyze browser sessions for tool development insights' },
+    list_tabs: { autoExecute: true, customDescription: 'Manage browser tabs during recording' },
+    open_tab: { autoExecute: true, customDescription: 'Open new browser tabs' },
+    close_tab: { autoExecute: true, customDescription: 'Close browser tabs' },
+    switch_tab: { autoExecute: true, customDescription: 'Switch between browser tabs' },
+    start_recording: { autoExecute: true, customDescription: 'Start recording browser interactions for tool creation' },
+    stop_recording: { autoExecute: true, customDescription: 'Stop recording and save browser interactions' },
+    execute_command: {
+      autoExecute: false,
+      customDescription: 'Execute terminal commands for tool development and testing. IMPORTANT: Always use run_in_background=true for long-running commands.',
+      securitySettings: {
+        timeout: 120000,
+        allowedDirectories: [process.cwd(), process.env.HOME || '~'],
+        preventSystemPackageManagers: true,
+        maxTimeout: 300
+      }
+    },
+  },
+}
+
 const ROOT_AGENT: AgentConfig = {
   id: 'root-agent',
   name: 'Root Agent',
@@ -277,7 +322,7 @@ const ROOT_AGENT: AgentConfig = {
   hidden: true // Hidden from UI - system agent for internal use only
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, ROOT_AGENT];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, TOOL_BUILDER, ROOT_AGENT];
 
 @injectable()
 export class AgentManagementService {

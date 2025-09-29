@@ -27,8 +27,9 @@ export interface TabConfig {
   id: string;
   label: string;
   icon?: React.ReactNode;
-  component: React.ComponentType<{ item: any }>;
+  component: React.ComponentType<{ item: any; [key: string]: any }>;
   badge?: string | number;
+  additionalProps?: Record<string, any>;
 }
 
 // Action configuration for detail panels

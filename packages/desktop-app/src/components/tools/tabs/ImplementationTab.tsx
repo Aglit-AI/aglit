@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 
-import { Code, FileText, Globe, Terminal, TestTube } from 'lucide-react';
+import { Globe, Terminal } from 'lucide-react';
 
 import type { ToolListItem } from '../types';
+import { AutocompleteTextarea } from '../../universal/AutocompleteTextarea';
 
 interface ImplementationTabProps {
   tool: ToolListItem;
@@ -33,13 +34,6 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
   return (
     <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
       <div className="max-w-2xl mx-auto py-8 px-8 space-y-8">
-        <div className="flex items-center gap-3 mb-6">
-          <Code size={20} className="text-neutral-600 dark:text-neutral-400" />
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Tool Implementation
-          </h3>
-        </div>
-
         {/* Implementation Type Selector */}
         <div className="space-y-4">
           <div>
@@ -86,14 +80,15 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
                 Terminal Command
               </h4>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-                Enter the terminal command to run. Use <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{variableName}`}</code> notation to reference input schema variables.
+                Enter the terminal command to run. Use <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{variableName}`}</code> notation to reference input schema variables. Type <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{`}</code> to see autocomplete suggestions.
               </p>
-              <textarea
+              <AutocompleteTextarea
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none"
                 rows={4}
                 value={terminalScript}
-                onChange={(e) => setTerminalScript(e.target.value)}
+                onChange={setTerminalScript}
                 placeholder="git clone ${repositoryUrl} /tmp/project && cd /tmp/project && npm install"
+                inputSchema={tool.inputSchema}
               />
             </div>
 
@@ -115,19 +110,20 @@ export function ImplementationTab({ tool }: ImplementationTabProps) {
                 Browser Script
               </h4>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-                JavaScript code to run in the browser page. Use <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{variableName}`}</code> notation to reference input schema variables.
+                JavaScript code to run in the browser page. Use <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{variableName}`}</code> notation to reference input schema variables. Type <code className="bg-neutral-200 dark:bg-neutral-700 px-1 rounded text-xs">${`{`}</code> to see autocomplete suggestions.
               </p>
-              <textarea
+              <AutocompleteTextarea
                 className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none"
                 rows={8}
                 value={browserScript}
-                onChange={(e) => setBrowserScript(e.target.value)}
+                onChange={setBrowserScript}
                 placeholder={`// Navigate to the URL and perform actions
 await page.goto('${`{targetUrl}`}');
 await page.waitForSelector('${`{selector}`}');
 await page.click('${`{selector}`}');
 const result = await page.textContent('.result');
 return { result };`}
+                inputSchema={tool.inputSchema}
               />
             </div>
 

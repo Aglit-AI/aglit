@@ -61,7 +61,10 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const deleteToolHandler = async (req: any, res: any) => {
     try {
       const { toolId } = req.params;
-      const deleted = await userToolsService.deleteCustomTool('default-user', toolId);
+      const { version } = req.query;
+      const versionNumber = version ? parseInt(version, 10) : undefined;
+
+      const deleted = await userToolsService.deleteCustomTool('default-user', toolId, versionNumber);
       if (!deleted) {
         return res.status(404).json({ error: 'Tool not found' });
       }
@@ -69,6 +72,68 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     } catch (error) {
       console.error('Delete tool error:', error);
       res.status(500).json({ error: 'Failed to delete tool' });
+    }
+  };
+
+  // Get tool versions
+  const getToolVersionsHandler = async (req: any, res: any) => {
+    try {
+      const { toolId } = req.params;
+      const versions = await userToolsService.getCustomToolVersions('default-user', toolId);
+      res.json({ versions });
+    } catch (error) {
+      console.error('Get tool versions error:', error);
+      res.status(500).json({ error: 'Failed to get tool versions' });
+    }
+  };
+
+  // Get tool metadata
+  const getToolMetadataHandler = async (req: any, res: any) => {
+    try {
+      const { toolId } = req.params;
+      const metadata = await userToolsService.getCustomToolMetadata('default-user', toolId);
+      if (!metadata) {
+        return res.status(404).json({ error: 'Tool not found' });
+      }
+      res.json(metadata);
+    } catch (error) {
+      console.error('Get tool metadata error:', error);
+      res.status(500).json({ error: 'Failed to get tool metadata' });
+    }
+  };
+
+  // Rollback to version
+  const rollbackToVersionHandler = async (req: any, res: any) => {
+    try {
+      const { toolId } = req.params;
+      const { version } = req.body;
+      if (typeof version !== 'number') {
+        return res.status(400).json({ error: 'Version number is required' });
+      }
+
+      const tool = await userToolsService.rollbackToVersion('default-user', toolId, version);
+      res.json(tool);
+    } catch (error) {
+      console.error('Rollback tool error:', error);
+      res.status(500).json({ error: 'Failed to rollback tool' });
+    }
+  };
+
+  // Get specific tool version
+  const getToolVersionHandler = async (req: any, res: any) => {
+    try {
+      const { toolId } = req.params;
+      const { version } = req.query;
+      const versionNumber = version ? parseInt(version, 10) : undefined;
+
+      const tool = await userToolsService.getCustomTool('default-user', toolId, versionNumber);
+      if (!tool) {
+        return res.status(404).json({ error: 'Tool or version not found' });
+      }
+      res.json(tool);
+    } catch (error) {
+      console.error('Get tool version error:', error);
+      res.status(500).json({ error: 'Failed to get tool version' });
     }
   };
 
@@ -86,6 +151,11 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     },
     {
       path: '/tools/:toolId',
+      method: 'GET',
+      handler: getToolVersionHandler
+    },
+    {
+      path: '/tools/:toolId',
       method: 'PUT',
       handler: updateToolHandler
     },
@@ -93,6 +163,21 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       path: '/tools/:toolId',
       method: 'DELETE',
       handler: deleteToolHandler
+    },
+    {
+      path: '/tools/:toolId/versions',
+      method: 'GET',
+      handler: getToolVersionsHandler
+    },
+    {
+      path: '/tools/:toolId/metadata',
+      method: 'GET',
+      handler: getToolMetadataHandler
+    },
+    {
+      path: '/tools/:toolId/rollback',
+      method: 'POST',
+      handler: rollbackToVersionHandler
     },
   ]);
 

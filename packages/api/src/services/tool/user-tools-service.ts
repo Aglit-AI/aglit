@@ -16,11 +16,24 @@ interface StoredCustomToolRecord {
   createdAt: string;
   updatedAt: string;
   testCases: any[];
+  version: number;
+  isLatest: boolean;
 }
 
 interface CustomToolsStorage {
   [userId: string]: {
     [toolId: string]: StoredCustomToolRecord;
+  };
+}
+
+interface VersionedToolMetadata {
+  toolId: string;
+  latestVersion: number;
+  versions: {
+    [version: number]: {
+      createdAt: string;
+      description: string;
+    };
   };
 }
 
@@ -30,6 +43,8 @@ export interface CustomToolApiModel {
   createdAt: string;
   updatedAt: string;
   testCases: any[];
+  version: number;
+  isLatest: boolean;
 }
 
 const HIDDEN_TOOLS = new Set(['get_system_prompt', 'conversation_complete']);
@@ -146,22 +161,108 @@ export class UserToolsService {
     }
   }
 
-  private async loadCustomToolsStorage(): Promise<CustomToolsStorage> {
+  private async loadToolVersion(userId: string, toolId: string, version: number): Promise<StoredCustomToolRecord | null> {
     try {
-      return await this.storageManager.get<CustomToolsStorage>('custom-tools', 'data') || {};
+      return await this.storageManager.get<StoredCustomToolRecord>(`tools/${userId}/${toolId}`, `${version}`) || null;
     } catch (error) {
-      console.error('Failed to load custom tools storage:', error);
-      return {};
+      console.error(`Failed to load tool version ${version} for ${toolId}:`, error);
+      return null;
     }
   }
 
-  private async saveCustomToolsStorage(storage: CustomToolsStorage): Promise<void> {
+  private async saveToolVersion(userId: string, toolId: string, version: number, record: StoredCustomToolRecord): Promise<void> {
     try {
-      await this.storageManager.put('custom-tools', 'data', storage);
+      await this.storageManager.put(`tools/${userId}/${toolId}`, `${version}`, record);
     } catch (error) {
-      console.error('Failed to save custom tools storage:', error);
-      throw new Error('Failed to save custom tools');
+      console.error(`Failed to save tool version ${version} for ${toolId}:`, error);
+      throw new Error(`Failed to save tool version ${version}`);
     }
+  }
+
+  private async loadToolMetadata(userId: string, toolId: string): Promise<VersionedToolMetadata | null> {
+    try {
+      return await this.storageManager.get<VersionedToolMetadata>(`tools/${userId}/${toolId}`, 'metadata') || null;
+    } catch (error) {
+      console.error(`Failed to load tool metadata for ${toolId}:`, error);
+      return null;
+    }
+  }
+
+  private async saveToolMetadata(userId: string, toolId: string, metadata: VersionedToolMetadata): Promise<void> {
+    try {
+      await this.storageManager.put(`tools/${userId}/${toolId}`, 'metadata', metadata);
+    } catch (error) {
+      console.error(`Failed to save tool metadata for ${toolId}:`, error);
+      throw new Error('Failed to save tool metadata');
+    }
+  }
+
+  private async getLatestToolVersion(userId: string, toolId: string): Promise<StoredCustomToolRecord | null> {
+    const metadata = await this.loadToolMetadata(userId, toolId);
+    if (!metadata) return null;
+
+    return await this.loadToolVersion(userId, toolId, metadata.latestVersion);
+  }
+
+  private async getAllToolVersions(userId: string, toolId: string): Promise<StoredCustomToolRecord[]> {
+    const metadata = await this.loadToolMetadata(userId, toolId);
+    if (!metadata) return [];
+
+    const versions: StoredCustomToolRecord[] = [];
+    for (const version of Object.keys(metadata.versions).map(Number).sort((a, b) => b - a)) {
+      const record = await this.loadToolVersion(userId, toolId, version);
+      if (record) {
+        versions.push(record);
+      }
+    }
+
+    return versions;
+  }
+
+  private async deleteToolVersion(userId: string, toolId: string, version: number): Promise<void> {
+    try {
+      await this.storageManager.delete(`tools/${userId}/${toolId}`, `${version}`);
+    } catch (error) {
+      console.error(`Failed to delete tool version ${version} for ${toolId}:`, error);
+    }
+  }
+
+  // Legacy method for backward compatibility - loads from new versioned structure
+  private async loadCustomToolsStorage(): Promise<CustomToolsStorage> {
+    // This method now provides backward compatibility by loading the latest versions
+    // of all tools in the old format
+    const storage: CustomToolsStorage = {};
+
+    try {
+      // Get all user directories under tools/
+      const toolsPath = 'tools';
+      const users = await this.storageManager.list(toolsPath);
+
+      for (const userId of users) {
+        storage[userId] = {};
+
+        // Get all tools for this user
+        const userToolsPath = `${toolsPath}/${userId}`;
+        const toolIds = await this.storageManager.list(userToolsPath);
+
+        for (const toolId of toolIds) {
+          const latestVersion = await this.getLatestToolVersion(userId, toolId);
+          if (latestVersion) {
+            storage[userId][toolId] = latestVersion;
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Failed to load custom tools storage:', error);
+    }
+
+    return storage;
+  }
+
+  // Legacy method for backward compatibility - now creates new versioned tool
+  private async saveCustomToolsStorage(storage: CustomToolsStorage): Promise<void> {
+    // This is now deprecated - individual tools should use the versioned save methods
+    console.warn('saveCustomToolsStorage is deprecated - use versioned tool methods instead');
   }
 
   private getCodeFileExtension(language?: string): string {
@@ -388,6 +489,8 @@ export class UserToolsService {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       testCases: record.testCases,
+      version: record.version || 0,
+      isLatest: record.isLatest || true,
     };
   }
 
@@ -396,6 +499,7 @@ export class UserToolsService {
     payload: any,
     existing?: StoredCustomToolRecord,
     explicitId?: string,
+    version?: number,
   ): StoredCustomToolRecord {
     const { tool, testCases } = this.parseIncomingTool(payload, existing);
     const toolId = explicitId || existing?.id || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -410,36 +514,70 @@ export class UserToolsService {
       testCases: Array.isArray(testCases) ? testCases : [],
       createdAt,
       updatedAt,
+      version: version || 0,
+      isLatest: true, // Will be updated appropriately when saving
     };
   }
 
   async saveCustomTool(userId: string, payload: any): Promise<CustomToolApiModel> {
-    const storage = await this.loadCustomToolsStorage();
-    if (!storage[userId]) {
-      storage[userId] = {};
-    }
+    const record = this.createRecord(userId, payload, undefined, undefined, 0);
+    const toolId = record.id;
 
-    const record = this.createRecord(userId, payload);
-    storage[userId][record.id] = record;
-    await this.saveCustomToolsStorage(storage);
+    // Create metadata for new tool
+    const metadata: VersionedToolMetadata = {
+      toolId,
+      latestVersion: 0,
+      versions: {
+        0: {
+          createdAt: record.createdAt,
+          description: `Initial version of ${record.tool.name}`,
+        },
+      },
+    };
 
-    console.log(`💾 [USER-TOOLS] Saved custom tool: ${record.tool.name} (${record.id})`);
+    // Save the tool version and metadata
+    await this.saveToolVersion(userId, toolId, 0, record);
+    await this.saveToolMetadata(userId, toolId, metadata);
+
+    console.log(`💾 [USER-TOOLS] Saved custom tool: ${record.tool.name} (${record.id}) version 0`);
     return this.toApiModel(record);
   }
 
   async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {
-    const storage = await this.loadCustomToolsStorage();
-    const existing = storage[userId]?.[toolId];
+    // Get current metadata
+    const metadata = await this.loadToolMetadata(userId, toolId);
+    if (!metadata) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
 
+    // Get the current latest version
+    const existing = await this.getLatestToolVersion(userId, toolId);
     if (!existing) {
       throw new Error(`Custom tool not found: ${toolId}`);
     }
 
-    const record = this.createRecord(userId, payload, existing, toolId);
-    storage[userId][toolId] = record;
-    await this.saveCustomToolsStorage(storage);
+    // Create new version
+    const newVersion = metadata.latestVersion + 1;
+    const record = this.createRecord(userId, payload, existing, toolId, newVersion);
 
-    console.log(`🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId})`);
+    // Mark previous version as not latest
+    if (existing) {
+      existing.isLatest = false;
+      await this.saveToolVersion(userId, toolId, existing.version, existing);
+    }
+
+    // Update metadata
+    metadata.latestVersion = newVersion;
+    metadata.versions[newVersion] = {
+      createdAt: record.createdAt,
+      description: `Version ${newVersion} of ${record.tool.name}`,
+    };
+
+    // Save new version and updated metadata
+    await this.saveToolVersion(userId, toolId, newVersion, record);
+    await this.saveToolMetadata(userId, toolId, metadata);
+
+    console.log(`🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId}) to version ${newVersion}`);
     return this.toApiModel(record);
   }
 
@@ -451,32 +589,88 @@ export class UserToolsService {
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
-  async getCustomTool(userId: string, toolId: string): Promise<CustomToolApiModel | null> {
-    const storage = await this.loadCustomToolsStorage();
-    const record = storage[userId]?.[toolId];
-    return record ? this.toApiModel(record) : null;
+  async getCustomTool(userId: string, toolId: string, version?: number): Promise<CustomToolApiModel | null> {
+    if (version !== undefined) {
+      // Get specific version
+      const record = await this.loadToolVersion(userId, toolId, version);
+      return record ? this.toApiModel(record) : null;
+    } else {
+      // Get latest version
+      const record = await this.getLatestToolVersion(userId, toolId);
+      return record ? this.toApiModel(record) : null;
+    }
   }
 
-  async deleteCustomTool(userId: string, toolId: string): Promise<boolean> {
-    const storage = await this.loadCustomToolsStorage();
-    const record = storage[userId]?.[toolId];
-
-    if (!record) {
+  async deleteCustomTool(userId: string, toolId: string, version?: number): Promise<boolean> {
+    const metadata = await this.loadToolMetadata(userId, toolId);
+    if (!metadata) {
       return false;
     }
 
-    delete storage[userId][toolId];
-    if (Object.keys(storage[userId]).length === 0) {
-      delete storage[userId];
-    }
+    if (version !== undefined) {
+      // Delete specific version
+      const record = await this.loadToolVersion(userId, toolId, version);
+      if (!record) {
+        return false;
+      }
 
-    if (record.tool.type === 'code' && record.tool.body.kind === 'code') {
-      this.deleteToolCodeFile(record.tool.body.filePath);
-    }
+      // Delete the version file
+      await this.deleteToolVersion(userId, toolId, version);
 
-    await this.saveCustomToolsStorage(storage);
-    console.log(`🗑️ [USER-TOOLS] Deleted custom tool: ${record.tool.name} (${toolId})`);
-    return true;
+      // Clean up code file if it's a code tool
+      if (record.tool.type === 'code' && record.tool.body.kind === 'code') {
+        this.deleteToolCodeFile(record.tool.body.filePath);
+      }
+
+      // Update metadata
+      delete metadata.versions[version];
+      const remainingVersions = Object.keys(metadata.versions).map(Number);
+
+      if (remainingVersions.length === 0) {
+        // Delete the entire tool if no versions remain
+        try {
+          await this.storageManager.delete(`tools/${userId}`, toolId);
+        } catch (error) {
+          console.error(`Failed to delete tool directory for ${toolId}:`, error);
+        }
+        console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${record.tool.name} (${toolId})`);
+      } else {
+        // Update latest version if necessary
+        if (version === metadata.latestVersion) {
+          metadata.latestVersion = Math.max(...remainingVersions);
+          const newLatest = await this.loadToolVersion(userId, toolId, metadata.latestVersion);
+          if (newLatest) {
+            newLatest.isLatest = true;
+            await this.saveToolVersion(userId, toolId, metadata.latestVersion, newLatest);
+          }
+        }
+        await this.saveToolMetadata(userId, toolId, metadata);
+        console.log(`🗑️ [USER-TOOLS] Deleted version ${version} of custom tool: ${record.tool.name} (${toolId})`);
+      }
+
+      return true;
+    } else {
+      // Delete entire tool (all versions)
+      const allVersions = await this.getAllToolVersions(userId, toolId);
+
+      // Delete all code files
+      for (const record of allVersions) {
+        if (record.tool.type === 'code' && record.tool.body.kind === 'code') {
+          this.deleteToolCodeFile(record.tool.body.filePath);
+        }
+      }
+
+      // Delete the entire tool directory
+      try {
+        await this.storageManager.delete(`tools/${userId}`, toolId);
+      } catch (error) {
+        console.error(`Failed to delete tool directory for ${toolId}:`, error);
+      }
+
+      const toolName = allVersions[0]?.tool.name || toolId;
+      console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${toolName} (${toolId}) with ${allVersions.length} versions`);
+      return true;
+    }
   }
 
   async testCustomTool(userId: string, toolId: string, testParams: any = {}): Promise<any> {
@@ -485,15 +679,58 @@ export class UserToolsService {
       throw new Error(`Custom tool not found: ${toolId}`);
     }
 
-    console.log(`🧪 [USER-TOOLS] Testing custom tool: ${tool.tool.name} (${toolId})`);
+    console.log(`🧪 [USER-TOOLS] Testing custom tool: ${tool.tool.name} (${toolId}) version ${tool.version}`);
 
     return {
       success: true,
-      result: `Test execution of ${tool.tool.name} completed successfully`,
+      result: `Test execution of ${tool.tool.name} (v${tool.version}) completed successfully`,
       testParams,
       executedAt: new Date().toISOString(),
       toolType: tool.tool.type,
+      toolVersion: tool.version,
       executionTime: Math.floor(Math.random() * 1000) + 100,
     };
+  }
+
+  // New methods for version management
+
+  async getCustomToolVersions(userId: string, toolId: string): Promise<CustomToolApiModel[]> {
+    const allVersions = await this.getAllToolVersions(userId, toolId);
+    return allVersions.map(record => this.toApiModel(record));
+  }
+
+  async getCustomToolMetadata(userId: string, toolId: string): Promise<VersionedToolMetadata | null> {
+    return await this.loadToolMetadata(userId, toolId);
+  }
+
+  async rollbackToVersion(userId: string, toolId: string, targetVersion: number): Promise<CustomToolApiModel> {
+    const metadata = await this.loadToolMetadata(userId, toolId);
+    if (!metadata) {
+      throw new Error(`Custom tool not found: ${toolId}`);
+    }
+
+    const targetRecord = await this.loadToolVersion(userId, toolId, targetVersion);
+    if (!targetRecord) {
+      throw new Error(`Version ${targetVersion} not found for tool ${toolId}`);
+    }
+
+    // Mark current latest as not latest
+    const currentLatest = await this.getLatestToolVersion(userId, toolId);
+    if (currentLatest) {
+      currentLatest.isLatest = false;
+      await this.saveToolVersion(userId, toolId, currentLatest.version, currentLatest);
+    }
+
+    // Mark target version as latest
+    targetRecord.isLatest = true;
+    targetRecord.updatedAt = new Date().toISOString();
+    await this.saveToolVersion(userId, toolId, targetVersion, targetRecord);
+
+    // Update metadata
+    metadata.latestVersion = targetVersion;
+    await this.saveToolMetadata(userId, toolId, metadata);
+
+    console.log(`🔄 [USER-TOOLS] Rolled back custom tool: ${targetRecord.tool.name} (${toolId}) to version ${targetVersion}`);
+    return this.toApiModel(targetRecord);
   }
 }

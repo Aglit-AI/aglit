@@ -1,7 +1,7 @@
 import React from 'react';
 import { Plus, Search } from 'lucide-react';
 import { GradientButton } from '../universal/GradientButton';
-import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
+import { useVirtualization, VirtualizedContainer } from '../../hooks/useVirtualization';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, DefaultListItemProps, ListSidebarProps } from './types';
 
@@ -84,6 +84,18 @@ const DefaultListItem = React.memo(function DefaultListItem<T extends BaseListIt
       </div>
     </div>
   );
+}, (prevProps, nextProps) => {
+  // Custom comparison for better performance
+  return (
+    prevProps.item.id === nextProps.item.id &&
+    prevProps.isSelected === nextProps.isSelected &&
+    prevProps.item.name === nextProps.item.name &&
+    prevProps.item.description === nextProps.item.description &&
+    prevProps.item.lastUsed === nextProps.item.lastUsed &&
+    prevProps.item.isActive === nextProps.item.isActive &&
+    prevProps.showStatus === nextProps.showStatus &&
+    prevProps.showTags === nextProps.showTags
+  );
 });
 
 /**
@@ -119,11 +131,18 @@ export function ListSidebar<T extends BaseListItem>({
   noResultsDescription = 'Try adjusting your search or filters'
 }: ListSidebarProps<T>) {
 
-  // Infinite scroll for large item lists
-  const { visibleItems, hasMoreItems, containerRef } = useInfiniteScroll(items, {
-    itemsPerPage: 50,
-    threshold: 200,
-    enabled: items.length > 50 // Only enable for large lists
+  // Virtualization for large item lists - improves scroll performance
+  const {
+    containerRef,
+    virtualItems,
+    visibleItems,
+    totalHeight,
+    offsetY,
+    isVirtualized
+  } = useVirtualization(items, {
+    itemHeight: 92, // Height includes padding and margin: 56px content + 16px padding + 8px margin + 12px spacing
+    overscan: 3, // Render 3 extra items above/below visible area for smoother scrolling
+    enabled: items.length > 15 // Enable virtualization for lists with 15+ items to improve performance
   });
 
   const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
@@ -135,12 +154,22 @@ export function ListSidebar<T extends BaseListItem>({
     />
   ), []);
 
+  // Use stable click handlers to prevent unnecessary re-renders
+  const clickHandlers = React.useMemo(() => {
+    const handlers = new Map<string, () => void>();
+    items.forEach(item => {
+      handlers.set(item.id, () => onSelect(item.id));
+    });
+    return handlers;
+  }, [items, onSelect]);
+
   const itemRenderer = renderItem || defaultRenderItem;
 
   return (
     <>
       {/* Header */}
       <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
+        {/* Title and Button Row */}
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
@@ -154,8 +183,10 @@ export function ListSidebar<T extends BaseListItem>({
             </GradientButton>
           )}
         </div>
+
+        {/* Description Row - Full Width */}
         {description && (
-          <div className="mb-3 text-xs text-neutral-600 dark:text-neutral-400">
+          <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
             {description}
           </div>
         )}
@@ -220,16 +251,34 @@ export function ListSidebar<T extends BaseListItem>({
             </div>
           </div>
         ) : (
-          <div ref={containerRef} className="space-y-2 overflow-y-auto flex-1 min-h-0 px-4 pb-6">
-            {visibleItems.map(item => {
-              const isSelected = selectedId === item.id;
-              return itemRenderer(item, isSelected, () => onSelect(item.id));
-            })}
-            {hasMoreItems && (
-              <div className="flex justify-center py-4">
-                <div className="animate-pulse text-xs text-neutral-500 dark:text-neutral-400">
-                  Loading more items...
+          <div ref={containerRef} className="overflow-y-auto flex-1 min-h-0 px-4 pb-6">
+            {isVirtualized ? (
+              <VirtualizedContainer totalHeight={totalHeight} offsetY={offsetY}>
+                <div className="space-y-2">
+                  {virtualItems.map(virtualItem => {
+                    const item = items[virtualItem.index];
+                    const isSelected = selectedId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          height: `${virtualItem.size}px`,
+                          display: 'flex',
+                          alignItems: 'stretch'
+                        }}
+                      >
+                        {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
+                      </div>
+                    );
+                  })}
                 </div>
+              </VirtualizedContainer>
+            ) : (
+              <div className="space-y-2">
+                {visibleItems.map(item => {
+                  const isSelected = selectedId === item.id;
+                  return itemRenderer(item, isSelected, clickHandlers.get(item.id)!);
+                })}
               </div>
             )}
           </div>

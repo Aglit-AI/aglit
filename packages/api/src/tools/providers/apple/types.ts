@@ -62,6 +62,7 @@ export interface AppleTool {
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly categories: string[];
   readonly inputSchema: {
     type: 'object';
     properties: Record<string, any>;
