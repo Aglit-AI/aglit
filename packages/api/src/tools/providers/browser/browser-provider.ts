@@ -16,6 +16,8 @@ import { ListTabsTool } from './tools/list-tabs';
 import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
 import { SwitchTabTool } from './tools/switch-tab';
+import { StartRecordingTool } from './tools/start-recording';
+import { StopRecordingTool } from './tools/stop-recording';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -47,7 +49,10 @@ export class BrowserProvider implements ToolProvider {
       ListTabsTool,
       OpenTabTool,
       CloseTabTool,
-      SwitchTabTool
+      SwitchTabTool,
+      // Video recording tools
+      StartRecordingTool,
+      StopRecordingTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
@@ -166,7 +171,7 @@ export class BrowserProvider implements ToolProvider {
             ...executionOptions,
             sessionId: context?.sessionId,
             agentId: context.agentId,
-            timeout_ms: executionOptions.timeout_ms || tool.suggestedTimeout || 15000
+            timeout_ms: executionOptions.timeout_ms || 15000
           }
         );
 
@@ -232,7 +237,9 @@ export class BrowserProvider implements ToolProvider {
       id: tool.id, // Use the tool's id (e.g., 'open_browser')
       name: tool.name, // Use the tool's display name (e.g., 'Open Browser')
       description: tool.description,
-      category: 'Browser Automation',
+      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      categories: ['Browser Automation'],
+      providerId: 'browser-provider',
       inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
     }));
   }
@@ -256,7 +263,7 @@ export class BrowserProvider implements ToolProvider {
 - Network request monitoring and analysis
 - JavaScript execution within pages
 - Console log capture and debugging
-- Session recording capabilities
+- Video recording capabilities (start/stop recording)
 - Multi-tab and session management
 - Browser profile management with persistent logins
 - Network access controls and security settings

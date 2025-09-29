@@ -24,18 +24,19 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 
 export class SubscriptionService implements ISubscriptionService {
   private stripe: Stripe;
-  private kv: KVNamespace;
+  private subscriptionKv: KVNamespace;
   private userService: UserInformationService;
   private env: any; // Cloudflare Worker environment
 
-  constructor(kv: KVNamespace, stripeSecretKey: string, env?: any) {
-    this.kv = kv;
+  constructor(subscriptionKv: KVNamespace, stripeSecretKey: string, env?: any, userKv?: KVNamespace) {
+    this.subscriptionKv = subscriptionKv;
     this.env = env;
     this.stripe = new Stripe(stripeSecretKey, {
       apiVersion: '2025-02-24.acacia',
       typescript: true,
     });
-    this.userService = new UserInformationService(kv);
+    // Use userKv if provided, otherwise fall back to subscriptionKv for backward compatibility
+    this.userService = new UserInformationService(userKv || subscriptionKv);
   }
 
   async createMembershipCheckoutURL(userID: string, newPlan: Plan): Promise<CheckoutURLResponse> {
@@ -125,7 +126,7 @@ export class SubscriptionService implements ISubscriptionService {
 
       // If we have an existing customer, retrieve and use their customer ID
       try {
-        const userSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+        const userSubscriptionData = await this.subscriptionKv.get(`user_subscription:${userID}`);
         if (userSubscriptionData) {
           const userSubscription: UserSubscriptionData = JSON.parse(userSubscriptionData);
           const existingSubscription = await this.stripe.subscriptions.retrieve(userSubscription.subscriptionID);
@@ -179,7 +180,7 @@ export class SubscriptionService implements ISubscriptionService {
     };
 
     // Store session mapping in KV
-    await this.kv.put(
+    await this.subscriptionKv.put(
       `stripe_session:${checkoutSession.id}`,
       JSON.stringify(sessionIDToUserIDAndPlan)
     );
@@ -216,7 +217,7 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Price ID not configured for target plan: ${targetPlan}`);
     }
 
-    const userSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+    const userSubscriptionData = await this.subscriptionKv.get(`user_subscription:${userID}`);
     if (!userSubscriptionData) {
       throw new Error(`User subscription for ${userID} not found.`);
     }
@@ -242,7 +243,7 @@ export class SubscriptionService implements ISubscriptionService {
     );
 
     userSubscription.plan = targetPlan;
-    await this.kv.put(
+    await this.subscriptionKv.put(
       `user_subscription:${userID}`,
       JSON.stringify(userSubscription)
     );
@@ -256,7 +257,7 @@ export class SubscriptionService implements ISubscriptionService {
   }
 
   async associateSessionIDWithSubscriptionID(sessionID: string): Promise<void> {
-    const sessionMappingData = await this.kv.get(`stripe_session:${sessionID}`);
+    const sessionMappingData = await this.subscriptionKv.get(`stripe_session:${sessionID}`);
     if (!sessionMappingData) {
       throw new Error('Session ID was not found in the database.');
     }
@@ -277,6 +278,9 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('Session does not have an associated subscription.');
     }
 
+    // Extract the subscription ID string from the subscription object
+    const subscriptionIdString = typeof subscriptionID === 'string' ? subscriptionID : subscriptionID.id;
+
     // Check if this is an upgrade by looking at the subscription metadata
     const subscription = session.subscription as Stripe.Subscription;
     const isUpgrade = subscription.metadata?.upgrade_from && subscription.metadata?.user_id === userID;
@@ -285,7 +289,7 @@ export class SubscriptionService implements ISubscriptionService {
       console.log(`Processing upgrade for user ${userID} from ${subscription.metadata.upgrade_from} to ${plan}`);
 
       // Get the old subscription data before we update it
-      const oldUserSubscriptionData = await this.kv.get(`user_subscription:${userID}`);
+      const oldUserSubscriptionData = await this.subscriptionKv.get(`user_subscription:${userID}`);
       if (oldUserSubscriptionData) {
         const oldUserSubscription: UserSubscriptionData = JSON.parse(oldUserSubscriptionData);
 
@@ -301,23 +305,23 @@ export class SubscriptionService implements ISubscriptionService {
     }
 
     const userSubscription: UserSubscriptionData = {
-      subscriptionID: subscriptionID as string,
+      subscriptionID: subscriptionIdString,
       userID: userID,
       plan: plan,
     };
 
-    await this.kv.put(
+    await this.subscriptionKv.put(
       `user_subscription:${userID}`,
       JSON.stringify(userSubscription)
     );
 
     // Also store subscription mapping for future lookups
-    await this.kv.put(
-      `stripe_subscription:${subscriptionID}`,
+    await this.subscriptionKv.put(
+      `stripe_subscription:${subscriptionIdString}`,
       JSON.stringify(userSubscription)
     );
 
-    await this.updateSubscription(subscriptionID as string, userID, plan);
+    await this.updateSubscription(subscriptionIdString, userID, plan);
   }
 
   private async updateSubscription(
@@ -349,7 +353,7 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Invoice ${invoice.id} returned unexpected data.`);
     }
 
-    const subscriptionMappingData = await this.kv.get(`stripe_subscription:${subscriptionID}`);
+    const subscriptionMappingData = await this.subscriptionKv.get(`stripe_subscription:${subscriptionID}`);
     if (!subscriptionMappingData) {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }
@@ -372,7 +376,7 @@ export class SubscriptionService implements ISubscriptionService {
 
       // Store receipt in KV using composite key
       const receiptKey = `receipt:${userID}:${charge.created}:${invoiceID}`;
-      await this.kv.put(receiptKey, JSON.stringify(receiptRecord));
+      await this.subscriptionKv.put(receiptKey, JSON.stringify(receiptRecord));
     } else {
       console.warn('Stripe didn\'t provide a receipt');
     }
@@ -408,11 +412,11 @@ export class SubscriptionService implements ISubscriptionService {
 
   async getReceipts(userID: string): Promise<UserIDToReceipts[]> {
     // Query receipts using KV list with prefix
-    const list = await this.kv.list({ prefix: `receipt:${userID}:` });
+    const list = await this.subscriptionKv.list({ prefix: `receipt:${userID}:` });
     const receipts: UserIDToReceipts[] = [];
 
     for (const key of list.keys) {
-      const receiptData = await this.kv.get(key.name);
+      const receiptData = await this.subscriptionKv.get(key.name);
       if (receiptData) {
         receipts.push(JSON.parse(receiptData) as UserIDToReceipts);
       }
@@ -423,7 +427,7 @@ export class SubscriptionService implements ISubscriptionService {
   }
 
   async cancelMembershipImmediatelyBySubscription(subscriptionID: string): Promise<void> {
-    const subscriptionMappingData = await this.kv.get(`stripe_subscription:${subscriptionID}`);
+    const subscriptionMappingData = await this.subscriptionKv.get(`stripe_subscription:${subscriptionID}`);
     if (!subscriptionMappingData) {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }

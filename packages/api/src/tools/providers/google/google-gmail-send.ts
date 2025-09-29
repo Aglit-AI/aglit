@@ -11,6 +11,18 @@ export class GmailSendTool extends GoogleToolBase {
   protected readonly toolDescription = 'Send email messages via Gmail';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.send';
 
+  get shortDescription(): string {
+    return 'Send Gmail messages';
+  }
+
+  get categories(): string[] {
+    return ['Google', 'Workspace', 'Cloud'];
+  }
+
+  get providerId(): string {
+    return 'google';
+  }
+
   public getInputSchema() {
     return {
       type: 'object',

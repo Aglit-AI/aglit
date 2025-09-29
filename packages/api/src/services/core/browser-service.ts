@@ -253,7 +253,11 @@ export class BrowserService {
         headless: headless,
         args: commonArgs,
         viewport: { width: 1280, height: 720 },
-        timeout: timeoutMs
+        timeout: timeoutMs,
+        recordVideo: {
+          dir: path.join(sessionProfilePath, 'recordings')
+          // Size will match the viewport automatically
+        }
       });
       page = context.pages()[0] || await context.newPage();
 
@@ -2552,5 +2556,209 @@ Remember: This data persists until the browser session is closed. Use it to unde
       JSON.stringify(userActions, null, 2),
       'utf-8'
     );
+  }
+
+  /**
+   * Start video recording for a browser session
+   */
+  async startVideoRecording(sessionId: string): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number; video?: any }> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    // Check if already recording
+    if (session.context && (session.context as any).videoRecording?.isRecording) {
+      throw new Error(`Recording is already active for session: ${sessionId}`);
+    }
+
+    try {
+      // Create recordings directory
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      const recordingsDir = path.join(sessionPath, 'recordings');
+      await fs.promises.mkdir(recordingsDir, { recursive: true });
+
+      // Generate unique recording filename
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const recordingPath = path.join(recordingsDir, `recording-${timestamp}.webm`);
+
+      // Start video recording using Playwright's video feature
+      const video = await session.page.video();
+
+      // Store recording state in session context
+      if (!session.context) {
+        throw new Error('Browser context not available');
+      }
+
+      (session.context as any).videoRecording = {
+        isRecording: true,
+        recordingPath,
+        startTime: Date.now(),
+        video
+      };
+
+      console.log(`🎥 [BrowserService] Started video recording for session ${sessionId}: ${recordingPath}`);
+
+      return {
+        isRecording: true,
+        recordingPath,
+        startTime: Date.now(),
+        video
+      };
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to start video recording for session ${sessionId}:`, error);
+      throw new Error(`Failed to start video recording: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  /**
+   * Stop video recording for a browser session
+   */
+  async stopVideoRecording(sessionId: string): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number } | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+
+    const recordingState = (session.context as any)?.videoRecording;
+    if (!recordingState || !recordingState.isRecording) {
+      console.warn(`⚠️ [BrowserService] No active recording found for session: ${sessionId}`);
+      return null;
+    }
+
+    try {
+      // Close the page to finalize the video recording
+      // Note: We need to be careful not to close the entire session
+      const video = recordingState.video;
+      if (video) {
+        // Wait for video to be saved
+        const videoPath = await video.path();
+        console.log(`🎥 [BrowserService] Video saved to: ${videoPath}`);
+
+        // Move video to our desired location if different
+        if (videoPath !== recordingState.recordingPath) {
+          await fs.promises.copyFile(videoPath, recordingState.recordingPath);
+          console.log(`🎥 [BrowserService] Video copied to: ${recordingState.recordingPath}`);
+        }
+      }
+
+      // Update recording state
+      const finalRecordingInfo = {
+        isRecording: false,
+        recordingPath: recordingState.recordingPath,
+        startTime: recordingState.startTime
+      };
+
+      // Clear recording state
+      (session.context as any).videoRecording = {
+        isRecording: false,
+        recordingPath: undefined,
+        startTime: undefined,
+        video: undefined
+      };
+
+      console.log(`✅ [BrowserService] Stopped video recording for session ${sessionId}`);
+
+      return finalRecordingInfo;
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to stop video recording for session ${sessionId}:`, error);
+      throw new Error(`Failed to stop video recording: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  /**
+   * Check if a session is currently recording
+   */
+  isRecording(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return false;
+    }
+
+    return (session.context as any)?.videoRecording?.isRecording || false;
+  }
+
+  /**
+   * Get recording status for a session
+   */
+  getRecordingStatus(sessionId: string): { isRecording: boolean; recordingPath?: string; startTime?: number } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return null;
+    }
+
+    const recordingState = (session.context as any)?.videoRecording;
+    if (!recordingState) {
+      return { isRecording: false };
+    }
+
+    return {
+      isRecording: recordingState.isRecording,
+      recordingPath: recordingState.recordingPath,
+      startTime: recordingState.startTime
+    };
+  }
+
+  /**
+   * Clear session folder data for a fresh start
+   * This removes all captured data (screenshots, network logs, traces, etc.) from the session folder
+   */
+  async clearSessionData(sessionId: string, agentId: string): Promise<void> {
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+
+      // Check if session folder exists
+      if (!fs.existsSync(sessionPath)) {
+        console.log(`📁 [BrowserService] No existing session data to clear for: ${sessionId}`);
+        return;
+      }
+
+      // List of items to remove
+      const itemsToRemove = [
+        'network-logs.json',
+        'console-logs.json',
+        'page-metadata.json',
+        'user-actions.json',
+        'screenshot.png',
+        'history',
+        'network-requests',
+        'trace-data',
+        'recordings'
+      ];
+
+      console.log(`🧹 [BrowserService] Clearing session data for: ${sessionId}`);
+
+      // Remove each item
+      for (const item of itemsToRemove) {
+        const itemPath = path.join(sessionPath, item);
+        if (fs.existsSync(itemPath)) {
+          const stat = fs.lstatSync(itemPath);
+          if (stat.isDirectory()) {
+            await fs.promises.rm(itemPath, { recursive: true, force: true });
+            console.log(`🗑️ [BrowserService] Removed directory: ${item}`);
+          } else {
+            await fs.promises.unlink(itemPath);
+            console.log(`🗑️ [BrowserService] Removed file: ${item}`);
+          }
+        }
+      }
+
+      // Clear in-memory session data if session exists
+      const session = this.sessions.get(sessionId);
+      if (session) {
+        session.networkLogs = [];
+        session.consoleLogs = [];
+        session.userActions = [];
+        console.log(`🧹 [BrowserService] Cleared in-memory session data for: ${sessionId}`);
+      }
+
+      console.log(`✅ [BrowserService] Session data cleared successfully for: ${sessionId}`);
+
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to clear session data for ${sessionId}:`, error);
+      throw new Error(`Failed to clear session data: ${error instanceof Error ? error.message : error}`);
+    }
   }
 }

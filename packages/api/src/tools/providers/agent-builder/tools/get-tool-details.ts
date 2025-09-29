@@ -19,6 +19,18 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
     return 'Get detailed information about specific tools including schemas and descriptions. Use this to understand tool capabilities for agent configuration.';
   }
 
+  get shortDescription(): string {
+    return 'Get tool details and capabilities';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -79,7 +91,7 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
           const toolDetail = {
             name: tool.id,
             description: tool.description,
-            category: tool.category,
+            categories: tool.categories || [],
             inputSchema: tool.inputSchema,
             outputSchema: tool.outputSchema,
             requiresAuth: tool.requiresAuth || false

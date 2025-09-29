@@ -19,6 +19,18 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
     return 'List all available agents in the system. Use this to discover existing agents and their capabilities.';
   }
 
+  get shortDescription(): string {
+    return 'List all available agents';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

@@ -1,0 +1,181 @@
+import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { TerminalService } from '../../../../services/core/terminal-service';
+
+export class TypeTool {
+  get name(): string {
+    return 'Type';
+  }
+
+  get id(): string {
+    return 'type';
+  }
+
+  get description(): string {
+    return 'Type text into a terminal session. Use literal characters like \\n for newlines, \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process.';
+  }
+
+  get shortDescription(): string {
+    return 'Send input to terminal sessions';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        sessionId: {
+          type: 'string',
+          description: 'Terminal session ID from open_terminal tool (required).'
+        },
+        text: {
+          type: 'string',
+          description: 'Text to type into the terminal. Use literal characters: \\n for Enter, \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.'
+        }
+      },
+      required: ['sessionId', 'text']
+    };
+  }
+
+  validateArgs(args: any): void {
+    if (!args.sessionId || typeof args.sessionId !== 'string') {
+      throw new Error('sessionId is required and must be a string');
+    }
+
+    if (!args.text || typeof args.text !== 'string') {
+      throw new Error('text is required and must be a string');
+    }
+  }
+
+  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    try {
+      this.validateArgs(args);
+
+      const { sessionId, text } = args;
+
+      // Get the terminal session
+      const session = terminalService.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Not Found**
+
+Session ID \`${sessionId}\` does not exist or has been closed.
+
+Use \`open_terminal\` to create a new session first.`
+          }],
+          isError: true,
+          _meta: {
+            error: 'Session not found',
+            sessionId
+          }
+        };
+      }
+
+      if (!session.isActive) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Inactive**
+
+Session ID \`${sessionId}\` is no longer active.
+
+Use \`open_terminal\` to create a new session.`
+          }],
+          isError: true,
+          _meta: {
+            error: 'Session inactive',
+            sessionId
+          }
+        };
+      }
+
+      // Process escape sequences and special characters
+      const inputToSend = text
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\r/g, '\r')
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+      console.log(`⌨️ [TypeTool] Typing into session ${sessionId}: "${text}"`);
+
+      // Determine if we should wait for output (if text includes newline, it's likely a command)
+      const hasNewline = inputToSend.includes('\n');
+
+      // Send the input to the terminal and wait for output if it's a command
+      const result = await terminalService.sendInput(sessionId, inputToSend, hasNewline);
+
+      // Build response with output if available
+      let resultText = `**Input Sent to Terminal**
+
+Session: \`${sessionId}\`
+Input: \`${text}\`
+Duration: ${result.duration}ms`;
+
+      if (result.output && result.output.trim()) {
+        resultText += `
+
+**Output:**
+\`\`\`
+${result.output}
+\`\`\``;
+      } else if (hasNewline) {
+        resultText += `
+
+**Note:** Command executed but no output captured. Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
+      } else {
+        resultText += `
+
+**Tip:** Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
+      }
+
+      return {
+        content: [{
+          type: 'text',
+          text: resultText
+        }],
+        isError: false,
+        _meta: {
+          sessionId,
+          input: text,
+          executionTime: result.duration,
+          isHeadless: session.headless,
+          hasOutput: !!result.output,
+          outputLength: result.output?.length || 0
+        }
+      };
+
+    } catch (error: any) {
+      console.error(`❌ [TypeTool] Error:`, error);
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**Type Error**
+
+**Error:** ${error.message}
+
+**Common issues:**
+- Session does not exist or is inactive
+- Terminal process has ended
+- Invalid escape sequences in text
+
+Check session status with \`view_terminal\`.`
+        }],
+        isError: true,
+        _meta: {
+          error: error.message,
+          sessionId: args.sessionId,
+          toolName: 'type'
+        }
+      };
+    }
+  }
+}

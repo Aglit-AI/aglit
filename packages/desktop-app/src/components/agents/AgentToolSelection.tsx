@@ -21,6 +21,7 @@ interface AgentToolSelectionProps {
   onTestTool?: (tool: MCPTool) => Promise<any>;
   showTestButtons?: boolean;
   onConfigureTool?: (tool: MCPTool) => void;
+  disabled?: boolean;
 }
 
 export function AgentToolSelection({
@@ -32,6 +33,7 @@ export function AgentToolSelection({
   onTestTool,
   showTestButtons = false,
   onConfigureTool,
+  disabled = false,
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -107,7 +109,7 @@ export function AgentToolSelection({
 
   // Get unique categories and generate dynamic badges
   const { categories, categoryBadges } = useMemo(() => {
-    const toolCategories = Array.from(new Set(tools.map(t => t.category).filter((cat): cat is string => Boolean(cat))));
+    const toolCategories = Array.from(new Set(tools.flatMap(t => t.categories || []).filter((cat): cat is string => Boolean(cat))));
 
     // Create category groups
     const allCategories = new Set(toolCategories);
@@ -122,7 +124,7 @@ export function AgentToolSelection({
 
     // Count tools for each category
     visibleCategories.forEach(category => {
-      categoryCounts[category] = visibleTools.filter(tool => tool.category === category).length;
+      categoryCounts[category] = visibleTools.filter(tool => tool.categories?.includes(category)).length;
     });
 
     // Special counts
@@ -173,7 +175,7 @@ export function AgentToolSelection({
 
       // Category filter - exact category match
       if (selectedCategory !== 'all') {
-        if (tool.category !== selectedCategory) {
+        if (!tool.categories?.includes(selectedCategory)) {
           return false;
         }
       }
@@ -296,6 +298,7 @@ export function AgentToolSelection({
                     onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
                     isMandatory={SYSTEM_TOOLS.includes(tool.name) || SYSTEM_TOOLS.includes(tool.id)}
+                    disabled={disabled}
                   />
                 ))}
               </div>

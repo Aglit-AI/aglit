@@ -24,7 +24,9 @@ export class SystemToolsProvider3P implements ToolProvider {
         id: 'get_system_prompt',
         name: 'get_system_prompt',
         description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform.',
-        category: 'system',
+        shortDescription: 'Get agent system prompt and context',
+        categories: ['System', 'Utilities', 'Core'],
+        providerId: 'system',
         inputSchema: {
           type: 'object',
           properties: {},
@@ -42,7 +44,9 @@ export class SystemToolsProvider3P implements ToolProvider {
         id: 'conversation_complete',
         name: 'conversation_complete',
         description: 'Mark a conversation as successfully completed with results. MUST include the entire conversation history for debugging purposes.',
-        category: 'system',
+        shortDescription: 'Mark conversation as complete with results',
+        categories: ['System', 'Utilities', 'Core'],
+        providerId: 'system',
         inputSchema: {
           type: 'object',
           properties: {

@@ -1,10 +1,10 @@
-import { CallToolResult } from '@aglit-ai/types';
-import { BaseTool } from '../../../base-tool';
+import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { TerminalService } from '../../../../services/core/terminal-service';
 import { exec } from 'child_process';
 
-export class ViewTerminalTool extends BaseTool {
+export class ViewTerminalTool {
   get name(): string {
-    return 'View Terminal Session';
+    return 'View Terminal';
   }
 
   get id(): string {
@@ -12,22 +12,28 @@ export class ViewTerminalTool extends BaseTool {
   }
 
   get description(): string {
-    return 'View the output of a tmux terminal session to see LLM analysis progress or results. Use this to check what happened in terminal windows opened by browser_analyze or other LLM tools.';
+    return 'View the current terminal output by session ID. Shows what is currently visible in the terminal window for the specified session.';
   }
 
+  get shortDescription(): string {
+    return 'View terminal session content and history';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
 
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
-        sessionName: {
+        sessionId: {
           type: 'string',
-          description: 'Name of the tmux session to view (optional - if not provided, shows all available sessions)'
-        },
-        lines: {
-          type: 'number',
-          description: 'Number of lines to capture from the session (default: all visible content)',
-          default: 50
+          description: 'The terminal session ID to view. If not provided, lists all active sessions.'
         }
       },
       required: []
@@ -35,24 +41,44 @@ export class ViewTerminalTool extends BaseTool {
   }
 
   validateArgs(args: any): void {
-    if (args.lines && (typeof args.lines !== 'number' || args.lines < 1 || args.lines > 1000)) {
-      throw new Error('lines must be a number between 1 and 1000');
-    }
+    // No specific validation needed
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
-      const { sessionName, lines = 50 } = args;
+      const { sessionId } = args;
 
-      // If no session name provided, list all available sessions
-      if (!sessionName) {
-        return await this.listTmuxSessions();
+      // If no session ID provided, list all active sessions
+      if (!sessionId) {
+        return this.listActiveSessions(terminalService);
       }
 
-      // Capture the specified tmux session content
-      return await this.captureSessionContent(sessionName, lines);
+      // Get the session to verify it exists
+      const session = terminalService.getSession(sessionId);
+      if (!session) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Terminal Session Not Found**
+
+Session ID \`${sessionId}\` does not exist or has been closed.
+
+**Available sessions:**
+Use \`view_terminal\` without parameters to see active sessions.`
+          }],
+          isError: true,
+          _meta: {
+            error: 'Session not found',
+            toolName: 'view_terminal',
+            sessionId
+          }
+        };
+      }
+
+      // Capture terminal output using tmux session name derived from session ID
+      return this.captureTerminalOutput(sessionId, session);
 
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
@@ -60,126 +86,232 @@ export class ViewTerminalTool extends BaseTool {
       return {
         content: [{
           type: 'text',
-          text: `**Terminal View Error**
+          text: `**View Terminal Error**
 
 **Error:** ${error.message}
 
 **Common issues:**
-- Tmux session does not exist or has ended
-- Invalid session name
-- Tmux not installed or accessible
+- Session ID does not exist or has been closed
+- Terminal session was not opened in visible mode
+- Tmux session has ended
 
-Use without sessionName parameter to list available sessions.`
+Use without sessionId parameter to list available sessions.`
         }],
         isError: true,
         _meta: {
           error: error.message,
           toolName: 'view_terminal',
-          sessionName: args.sessionName
+          sessionId: args.sessionId
         }
       };
     }
   }
 
-  private async listTmuxSessions(): Promise<CallToolResult> {
-    return new Promise((resolve) => {
-      exec('tmux list-sessions', (error: any, stdout: string, stderr: string) => {
-        if (error) {
-          resolve({
-            content: [{
-              type: 'text',
-              text: `**No Terminal Sessions Found**
+  private listActiveSessions(terminalService: TerminalService): CallToolResult {
+    const sessions = terminalService.listSessions();
 
-No tmux sessions are currently running. Terminal sessions are created automatically when you use:
-- \`browser_analyze\` with \`headless: false\`
-- Other LLM tools that open terminal windows
+    if (sessions.length === 0) {
+      return {
+        content: [{
+          type: 'text',
+          text: `**No Active Terminal Sessions**
+
+No terminal sessions are currently running.
 
 **To create a session:**
-1. Run a browser analysis: \`browser_analyze\`
-2. Use \`headless: false\` parameter to open terminal windows
-3. Check back here to view the session output`
-            }],
-            isError: false,
-            _meta: {
-              toolName: 'view_terminal',
-              action: 'list_sessions',
-              sessionsFound: 0
-            }
-          });
-        } else {
-          const sessions = stdout.trim().split('\n').filter(line => line.length > 0);
-          const sessionList = sessions.map((session, index) => {
-            const parts = session.split(':');
-            const sessionName = parts[0];
-            const details = parts.slice(1).join(':').trim();
-            return `${index + 1}. **${sessionName}** - ${details}`;
-          }).join('\n');
+1. Use \`open_terminal\` with \`headless: false\` to create a visible terminal session
+2. Use \`execute_command\` to run commands in a session
+3. Check back here to view terminal output`
+        }],
+        isError: false,
+        _meta: {
+          toolName: 'view_terminal',
+          action: 'list_sessions',
+          sessionCount: 0
+        }
+      };
+    }
 
-          resolve({
-            content: [{
-              type: 'text',
-              text: `**Available Terminal Sessions**
+    const sessionList = sessions.map((session, index) => {
+      const statusIcon = session.isActive ? '🟢' : '🔴';
+      const modeIcon = session.headless ? '👤' : '🖥️';
+      const agentInfo = session.agentId ? ` (Agent: ${session.agentId})` : '';
 
-Found ${sessions.length} active tmux session(s):
+      return `${index + 1}. ${statusIcon} **${session.sessionId}**${agentInfo}
+   - Mode: ${modeIcon} ${session.headless ? 'Headless' : 'Visible'} | Execution: ${session.executionMode}
+   - Directory: \`${session.workingDirectory}\`
+   - Created: ${session.createdAt.toISOString()}`;
+    }).join('\n\n');
+
+    return {
+      content: [{
+        type: 'text',
+        text: `**Active Terminal Sessions** (${sessions.length})
 
 ${sessionList}
 
-**To view a session:**
-Use \`view_terminal\` with \`sessionName\` parameter (e.g., "aglit-session-1234567890")
+**To view terminal output:**
+Use \`view_terminal\` with \`sessionId\` parameter for visible terminal sessions.
 
-**To interact with a session:**
-The terminal windows remain open and you can type commands directly in them.`
-            }],
-            isError: false,
-            _meta: {
-              toolName: 'view_terminal',
-              action: 'list_sessions',
-              sessionsFound: sessions.length,
-              sessions: sessions.map(s => s.split(':')[0])
-            }
-          });
-        }
-      });
-    });
+**Note:** Only visible (non-headless) sessions have terminal output to view.
+
+**Legend:**
+🟢 Active | 🔴 Inactive | 👤 Headless | 🖥️ Visible`
+      }],
+      isError: false,
+      _meta: {
+        toolName: 'view_terminal',
+        action: 'list_sessions',
+        sessionCount: sessions.length,
+        sessions: sessions.map(s => ({
+          sessionId: s.sessionId,
+          isActive: s.isActive,
+          agentId: s.agentId,
+          headless: s.headless
+        }))
+      }
+    };
   }
 
-  private async captureSessionContent(sessionName: string, lines: number): Promise<CallToolResult> {
-    return new Promise((resolve) => {
-      // Use tmux capture-pane to get the session content
-      const command = lines > 0
-        ? `tmux capture-pane -t "${sessionName}" -p`
-        : `tmux capture-pane -t "${sessionName}" -p -S -${lines}`;
+  private async captureTerminalOutput(sessionId: string, session: any): Promise<CallToolResult> {
+    // If this is a headless session, show command history with output
+    if (session.headless) {
+      if (session.commandHistory.length === 0) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Headless Terminal Session**
 
-      exec(command, (error: any, stdout: string, stderr: string) => {
+Session ID \`${sessionId}\` is running in headless mode (no visible terminal window).
+
+**Session Details:**
+- **Status:** ${session.isActive ? 'Active' : 'Inactive'}
+- **Working Directory:** \`${session.workingDirectory}\`
+- **Execution Mode:** ${session.executionMode}
+- **Commands Executed:** 0
+
+**Terminal Output:**
+\`\`\`
+(No commands executed yet)
+\`\`\`
+
+**To execute commands:**
+Use \`execute_command\` with this sessionId to run commands.`
+          }],
+          isError: false,
+          _meta: {
+            toolName: 'view_terminal',
+            sessionId,
+            headless: true,
+            commandCount: 0
+          }
+        };
+      }
+
+      // Show accumulated terminal buffer for headless sessions
+      // This simulates what you'd see scrolling up in a real terminal
+      const fullTerminalBuffer = session.commandHistory.map((entry: any) => {
+        let line = '';
+        if (entry.command) {
+          // Show the input (what was typed)
+          line += entry.command;
+          if (entry.output) {
+            // Show the output on the next line(s)
+            line += '\n' + entry.output;
+          }
+        }
+        return line;
+      }).filter((line: string) => line.length > 0).join('\n');
+
+      // Limit to last 4K characters to avoid token exhaustion
+      const maxChars = 4000;
+      const terminalBuffer = fullTerminalBuffer.length > maxChars
+        ? '...\n' + fullTerminalBuffer.slice(-maxChars)
+        : fullTerminalBuffer;
+
+      const isTruncated = fullTerminalBuffer.length > maxChars;
+
+      return {
+        content: [{
+          type: 'text',
+          text: `**Headless Terminal Session**
+
+Session ID \`${sessionId}\` | Working Directory: \`${session.workingDirectory}\`
+
+**Terminal Buffer** (what you'd see scrolling up)${isTruncated ? ' - last 4K chars' : ''}:
+
+\`\`\`
+${terminalBuffer || '(terminal is empty)'}
+\`\`\`
+
+**Session Details:**
+- **Status:** ${session.isActive ? 'Active' : 'Inactive'}
+- **Execution Mode:** ${session.executionMode}
+- **Buffer Entries:** ${session.commandHistory.length}
+- **Buffer Size:** ${fullTerminalBuffer.length} chars${isTruncated ? ' (truncated)' : ''}
+- **Last Updated:** ${new Date().toISOString()}`
+        }],
+        isError: false,
+        _meta: {
+          toolName: 'view_terminal',
+          sessionId,
+          headless: true,
+          bufferEntries: session.commandHistory.length,
+          bufferSize: fullTerminalBuffer.length,
+          truncated: isTruncated
+        }
+      };
+    }
+
+    // For visible sessions, try to capture tmux output
+    const tmuxSessionName = `aglit-terminal-${sessionId}`;
+
+    return new Promise((resolve) => {
+      // Use tmux capture-pane to get the current terminal content
+      exec(`tmux capture-pane -t "${tmuxSessionName}" -p`, (error: any, stdout: string, stderr: string) => {
         if (error) {
           resolve({
             content: [{
               type: 'text',
-              text: `**Terminal Session Not Found**
+              text: `**Terminal Output Not Available**
 
-Session "${sessionName}" is not available.
+Session ID \`${sessionId}\` exists but no terminal output is available.
 
 **Possible reasons:**
-- Session has ended or was closed
-- Session name is incorrect
-- Terminal window was manually closed
+- Terminal window was closed manually
+- Session was created in headless mode
+- Tmux session has ended
 
-**Available sessions:**
-Use \`view_terminal\` without parameters to see active sessions.`
+**Session Details:**
+- **Status:** ${session.isActive ? 'Active' : 'Inactive'}
+- **Mode:** ${session.headless ? 'Headless' : 'Visible'}
+- **Working Directory:** \`${session.workingDirectory}\`
+- **Commands Executed:** ${session.commandHistory.length}
+
+**To create a new visible session:**
+Use \`open_terminal\` with \`headless: false\`.`
             }],
             isError: true,
             _meta: {
               error: error.message,
               toolName: 'view_terminal',
-              sessionName,
-              action: 'capture_content'
+              sessionId,
+              action: 'capture_terminal'
             }
           });
         } else {
-          const content = stdout.trim();
-          const lineCount = content.split('\n').length;
+          const fullContent = stdout.trim();
+          const lineCount = fullContent.split('\n').length;
 
-          // Try to detect if this looks like a completed LLM session
+          // Limit to last 4K characters to avoid token exhaustion
+          const maxChars = 4000;
+          const content = fullContent.length > maxChars
+            ? '...\n' + fullContent.slice(-maxChars)
+            : fullContent;
+
+          const isTruncated = fullContent.length > maxChars;
+
+          // Try to detect if this looks like a completed or running session
           const isCompleted = content.includes('Claude CLI session ended successfully') ||
                             content.includes('✅') ||
                             content.includes('Analysis complete');
@@ -188,44 +320,51 @@ Use \`view_terminal\` without parameters to see active sessions.`
 
           let statusIndicator = '';
           if (isCompleted) {
-            statusIndicator = '✅ **Session Completed**';
+            statusIndicator = '✅ **Analysis Completed**';
           } else if (isRunning) {
-            statusIndicator = '🔄 **Session Running**';
+            statusIndicator = '🔄 **Analysis Running**';
+          } else if (content.length > 0) {
+            statusIndicator = '📊 **Terminal Output**';
           } else {
-            statusIndicator = '📊 **Session Content**';
+            statusIndicator = '💻 **Empty Terminal**';
           }
 
           resolve({
             content: [{
               type: 'text',
-              text: `**Terminal Session: ${sessionName}**
+              text: `**Terminal Output: ${sessionId}**
 
-${statusIndicator} | ${lineCount} lines captured
+${statusIndicator} | ${lineCount} lines | Session: ${session.isActive ? 'Active' : 'Inactive'}${isTruncated ? ' | Last 4K chars' : ''}
 
 ---
 
 \`\`\`
-${content}
+${content || '(Terminal is empty or just started)'}
 \`\`\`
 
 ---
 
 **Session Info:**
-- **Lines captured:** ${lineCount}
-- **Status:** ${isCompleted ? 'Completed' : isRunning ? 'Running' : 'Active'}
-- **Last updated:** ${new Date().toISOString()}
+- **Working Directory:** \`${session.workingDirectory}\`
+- **Execution Mode:** ${session.executionMode}
+- **Output Size:** ${fullContent.length} chars${isTruncated ? ' (truncated)' : ''}
+- **Last Updated:** ${new Date().toISOString()}
 
-${isRunning ? '💡 **Tip:** Session is still running. Check again in a moment for updates.' : ''}
-${isCompleted ? '💬 **Tip:** You can send follow-up commands by typing in the terminal window.' : ''}`
+${isRunning ? '💡 **Tip:** Analysis is still running. Check again in a moment for updates.' : ''}
+${isCompleted ? '💬 **Tip:** You can send follow-up commands by typing in the terminal window.' : ''}
+${!content ? '🚀 **Tip:** Terminal is ready for commands. Use \`type\` to send input.' : ''}`
             }],
             isError: false,
             _meta: {
               toolName: 'view_terminal',
-              sessionName,
-              action: 'capture_content',
+              sessionId,
+              action: 'capture_terminal',
               lineCount,
               isCompleted,
               isRunning,
+              hasContent: content.length > 0,
+              outputSize: fullContent.length,
+              truncated: isTruncated,
               contentPreview: content.substring(0, 200)
             }
           });

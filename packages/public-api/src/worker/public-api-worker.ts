@@ -17,6 +17,7 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 interface Env {
   USER_REGISTRY: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
+  SUBSCRIPTION_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;

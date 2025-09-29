@@ -8,6 +8,7 @@ import { ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
 import { OAuthManager } from '../../tools/auth/oauth-manager';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { ToolsProviderService } from './tools-provider-service';
 
 interface StoredCustomToolRecord {
   id: string;
@@ -42,22 +43,33 @@ export class UserToolsService {
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('ToolRegistry') private toolRegistry: ToolRegistry,
     @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject('ToolsProviderService') private toolsProviderService: ToolsProviderService,
   ) {
     this.userData = this.storageManager.userDataPath;
   }
 
   async getUserTools(userId: string) {
     console.log(`🔍 [DEBUG UserToolsService] Getting tools for user: ${userId}`);
+
+    // Get tools from ToolRegistry (built-in tools)
     const allTools = this.toolRegistry.getAllTools();
     console.log(`🔍 [DEBUG UserToolsService] ToolRegistry returned ${allTools.length} tools`);
     console.log(`🔍 [DEBUG UserToolsService] ToolRegistry providers: ${this.toolRegistry.getProviders().length}`);
+
+    // Get tools from MCP providers
+    const mcpTools = await this.toolsProviderService.getAllProviderTools();
+    console.log(`🔍 [DEBUG UserToolsService] MCP providers returned ${mcpTools.length} tools`);
+
+    // Combine all tools
+    const combinedTools = [...allTools, ...mcpTools];
+    console.log(`🔍 [DEBUG UserToolsService] Total combined tools: ${combinedTools.length}`);
 
     const availableTools: any[] = [];
     const unavailableTools: Array<any & { reason: string }> = [];
 
     let visibleCount = 0;
 
-    for (const tool of allTools) {
+    for (const tool of combinedTools) {
       if (HIDDEN_TOOLS.has(tool.id)) {
         continue;
       }
@@ -66,7 +78,9 @@ export class UserToolsService {
         id: tool.id,
         name: tool.name,
         description: tool.description,
-        category: tool.category,
+        shortDescription: tool.shortDescription,
+        categories: tool.categories,
+        providerId: tool.providerId,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
         requiresAuth: tool.requiresAuth,
@@ -102,9 +116,12 @@ export class UserToolsService {
       const availableTools: any[] = [];
       const unavailableTools: Array<any & { reason: string }> = [];
 
+      // Get tools from both ToolRegistry and MCP providers
       const allTools = this.toolRegistry.getAllTools();
+      const mcpTools = await this.toolsProviderService.getAllProviderTools();
+      const combinedTools = [...allTools, ...mcpTools];
 
-      for (const tool of allTools) {
+      for (const tool of combinedTools) {
         if (HIDDEN_TOOLS.has(tool.id)) {
           continue;
         }
@@ -218,7 +235,6 @@ export class UserToolsService {
 
     const description = (incomingTool.description || '').trim();
     const category = (incomingTool.category || 'custom').trim() || 'custom';
-    const security = (incomingTool.security || '').trim();
 
     const body = this.parseIncomingBody(type, incomingTool.body, existing);
 
@@ -227,7 +243,6 @@ export class UserToolsService {
       name,
       description,
       category,
-      security,
       inputSchema: incomingTool.inputSchema,
       outputSchema: incomingTool.outputSchema,
       type,

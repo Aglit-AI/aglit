@@ -88,13 +88,12 @@ const AGENT_BUILDER: AgentConfig = {
   },
 }
 
-const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
-{
-  id: 'web-development-agent-claude',
-  name: 'Web Dev (Claude)', // Updated name
-  shortDescription: 'Full-stack development with Claude Code CLI, GitHub, and testing',
+const WEB_DEVELOPMENT_AGENT: AgentConfig = {
+  id: 'web-development-agent',
+  name: 'Web Developer',
+  shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   systemPrompt:
-    'You are a sophisticated web development orchestrator. You can use Claude Code CLI, GitHub integration, and browser automations. Your goal is to translate an ambiguous use case for Claude Code CLI tool and ensure that it tests changes thoroughly. Once it verifies that it has completed the changes, you are to record a demonstration of the feature working end to end. If it does not work, you should re-engage with the Claude Code CLI tool. Once the change has been fully verified, you are to create a branch and publish a pull request with the Github tools. In the pull request, you must include a list of changes, screenshots of before and after (if applicable), and a video recording of your changes working end to end. You should also be writing tests and updating the claude.md file with any additional context included in the PR (create claude.md if it does not exist. CRITICAL: You should only use execute_command to execute terminal commands and explore file systems. Do NOT use your other tools to look into file systems since you are running in a docker container. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
+    'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use execute_command for all terminal operations and file system exploration. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -102,8 +101,6 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    // Claude Code tool
-    'claude_code',
     // Terminal tools for command execution
     'execute_command',
     // GitHub tools for repository operations and PR creation with media
@@ -130,28 +127,9 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-    prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
-    claude_code: {
-      autoExecute: false, // Require approval for code execution
-      customDescription: 'Execute Claude Code CLI for development tasks',
-      securitySettings: {
-        cliFlags: [
-          '--dangerously-skip-permissions',
-          '--scope', 'local',
-          '--mcp-config', JSON.stringify({
-            "browser-tools": {
-              "command": "node",
-              "args": [PathManager.getMCPStandalonePath(), "--agent-id", "browser-explorer"],
-              "env": PathManager.createEnvironmentWithPath()
-            }
-          })
-        ],
-        timeout: null
-      }
-    },
     execute_command: {
       autoExecute: false, // Require approval for command execution
-      customDescription: 'Execute terminal commands for development tasks. IMPORTANT: Always use run_in_background=true for long-running commands like npm run dev, server starts, or commands that do not terminate quickly.',
+      customDescription: 'Execute terminal commands for development tasks. The specific coding tool (Claude Code, Codex, etc.) is determined by the terminal profile configuration. IMPORTANT: Always use run_in_background=true for long-running commands like npm run dev, server starts, or commands that do not terminate quickly.',
       securitySettings: {
         timeout: 120000, // 2 minutes default timeout
         allowedDirectories: [process.cwd(), process.env.HOME || '~'], // Allow project directory and home
@@ -181,89 +159,6 @@ const WEB_DEVELOPMENT_AGENT_CLAUDE: AgentConfig =
   },
 }
 
-const WEB_DEVELOPMENT_AGENT_CODEX: AgentConfig = {
-  id: 'web-development-agent-codex',
-  name: 'Web Dev (Codex)',
-  shortDescription: 'Modern web development with Codex CLI and framework expertise',
-  systemPrompt:
-    'You are a modern web development specialist powered by Codex CLI and comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to package managers, build tools, testing frameworks, and browser automation for complete development workflows. Your Codex integration provides secure, project-scoped development with configurable security settings.',
-  model: 'qwen3:4b-instruct',
-  isDefault: true,
-  tags: ['default'],
-  toolIds: [
-    // Core system tools
-    'get_system_prompt',
-    'conversation_complete',
-    'prompt_user',
-    // Codex tools
-    'codex_execute',
-    'codex_agent_select',
-    'codex_config',
-    // Terminal tools for command execution
-    'execute_command',
-    // Browser automation tools for testing
-    'browse_website',
-    'get_page_elements',
-    'click_element',
-    'input_text',
-    'scroll_page',
-    'extract_page_content',
-    'search_network_logs',
-    'get_console_logs',
-    'close_browser_session',
-    'execute_javascript',
-    'start_record',
-    'end_record',
-    // Background monitoring tools for terminal command management
-    'tool_output',
-    'kill_tool_execution',
-    'list_active_tools',
-  ],
-  toolIdToAgentSpecificToolContext: {
-    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
-    conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-    prompt_user: { autoExecute: true, customDescription: 'Prompt users for development requirements' },
-    codex_execute: {
-      autoExecute: false, // Require approval for code execution
-      customDescription: 'Execute development tasks using Codex with configurable security settings',
-      securitySettings: {
-        cliFlags: ['--scope', 'project'],
-        timeout: 600,
-        allowedCommands: [
-          'npm', 'yarn', 'pnpm', 'bun',
-          'git',
-          'node', 'npx', 'nx',
-          'webpack', 'vite', 'rollup',
-          'jest', 'vitest', 'cypress', 'playwright',
-          'eslint', 'prettier',
-          'tsc', 'babel',
-          'sass', 'postcss'
-        ],
-        restrictedDirectories: ['/etc', '/usr', '/sys', '/proc'],
-        allowFileOperations: true,
-        allowGitOperations: true,
-        allowNetworkAccess: true
-      }
-    },
-    codex_agent_select: { autoExecute: true, customDescription: 'Select and configure Codex agents for development tasks' },
-    codex_config: { autoExecute: true, customDescription: 'Configure Codex security settings and agent behavior' },
-    execute_command: {
-      autoExecute: false, // Require approval for direct command execution
-      customDescription: 'Execute terminal commands for development tasks'
-    },
-    browse_website: { autoExecute: true, customDescription: 'Browse websites for testing and validation' },
-    get_page_elements: { autoExecute: true, customDescription: 'Analyze page elements for testing' },
-    click_element: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
-    input_text: { autoExecute: true, customDescription: 'Input text for form testing' },
-    scroll_page: { autoExecute: true, customDescription: 'Scroll pages for testing' },
-    extract_page_content: { autoExecute: true, customDescription: 'Extract content for validation' },
-    search_network_logs: { autoExecute: true, customDescription: 'Search network logs for debugging' },
-    close_browser_session: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
-    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for testing and debugging' },
-    start_record: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
-    end_record: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
-  },
-}
 
 const BROWSER_EXPLORER: AgentConfig = {
   id: 'browser-explorer',
@@ -384,7 +279,7 @@ const ROOT_AGENT: AgentConfig = {
   hidden: true // Hidden from UI - system agent for internal use only
 }
 
-const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT_CLAUDE, WEB_DEVELOPMENT_AGENT_CODEX, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, ROOT_AGENT];
+const DEFAULT_AGENTS: AgentConfig[] = [AGENT_BUILDER, WEB_DEVELOPMENT_AGENT, BROWSER_EXPLORER, EXECUTIVE_ASSISTANT, ROOT_AGENT];
 
 @injectable()
 export class AgentManagementService {
@@ -502,20 +397,51 @@ export class AgentManagementService {
 
   private async loadVersionsFromDisk(): Promise<void> {
     try {
-      const versionsArray = await this.storageManager.get<AgentVersionHistory[]>('agent-versions', 'list') || [];
+      // Get list of agent databases (each agent has its own database namespace)
+      const agentDatabases = await this.storageManager.list?.('agent-versions') || [];
 
       this.agentVersions.clear();
-      versionsArray.forEach(versionHistory => {
-        this.agentVersions.set(versionHistory.agentId, {
-          ...versionHistory,
-          versions: versionHistory.versions.map(version => ({
-            ...version,
-            toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
-          })),
-        });
-      });
+      for (const agentId of agentDatabases) {
+        try {
+          // Each agent has its own database: agent-versions/<agent-id>
+          const agentDbName = `agent-versions/${agentId}`;
 
-      console.log(`✅ [AgentManagement] Loaded ${versionsArray.length} agent version histories from storage`);
+          // Load metadata
+          const metadata = await this.storageManager.get<{agentId: string, currentVersion: number}>(agentDbName, 'metadata');
+          if (!metadata) continue;
+
+          // Get all version keys for this agent
+          const versionKeys = await this.storageManager.list?.(agentDbName) || [];
+          const versions: AgentVersion[] = [];
+
+          for (const versionKey of versionKeys) {
+            if (versionKey.startsWith('v') && versionKey !== 'metadata') {
+              const versionData = await this.storageManager.get<AgentVersion>(agentDbName, versionKey);
+              if (versionData) {
+                versions.push({
+                  ...versionData,
+                  toolIdToAgentSpecificToolContext: versionData.toolIdToAgentSpecificToolContext || {},
+                });
+              }
+            }
+          }
+
+          // Sort versions by version number
+          versions.sort((a, b) => (a.version || 0) - (b.version || 0));
+
+          const versionHistory: AgentVersionHistory = {
+            agentId: metadata.agentId,
+            versions,
+            currentVersion: metadata.currentVersion
+          };
+
+          this.agentVersions.set(agentId, versionHistory);
+        } catch (error) {
+          console.error(`⚠️ [AgentManagement] Failed to load versions for agent ${agentId}:`, error);
+        }
+      }
+
+      console.log(`✅ [AgentManagement] Loaded ${agentDatabases.length} agent version histories from folder structure`);
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load versions from storage:', error);
     }
@@ -523,16 +449,30 @@ export class AgentManagementService {
 
   private async saveVersionsToDisk(): Promise<void> {
     try {
-      const versionsArray = Array.from(this.agentVersions.values()).map(history => ({
-        ...history,
-        versions: history.versions.map(version => ({
-          ...version,
-          toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
-        })),
-      }));
+      const versionHistories = Array.from(this.agentVersions.values());
 
-      await this.storageManager.put('agent-versions', 'list', versionsArray);
-      console.log(`💾 [AgentManagement] Saved ${versionsArray.length} agent version histories to storage`);
+      for (const history of versionHistories) {
+        const agentId = history.agentId;
+        const agentDbName = `agent-versions/${agentId}`;
+
+        // Save metadata to agent-versions/<agent-id>/metadata
+        const metadata = {
+          agentId: history.agentId,
+          currentVersion: history.currentVersion
+        };
+        await this.storageManager.put(agentDbName, 'metadata', metadata);
+
+        // Save each version as a separate file: agent-versions/<agent-id>/v<number>
+        for (const version of history.versions) {
+          const versionData = {
+            ...version,
+            toolIdToAgentSpecificToolContext: version.toolIdToAgentSpecificToolContext || {},
+          };
+          await this.storageManager.put(agentDbName, `v${version.version}`, versionData);
+        }
+      }
+
+      console.log(`💾 [AgentManagement] Saved ${versionHistories.length} agent version histories to folder structure`);
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to save versions to storage:', error);
     }

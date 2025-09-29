@@ -23,9 +23,18 @@ export class NavigateTool {
     return 'Navigate to a URL. Creates a new browser session if one doesn\'t exist. Always captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.';
   }
 
-  get suggestedTimeout(): number {
-    return 10000; // 10 seconds
+  get shortDescription(): string {
+    return 'Navigate to websites and capture screenshots';
   }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {
@@ -40,11 +49,6 @@ export class NavigateTool {
           type: 'string',
           description: 'The URL to navigate to'
         },
-        timeoutMs: {
-          type: 'number',
-          description: 'Navigation timeout in milliseconds (defaults to 10 seconds)',
-          default: 10000
-        }
       },
       required: ['url']
     };
@@ -78,7 +82,7 @@ export class NavigateTool {
 
       console.log(`🌐 [Navigate] Navigating to: ${args.url} (session: ${sessionId})`);
 
-      const timeoutMs = args.timeoutMs || this.suggestedTimeout;
+      const timeoutMs = 10000;
 
       // Navigate to the URL using fastest wait condition
       await session.page.goto(args.url, {

@@ -24,9 +24,9 @@ ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
 # Stripe configuration (secrets to be set via wrangler secret put)
-STRIPE_PRO_PRICE_ID = "price_1SB2ADEwtBHbiQVim5mSjw81"
-STRIPE_BUSINESS_PRICE_ID = "price_1SB2BhEwtBHbiQViN2io2SHr"
-STRIPE_ENTERPRISE_PRICE_ID = "price_1SB2FGEwtBHbiQViTiWibAcW"
+STRIPE_PRO_PRICE_ID = "price_1SCPsiEwtBHbiQViKPvondU6"
+STRIPE_BUSINESS_PRICE_ID = "price_1SCPsjEwtBHbiQVi4CwzGOYf"
+STRIPE_ENTERPRISE_PRICE_ID = "price_1SCPsjEwtBHbiQViwsmjCY21"
 DOMAIN_NAME = "aglit.ai"
 
 # KV storage for user data (default environment)
@@ -38,3 +38,8 @@ id = "5d7cc882e6d54b7ba1e6a108e79055e7"
 [[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"
 id = "4124fec10b344c7faf0a7c7236bd7d17"
+
+# KV storage for subscription data (default environment)
+[[kv_namespaces]]
+binding = "SUBSCRIPTION_REGISTRY"
+id = "8b7cbaf8212d47cfa5841df12e3f057f"

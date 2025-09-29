@@ -32,7 +32,7 @@ export function FlagsTab({ tool }: FlagsTabProps) {
       items: [
         {
           label: 'Category',
-          value: tool.category || 'Uncategorized',
+          value: tool.categories?.[0] || 'Uncategorized',
           type: 'info',
         },
         tool.type && {

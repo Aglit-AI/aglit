@@ -33,53 +33,35 @@ export function DetailsTab({
   const hasChanges = true; // TODO: Implement change detection
 
   return (
-    <div className={typography.container}>
+    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
       <div className={typography.section}>
         <div>
-          <h3 className={typography.sectionHeader}>
-            <Settings size={20} className="text-blue-500" />
-            Agent Configuration
-          </h3>
-
-          {/* Short Description */}
+          {/* Agent Name */}
           <div className="mb-6">
-            <h4 className={typography.subsectionHeader}>Short Description</h4>
+            <h4 className={typography.subsectionHeader}>Agent Name</h4>
             <p className={typography.small}>
-              Brief summary displayed in the agent header and list
+              Display name for this agent
             </p>
             <input
               type="text"
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-              value={formData.shortDescription}
-              onChange={e => onFormChange('shortDescription', e.target.value)}
-              placeholder="Brief description of what this agent does..."
-              maxLength={100}
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              value={formData.name}
+              onChange={e => onFormChange('name', e.target.value)}
+              placeholder="Enter agent name..."
+              maxLength={50}
+              disabled={item?.isDefault || false}
             />
           </div>
 
-          {/* System Prompt */}
-          <div className="mb-6">
-            <h4 className={typography.subsectionHeader}>System Prompt</h4>
-            <p className={typography.small}>
-              Detailed behavioral instructions for the agent
-            </p>
-            <textarea
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-              value={formData.systemPrompt}
-              onChange={e => onFormChange('systemPrompt', e.target.value)}
-              placeholder="Describe what this agent does, its purpose, and how it should behave..."
-            />
-          </div>
-
-          {/* Profile Picture */}
-          <div className="mb-6">
+          {/* Profile Picture - Commented out for now */}
+          {/* <div className="mb-6">
             <h4 className={typography.subsectionHeader}>Profile Picture</h4>
             <p className={typography.small}>
               Upload a profile picture for this agent
             </p>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
               {formData.picture && (
-                <div className="w-16 h-16 rounded-full overflow-hidden bg-neutral-100 dark:bg-neutral-700">
+                <div className="w-12 h-12 rounded-full overflow-hidden bg-neutral-100 dark:bg-neutral-700">
                   <img
                     src={formData.picture}
                     alt="Agent profile"
@@ -111,9 +93,9 @@ export function DetailsTab({
                 />
                 <label
                   htmlFor="agent-picture-upload"
-                  className="inline-flex items-center px-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-white dark:bg-neutral-800 hover:bg-sky-50/80 dark:hover:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 cursor-pointer transition-colors"
+                  className="inline-flex items-center px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-300 bg-white dark:bg-neutral-800 hover:bg-sky-50/80 dark:hover:bg-slate-800/60 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 cursor-pointer transition-colors"
                 >
-                  Choose Image
+                  Choose
                 </label>
                 {formData.picture && (
                   <button
@@ -126,6 +108,38 @@ export function DetailsTab({
                 )}
               </div>
             </div>
+          </div> */}
+
+          {/* Short Description */}
+          <div className="mb-6">
+            <h4 className={typography.subsectionHeader}>Short Description</h4>
+            <p className={typography.small}>
+              Brief summary displayed in the agent header and list
+            </p>
+            <input
+              type="text"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              value={formData.shortDescription}
+              onChange={e => onFormChange('shortDescription', e.target.value)}
+              placeholder="Brief description of what this agent does..."
+              maxLength={100}
+              disabled={item?.isDefault || false}
+            />
+          </div>
+
+          {/* System Prompt */}
+          <div className="mb-6">
+            <h4 className={typography.subsectionHeader}>System Prompt</h4>
+            <p className={typography.small}>
+              Detailed behavioral instructions for the agent
+            </p>
+            <textarea
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-xl min-h-[150px] resize-y focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-all shadow-sm hover:shadow-md focus:shadow-lg text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              value={formData.systemPrompt}
+              onChange={e => onFormChange('systemPrompt', e.target.value)}
+              placeholder="Describe what this agent does, its purpose, and how it should behave..."
+              disabled={item?.isDefault || false}
+            />
           </div>
 
           {/* Categories */}
@@ -136,34 +150,15 @@ export function DetailsTab({
             </p>
             <input
               type="text"
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
               value={formData.categories.join(', ')}
               onChange={e => onFormChange('categories', e.target.value.split(',').map(c => c.trim()).filter(Boolean))}
               placeholder="Enter categories separated by commas..."
+              disabled={item?.isDefault || false}
             />
           </div>
         </div>
 
-        {/* Save/Revert Actions */}
-        {hasChanges && (
-          <div className="flex items-center gap-3 pt-4 border-t border-neutral-200 dark:border-neutral-700">
-            <GradientButton
-              onClick={onSave}
-              disabled={saveStatus === 'saving'}
-              variant="primary-light"
-              size="sm"
-            >
-              {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Save Changes'}
-            </GradientButton>
-            <button
-              onClick={onRevert}
-              disabled={saveStatus === 'saving'}
-              className="px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
-            >
-              Revert
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

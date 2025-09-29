@@ -14,6 +14,30 @@ export class EnhancedPRTool {
     this.githubOps = new GitHubOperationsTool();
   }
 
+  get name(): string {
+    return 'Create GitHub PR with Media';
+  }
+
+  get id(): string {
+    return 'github_create_pr_with_media';
+  }
+
+  get description(): string {
+    return 'Create a GitHub pull request with automatic image/video compression and upload. Perfect for PRs that need screenshots, demos, or documentation images.';
+  }
+
+  get shortDescription(): string {
+    return 'Create PRs with automatic media compression and upload';
+  }
+
+  get categories(): string[] {
+    return ['GitHub', 'Developer Tools', 'Version Control'];
+  }
+
+  get providerId(): string {
+    return 'github';
+  }
+
   public getToolDefinition() {
     return {
       id: 'github_create_pr_with_media',

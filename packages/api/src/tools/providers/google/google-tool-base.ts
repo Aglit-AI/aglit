@@ -286,7 +286,9 @@ export abstract class GoogleToolBase implements ToolProvider {
       id: this.toolId,
       name: this.toolName,
       description: this.toolDescription,
-      category: 'google',
+      shortDescription: this.toolDescription.length > 100 ? this.toolDescription.substring(0, 97) + '...' : this.toolDescription,
+      categories: ['google'],
+      providerId: 'Google Tools',
       requiresAuth: true,
       inputSchema: this.getInputSchema(),
       outputSchema: this.getOutputSchema(),
@@ -308,7 +310,13 @@ export abstract class GoogleToolBase implements ToolProvider {
    * Get single tool as array for ToolProvider interface
    */
   public getTools(): Tool[] {
-    return [this.getToolDefinition()];
+    const toolDef = this.getToolDefinition();
+    return [{
+      ...toolDef,
+      shortDescription: toolDef.description.length > 100 ? toolDef.description.substring(0, 97) + '...' : toolDef.description,
+      categories: ['google'],
+      providerId: 'Google Tools'
+    }];
   }
 
   /**

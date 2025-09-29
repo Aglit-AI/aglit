@@ -15,7 +15,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 const BASE_URL = 'http://localhost:8081';
-const WEB_DEV_AGENT_ID = 'web-development-agent-claude';
+const WEB_DEV_AGENT_ID = 'web-development-agent';
 const TEST_USER_ID = 'security-test-user';
 
 interface TerminalExecutionResult {

@@ -37,16 +37,8 @@ export function ToolsTab({
   saveStatus,
 }: ToolsTabProps) {
   return (
-    <div className={typography.container}>
+    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
       <div className={typography.section}>
-        <h3 className={typography.sectionHeader}>
-          <Wrench size={20} className="text-green-500" />
-          Tool Configuration
-        </h3>
-        <p className={typography.small}>
-          Configure which tools this agent can access and customize their behavior
-        </p>
-
         <AgentToolSelection
           tools={allTools}
           selectedTools={selectedTools}
@@ -55,26 +47,8 @@ export function ToolsTab({
           onToolContextChange={onToolContextChange}
           onTestTool={onTestTool}
           showTestButtons={true}
+          disabled={item?.isDefault || false}
         />
-
-        {/* Save/Revert Actions */}
-        <div className="flex items-center gap-3 pt-4 border-t border-neutral-200 dark:border-neutral-700">
-          <GradientButton
-            onClick={onSave}
-            disabled={saveStatus === 'saving'}
-            variant="primary-light"
-            size="sm"
-          >
-            {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Save Changes'}
-          </GradientButton>
-          <button
-            onClick={onRevert}
-            disabled={saveStatus === 'saving'}
-            className="px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
-          >
-            Revert
-          </button>
-        </div>
       </div>
     </div>
   );

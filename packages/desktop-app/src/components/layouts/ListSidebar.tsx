@@ -109,6 +109,8 @@ export function ListSidebar<T extends BaseListItem>({
   onCreateAction,
   createButtonText = 'Create',
 
+  headerActions,
+
   renderItem,
 
   emptyStateTitle = 'No items yet',
@@ -140,8 +142,11 @@ export function ListSidebar<T extends BaseListItem>({
       {/* Header */}
       <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
         <div className="flex items-center justify-between mb-3">
-          <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-            {title}
+          <div className="flex items-center gap-2">
+            <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+              {title}
+            </div>
+            {headerActions}
           </div>
           {onCreateAction && (
             <GradientButton onClick={onCreateAction} variant="primary-light">

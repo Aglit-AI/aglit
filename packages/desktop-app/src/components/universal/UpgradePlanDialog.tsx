@@ -8,7 +8,7 @@ import { UserTier, useSubscriptionSync } from '../../hooks/useUser';
 import { GradientButton } from './GradientButton';
 
 // Plan type as string literals
-type Plan = 'Pro' | 'Business' | 'Enterprise';
+type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 
 interface UpgradePlanDialogProps {
   currentTier: UserTier;
@@ -33,6 +33,20 @@ interface PlanOption {
 
 const planOptions: PlanOption[] = [
   {
+    id: 'Free',
+    name: 'Free Plan',
+    tier: 'free',
+    price: '$0/month',
+    description: 'Get started with basic features',
+    features: [
+      'Basic agent functionality',
+      'Local development tools',
+      'Community support'
+    ],
+    icon: <Star className="h-6 w-6" />,
+    gradient: 'from-gray-400 to-gray-500'
+  },
+  {
     id: 'Pro',
     name: 'Pro Plan',
     tier: 'pro',
@@ -44,7 +58,8 @@ const planOptions: PlanOption[] = [
       'Cross-device agent synchronization',
     ],
     icon: <Crown className="h-6 w-6" />,
-    gradient: 'from-blue-400 to-indigo-500'
+    gradient: 'from-blue-400 to-indigo-500',
+    isPopular: true
   },
   {
     id: 'Business',
@@ -57,8 +72,7 @@ const planOptions: PlanOption[] = [
       'Secure team management'
     ],
     icon: <Users className="h-6 w-6" />,
-    gradient: 'from-purple-400 to-pink-500',
-    isPopular: true
+    gradient: 'from-purple-400 to-pink-500'
   },
   {
     id: 'Enterprise',
@@ -93,6 +107,7 @@ export function UpgradePlanDialog({
     if (isAuthenticated) {
       try {
         await syncNow();
+        console.log('📊 [UpgradePlanDialog] Current subscription plan after sync:', currentPlan);
       } catch (error: any) {
         // Check if it's an authentication error
         const isAuthError =
@@ -139,11 +154,21 @@ export function UpgradePlanDialog({
   const canUpgradeTo = (plan: PlanOption) => {
     if (!currentPlan) return true;
 
-    const planHierarchy = ['Pro', 'Business', 'Enterprise'];
+    const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
     const currentIndex = planHierarchy.indexOf(currentPlan);
     const targetIndex = planHierarchy.indexOf(plan.id);
 
     return targetIndex > currentIndex;
+  };
+
+  const canDowngradeTo = (plan: PlanOption) => {
+    if (!currentPlan) return false;
+
+    const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
+    const currentIndex = planHierarchy.indexOf(currentPlan);
+    const targetIndex = planHierarchy.indexOf(plan.id);
+
+    return targetIndex < currentIndex;
   };
 
   const isCurrentPlan = (plan: PlanOption) => {
@@ -152,7 +177,7 @@ export function UpgradePlanDialog({
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-6xl w-full mx-4 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
           <div>
@@ -198,16 +223,17 @@ export function UpgradePlanDialog({
             </div>
           ) : (
             // Plan Grid (only show when authenticated)
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             {availablePlans.map((plan) => {
               const canUpgrade = canUpgradeTo(plan);
+              const canDowngrade = canDowngradeTo(plan);
               const isCurrent = isCurrentPlan(plan);
 
               return (
                 <div
                   key={plan.id}
                   className={`relative flex flex-col h-full rounded-xl border-2 transition-all duration-200 hover:border-gray-300 dark:hover:border-gray-600 border-gray-200 dark:border-gray-700 ${
-                    !canUpgrade && !isCurrent ? 'opacity-50' : ''
+                    !canUpgrade && !canDowngrade && !isCurrent ? 'opacity-50' : ''
                   }`}
                 >
                   {/* Popular Badge */}
@@ -249,26 +275,56 @@ export function UpgradePlanDialog({
 
                     {/* Action Button */}
                     {isCurrent ? (
-                      <button
-                        className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
-                        onClick={() => {
-                          // Open Stripe customer portal for subscription management
-                          // This allows users to cancel, change payment methods, view invoices, etc.
-                          const stripePortalUrl = 'https://billing.stripe.com/p/login';
-                          window.open(stripePortalUrl, '_blank');
-                          closeDialog();
-                        }}
-                      >
-                        <Settings className="h-4 w-4" />
-                        Manage Subscription
-                      </button>
-                    ) : canUpgrade ? (
+                      plan.id === 'Free' ? (
+                        <button
+                          className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+                          disabled
+                        >
+                          Current Plan
+                        </button>
+                      ) : (
+                        <button
+                          className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+                          onClick={async () => {
+                            try {
+                              // Get current subscription status and receipts
+                              const [statusResponse, receiptsResponse] = await Promise.all([
+                                api.call({ method: 'GET', path: '/subscriptions/status' }),
+                                api.call({ method: 'GET', path: '/subscriptions/receipts' }).catch(() => ({ receipts: [] }))
+                              ]);
+
+                              // Show subscription management information in an alert
+                              // This could be enhanced with a proper management modal in the future
+                              const subscription = statusResponse.subscription;
+                              const receipts = receiptsResponse.receipts || [];
+
+                              const message = `Current Subscription: ${subscription.plan}
+Status: ${subscription.isActive ? 'Active' : 'Inactive'}
+${subscription.planExpirationDate ? `Expires: ${new Date(subscription.planExpirationDate).toLocaleDateString()}` : ''}
+${receipts.length > 0 ? `\nRecent Receipts: ${receipts.length} available` : ''}
+
+To manage payment methods or cancel your subscription, please contact support@aglit.ai`;
+
+                              alert(message);
+                            } catch (error: any) {
+                              console.error('Failed to get subscription info:', error);
+                              alert('Unable to load subscription information. Please try again or contact support@aglit.ai');
+                            }
+                          }}
+                        >
+                          <Settings className="h-4 w-4" />
+                          Manage
+                        </button>
+                      )
+                    ) : canUpgrade && plan.id !== 'Free' ? (
                       <GradientButton
                         variant="primary"
                         size="lg"
                         className="w-full mt-auto flex items-center justify-center gap-2"
                         onClick={async () => {
                           try {
+                            console.log(`🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`);
+
                             // Always use checkout flow for both new subscriptions and upgrades
                             const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
                               method: 'POST',
@@ -280,6 +336,8 @@ export function UpgradePlanDialog({
                               // Open Stripe checkout in new window
                               window.open(response.url, '_blank');
                               closeDialog();
+                            } else if (response.errorCode === 'INVALID_UPGRADE') {
+                              alert(`You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`);
                             } else {
                               console.error('No checkout URL returned:', response);
                               alert('Failed to create checkout session. Please try again.');
@@ -314,12 +372,73 @@ export function UpgradePlanDialog({
                         <Crown className="h-4 w-4" />
                         Upgrade
                       </GradientButton>
+                    ) : canDowngrade ? (
+                      <GradientButton
+                        variant="secondary"
+                        size="lg"
+                        className="w-full mt-auto flex items-center justify-center gap-2"
+                        onClick={async () => {
+                          try {
+                            console.log(`🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`);
+
+                            // Use checkout flow for downgrades too
+                            const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                              method: 'POST',
+                              path: '/subscriptions/checkout',
+                              body: { plan: plan.id }
+                            });
+
+                            if (response.url) {
+                              // Open Stripe checkout in new window
+                              window.open(response.url, '_blank');
+                              closeDialog();
+                            } else if (response.errorCode === 'INVALID_UPGRADE') {
+                              alert(`You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`);
+                            } else {
+                              console.error('No checkout URL returned:', response);
+                              alert('Failed to create checkout session. Please try again.');
+                            }
+                          } catch (error: any) {
+                            console.error('Failed to create checkout:', error);
+
+                            // Check if the error indicates expired authentication
+                            const isAuthExpired =
+                              error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+                              error?.error === 'NO_ACCESS_TOKEN' ||
+                              error?.requiresReauth ||
+                              (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+                            if (isAuthExpired) {
+                              console.log('🔒 Authentication expired, triggering sign-in');
+                              try {
+                                await signIn();
+                              } catch (signInError) {
+                                console.error('Sign-in failed:', signInError);
+                              }
+                            } else {
+                              alert(error?.message || 'Failed to create checkout. Please try again.');
+                            }
+                          }
+                        }}
+                      >
+                        {plan.id === 'Free' ? (
+                          <>
+                            <Star className="h-4 w-4" />
+                            Cancel Subscription
+                          </>
+                        ) : (
+                          <>
+                            <Crown className="h-4 w-4" />
+                            Downgrade
+                          </>
+                        )}
+                      </GradientButton>
                     ) : (
                       <button
                         className="w-full mt-auto px-6 py-3 bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 border-2 border-gray-300 dark:border-gray-600 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
                         disabled
                       >
-                        Current Plan
+                        {plan.id === 'Free' ? 'Free Plan' : 'Not Available'}
                       </button>
                     )}
                   </div>

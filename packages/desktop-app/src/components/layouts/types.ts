@@ -67,6 +67,9 @@ export interface ListSidebarProps<T extends BaseListItem> {
   onCreateAction?: () => void;
   createButtonText?: string;
 
+  // Additional header actions (like settings icon)
+  headerActions?: React.ReactNode;
+
   // Custom list item renderer
   renderItem?: (item: T, isSelected: boolean, onClick: () => void) => React.ReactNode;
 

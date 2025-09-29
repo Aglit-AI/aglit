@@ -1,7 +1,5 @@
 import { derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import * as crypto from 'crypto';
-import * as fs from 'fs/promises';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -52,25 +50,10 @@ export interface LoadPrivateKeyResult {
 
 @injectable()
 export class RSAKeyManagerService {
-  private readonly keyStorageDir: string;
   private currentKeypair: RSAKeypair | null = null;
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
-    this.keyStorageDir = path.join(this.storageManager.userDataPath, 'auth', 'rsa');
-    void this.initializeKeyStorage();
-  }
-
-  /**
-   * Initialize secure key storage directory.
-   */
-  private async initializeKeyStorage(): Promise<void> {
-    try {
-      await fs.mkdir(this.keyStorageDir, { recursive: true, mode: 0o700 });
-      console.log(`🔐 [RSA-KEY-MANAGER] Initialized secure key storage: ${this.keyStorageDir}`);
-    } catch (error) {
-      console.error('❌ [RSA-KEY-MANAGER] Failed to initialize key storage:', error);
-      throw error;
-    }
+    // No directory creation needed - StorageManager handles everything
   }
 
   /**
@@ -119,7 +102,7 @@ export class RSAKeyManagerService {
   }
 
   /**
-   * Store the private key securely on disk.
+   * Store the private key securely using StorageManager.
    */
   async secureStorePrivateKey(keypair: RSAKeypair, masterPassword?: string): Promise<SecureStoreResult> {
     try {
@@ -136,21 +119,19 @@ export class RSAKeyManagerService {
         encryptionMethod = encryptionResult.method;
       }
 
-      const keyInfo: StoredKeyInfo = {
-        fingerprint: keypair.fingerprint,
-        createdAt: keypair.createdAt,
-        keySize: keypair.keySize,
-        encryptionMethod,
-        lastUsed: new Date().toISOString()
+      const keyData = {
+        privateKey: encryptedPrivateKey,
+        publicKey: keypair.publicKey,
+        keyInfo: {
+          fingerprint: keypair.fingerprint,
+          createdAt: keypair.createdAt,
+          keySize: keypair.keySize,
+          encryptionMethod,
+          lastUsed: new Date().toISOString()
+        }
       };
 
-      const keyPath = path.join(this.keyStorageDir, `${keyId}.pem`);
-      const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
-      const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
-
-      await fs.writeFile(keyPath, encryptedPrivateKey, { mode: 0o600 });
-      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2), { mode: 0o600 });
-      await fs.writeFile(pubKeyPath, keypair.publicKey, { mode: 0o644 });
+      await this.storageManager.put('rsa-keys', keyId, keyData);
 
       console.log(`✅ [RSA-KEY-MANAGER] Private key stored securely: ${keyId}`);
       return { success: true, keyId };
@@ -172,21 +153,23 @@ export class RSAKeyManagerService {
       }
 
       const keyId = `rsa_${keyInfo.fingerprint.substring(0, 16)}`;
-      const keyPath = path.join(this.keyStorageDir, `${keyId}.pem`);
-      const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
+      const keyData = await this.storageManager.get<any>('rsa-keys', keyId);
 
-      const encryptedPrivateKey = await fs.readFile(keyPath, 'utf8');
+      if (!keyData) {
+        return { privateKey: null, error: 'Key data not found' };
+      }
 
-      let privateKey = encryptedPrivateKey;
+      let privateKey = keyData.privateKey;
       if (keyInfo.encryptionMethod !== 'none') {
         if (!masterPassword) {
           return { privateKey: null, error: 'Master password required for encrypted key' };
         }
-        privateKey = await this.decryptPrivateKey(encryptedPrivateKey, masterPassword, keyInfo.encryptionMethod);
+        privateKey = await this.decryptPrivateKey(keyData.privateKey, masterPassword, keyInfo.encryptionMethod);
       }
 
-      keyInfo.lastUsed = new Date().toISOString();
-      await fs.writeFile(infoPath, JSON.stringify(keyInfo, null, 2), { mode: 0o600 });
+      // Update last used timestamp
+      keyData.keyInfo.lastUsed = new Date().toISOString();
+      await this.storageManager.put('rsa-keys', keyId, keyData);
 
       console.log(`✅ [RSA-KEY-MANAGER] Private key loaded for subdomain: ${subdomainHash}`);
       return { privateKey };
@@ -262,18 +245,17 @@ export class RSAKeyManagerService {
    */
   async listStoredKeys(): Promise<StoredKeyInfo[]> {
     try {
-      const files = await fs.readdir(this.keyStorageDir);
-      const infoFiles = files.filter(file => file.endsWith('.json'));
-
+      const keyIds = await this.storageManager.list('rsa-keys');
       const keyInfos: StoredKeyInfo[] = [];
-      for (const file of infoFiles) {
+
+      for (const keyId of keyIds) {
         try {
-          const infoPath = path.join(this.keyStorageDir, file);
-          const content = await fs.readFile(infoPath, 'utf8');
-          const keyInfo = JSON.parse(content) as StoredKeyInfo;
-          keyInfos.push(keyInfo);
+          const keyData = await this.storageManager.get<any>('rsa-keys', keyId);
+          if (keyData?.keyInfo) {
+            keyInfos.push(keyData.keyInfo);
+          }
         } catch {
-          // Ignore malformed metadata files
+          // Ignore malformed key data
         }
       }
 
@@ -295,8 +277,8 @@ export class RSAKeyManagerService {
       }
 
       const keyId = `rsa_${keyInfo.fingerprint.substring(0, 16)}`;
-      const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
-      return await fs.readFile(pubKeyPath, 'utf8');
+      const keyData = await this.storageManager.get<any>('rsa-keys', keyId);
+      return keyData?.publicKey || null;
     } catch (error) {
       console.error(`❌ [RSA-KEY-MANAGER] Failed to get public key for subdomain ${subdomainHash}:`, error);
       return null;
@@ -314,15 +296,7 @@ export class RSAKeyManagerService {
       }
 
       const keyId = `rsa_${keyInfo.fingerprint.substring(0, 16)}`;
-      const keyPath = path.join(this.keyStorageDir, `${keyId}.pem`);
-      const infoPath = path.join(this.keyStorageDir, `${keyId}.json`);
-      const pubKeyPath = path.join(this.keyStorageDir, `${keyId}.pub`);
-
-      await Promise.all([
-        fs.unlink(keyPath),
-        fs.unlink(infoPath),
-        fs.unlink(pubKeyPath)
-      ]);
+      await this.storageManager.delete('rsa-keys', keyId);
 
       console.log(`🗑️ [RSA-KEY-MANAGER] Deleted key for subdomain: ${subdomainHash}`);
       return { success: true };

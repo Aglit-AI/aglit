@@ -22,10 +22,6 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   };
 
 
-  // Default suggested timeout for Apple Script operations
-  get suggestedTimeout(): number {
-    return EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
-  }
 
   abstract execute(args: any): Promise<CallToolResult>;
 
@@ -34,7 +30,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   protected async executeAppleScript(context: AppleScriptContext): Promise<AppleScriptResult> {
     const startTime = Date.now();
-    const timeout = context.timeout || this.suggestedTimeout;
+    const timeout = context.timeout || EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
 
     try {
       // Basic security validation

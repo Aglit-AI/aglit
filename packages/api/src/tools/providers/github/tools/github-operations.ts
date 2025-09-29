@@ -22,6 +22,30 @@ export class GitHubOperationsTool {
     this.assetManager = new GitHubAssetManager();
   }
 
+  get name(): string {
+    return 'GitHub Operations';
+  }
+
+  get id(): string {
+    return 'github_operations';
+  }
+
+  get description(): string {
+    return 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and GitHub release asset upload';
+  }
+
+  get shortDescription(): string {
+    return 'Create PRs, issues, and manage GitHub operations';
+  }
+
+  get categories(): string[] {
+    return ['GitHub', 'Developer Tools', 'Version Control'];
+  }
+
+  get providerId(): string {
+    return 'github';
+  }
+
   public getToolDefinition() {
     return {
       id: 'github_operations',

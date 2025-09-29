@@ -25,6 +25,7 @@ interface AgentSecurityProps {
   onSave: () => void;
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
+  disabled?: boolean;
 }
 
 export function AgentSecurity({
@@ -33,11 +34,25 @@ export function AgentSecurity({
   onSave,
   onRevert,
   saveStatus,
+  disabled = false,
 }: AgentSecurityProps) {
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Guard clause for undefined agent
+  if (!agent) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex items-center justify-center py-16">
+          <div className="text-sm text-neutral-600 dark:text-neutral-400">
+            No agent selected
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Load profiles on component mount
   useEffect(() => {
@@ -81,7 +96,7 @@ export function AgentSecurity({
 
   const handleBrowserProfileChange = (profileId: string) => {
     const updatedConfig = {
-      ...agent.securityConfig,
+      ...(agent.securityConfig || {}),
       browserProfileId: profileId || undefined,
     };
     onSecurityConfigChange(updatedConfig);
@@ -89,7 +104,7 @@ export function AgentSecurity({
 
   const handleTerminalProfileChange = (profileId: string) => {
     const updatedConfig = {
-      ...agent.securityConfig,
+      ...(agent.securityConfig || {}),
       terminalProfileId: profileId || undefined,
     };
     onSecurityConfigChange(updatedConfig);
@@ -143,7 +158,7 @@ export function AgentSecurity({
           Select which browser profile to use for web automation tasks
         </p>
         <select
-          value={agent.securityConfig?.browserProfileId || ''}
+          value={(agent.securityConfig || {}).browserProfileId || ''}
           onChange={(e) => handleBrowserProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
         >
@@ -173,7 +188,7 @@ export function AgentSecurity({
           Select which terminal profile to use for command execution
         </p>
         <select
-          value={agent.securityConfig?.terminalProfileId || ''}
+          value={(agent.securityConfig || {}).terminalProfileId || ''}
           onChange={(e) => handleTerminalProfileChange(e.target.value)}
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
         >

@@ -21,7 +21,9 @@ export class BackgroundMonitoringProvider implements ToolProvider {
         id: 'tool_output',
         name: 'tool_output',
         description: 'Monitor output from a background tool execution (similar to BashOutput). Returns new output since last check.',
-        category: 'System',
+        shortDescription: 'Monitor background tool execution output',
+        categories: ['System', 'Utilities', 'Core'],
+        providerId: 'system',
         inputSchema: {
           type: 'object',
           properties: {
@@ -41,7 +43,9 @@ export class BackgroundMonitoringProvider implements ToolProvider {
         id: 'kill_tool_execution',
         name: 'kill_tool_execution',
         description: 'Cancel a running background tool execution (similar to KillShell). Stops the execution and cleans up resources.',
-        category: 'System',
+        shortDescription: 'Cancel running background tool executions',
+        categories: ['System', 'Utilities', 'Core'],
+        providerId: 'system',
         inputSchema: {
           type: 'object',
           properties: {
@@ -57,7 +61,9 @@ export class BackgroundMonitoringProvider implements ToolProvider {
         id: 'list_active_tools',
         name: 'list_active_tools',
         description: 'List all active background tool executions (similar to /bashes command). Shows running, completed, and failed executions.',
-        category: 'System',
+        shortDescription: 'List active background tool executions',
+        categories: ['System', 'Utilities', 'Core'],
+        providerId: 'system',
         inputSchema: {
           type: 'object',
           properties: {

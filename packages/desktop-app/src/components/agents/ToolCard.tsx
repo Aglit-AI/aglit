@@ -16,6 +16,7 @@ interface ToolCardProps {
   onToolContextChange: (context: Partial<AgentToolContext>) => void;
   getToolDisplayName: (tool: MCPTool) => string;
   isMandatory?: boolean; // For system tools that cannot be disabled
+  disabled?: boolean; // For default agents that cannot be modified
 }
 
 export function ToolCard({
@@ -29,6 +30,7 @@ export function ToolCard({
   onToolContextChange,
   getToolDisplayName,
   isMandatory = false,
+  disabled = false,
 }: ToolCardProps) {
   const [expandedFlags, setExpandedFlags] = useState(false);
 
@@ -141,16 +143,18 @@ export function ToolCard({
 
   return (
     <div
-      className={`min-w-56 rounded-lg transition-all duration-200 group cursor-pointer border flex flex-col ${
-        isSelected
-          ? 'bg-neutral-100/80 dark:bg-neutral-800/60 border-neutral-300 dark:border-neutral-600 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-600/30'
-          : 'bg-white dark:bg-neutral-50 border-neutral-200 dark:border-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-400 hover:shadow-md'
+      className={`min-w-56 rounded-lg transition-all duration-200 group border flex flex-col ${
+        disabled
+          ? 'bg-neutral-50/50 dark:bg-neutral-800/20 border-neutral-200 dark:border-neutral-700 opacity-60 cursor-not-allowed'
+          : isSelected
+          ? 'bg-neutral-100/80 dark:bg-neutral-800/60 border-neutral-300 dark:border-neutral-600 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-600/30 cursor-pointer'
+          : 'bg-white dark:bg-neutral-50 border-neutral-200 dark:border-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-400 hover:shadow-md cursor-pointer'
       }`}
     >
       {/* Tool header */}
       <div
-        className={`flex items-start justify-between p-3 ${isMandatory ? 'cursor-default' : 'cursor-pointer'}`}
-        onClick={isMandatory ? undefined : onToggle}
+        className={`flex items-start justify-between p-3 ${isMandatory || disabled ? 'cursor-default' : 'cursor-pointer'}`}
+        onClick={isMandatory || disabled ? undefined : onToggle}
       >
         <div className="flex-1 min-w-0 pr-3">
           <div className="flex items-center gap-2">

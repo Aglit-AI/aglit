@@ -46,10 +46,6 @@ export function AccessControlsTab({ item }: AccessControlsTabProps) {
     <div className={typography.container}>
       <div className={typography.section}>
         <div>
-          <h3 className={typography.sectionHeader}>
-            <Shield size={20} className="text-red-500" />
-            Access Controls Configuration
-          </h3>
           <div className={typography.card}>
 
             {/* Basic Settings Grid */}

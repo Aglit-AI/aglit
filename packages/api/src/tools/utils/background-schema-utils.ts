@@ -28,24 +28,15 @@ export const BACKGROUND_EXECUTION_OPTIONS = {
  * Add background execution options to a tool's input schema
  *
  * @param baseSchema - The base tool input schema
- * @param suggestedTimeout - Suggested timeout for this tool type
  * @param backgroundRecommended - Whether background execution is recommended
  * @returns Enhanced schema with background execution options
  */
 export function addBackgroundOptions(
   baseSchema: ExtendedJSONSchema,
-  suggestedTimeout?: number,
   backgroundRecommended: boolean = false
 ): ExtendedJSONSchema {
   const enhancedOptions = { ...BACKGROUND_EXECUTION_OPTIONS };
 
-  // Customize timeout description with suggestion
-  if (suggestedTimeout) {
-    enhancedOptions.timeout_ms = {
-      type: 'number',
-      description: `Timeout in milliseconds (defaults to ${suggestedTimeout}ms for this tool)`
-    };
-  }
 
   // Customize background description with recommendation
   if (backgroundRecommended) {

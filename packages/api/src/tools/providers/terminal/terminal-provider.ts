@@ -4,16 +4,17 @@
  */
 
 import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, container } from 'tsyringe';
 import { TerminalProfileService } from '../../../services/profile/terminal-profile-service';
 import { BackgroundExecutionManager } from '../../../services/core/background-execution-manager';
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 import { OpenTerminalTool } from './tools/open-terminal';
-import { ExecuteCommandTool } from './tools/execute-command-tool';
+import { TypeTool } from './tools/type-tool';
 import { AnalyzeTerminalHistoryTool } from './tools/analyze-terminal-history';
 import { TerminalFileAndFolderAnalysisTool } from './tools/terminal-file-and-folder-analysis-tool';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { ViewTerminalTool } from './tools/view-terminal';
+import { CodeImplementationTool } from './tools/code-feature-tool';
 import { TerminalService } from '../../../services/core/terminal-service';
 
 @injectable()
@@ -39,11 +40,12 @@ export class TerminalProvider implements ToolProvider {
     // Register all terminal tools dynamically
     this.registerTools([
       OpenTerminalTool,
-      ExecuteCommandTool,
+      { class: TypeTool, params: [] },
       { class: AnalyzeTerminalHistoryTool, params: [this.terminalService] },
       { class: TerminalFileAndFolderAnalysisTool, params: [this.terminalService] },
+      { class: CodeImplementationTool, params: [this.terminalService] },
       CloseTerminalTool,
-      ViewTerminalTool
+      { class: ViewTerminalTool, params: [] }
     ]);
 
     console.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
@@ -63,7 +65,16 @@ export class TerminalProvider implements ToolProvider {
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
-        const tool = new ToolClass(...params);
+
+        // Handle injectable tools (like OpenTerminalTool) vs regular tools
+        let tool;
+        if (ToolClass === OpenTerminalTool) {
+          // Use dependency injection for OpenTerminalTool
+          tool = container.resolve(ToolClass);
+        } else {
+          // Use constructor with params for other tools
+          tool = new ToolClass(...params);
+        }
 
         // Validate that tool implements the terminal tool interface properly
         if (!tool.name || !tool.id || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
@@ -102,19 +113,6 @@ export class TerminalProvider implements ToolProvider {
       delete toolArgs.process_id;
 
       console.log(`🖥️ [TerminalProvider] Executing tool: ${toolName}`);
-
-      // Handle close_all_terminal_sessions specially
-      if (toolName === 'close_all_terminal_sessions') {
-        const sessionIds = this.terminalService.listSessions().map(s => s.sessionId);
-        await this.terminalService.closeAllSessions();
-        return {
-          content: [{
-            type: 'text',
-            text: `🔄 All terminal sessions closed successfully. Closed ${sessionIds.length} session(s).`
-          }],
-          isError: false
-        };
-      }
 
       // Dynamic tool lookup and execution
       const tool = this.tools.get(toolName);
@@ -179,17 +177,6 @@ export class TerminalProvider implements ToolProvider {
       inputSchema: tool.inputSchema
     }));
 
-    // Add close_all_terminal_sessions as it's handled specially
-    toolsList.push({
-      name: 'close_all_terminal_sessions',
-      description: 'Close all active terminal sessions',
-      inputSchema: {
-        type: 'object',
-        properties: {},
-        required: []
-      }
-    });
-
     return toolsList;
   }
 
@@ -218,22 +205,11 @@ export class TerminalProvider implements ToolProvider {
       id: tool.id, // Use the tool's id (e.g., 'open_terminal')
       name: tool.name, // Use the tool's display name (e.g., 'Open Terminal')
       description: tool.description,
-      category: 'Terminal',
+      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      categories: ['Terminal'],
+      providerId: 'terminal-provider',
       inputSchema: tool.inputSchema as any // Cast to avoid complex schema type issues
     }));
-
-    // Add close_all_terminal_sessions as it's handled specially
-    tools.push({
-      id: 'close_all_terminal_sessions',
-      name: 'close_all_terminal_sessions',
-      description: 'Close all active terminal sessions',
-      category: 'Terminal',
-      inputSchema: {
-        type: 'object',
-        properties: {},
-        required: []
-      } as any
-    });
 
     return tools;
   }

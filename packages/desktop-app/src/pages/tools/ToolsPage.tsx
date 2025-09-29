@@ -1,20 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-import { Code, FileText, Globe, KeyRound, Shield, SlidersHorizontal, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, FileText, Globe, Settings, Shield, SlidersHorizontal, Terminal, Trash2, Zap } from 'lucide-react';
 
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../components/layouts';
-import { ImplementationTab } from '../components/tools/tabs/ImplementationTab';
-import { InputParametersTab } from '../components/tools/tabs/InputParametersTab';
-import { OutputStructureTab } from '../components/tools/tabs/OutputStructureTab';
-import { ToolTestModal } from '../components/tools/ToolTestModal';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
+import { InputParametersTab } from '../../components/tools/tabs/InputParametersTab';
+import { OutputStructureTab } from '../../components/tools/tabs/OutputStructureTab';
+import { SetupTab } from '../../components/tools/tabs/SetupTab';
+import { ToolTestModal } from '../../components/tools/ToolTestModal';
+import { ToolProvidersModal } from '../../components/tools/ToolProvidersModal';
 import {
   CustomToolType,
   ToolFormErrors,
   ToolFormState,
   ToolListItem,
   ToolMetaInfo,
-} from '../components/tools/types';
-import api from '../hooks/api';
+} from '../../components/tools/types';
+import api from '../../hooks/api';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -24,13 +26,13 @@ import {
   sortTools,
   toolToFormState,
   validateFormState,
-} from './tools/utils';
+} from './utils';
 
 type ToolFilter = 'all' | 'code' | 'browser' | 'terminal';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 // Extend ToolListItem to match BaseListItem interface
-interface ExtendedToolListItem extends ToolListItem, Omit<BaseListItem, 'id' | 'name' | 'description'> {
+type ExtendedToolListItem = ToolListItem & Omit<BaseListItem, 'id' | 'name' | 'description'> & {
   createdAt: string;
   isActive?: boolean;
   isCustom?: boolean;
@@ -44,27 +46,27 @@ interface ExtendedToolListItem extends ToolListItem, Omit<BaseListItem, 'id' | '
 }
 
 const getToolIcon = (tool: ToolListItem) => {
-  if (tool.type === 'browser' || tool.category === 'Browser Automation' || tool.providerId?.includes('browser'))
+  if (tool.type === 'browser' || tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
     return <Globe className="w-5 h-5 text-green-600" aria-hidden="true" />;
-  if (tool.category === 'Terminal' || tool.providerId?.includes('terminal'))
+  if (tool.categories?.includes('Terminal') || tool.providerId?.includes('terminal'))
     return <Terminal className="w-5 h-5 text-green-600" aria-hidden="true" />;
   if (tool.providerId?.includes('google'))
     return <Globe className="w-5 h-5 text-blue-600" aria-hidden="true" />;
-  if (tool.category === 'system')
+  if (tool.categories?.includes('System'))
     return <Shield className="w-5 h-5 text-purple-600" aria-hidden="true" />;
-  if (tool.category === 'agent-builder')
+  if (tool.categories?.includes('Agent'))
     return <Zap className="w-5 h-5 text-yellow-600" aria-hidden="true" />;
   return <Code className="w-5 h-5 text-blue-600" aria-hidden="true" />;
 };
 
 const getProviderName = (tool: ToolListItem) => {
   if (tool.providerId?.includes('google')) return 'Google Workspace';
-  if (tool.category === 'Browser Automation' || tool.providerId?.includes('browser'))
+  if (tool.categories?.includes('Browser') || tool.providerId?.includes('browser'))
     return 'Browser';
-  if (tool.category === 'Terminal' || tool.providerId?.includes('terminal'))
+  if (tool.categories?.includes('Terminal') || tool.providerId?.includes('terminal'))
     return 'Terminal';
-  if (tool.category === 'system') return 'System Tools';
-  if (tool.category === 'agent-builder') return 'Agent Builder';
+  if (tool.categories?.includes('System')) return 'System Tools';
+  if (tool.categories?.includes('Agent')) return 'Agent Builder';
   return 'User Tool';
 };
 
@@ -81,8 +83,7 @@ const buildSavePayload = (
     id: existingId || undefined,
     name: form.name.trim(),
     description: form.description.trim(),
-    category: form.category.trim() || 'custom',
-    security: form.security.trim(),
+    categories: [form.category.trim() || 'custom'],
     inputSchema,
     outputSchema,
     type,
@@ -127,6 +128,7 @@ export function ToolsPage() {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
+  const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -213,7 +215,7 @@ export function ToolsPage() {
       name: selectedTool.name || '',
       shortDescription: selectedTool.shortDescription || '',
       description: selectedTool.description || '',
-      category: selectedTool.category || '',
+      category: selectedTool.categories?.[0] || '',
     });
     setDetailsSaveStatus('idle');
 
@@ -253,20 +255,20 @@ export function ToolsPage() {
     if (filter === 'code') {
       filtered = filtered.filter(tool =>
         (tool.type || 'code') === 'code' &&
-        tool.category !== 'Browser Automation' &&
-        tool.category !== 'Terminal' &&
+        !tool.categories?.includes('Browser Automation') &&
+        !tool.categories?.includes('Terminal') &&
         !tool.providerId?.includes('browser') &&
         !tool.providerId?.includes('terminal')
       );
     } else if (filter === 'browser') {
       filtered = filtered.filter(tool =>
         tool.type === 'browser' ||
-        tool.category === 'Browser Automation' ||
+        tool.categories?.includes('Browser Automation') ||
         tool.providerId?.includes('browser')
       );
     } else if (filter === 'terminal') {
       filtered = filtered.filter(tool =>
-        tool.category === 'Terminal' ||
+        tool.categories?.includes('Terminal') ||
         tool.providerId?.includes('terminal')
       );
     }
@@ -274,7 +276,7 @@ export function ToolsPage() {
     const query = searchQuery.trim().toLowerCase();
     if (query) {
       filtered = filtered.filter(tool => {
-        const haystack = [tool.name, tool.description, tool.category, tool.providerId, tool.security]
+        const haystack = [tool.name, tool.description, tool.categories?.join(' '), tool.providerId]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -289,18 +291,18 @@ export function ToolsPage() {
     const all = tools.length;
     const code = tools.filter(tool =>
       (tool.type || 'code') === 'code' &&
-      tool.category !== 'Browser Automation' &&
-      tool.category !== 'Terminal' &&
+      !tool.categories?.includes('Browser Automation') &&
+      !tool.categories?.includes('Terminal') &&
       !tool.providerId?.includes('browser') &&
       !tool.providerId?.includes('terminal')
     ).length;
     const browser = tools.filter(tool =>
       tool.type === 'browser' ||
-      tool.category === 'Browser Automation' ||
+      tool.categories?.includes('Browser Automation') ||
       tool.providerId?.includes('browser')
     ).length;
     const terminal = tools.filter(tool =>
-      tool.category === 'Terminal' ||
+      tool.categories?.includes('Terminal') ||
       tool.providerId?.includes('terminal')
     ).length;
     return { all, code, browser, terminal };
@@ -316,7 +318,7 @@ export function ToolsPage() {
     detailsFormData.name !== (selectedTool.name || '') ||
     detailsFormData.shortDescription !== (selectedTool.shortDescription || '') ||
     detailsFormData.description !== (selectedTool.description || '') ||
-    detailsFormData.category !== (selectedTool.category || '')
+    detailsFormData.category !== (selectedTool.categories?.[0] || '')
   );
 
   // Combined unsaved changes state
@@ -520,7 +522,7 @@ export function ToolsPage() {
       name: selectedTool.name || '',
       shortDescription: selectedTool.shortDescription || '',
       description: selectedTool.description || '',
-      category: selectedTool.category || '',
+      category: selectedTool.categories?.[0] || '',
     });
     setDetailsSaveStatus('idle');
   };
@@ -547,6 +549,10 @@ export function ToolsPage() {
     if (hasChanges) {
       handleRevert();
     }
+  };
+
+  const handleMcpSettings = () => {
+    setIsMcpSettingsOpen(true);
   };
 
   const handleExecuteToolFromModal = async (tool: any, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => {
@@ -722,36 +728,14 @@ export function ToolsPage() {
     <OutputStructureTab tool={item} />
   ), []);
 
-  const SecurityTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => {
-    const securityNote = item.security || item.metadata?.security;
-    return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
-        <div className="max-w-2xl mx-auto py-8 px-8 space-y-6">
-          <div className="space-y-3">
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              Security Configuration
-            </h3>
-            {securityNote ? (
-              <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-4 text-sm text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
-                {securityNote}
-              </div>
-            ) : (
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                No specific security configuration for this tool.
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }, []);
+  const SetupTabWrapper = React.useCallback(({ item }: { item: ExtendedToolListItem }) => (
+    <SetupTab tool={item} />
+  ), []);
+
 
   // Tab configuration for detail panel (like AgentsPage)
   const tabs: TabConfig[] = useMemo(() => {
     if (!selectedTool) return [];
-
-    const isCodeTool = selectedTool.type !== 'browser';
-    const hasImplementation = selectedTool.isCustom && !!selectedTool.toolCode;
 
     const baseTabs = [
       {
@@ -761,9 +745,15 @@ export function ToolsPage() {
         component: DetailsTabWrapper
       },
       {
+        id: 'setup',
+        label: 'Setup',
+        icon: <Settings size={16} />,
+        component: SetupTabWrapper
+      },
+      {
         id: 'implementation',
-        label: isCodeTool ? 'Implementation' : 'Workflow',
-        icon: isCodeTool ? <Code size={16} /> : <Globe size={16} />,
+        label: 'Implementation',
+        icon: <Code size={16} />,
         component: ImplementationTabWrapper
       },
       {
@@ -778,21 +768,10 @@ export function ToolsPage() {
         icon: <SlidersHorizontal size={16} />,
         component: OutputTabWrapper
       },
-      {
-        id: 'security',
-        label: 'Security',
-        icon: <KeyRound size={16} />,
-        component: SecurityTabWrapper
-      }
     ];
 
-    // Filter out implementation tab if there's no implementation
-    if (!hasImplementation) {
-      return baseTabs.filter(tab => tab.id !== 'implementation');
-    }
-
     return baseTabs;
-  }, [selectedTool, DetailsTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper, SecurityTabWrapper]);
+  }, [selectedTool, DetailsTabWrapper, SetupTabWrapper, ImplementationTabWrapper, InputTabWrapper, OutputTabWrapper]);
 
   // Custom list item renderer - Memoized for performance
   const renderListItem = React.useCallback((item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
@@ -836,6 +815,18 @@ export function ToolsPage() {
     );
   }, [formState]);
 
+  // Header actions for the sidebar (MCP settings gear icon)
+  const headerActions = (
+    <button
+      type="button"
+      onClick={handleMcpSettings}
+      className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors"
+      title="MCP Server Settings"
+    >
+      <Settings size={16} />
+    </button>
+  );
+
   return (
     <div className="h-full">
       <TwoPaneLayout>
@@ -854,6 +845,7 @@ export function ToolsPage() {
           onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
           onCreateAction={handleCreateTool}
           createButtonText="Create"
+          headerActions={headerActions}
           renderItem={renderListItem}
           emptyStateTitle="No tools match your filters"
           emptyStateDescription="Adjust search or filters to find tools"
@@ -892,13 +884,19 @@ export function ToolsPage() {
           id: selectedTool.id,
           name: selectedTool.name,
           description: selectedTool.description || '',
-          category: selectedTool.category || 'custom',
+          category: selectedTool.categories?.[0] || 'custom',
           providerId: selectedTool.providerId || '',
           inputSchema: selectedTool.inputSchema
         } : null}
         isOpen={isTestModalOpen}
         onClose={() => setIsTestModalOpen(false)}
         onExecuteTool={handleExecuteToolFromModal}
+      />
+
+      {/* Tool Providers Modal */}
+      <ToolProvidersModal
+        isOpen={isMcpSettingsOpen}
+        onClose={() => setIsMcpSettingsOpen(false)}
       />
     </div>
   );

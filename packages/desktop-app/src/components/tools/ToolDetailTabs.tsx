@@ -144,11 +144,11 @@ function OverviewSection({
               <div className="flex items-center justify-between">
                 <div>
                   <span className="font-semibold text-neutral-700 dark:text-neutral-200">Category:</span>{' '}
-                  {tool.category || 'custom'}
+                  {tool.categories?.[0] || 'custom'}
                 </div>
                 {tool.isCustom && onEditField && (
                   <button
-                    onClick={() => startEdit('category', tool.category || 'custom')}
+                    onClick={() => startEdit('category', tool.categories?.[0] || 'custom')}
                     className="opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:bg-neutral-200 dark:hover:bg-neutral-700 rounded"
                   >
                     <Pencil size={12} className="text-neutral-400" />

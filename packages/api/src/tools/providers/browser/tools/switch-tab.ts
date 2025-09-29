@@ -20,7 +20,19 @@ export class SwitchTabTool {
   }
 
   get description(): string {
-    return 'Switch to a specific tab by its index in a browser session. The tab becomes active for subsequent browser actions. Provides page overview and captures a screenshot.';
+    return 'Switch to a specific tab by its index in a browser session. The tab becomes active for subsequent browser actions.';
+  }
+
+  get shortDescription(): string {
+    return 'Switch to different browser tabs';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
   }
 
   get inputSchema() {
@@ -61,23 +73,6 @@ export class SwitchTabTool {
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(args.sessionId);
 
-      // Capture screenshot after switching
-      const screenshotPath = await this.browserService.captureScreenshot(args.sessionId);
-
-      // Extract page overview
-      const pageOverview = await this.browserService.extractPageOverview(args.sessionId);
-
-      const overviewText = pageOverview ? `
-**Current Page Overview**:
-- **Title**: ${pageOverview.page.title}
-- **URL**: ${pageOverview.page.url}
-- **Headings**: ${pageOverview.structure.headings.length} found
-- **Links**: ${pageOverview.structure.links.length} found
-- **Forms**: ${pageOverview.structure.forms.length} found
-- **Buttons**: ${pageOverview.structure.buttons.length} found` : '';
-
-      const screenshotText = screenshotPath ? `\n**Screenshot**: ${screenshotPath.split('/').pop()} (captured after tab switch)` : '';
-
       return {
         content: [{
           type: 'text',
@@ -86,8 +81,7 @@ export class SwitchTabTool {
 **Switched to Tab ${args.tabIndex}**
 - **Title**: ${result.title}
 - **URL**: ${result.url}
-- **Total Tabs**: ${tabs.length}${screenshotText}
-${overviewText}
+- **Total Tabs**: ${tabs.length}
 
 The tab is now active and ready for interaction. Use other browser tools to interact with the page content.`
         }],
@@ -97,9 +91,7 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           action: 'switch',
           tabIndex: args.tabIndex,
           result,
-          tabs,
-          screenshotPath,
-          pageOverview
+          tabs
         }
       };
     } catch (error) {

@@ -31,7 +31,14 @@ export class GitHubProvider implements ToolProvider {
     return [
       this.githubOperationsTool.getToolDefinition(),
       this.enhancedPRTool.getToolDefinition()
-    ];
+    ].map(tool => ({
+      ...tool,
+      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      categories: tool.category ? [tool.category] : ['GitHub'],
+      providerId: 'GitHub',
+      // Remove the old category field
+      category: undefined
+    }));
   }
 
   async executeTool(

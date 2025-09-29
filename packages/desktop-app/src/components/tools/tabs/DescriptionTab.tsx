@@ -51,7 +51,7 @@ export function DescriptionTab({
                   Category
                 </h3>
                 <span className="text-xs px-2 py-1 bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-400 rounded">
-                  {tool.category}
+                  {tool.categories?.[0] || 'Uncategorized'}
                 </span>
               </div>
 

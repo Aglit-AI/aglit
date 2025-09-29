@@ -18,6 +18,7 @@ export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
+export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
 export { createVMInstallationRouter, createVMProfileRouter, createVMRouter } from './routers/vm-router';
 
@@ -40,6 +41,7 @@ export { OAuthCredentialService } from './services/remote/oauth-credential-servi
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { UserToolsService } from './services/tool/user-tools-service';
+export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
 // RSA services

@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 import {
   AllToolsResponse,
@@ -165,6 +164,7 @@ interface UserContextState {
   subscription: UserSubscriptionData;
   setUserTier: (tier: UserTier) => void;
   syncSubscriptionStatus: () => Promise<void>;
+  clearSubscriptionData: () => void;
   isLoading: boolean;
   lastSyncAt?: number;
 }
@@ -185,9 +185,61 @@ const planToTier = (plan: Plan | 'Free' | undefined): UserTier => {
   }
 };
 
-export const useUserContext = create<UserContextState>()(
-  persist(
-    (set, get) => ({
+export const useUserContext = create<UserContextState>()((set, get) => ({
+  subscription: {
+    subscriptionID: '',
+    userID: '',
+    plan: 'Free' as Plan | 'Free',
+    isActive: false,
+  },
+  isLoading: false,
+  lastSyncAt: undefined,
+  setUserTier: (tier: UserTier) => {
+    const plan = tier === 'pro' ? 'Pro' : tier === 'business' ? 'Business' : tier === 'enterprise' ? 'Enterprise' : 'Free';
+    set({
+      subscription: {
+        ...get().subscription,
+        plan: plan as Plan | 'Free',
+      },
+    });
+  },
+  syncSubscriptionStatus: async () => {
+    try {
+      set({ isLoading: true });
+
+      // Call the subscription status API (backend handles token refresh automatically)
+      const response = await api.call<SubscriptionStatusResponse>({
+        method: 'GET',
+        path: '/subscriptions/status',
+      });
+
+      // Update subscription with data from API
+      set({
+        subscription: response.subscription,
+        lastSyncAt: Date.now(),
+      });
+
+      console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan);
+    } catch (error: any) {
+      // Check if it's an authentication error
+      const isAuthError =
+        error?.message?.includes('ACCESS_TOKEN_EXPIRED') ||
+        error?.message?.includes('HTTP 401') ||
+        error?.message?.includes('Unauthorized');
+
+      if (isAuthError) {
+        console.log('ℹ️ [Subscription Sync] Authentication required for subscription sync');
+      } else {
+        console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
+      }
+      // Don't update tier on error to avoid downgrading unexpectedly
+    } finally {
+      set({ isLoading: false });
+    }
+  },
+  clearSubscriptionData: () => {
+    // Reset subscription to default free state
+    set({
       subscription: {
         subscriptionID: '',
         userID: '',
@@ -196,55 +248,19 @@ export const useUserContext = create<UserContextState>()(
       },
       isLoading: false,
       lastSyncAt: undefined,
-      setUserTier: (tier: UserTier) => {
-        const plan = tier === 'pro' ? 'Pro' : tier === 'business' ? 'Business' : tier === 'enterprise' ? 'Enterprise' : 'Free';
-        set({
-          subscription: {
-            ...get().subscription,
-            plan: plan as Plan | 'Free',
-          },
-        });
-      },
-      syncSubscriptionStatus: async () => {
-        try {
-          set({ isLoading: true });
+    });
 
-          // Call the subscription status API (backend handles token refresh automatically)
-          const response = await api.call<SubscriptionStatusResponse>({
-            method: 'GET',
-            path: '/subscriptions/status',
-          });
-
-          // Update subscription with data from API
-          set({
-            subscription: response.subscription,
-            lastSyncAt: Date.now(),
-          });
-
-          console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan);
-        } catch (error: any) {
-          // Check if it's an authentication error
-          const isAuthError =
-            error?.message?.includes('ACCESS_TOKEN_EXPIRED') ||
-            error?.message?.includes('HTTP 401') ||
-            error?.message?.includes('Unauthorized');
-
-          if (isAuthError) {
-            console.log('ℹ️ [Subscription Sync] Authentication required for subscription sync');
-          } else {
-            console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
-          }
-          // Don't update tier on error to avoid downgrading unexpectedly
-        } finally {
-          set({ isLoading: false });
-        }
-      },
-    }),
-    {
-      name: 'user-context',
+    // Clear any existing localStorage data for user-context
+    try {
+      localStorage.removeItem('user-context');
+      console.log('🧹 [Subscription] Cleared localStorage user-context data');
+    } catch (error) {
+      console.warn('⚠️ [Subscription] Failed to clear localStorage:', error);
     }
-  )
-);
+
+    console.log('🧹 [Subscription] Cleared subscription data');
+  },
+}));
 
 // ============================================================================
 // User Context Helper Functions
@@ -314,4 +330,12 @@ export function useSubscriptionSync() {
     isLoading,
     lastSyncAt,
   };
+}
+
+/**
+ * Hook to clear subscription data (for sign out)
+ */
+export function useSubscriptionClear() {
+  const { clearSubscriptionData } = useUserContext();
+  return clearSubscriptionData;
 }

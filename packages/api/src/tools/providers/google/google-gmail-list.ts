@@ -11,6 +11,18 @@ export class GmailListTool extends GoogleToolBase {
   protected readonly toolDescription = 'Search and list messages from Gmail inbox';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.readonly';
 
+  get shortDescription(): string {
+    return 'List Gmail messages';
+  }
+
+  get categories(): string[] {
+    return ['Google', 'Workspace', 'Cloud'];
+  }
+
+  get providerId(): string {
+    return 'google';
+  }
+
   public getInputSchema() {
     return {
       type: 'object',

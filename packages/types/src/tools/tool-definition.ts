@@ -26,7 +26,6 @@ export interface ToolInterface {
   name: string;
   description?: string;
   category: string;
-  security?: string;
   inputSchema?: any;
   outputSchema?: any;
   type: ToolType;

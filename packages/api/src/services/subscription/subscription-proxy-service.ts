@@ -136,4 +136,45 @@ export class SubscriptionProxyService {
     }
   }
 
+  async checkUserHasPaidPlan(accessToken: string): Promise<boolean> {
+    try {
+      console.log(`💳 [SubscriptionProxyService] Checking if user has paid plan`);
+
+      const fetch = await this.fetchPromise;
+      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/status`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`
+        }
+      });
+
+      if (!response.ok) {
+        console.log(`💳 [SubscriptionProxyService] Subscription status check failed (${response.status}) - assuming free plan`);
+        return false;
+      }
+
+      const result = await response.json();
+      const subscription = result.subscription;
+
+      if (!subscription) {
+        console.log(`💳 [SubscriptionProxyService] No subscription found - free plan`);
+        return false;
+      }
+
+      // Check if subscription is active and not free
+      const isActive = subscription.status === 'active';
+      const isPaid = subscription.plan && subscription.plan !== 'Free';
+      const hasPaidPlan = isActive && isPaid;
+
+      console.log(`💳 [SubscriptionProxyService] Subscription status: ${subscription.status}, plan: ${subscription.plan}, hasPaidPlan: ${hasPaidPlan}`);
+      return hasPaidPlan;
+
+    } catch (error) {
+      console.error(`❌ [SubscriptionProxyService] Failed to check subscription status:`, error);
+      console.log(`💳 [SubscriptionProxyService] Defaulting to free plan due to error`);
+      return false; // Default to free plan on error
+    }
+  }
+
 }

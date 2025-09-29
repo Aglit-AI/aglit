@@ -20,6 +20,18 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     return 'Generate a new MCP tool from a script. Supports JavaScript execution. Only run this command after you have tested both either by executing the script';
   }
 
+  get shortDescription(): string {
+    return 'Generate new MCP tools from scripts';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

@@ -20,7 +20,7 @@ export function CategoryFilter({
   onCategoryBadgeClick,
 }: CategoryFilterProps) {
   return (
-    <div className="overflow-x-auto pb-2">
+    <div className="overflow-x-auto scrollbar-hide pb-2">
       <div className="flex items-center gap-2 min-w-max">
         {categoryBadges.map(badge => {
           const isActive =

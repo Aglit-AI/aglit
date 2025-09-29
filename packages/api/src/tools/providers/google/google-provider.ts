@@ -40,7 +40,9 @@ export class GoogleProvider implements ToolProvider {
         id: toolId,
         name: toolDefinition.name,
         description: toolDefinition.description,
-        category: 'Google Workspace',
+        shortDescription: toolDefinition.description.length > 100 ? toolDefinition.description.substring(0, 97) + '...' : toolDefinition.description,
+        categories: ['Google Workspace'],
+        providerId: 'Google Workspace',
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
         requiresAuth: true

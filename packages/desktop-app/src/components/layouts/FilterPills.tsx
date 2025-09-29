@@ -18,7 +18,7 @@ export function FilterPills({
   className = ''
 }: FilterPillsProps) {
   return (
-    <div className={`overflow-x-auto ${className}`}>
+    <div className={`overflow-x-auto scrollbar-hide ${className}`}>
       <div className="flex items-center gap-2 min-w-max">
         {filters.map(filter => {
           const isActive = activeFilter === filter.id;
@@ -29,7 +29,7 @@ export function FilterPills({
               className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
                 isActive
                   ? 'sidebar-selected text-white shadow-sm'
-                  : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-emerald-100 dark:hover:bg-emerald-800'
+                  : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-blue-100 dark:hover:bg-blue-800'
               }`}
             >
               <span>{filter.label}</span>

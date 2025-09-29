@@ -40,14 +40,6 @@ export {
   StreamData
 } from './chat-types';
 
-// Tool types from tools.ts (primary for Tool interface)
-export {
-  Tool,
-  ToolParameter,
-  ToolResult,
-  ToolCategory,
-  ToolService
-} from './tools';
 
 // Standard tool definition interface
 export * from './tools/tool-definition';

@@ -13,7 +13,7 @@ export class TerminalFileAndFolderAnalysisTool {
   }
 
   get name(): string {
-    return 'Analyze File and Folder';
+    return 'Analyze Directory';
   }
 
   get id(): string {
@@ -22,6 +22,18 @@ export class TerminalFileAndFolderAnalysisTool {
 
   get description(): string {
     return 'Analyze files and folders using AI with secure sandboxed access. Provide a folder path and query to get intelligent analysis of the contents with terminal profile security restrictions.';
+  }
+
+  get shortDescription(): string {
+    return 'Analyze files and folders using terminal';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
   }
 
   get inputSchema() {
@@ -40,9 +52,15 @@ export class TerminalFileAndFolderAnalysisTool {
           type: 'string',
           description: 'Optional focus area to pay special attention to during analysis.'
         },
-        sessionId: {
-          type: 'string',
-          description: 'Optional terminal session ID for using session-specific terminal profile settings.'
+        headless: {
+          type: 'boolean',
+          description: 'Run analysis in headless mode (background) or show terminal window for real-time analysis viewing',
+          default: true
+        },
+        continueFromBefore: {
+          type: 'boolean',
+          description: 'Continue from a previous analysis session if it was interrupted or timed out',
+          default: false
         }
       },
       required: ['folderPath', 'query']
@@ -56,40 +74,74 @@ export class TerminalFileAndFolderAnalysisTool {
     if (!args.query || typeof args.query !== 'string') {
       throw new Error('query is required and must be a string');
     }
+    if (args.headless !== undefined && typeof args.headless !== 'boolean') {
+      throw new Error('headless must be a boolean');
+    }
   }
 
   async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
-      const { folderPath, query, focusArea, sessionId } = args;
+      const { folderPath, query, focusArea, headless = true, continueFromBefore = false } = args;
 
       console.log(`🔍 [TerminalFileAndFolderAnalysisTool] Analyzing folder: ${folderPath} with query: ${query}`);
 
-      // Get terminal profile settings if session is specified
-      let provider: LLMProvider = 'claude';
-      let securityOptions: TerminalSecurityOptions = {};
+      // Validate folder access (no restrictions by default for independent tool)
+      const accessValidation = this.validateFolderAccess(folderPath, undefined);
+      if (!accessValidation.allowed) {
+        return {
+          content: [{
+            type: 'text',
+            text: `**Folder Access Denied**
 
-      // Use default settings for analysis
-      securityOptions = {
-        allowedDirectories: [folderPath], // Allow access to the folder being analyzed
+${accessValidation.reason}
+
+**Please check:**
+- Folder path exists and is accessible
+- You have permission to read the folder
+- Path is correctly formatted (use ~ for home directory)`
+          }],
+          isError: true,
+          _meta: {
+            error: 'Folder access denied',
+            folderPath,
+            reason: accessValidation.reason
+          }
+        };
+      }
+
+      // Get terminal profile settings
+      let provider: LLMProvider = 'claude';
+      let securityOptions: TerminalSecurityOptions = {
+        allowedDirectories: [folderPath],
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Required for aglit execution
-        timeoutMs: 60000,
-        enableNetworking: false // Always disable networking for analysis
+        enableNetworking: false, // Always disable networking for analysis
+        headless
       };
 
-      // Build context description with session and agent information
-      const contextDescription = this.buildContextDescription(sessionId, context?.agentId, provider);
+      // Build context description with agent information
+      const contextDescription = this.buildContextDescription(undefined, context?.agentId, provider);
+
+      // Modify query if continuing from before
+      let analysisQuery = query;
+      if (continueFromBefore) {
+        analysisQuery = `CONTINUE FROM PREVIOUS ANALYSIS: ${query}
+
+Previous analysis may have been interrupted or timed out. Please continue where you left off, picking up any incomplete analysis and building upon any previous findings. If you can identify where the previous analysis stopped, resume from that point.
+
+Original query: ${query}`;
+      }
 
       // Prepare analysis options
       const analysisOptions: FileAndFolderAnalysisOptions = {
         folderPath,
-        query,
+        query: analysisQuery,
         contextDescription,
-        timeoutMs: securityOptions.timeoutMs || 60000,
         focusArea,
         provider,
-        securityOptions
+        securityOptions,
+        headless
       };
 
       // Execute the analysis using the base tool
@@ -111,15 +163,14 @@ export class TerminalFileAndFolderAnalysisTool {
 - Invalid query parameters
 - Aglit CLI not installed or accessible
 
-Use 'open_terminal' to create a session with appropriate permissions.`
+Please verify the folder path and try again.`
         }],
         isError: true,
         _meta: {
           error: error.message,
           toolName: 'analyze_file_and_folder',
-          folderPath: args.folderPath,
           query: args.query,
-          sessionId: args.sessionId
+          folderPath: args.folderPath
         }
       };
     }
@@ -178,13 +229,6 @@ Use 'open_terminal' to create a session with appropriate permissions.`
     if (provider) {
       description += `- LLM Provider: ${provider}\n`;
     }
-
-    description += '\nSecurity Context:\n';
-    description += '- Analysis runs in sandboxed environment using Firejail\n';
-    description += '- Access restricted to terminal profile allowed directories\n';
-    description += '- Network access disabled for security\n';
-    description += '- Terminal profile restrictions enforced\n';
-    description += `- Commands executed via aglit CLI with provider: ${provider || 'claude'}`;
 
     return description;
   }

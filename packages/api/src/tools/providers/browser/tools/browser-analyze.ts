@@ -33,7 +33,19 @@ export class BrowserAnalyzeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Analyze browser session data with organized structure: CURRENT PAGE data in session root (network-requests/ folder with individual HTTP files, console-logs.json, page-metadata.json, screenshot.png) for quick analysis, plus HISTORICAL PAGES in history/ folder. Network-requests/ contains individual HTTP files with complete request/response data, perfect for LLM analysis and reconstructing API calls as CURL commands. Console logs remain as single manageable JSON files. Provide a query to get intelligent analysis of the session data. Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
+    return 'Provide a query to get intelligent analysis of the browser session data (i.e. find the X, Y coordinates of the Play button, find me the API for listing products as a CURL request, etc.). Some analysis might take longer than 30 seconds. In those situations, use the continueFromBefore flag with the same query';
+  }
+
+  get shortDescription(): string {
+    return 'Analyze browser session data with AI';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
   }
 
 
@@ -60,7 +72,7 @@ export class BrowserAnalyzeTool extends BaseTool {
           default: false
         }
       },
-      required: ['query']
+      required: ['query', 'sessionId']
     };
   }
 
@@ -107,7 +119,11 @@ export class BrowserAnalyzeTool extends BaseTool {
         const networkLogsPath = path.join(sessionPath, 'network-logs.json');
         const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
 
-        // Write both files in parallel
+        // Capture fresh screenshot for analysis (especially important when recording)
+        console.log(`📸 [BrowserAnalyzeTool] Capturing fresh screenshot for analysis...`);
+        const screenshotPromise = browserService.captureScreenshot(sessionId, sessionPath);
+
+        // Write all files in parallel including screenshot
         await Promise.all([
           fsPromises.writeFile(
             networkLogsPath,
@@ -118,10 +134,11 @@ export class BrowserAnalyzeTool extends BaseTool {
             consoleLogsPath,
             JSON.stringify(session.consoleLogs, null, 2),
             'utf-8'
-          )
+          ),
+          screenshotPromise
         ]);
 
-        console.log(`📝 [BrowserAnalyzeTool] Saved ${session.networkLogs.length} network logs and ${session.consoleLogs.length} console logs to ${sessionPath}`);
+        console.log(`📝 [BrowserAnalyzeTool] Saved ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs, and fresh screenshot to ${sessionPath}`);
       } else {
         console.log(`⚠️ [BrowserAnalyzeTool] No active session found for ${sessionId}, will check for existing files in ${sessionPath}`);
       }
@@ -379,13 +396,13 @@ Could not check the analysis status. This may be due to:
         sessionPath: sessionFolderPath
       });
 
-      // Trigger analysis trace dump to ensure session data is available
-      console.log(`🔄 [BrowserAnalyzeTool] Triggering analysis trace dump for session: ${sessionId}`);
+      // Save current session logs and capture fresh screenshot for analysis
+      console.log(`🔄 [BrowserAnalyzeTool] Saving current session data and capturing fresh screenshot for session: ${sessionId}`);
       try {
-        await this.browserService.triggerAnalysisTraceDump(sessionId);
-        console.log(`✅ [BrowserAnalyzeTool] Analysis trace dump completed for session: ${sessionId}`);
-      } catch (dumpError) {
-        console.warn(`⚠️ [BrowserAnalyzeTool] Trace dump failed, continuing with existing data:`, dumpError);
+        await this.saveCurrentSessionLogs(sessionId, sessionFolderPath);
+        console.log(`✅ [BrowserAnalyzeTool] Session data and screenshot captured for session: ${sessionId}`);
+      } catch (saveError) {
+        console.warn(`⚠️ [BrowserAnalyzeTool] Failed to save current session data, continuing with existing data:`, saveError);
         // Continue anyway - might be analyzing existing session data
       }
 
@@ -478,7 +495,6 @@ Could not check the analysis status. This may be due to:
       const securityOptions: TerminalSecurityOptions = {
         allowedDirectories, // Allow access to session folder
         allowedCommands: [nodeExecutable, aglitCliPath, 'bash', 'sh', 'ls', 'cat', 'grep', 'find', 'head', 'tail', 'wc', 'sort', 'uniq', 'printf', 'echo'], // Use full paths for executables
-        timeoutMs: 60000, // 60 second timeout for analysis
         enableNetworking: false, // Always disable networking for security
         workingDirectory: sessionFolderPath // Set working directory to session folder
       };
@@ -490,7 +506,7 @@ Could not check the analysis status. This may be due to:
       - network-requests/ folder: Individual HTTP files with complete REQUEST/RESPONSE data (001-GET-example.com.txt, 002-POST-api.txt, etc.)
       - console-logs.json: Browser console messages as single manageable file
       - page-metadata.json: Page metadata and session info
-      - screenshot.png: Visual capture of current page
+      - screenshot.png: Visual capture of current page. Useful for getting x, y coordiantes for where to perform page clicks
 
       HISTORICAL PAGES:
       - history/ folder: Previous page visits in timestamped folders, each containing:
@@ -499,14 +515,13 @@ Could not check the analysis status. This may be due to:
         - page-metadata.json for that visit
         - screenshot.png for that visit
 
-      Network files contain complete HTTP data (URL, method, headers, body, status, response) ideal for API reconstruction. When reconstructing APIs, make sure to use all the same query params. Things like crumb, token, and etc. may often be required.`;
+      Network files contain complete HTTP data (URL, method, headers, body, status, response) ideal for API reconstruction. When reconstructing APIs, make sure to use all the same query params. Things like crumb, token, and etc. may often be required. You MUST include them`;
 
       // Prepare analysis options for session folder
       const analysisOptions: FileAndFolderAnalysisOptions = {
         folderPath: sessionFolderPath,
         query,
         contextDescription,
-        timeoutMs: securityOptions.timeoutMs,
         focusArea,
         provider,
         securityOptions,
