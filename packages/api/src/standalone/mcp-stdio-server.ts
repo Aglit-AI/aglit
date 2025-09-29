@@ -20,8 +20,8 @@ import * as http from 'http';
 import { URL } from 'url';
 
 // Configuration
-const SERVER_HOST = process.env.SERVER_HOST || '127.0.0.1'; // Use IPv4 explicitly
-const SERVER_PORT = process.env.SERVER_PORT || '8081';
+const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
+const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const DEFAULT_AGENT_ID = 'executive-assistant-default';
 
 // Parse command line arguments
@@ -111,20 +111,32 @@ function setupMCPHandlers(server: Server) {
     try {
       process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`);
 
-      // Make request to our HTTP endpoint with version support
-      const versionPath = agentVersion ? `/versions/${agentVersion}` : '';
-      const url = `http://${SERVER_HOST}:${SERVER_PORT}/${agentId}${versionPath}/mcp/tools`;
-      const response = await makeHttpRequest(url);
+      // Get agent details from the agents endpoint to retrieve tool list
+      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+      const agentResponse = await makeHttpRequest(url);
 
-      // Log version information if available
-      if (response.version) {
-        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools for version ${response.version}\n`);
-      } else {
-        process.stderr.write(`✅ [MCP Stdio] Retrieved ${response.tools?.length || 0} tools\n`);
-      }
+      // Extract tools from agent configuration
+      const toolIds = agentResponse.toolIds || [];
+      const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
+
+      // Convert tool IDs to MCP tool format
+      const tools = toolIds.map((toolId: string) => {
+        const context = toolContexts[toolId] || {};
+        return {
+          name: toolId,
+          description: context.customDescription || `Tool: ${toolId}`,
+          inputSchema: {
+            type: 'object',
+            properties: {},
+            required: []
+          }
+        };
+      });
+
+      process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
 
       return {
-        tools: response.tools || [],
+        tools: tools,
       };
     } catch (error) {
       process.stderr.write(`❌ [MCP Stdio] Failed to fetch tools: ${error}\n`);

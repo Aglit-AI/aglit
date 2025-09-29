@@ -1017,7 +1017,7 @@ export function AgentsPage() {
     {
       id: 'delete',
       label: 'Delete',
-      variant: 'destructive',
+      variant: 'danger',
       icon: <Trash2 size={16} />,
       onClick: handleDelete,
       disabled: isAnySaving || current.isDefault,

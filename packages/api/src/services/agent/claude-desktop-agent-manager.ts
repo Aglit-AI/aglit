@@ -292,17 +292,35 @@ export class ClaudeDesktopAgentManager {
     const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
 
     try {
+      // Backup existing config to ~/.aglit/backups/claude-desktop
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-desktop');
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
+
+      // Check if config exists and back it up
+      try {
+        await fs.access(configPath);
+        // Config exists, create backup
+        await fs.mkdir(backupDir, { recursive: true });
+        await fs.copyFile(configPath, backupPath);
+        console.log(`✅ [Claude Manager] Backed up existing config to: ${backupPath}`);
+      } catch (error) {
+        // Config doesn't exist or can't be read - that's okay for first-time setup
+        console.log('ℹ️ [Claude Manager] No existing config found to backup (this is normal for first-time setup)');
+      }
+
       // Ensure directory exists
       await fs.mkdir(path.dirname(configPath), { recursive: true });
 
-      // Write config
+      // Write new config (this replaces all existing MCP servers with Aglit agents)
       await fs.writeFile(configPath, JSON.stringify(config, null, 2));
 
-      console.log('✅ Claude Desktop configuration written to:', configPath);
+      console.log('✅ [Claude Manager] Claude Desktop configuration written to:', configPath);
+      console.log('ℹ️ [Claude Manager] All previous MCP servers have been replaced with Aglit agents');
       return configPath;
 
     } catch (error) {
-      console.error('Failed to write Claude Desktop config:', error);
+      console.error('❌ [Claude Manager] Failed to write Claude Desktop config:', error);
       throw error;
     }
   }
@@ -319,6 +337,62 @@ export class ClaudeDesktopAgentManager {
       port: info.port,
       running: !!info.process
     }));
+  }
+
+  async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {
+    try {
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-desktop');
+      const backupPath = path.join(backupDir, backupFilename);
+      const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+
+      // Security check
+      if (backupFilename.includes('..') || backupFilename.includes('/')) {
+        return {
+          success: false,
+          message: 'Invalid backup filename',
+          error: 'Security: path traversal detected'
+        };
+      }
+
+      // Check if backup exists
+      try {
+        await fs.access(backupPath);
+      } catch {
+        return {
+          success: false,
+          message: 'Backup file not found',
+          error: `Backup ${backupFilename} does not exist`
+        };
+      }
+
+      // Create pre-restore backup
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+      try {
+        await fs.access(configPath);
+        await fs.copyFile(configPath, preRestoreBackupPath);
+        console.log(`📦 [Claude Manager] Created pre-restore backup at: ${preRestoreBackupPath}`);
+      } catch {
+        console.log('ℹ️ [Claude Manager] No existing config to backup before restore');
+      }
+
+      // Restore the backup
+      await fs.copyFile(backupPath, configPath);
+      console.log(`✅ [Claude Manager] Restored backup ${backupFilename}`);
+
+      return {
+        success: true,
+        message: `Backup restored successfully from ${backupFilename}`
+      };
+    } catch (error) {
+      console.error('❌ [Claude Manager] Failed to restore backup:', error);
+      return {
+        success: false,
+        message: 'Failed to restore backup',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
   }
 }
 

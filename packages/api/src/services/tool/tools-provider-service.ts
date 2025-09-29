@@ -295,7 +295,7 @@ export class ToolsProviderService {
         await this.storageManager.delete('oauth-states', state);
       }
 
-      if (!authenticatingProvider.authConfig?.tokenUrl || !authenticatingProvider.authConfig?.clientId) {
+      if (!authenticatingProvider.authConfig?.tokenUrl) {
         throw new Error('Missing OAuth configuration for token exchange');
       }
 
@@ -303,19 +303,35 @@ export class ToolsProviderService {
       console.log(`🔄 [ToolsProviderService] Exchanging authorization code for access token`);
       const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
 
+      // Get the stored PKCE code verifier
+      const codeVerifier = await this.storageManager.get(`mcp-oauth/${providerId}`, 'code-verifier') as string;
+      if (!codeVerifier) {
+        throw new Error('Missing PKCE code verifier for token exchange');
+      }
+
+      // For MCP servers, use PKCE flow with client ID (always required)
+      const tokenParams: Record<string, string> = {
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUrl,
+        code_verifier: codeVerifier,
+        client_id: authenticatingProvider.authConfig.clientId || 'mcp-client' // Always include client_id
+      };
+
+      // Include client_secret only if we have one (for confidential clients)
+      if (authenticatingProvider.authConfig.clientSecret) {
+        tokenParams.client_secret = authenticatingProvider.authConfig.clientSecret;
+      }
+
+      console.log(`🔍 [ToolsProviderService] Token exchange parameters:`, Object.keys(tokenParams));
+
       const tokenResponse = await fetch(authenticatingProvider.authConfig.tokenUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'Accept': 'application/json'
         },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code,
-          redirect_uri: redirectUrl,
-          client_id: authenticatingProvider.authConfig.clientId,
-          ...(authenticatingProvider.authConfig.clientSecret ? { client_secret: authenticatingProvider.authConfig.clientSecret } : {})
-        })
+        body: new URLSearchParams(tokenParams)
       });
 
       if (!tokenResponse.ok) {
@@ -771,12 +787,15 @@ export class ToolsProviderService {
 
           console.log(`🔍 [ToolsProviderService] Discovered OAuth config for ${providerId}`);
 
+          // Get or create client ID using Dynamic Client Registration
+          const clientInfo = await this.getOrCreateClientId(providerId, oauthConfig);
+
           // Store OAuth config on provider for token exchange
           provider.authConfig = {
             authUrl: oauthConfig.authUrl,
             tokenUrl: oauthConfig.tokenUrl,
-            clientId: oauthConfig.clientId,
-            clientSecret: oauthConfig.clientSecret,
+            clientId: clientInfo.clientId,
+            clientSecret: clientInfo.clientSecret,
             scopes: oauthConfig.scopes
           };
 
@@ -793,9 +812,9 @@ export class ToolsProviderService {
             expiresAt: Date.now() + 600000 // 10 minutes
           });
 
-          // Build authorization URL
+          // Build authorization URL with the DCR-obtained client ID
           const authUrlParams = new URLSearchParams({
-            client_id: oauthConfig.clientId,
+            client_id: clientInfo.clientId,
             response_type: 'code',
             redirect_uri: oauthProvider.redirectUrl.toString(),
             state: state,
@@ -1205,22 +1224,23 @@ export class ToolsProviderService {
     authUrl: string;
     tokenUrl: string;
     scopes: string[];
+    registrationEndpoint?: string;
   } | null {
     try {
       // Handle different response formats
       let authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
       let tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
+      let registrationEndpoint = config.registration_endpoint;
       let scopes = config.scopes_supported || config.scopes || ['mcp:read', 'mcp:execute'];
 
       if (authUrl && tokenUrl) {
-        // For MCP servers, we use dynamic client registration or a standard client ID
-        // Many MCP servers support public clients without client secrets
         return {
-          clientId: 'mcp-client', // Public client ID for MCP
+          clientId: 'mcp-client', // Fallback - will be replaced by DCR
           clientSecret: '', // No secret for public clients
           authUrl,
           tokenUrl,
-          scopes: Array.isArray(scopes) ? scopes : ['mcp:read', 'mcp:execute']
+          scopes: Array.isArray(scopes) ? scopes : ['mcp:read', 'mcp:execute'],
+          registrationEndpoint
         };
       }
 
@@ -1294,17 +1314,42 @@ export class ToolsProviderService {
    */
   private async attemptToolListing(provider: MCPServerConfig): Promise<any[]> {
     let client: Client | null = null;
+    let tokens = null; // Declare at function scope for error handling
+    let transportUrl: URL; // Declare at function scope for retry logic
 
     try {
       console.log(`🔗 [ToolsProviderService] Connecting to MCP server: ${provider.url}`);
+      transportUrl = new URL(provider.url);
 
-      // Check if we have OAuth tokens for this provider (regardless of current auth state)
-      let authHeaders: Record<string, string> = {};
+      // Check if we have OAuth tokens and validate/refresh if needed
+      let sseOptions: any = {};
+
       try {
-        const tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+        tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+
         if (tokens && tokens.access_token) {
-          authHeaders['Authorization'] = `${tokens.token_type || 'Bearer'} ${tokens.access_token}`;
-          console.log(`🔐 [ToolsProviderService] Using stored OAuth token for ${provider.id}`);
+          // Check if token is expired
+          if (this.isTokenExpired(tokens)) {
+            console.log(`⏰ [ToolsProviderService] Access token expired for ${provider.id}, attempting refresh`);
+            const refreshSuccess = await this.refreshAccessToken(provider.id);
+
+            if (refreshSuccess) {
+              // Re-fetch updated tokens after refresh
+              tokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+              console.log(`✅ [ToolsProviderService] Token refreshed successfully for ${provider.id}`);
+            } else {
+              console.warn(`❌ [ToolsProviderService] Token refresh failed for ${provider.id}, will use expired token`);
+            }
+          }
+
+          console.log(`🔐 [ToolsProviderService] Using OAuth token for ${provider.id} (expired=${this.isTokenExpired(tokens)})`);
+          // Set Authorization header in EventSource init options
+          sseOptions.eventSourceInit = {
+            headers: {
+              'Authorization': `${tokens.token_type || 'Bearer'} ${tokens.access_token}`
+            }
+          };
+          console.log(`✅ [ToolsProviderService] OAuth token configured for SSE transport`);
         } else {
           console.log(`ℹ️ [ToolsProviderService] No stored OAuth tokens found for ${provider.id}`);
         }
@@ -1312,19 +1357,8 @@ export class ToolsProviderService {
         console.log(`ℹ️ [ToolsProviderService] No OAuth token storage for ${provider.id}:`, error);
       }
 
-      // Create SSE transport for the MCP server
-      // For SSE, we need to append the auth token as a query parameter or in the URL
-      let transportUrl = new URL(provider.url);
-      if (Object.keys(authHeaders).length > 0) {
-        console.log(`🔐 [ToolsProviderService] Adding OAuth token to transport for ${provider.id}`);
-        // Some MCP servers expect the token as a query parameter
-        if (authHeaders['Authorization']) {
-          const token = authHeaders['Authorization'].replace(/^Bearer\s+/, '');
-          transportUrl.searchParams.set('access_token', token);
-        }
-      }
-
-      const transport = new SSEClientTransport(transportUrl);
+      // Create authenticated SSE transport (transportUrl already declared above)
+      const transport = new SSEClientTransport(transportUrl, sseOptions);
 
       // Create MCP client
       client = new Client({
@@ -1349,8 +1383,72 @@ export class ToolsProviderService {
 
       // Enhanced error handling for MCP-specific errors
       if (error instanceof Error) {
-        // Check for authentication errors
-        if (error.message.includes('401') || error.message.includes('Unauthorized')) {
+        // Check for authentication errors (401)
+        const is401Error = error.message.includes('401') || error.message.includes('Unauthorized') ||
+                          (error as any).code === 401;
+
+        if (is401Error && tokens && tokens.refresh_token) {
+          console.log(`🔄 [ToolsProviderService] 401 error detected, attempting token refresh and retry for ${provider.id}`);
+
+          // Attempt token refresh
+          const refreshSuccess = await this.refreshAccessToken(provider.id);
+
+          if (refreshSuccess) {
+            console.log(`🔁 [ToolsProviderService] Retrying MCP connection after token refresh for ${provider.id}`);
+
+            // Close current client if it exists
+            if (client) {
+              try {
+                await client.close();
+              } catch (closeError) {
+                console.warn(`⚠️ [ToolsProviderService] Failed to close client during retry:`, closeError);
+              }
+              client = null;
+            }
+
+            // Retry the connection with refreshed token
+            try {
+              const refreshedTokens = await this.storageManager.get(`mcp-oauth/${provider.id}`, 'tokens') as any;
+
+              // Update SSE options with new token
+              const retrySSEOptions: any = {};
+              if (refreshedTokens && refreshedTokens.access_token) {
+                retrySSEOptions.eventSourceInit = {
+                  headers: {
+                    'Authorization': `${refreshedTokens.token_type || 'Bearer'} ${refreshedTokens.access_token}`
+                  }
+                };
+                console.log(`✅ [ToolsProviderService] Retry with refreshed OAuth token for ${provider.id}`);
+              }
+
+              // Create new transport and client for retry
+              const retryTransport = new SSEClientTransport(new URL(provider.url), retrySSEOptions);
+              client = new Client({
+                name: 'aglit-mcp-client',
+                version: '1.0.0'
+              }, {
+                capabilities: {}
+              });
+
+              // Retry connection
+              await client.connect(retryTransport);
+              console.log(`✅ [ToolsProviderService] Retry successful - connected to MCP server: ${provider.url}`);
+
+              // Retry tool listing
+              const retryResult = await client.listTools();
+              console.log(`🔧 [ToolsProviderService] Retry successful - found ${retryResult.tools?.length || 0} tools from ${provider.url}`);
+
+              return retryResult.tools || [];
+
+            } catch (retryError) {
+              console.error(`❌ [ToolsProviderService] Retry failed after token refresh for ${provider.url}:`, retryError);
+              // Fall through to original error handling
+            }
+          }
+        }
+
+        // Standard error handling for non-retry cases
+        if (is401Error) {
           const authError = new Error('MCP server requires authentication');
           (authError as any).status = 401;
           throw authError;
@@ -1593,6 +1691,217 @@ export class ToolsProviderService {
     const crypto = require('crypto');
     const hash = crypto.createHash('sha256').update(verifier).digest();
     return hash.toString('base64url');
+  }
+
+  /**
+   * Perform Dynamic Client Registration (DCR) according to RFC7591
+   */
+  private async performDynamicClientRegistration(providerId: string, registrationEndpoint: string): Promise<{
+    client_id: string;
+    client_secret?: string;
+  } | null> {
+    try {
+      console.log(`🔧 [ToolsProviderService] Attempting Dynamic Client Registration for ${providerId}`);
+
+      const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+
+      const registrationData = {
+        client_name: 'Aglit AI MCP Client',
+        client_uri: 'https://aglit.ai',
+        redirect_uris: [redirectUrl],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none', // Public client
+        application_type: 'native'
+      };
+
+      const response = await fetch(registrationEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0'
+        },
+        body: JSON.stringify(registrationData)
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.warn(`⚠️ [ToolsProviderService] DCR failed: ${response.status} ${errorText}`);
+        return null;
+      }
+
+      const clientInfo = await response.json();
+      console.log(`✅ [ToolsProviderService] DCR successful for ${providerId}:`, {
+        client_id: clientInfo.client_id,
+        has_secret: !!clientInfo.client_secret
+      });
+
+      // Store the client information for future use
+      await this.storageManager.put(`mcp-oauth/${providerId}`, 'dcr-client-info', {
+        client_id: clientInfo.client_id,
+        client_secret: clientInfo.client_secret,
+        registration_endpoint: registrationEndpoint,
+        registered_at: Date.now()
+      });
+
+      return {
+        client_id: clientInfo.client_id,
+        client_secret: clientInfo.client_secret
+      };
+
+    } catch (error) {
+      console.warn(`⚠️ [ToolsProviderService] DCR error for ${providerId}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Check if stored OAuth tokens are expired
+   */
+  private isTokenExpired(tokens: any): boolean {
+    if (!tokens || !tokens.access_token || !tokens.timestamp || !tokens.expires_in) {
+      return true;
+    }
+
+    const now = Date.now();
+    const tokenAge = now - tokens.timestamp;
+    const expiryTime = tokens.expires_in * 1000; // Convert seconds to milliseconds
+    const isExpired = tokenAge >= expiryTime;
+
+    console.log(`🔍 [ToolsProviderService] Token expiry check: age=${Math.round(tokenAge/1000)}s, expires=${tokens.expires_in}s, expired=${isExpired}`);
+    return isExpired;
+  }
+
+  /**
+   * Refresh OAuth access token using stored refresh token
+   */
+  private async refreshAccessToken(providerId: string): Promise<boolean> {
+    try {
+      console.log(`🔄 [ToolsProviderService] Attempting to refresh access token for ${providerId}`);
+
+      const tokenData = await this.storageManager.get(`mcp-oauth/${providerId}`, 'tokens') as any;
+      const clientInfo = await this.storageManager.get(`mcp-oauth/${providerId}`, 'client-info') as any;
+
+      if (!tokenData?.refresh_token || !clientInfo?.client_id) {
+        console.warn(`⚠️ [ToolsProviderService] Missing refresh token or client info for ${providerId}`);
+        return false;
+      }
+
+      // Get token endpoint from stored OAuth config or discovery
+      let tokenEndpoint: string | null = null;
+
+      // First try to get it from provider's authConfig
+      const mcpProvider = this.providers.get(providerId);
+      if (mcpProvider?.authConfig?.tokenUrl) {
+        tokenEndpoint = mcpProvider.authConfig.tokenUrl;
+        console.log(`🔍 [ToolsProviderService] Using stored token endpoint for ${providerId}: ${tokenEndpoint}`);
+      } else {
+        // Use known token endpoints for specific providers
+        if (providerId.includes('notion')) {
+          tokenEndpoint = 'https://mcp.notion.com/token';
+          console.log(`🔍 [ToolsProviderService] Using known token endpoint for Notion: ${tokenEndpoint}`);
+        } else {
+          console.warn(`⚠️ [ToolsProviderService] No token endpoint configuration for ${providerId}`);
+        }
+      }
+
+      if (!tokenEndpoint) {
+        console.warn(`⚠️ [ToolsProviderService] No token endpoint found for ${providerId}`);
+        return false;
+      }
+
+      // Prepare token refresh request
+      const refreshParams = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokenData.refresh_token,
+        client_id: clientInfo.client_id
+      });
+
+      console.log(`🔗 [ToolsProviderService] Calling token refresh endpoint: ${tokenEndpoint}`);
+      const response = await fetch(tokenEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          'User-Agent': 'Aglit-MCP-Client/1.0'
+        },
+        body: refreshParams.toString()
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`❌ [ToolsProviderService] Token refresh failed: ${response.status} ${errorText}`);
+        return false;
+      }
+
+      const newTokens = await response.json();
+      console.log(`✅ [ToolsProviderService] Token refresh successful for ${providerId}:`, {
+        has_access_token: !!newTokens.access_token,
+        expires_in: newTokens.expires_in,
+        scope: newTokens.scope
+      });
+
+      // Update stored tokens with new access token and timestamp
+      const updatedTokens = {
+        ...tokenData,
+        access_token: newTokens.access_token,
+        expires_in: newTokens.expires_in || tokenData.expires_in,
+        timestamp: Date.now(), // Reset timestamp for new expiry calculation
+        // Keep refresh token (it may or may not be rotated)
+        refresh_token: newTokens.refresh_token || tokenData.refresh_token,
+        scope: newTokens.scope || tokenData.scope
+      };
+
+      await this.storageManager.put(`mcp-oauth/${providerId}`, 'tokens', updatedTokens);
+      console.log(`💾 [ToolsProviderService] Updated tokens stored for ${providerId}`);
+
+      return true;
+
+    } catch (error) {
+      console.error(`❌ [ToolsProviderService] Token refresh error for ${providerId}:`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Get or create a client ID using Dynamic Client Registration
+   */
+  private async getOrCreateClientId(providerId: string, oauthConfig: any): Promise<{
+    clientId: string;
+    clientSecret: string;
+  }> {
+    // First, try to get existing DCR client info
+    try {
+      const existingClientInfo = await this.storageManager.get(`mcp-oauth/${providerId}`, 'dcr-client-info') as any;
+      if (existingClientInfo && existingClientInfo.client_id) {
+        console.log(`🔍 [ToolsProviderService] Using existing DCR client ID for ${providerId}`);
+        return {
+          clientId: existingClientInfo.client_id,
+          clientSecret: existingClientInfo.client_secret || ''
+        };
+      }
+    } catch (error) {
+      // No existing client info, continue with DCR
+    }
+
+    // Try Dynamic Client Registration if endpoint is available
+    if (oauthConfig.registrationEndpoint) {
+      const dcrResult = await this.performDynamicClientRegistration(providerId, oauthConfig.registrationEndpoint);
+      if (dcrResult) {
+        return {
+          clientId: dcrResult.client_id,
+          clientSecret: dcrResult.client_secret || ''
+        };
+      }
+    }
+
+    // Fallback: Use the discovered or default client ID
+    console.log(`🔄 [ToolsProviderService] Using fallback client ID for ${providerId}`);
+    return {
+      clientId: oauthConfig.clientId || 'mcp-client',
+      clientSecret: oauthConfig.clientSecret || ''
+    };
   }
 
 }

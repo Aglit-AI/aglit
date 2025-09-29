@@ -548,6 +548,149 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: openExternalHandler
   });
 
+  // List backups for a provider
+  const listBackupsHandler = async (req: Request, res: Response) => {
+    try {
+      const { provider } = req.params;
+
+      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+        });
+      }
+
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+
+      // Check if backup directory exists
+      if (!fs.existsSync(backupDir)) {
+        return res.json({
+          success: true,
+          backups: []
+        });
+      }
+
+      // Read backup files
+      const files = fs.readdirSync(backupDir)
+        .filter((file: string) => file.endsWith('.json'))
+        .map((file: string) => {
+          const filePath = path.join(backupDir, file);
+          const stats = fs.statSync(filePath);
+          return {
+            filename: file,
+            timestamp: stats.mtime.toISOString(),
+            size: stats.size
+          };
+        })
+        .sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+      res.json({
+        success: true,
+        backups: files
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to list backups:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to list backups'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/backups/:provider',
+    method: 'GET',
+    handler: listBackupsHandler
+  });
+
+  // Restore a backup for a provider
+  const restoreBackupHandler = async (req: Request, res: Response) => {
+    try {
+      const { provider } = req.params;
+      const { backupFilename } = req.body;
+
+      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+        });
+      }
+
+      if (!backupFilename || typeof backupFilename !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'backupFilename is required'
+        });
+      }
+
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+      const backupPath = path.join(backupDir, backupFilename);
+
+      // Security check: ensure filename doesn't contain path traversal
+      if (backupFilename.includes('..') || backupFilename.includes('/')) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid backup filename'
+        });
+      }
+
+      // Check if backup file exists
+      if (!fs.existsSync(backupPath)) {
+        return res.status(404).json({
+          success: false,
+          error: 'Backup file not found'
+        });
+      }
+
+      // Determine target config path based on provider
+      let configPath: string;
+      if (provider === 'claude-desktop') {
+        configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+      } else {
+        configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+      }
+
+      // Create backup of current config before restoring
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+      if (fs.existsSync(configPath)) {
+        fs.copyFileSync(configPath, preRestoreBackupPath);
+        console.log(`📦 [System] Created pre-restore backup at: ${preRestoreBackupPath}`);
+      }
+
+      // Restore the backup
+      fs.copyFileSync(backupPath, configPath);
+      console.log(`✅ [System] Restored backup ${backupFilename} to ${configPath}`);
+
+      res.json({
+        success: true,
+        message: `Backup restored successfully from ${backupFilename}`,
+        configPath
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to restore backup:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to restore backup'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/backups/:provider/restore',
+    method: 'POST',
+    handler: restoreBackupHandler
+  });
+
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 

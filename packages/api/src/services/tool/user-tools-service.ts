@@ -235,17 +235,29 @@ export class UserToolsService {
 
     try {
       // Get all user directories under tools/
-      const toolsPath = 'tools';
-      const users = await this.storageManager.list(toolsPath);
+      const toolsPath = path.join(this.userData, 'tools');
+      if (!fs.existsSync(toolsPath)) {
+        return storage;
+      }
+
+      const users = fs.readdirSync(toolsPath, { withFileTypes: true })
+        .filter(dirent => dirent.isDirectory())
+        .map(dirent => dirent.name);
 
       for (const userId of users) {
         storage[userId] = {};
 
         // Get all tools for this user
-        const userToolsPath = `${toolsPath}/${userId}`;
-        const toolIds = await this.storageManager.list(userToolsPath);
+        const userToolsPath = path.join(toolsPath, userId);
+        if (!fs.existsSync(userToolsPath)) {
+          continue;
+        }
 
-        for (const toolId of toolIds) {
+        const toolFiles = fs.readdirSync(userToolsPath, { withFileTypes: true })
+          .filter(dirent => dirent.isFile() && dirent.name.endsWith('.json'))
+          .map(dirent => path.basename(dirent.name, '.json'));
+
+        for (const toolId of toolFiles) {
           const latestVersion = await this.getLatestToolVersion(userId, toolId);
           if (latestVersion) {
             storage[userId][toolId] = latestVersion;

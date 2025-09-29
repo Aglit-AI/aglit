@@ -435,8 +435,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           }
         } else {
           // For unrestricted mode, use regular terminal window
-          const welcomeMessage = `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})" && echo "⚡ Session: ${sessionId}"`;
-          await openTerminalWindow(terminalWorkingDir, welcomeMessage);
+          // If command is provided, use it as the initial command, otherwise show welcome message
+          const initialCommand = command || `echo "🌐 Terminal Profile: ${profile.name} (${securityModeLabel})" && echo "⚡ Session: ${sessionId}"`;
+          await openTerminalWindow(terminalWorkingDir, initialCommand);
         }
 
         console.log(`✅ [TerminalProfileRouter] Terminal window opened for profile: ${profile.name}`);
