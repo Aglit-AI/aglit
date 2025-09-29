@@ -765,7 +765,7 @@ export function Sidebar({
                         {subscription.plan !== 'Enterprise' && (
                           <UpgradePlanDialog
                             currentTier={subscription.plan === 'Free' ? 'free' : subscription.plan === 'Pro' ? 'pro' : subscription.plan === 'Business' ? 'business' : 'enterprise'}
-                            currentPlan={subscription.plan === 'Free' ? undefined : subscription.plan}
+                            currentPlan={subscription.plan}
                             size="sm"
                             variant="primary-light"
                             className="shine-button"

@@ -19,6 +19,18 @@ export class GetAgentTool extends BaseAgentBuilderTool {
     return 'Get detailed information about a specific agent by ID. Use this to understand agent capabilities and configuration.';
   }
 
+  get shortDescription(): string {
+    return 'Get agent details and configuration';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

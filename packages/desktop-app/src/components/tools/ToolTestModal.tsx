@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import ReactMarkdown from 'react-markdown';
 
-import { Code, Play, X, Terminal, Globe } from 'lucide-react';
+import remarkGfm from 'remark-gfm';
+import { Code, Play, X, Terminal, Globe, FileText, Eye } from 'lucide-react';
 
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useChatStateStore } from '../../stores/chatStateStore';
@@ -46,6 +48,7 @@ export function ToolTestModal({
   const [selectedBrowserProfile, setSelectedBrowserProfile] = useState<string>('');
   const [selectedTerminalProfile, setSelectedTerminalProfile] = useState<string>('');
   const [loadingProfiles, setLoadingProfiles] = useState(false);
+  const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
 
   // Get chat context for variable substitution
   const { chats } = useChatStateStore();
@@ -162,14 +165,14 @@ export function ToolTestModal({
   }, [tool, isOpen]);
 
   const isToolBrowserRelated = (tool: MCPTool): boolean => {
-    return tool.category === 'browser' ||
+    return tool.categories?.includes('browser') ||
            tool.providerId?.includes('browser') ||
            tool.name.includes('browse') ||
            tool.id.includes('browse');
   };
 
   const isToolTerminalRelated = (tool: MCPTool): boolean => {
-    return tool.category === 'terminal' ||
+    return tool.categories?.includes('terminal') ||
            tool.providerId?.includes('terminal') ||
            tool.name.includes('terminal') ||
            tool.id.includes('terminal') ||
@@ -209,8 +212,8 @@ export function ToolTestModal({
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
           <div>
-            <h2 className="text-xl font-semibold">Test Tool</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{tool.name}</p>
+            <h2 className="text-xl font-semibold">{tool.name}</h2>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{tool.description}</p>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors">
             <X size={20} />
@@ -293,7 +296,8 @@ export function ToolTestModal({
                   <div>
                     <h3 className="font-semibold mb-3">Security</h3>
                     <div className="space-y-4">
-                      {(isToolBrowserRelated(tool) || isToolTerminalRelated(tool)) && (
+                      {/* Show browser profile for ALL tools as requested */}
+                      {true && (
                           <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                               <Globe size={16} className="inline mr-1" />
@@ -361,7 +365,33 @@ export function ToolTestModal({
             <div className="col-span-2 flex flex-col min-h-0">
               <div className="overflow-y-auto flex-1 min-h-0">
                 <div className="p-6 space-y-4">
-                  <h3 className="font-semibold">Results</h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold">Results</h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setRenderAsMarkdown(false)}
+                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                          !renderAsMarkdown
+                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                        }`}
+                      >
+                        <Code size={12} />
+                        Raw
+                      </button>
+                      <button
+                        onClick={() => setRenderAsMarkdown(true)}
+                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                          renderAsMarkdown
+                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                        }`}
+                      >
+                        <Eye size={12} />
+                        Markdown
+                      </button>
+                    </div>
+                  </div>
 
                   {isExecuting && (
                     <div className="border border-blue-200 dark:border-blue-800 rounded-lg p-8 bg-blue-50 dark:bg-blue-900/50 text-center">
@@ -399,7 +429,7 @@ export function ToolTestModal({
 
                   {result && !isExecuting && (
                     <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                      <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">{(() => {
+                      {(() => {
                         // Apply variable substitution recursively to the result
                         const substituteResultVariables = (data: any): any => {
                           if (typeof data === 'string' && hasVariables(data)) {
@@ -419,10 +449,43 @@ export function ToolTestModal({
                         };
 
                         const processedResult = substituteResultVariables(result);
-                        return typeof processedResult === 'string'
+                        const resultText = typeof processedResult === 'string'
                           ? processedResult
                           : JSON.stringify(processedResult, null, 2);
-                      })()}</pre>
+
+                        if (renderAsMarkdown) {
+                          // Extract text from nested result structure: result.content[0].text
+                          let markdownContent = resultText;
+                          if (processedResult?.result?.content?.[0]?.text) {
+                            markdownContent = processedResult.result.content[0].text;
+                          } else if (processedResult?.content?.[0]?.text) {
+                            markdownContent = processedResult.content[0].text;
+                          } else if (processedResult?.content?.[0]) {
+                            markdownContent = typeof processedResult.content[0] === 'string'
+                              ? processedResult.content[0]
+                              : JSON.stringify(processedResult.content[0], null, 2);
+                          }
+
+                          return (
+                            <div className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert">
+                              <ReactMarkdown
+                                remarkPlugins={[remarkGfm]}
+                                components={{
+                                  p: ({ children }) => <p className="mb-2">{children}</p>,
+                                }}
+                              >
+                                {markdownContent.replace(/\n/g, '  \n')}
+                              </ReactMarkdown>
+                            </div>
+                          );
+                        } else {
+                          return (
+                            <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
+                              {resultText}
+                            </pre>
+                          );
+                        }
+                      })()}
                     </div>
                   )}
 

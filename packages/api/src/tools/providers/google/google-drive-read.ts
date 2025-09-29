@@ -14,6 +14,18 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   // Simple in-memory cache keyed by fileId:modifiedTime
   private static cache: Map<string, any> = new Map();
 
+  get shortDescription(): string {
+    return 'Read files from Google Drive';
+  }
+
+  get categories(): string[] {
+    return ['Google', 'Workspace', 'Cloud'];
+  }
+
+  get providerId(): string {
+    return 'google';
+  }
+
   public getInputSchema() {
     return {
       type: 'object',

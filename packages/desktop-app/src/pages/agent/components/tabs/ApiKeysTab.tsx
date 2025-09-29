@@ -10,16 +10,8 @@ interface ApiKeysTabProps {
 
 export function ApiKeysTab({ item }: ApiKeysTabProps) {
   return (
-    <div className={typography.container}>
+    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
       <div className={typography.section}>
-        <h3 className={typography.sectionHeader}>
-          <Users size={20} className="text-purple-500" />
-          API Keys
-        </h3>
-        <p className={typography.small}>
-          Manage API keys and authentication for this agent
-        </p>
-
         <ApiKeysPanel agent={item} />
       </div>
     </div>

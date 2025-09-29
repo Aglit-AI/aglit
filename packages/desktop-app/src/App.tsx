@@ -1,21 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import analyticsService from './analytics';
 import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
-import analyticsService from './analytics';
 import api from './hooks/api';
+import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
-import { useAuth } from './hooks/useAuth';
 import { useSubscriptionSync } from './hooks/useUser';
-import { AgentsPage } from './pages/AgentsPage';
+import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { TerminalPage } from './pages/terminal/TerminalPage';
-import { ToolsPage } from './pages/ToolsPage';
+import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
 import { View, useChatStateStore } from './stores/chatStateStore';
 

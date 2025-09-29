@@ -13,7 +13,6 @@ export interface FileAndFolderAnalysisOptions {
   folderPath: string;
   query: string;
   contextDescription: string;
-  timeoutMs?: number;
   focusArea?: string;
   provider?: LLMProvider;
   securityOptions?: TerminalSecurityOptions;
@@ -41,7 +40,6 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       folderPath,
       query,
       contextDescription,
-      timeoutMs = 60000,
       focusArea,
       provider = 'claude',
       securityOptions = {},
@@ -77,14 +75,12 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
         allowedCommands: ['node', 'bash', 'sh'], // Allow aglit CLI and required commands
         workingDirectory: expandedFolderPath, // Set working directory to the folder being analyzed
         enableNetworking: false, // Disable network access for security
-        timeoutMs,
         ...securityOptions // Allow override of security options
       };
 
       // Execute LLM action using the base class
       const llmOptions: LLMActionOptions = {
         prompt: analysisPrompt,
-        timeoutMs,
         provider,
         securityOptions: executionOptions,
         workingDirectory: expandedFolderPath,
@@ -94,7 +90,6 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] About to call executeLLMAction with headless=${headless}`);
       console.log(`🔍 [FileAndFolderAnalysisLLMActionTool] LLM options:`, JSON.stringify({
         promptLength: llmOptions.prompt.length,
-        timeoutMs: llmOptions.timeoutMs,
         provider: llmOptions.provider,
         headless: llmOptions.headless,
         workingDirectory: llmOptions.workingDirectory
@@ -186,38 +181,10 @@ Please pay special attention to: ${focusArea}` : '';
 ## Context
 You are analyzing the contents of a folder with ${contextDescription}.${focusGuidance}
 
-## Analysis Instructions
-1. **FIRST**: Use 'ls -la' to see what files and directories are available in the current directory
-2. **THEN**: Use 'find . -type f -name "*.json" -o -name "*.html" -o -name "*.txt" -o -name "*.png"' to locate data files
-3. **EXPLORE**: Use the Read tool to examine JSON files, HTML content, and any captured data
-4. **ANALYZE**: Look for page content, network responses, and metadata files
-5. **EXTRACT**: Find headlines, article content, and relevant information to answer the user's query
-6. **RESPOND**: Provide specific findings with file references and evidence
-
-## Current Directory Context
-You are analyzing browser session data stored in a unified agent-specific directory. All session files are organized in the current directory. Common file types you'll find:
-- **page-content.json**: Main page data with HTML, text content, and metadata
-- **network-logs.json**: Network requests and responses
-- **screenshot-*.png**: Visual captures of the page viewport (only visible area, not full page)
-- **console-logs.json**: JavaScript console output
-- **session-metadata.json**: Session information and statistics
-
-## Screenshot Location
-Screenshots are located in the current directory as screenshot-*.png files
-
 ## User Query
 ${query}
 
-## Step-by-Step Approach
-1. Start with 'ls -la' to see the directory structure
-2. Use 'find' commands to locate specific file types
-3. Read JSON files with the Read tool to access structured data
-4. **IMPORTANT**: Look for screenshot PNG files and use the Read tool to view them visually for UI element analysis
-5. For clickable elements, analyze screenshots to determine precise x,y coordinates for clicking
-6. Look for page content, headlines, and article data
-7. Extract and summarize the requested information with specific coordinates when applicable
-
-Please provide a thorough analysis addressing the user's query with specific evidence from the files. If looking for clickable elements, provide exact x,y pixel coordinates based on screenshot analysis.`;
+Please provide a thorough analysis addressing the user's query with specific evidence from the files.`;
   }
 
   /**
@@ -356,7 +323,8 @@ ${output}
     const { PathManager } = require('@aglit-ai/types');
 
     try {
-      const { prompt, timeoutMs = 60000, provider = 'claude', workingDirectory } = options;
+      const { prompt, provider = 'claude', workingDirectory } = options;
+      const timeoutMs = 60000; // Universal timeout extended for LLM operations
 
       console.log(`🚀 [FileAndFolderAnalysisLLMActionTool] Direct aglit CLI execution`);
       console.log(`📂 [FileAndFolderAnalysisLLMActionTool] Working directory: ${workingDirectory}`);
@@ -380,7 +348,7 @@ ${output}
             resolve({
               content: [{
                 type: 'text',
-                text: `**Headless Analysis Timeout**\n\nThe headless analysis timed out after ${timeoutMs}ms. This may be due to:\n- Complex analysis requiring more time\n- Large dataset in the session folder\n- System resource constraints\n\nYou can try:\n- Using a simpler query\n- Running analysis in non-headless mode\n- Increasing the timeout setting`
+                text: `**Headless Analysis Timeout**\n\nThe headless analysis timed out after ${timeoutMs}ms. This may be due to:\n- Complex analysis requiring more time\n- Large dataset in the session folder\n- System resource constraints\n\nYou can try:\n- Using a simpler query\n- Running analysis in non-headless mode`
               }],
               isError: true,
               _meta: {

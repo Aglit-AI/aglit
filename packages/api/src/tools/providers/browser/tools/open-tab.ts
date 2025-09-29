@@ -23,6 +23,18 @@ export class OpenTabTool {
     return 'Create a new tab in a browser session. Optionally navigate to a specific URL. The new tab becomes the active tab for subsequent actions.';
   }
 
+  get shortDescription(): string {
+    return 'Open new browser tabs';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -53,11 +65,7 @@ export class OpenTabTool {
       // Get updated tab list
       const tabs = await this.browserService.getAllPages(args.sessionId);
 
-      // Capture screenshot of the new tab
-      const screenshotPath = await this.browserService.captureScreenshot(args.sessionId);
-
       const urlText = args.url ? ` and navigated to ${args.url}` : '';
-      const screenshotText = screenshotPath ? `\n**Screenshot**: ${screenshotPath.split('/').pop()} (new tab content)` : '';
 
       return {
         content: [{
@@ -67,7 +75,7 @@ export class OpenTabTool {
 **Tab Index**: ${result.pageIndex}
 **Title**: ${result.title}
 **URL**: ${result.url}
-**Total Tabs**: ${tabs.length}${screenshotText}
+**Total Tabs**: ${tabs.length}
 
 New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`
         }],
@@ -76,8 +84,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
           sessionId: args.sessionId,
           action: 'new',
           result,
-          tabs,
-          screenshotPath
+          tabs
         }
       };
     } catch (error) {

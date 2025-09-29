@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSubscriptionClear } from './useUser';
 
 export interface User {
   id: string;
@@ -25,6 +26,7 @@ export interface UseAuthResult {
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const clearSubscriptionData = useSubscriptionClear();
 
   const checkAuth = useCallback(async () => {
     try {
@@ -110,13 +112,17 @@ export function useAuth(): UseAuthResult {
 
       // Clear local state
       setUser(null);
-      console.log('✅ User signed out');
+      // Clear subscription data from localStorage
+      clearSubscriptionData();
+      console.log('✅ User signed out and subscription data cleared');
     } catch (error) {
       console.error('Sign out failed:', error);
       // Clear local state anyway
       setUser(null);
+      // Clear subscription data even if backend call fails
+      clearSubscriptionData();
     }
-  }, []);
+  }, [clearSubscriptionData]);
 
   // Check authentication status on mount
   useEffect(() => {

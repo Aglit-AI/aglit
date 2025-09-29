@@ -1,18 +1,9 @@
 // Shared API types between frontend and backend
-import {
-  ContactSearchResult,
-  GoogleCalendarEvent,
-  GoogleDriveFile,
-  GoogleGmailMessage,
-} from './tool-types';
 
 // Re-export MCP types from the official SDK first
 export type {
   CallToolRequest,
-  CallToolResult,
-  Tool,
-  TextContent,
-  JSONRPCError
+  CallToolResult, JSONRPCError, TextContent, Tool
 } from '@modelcontextprotocol/sdk/types.js';
 
 // Base response interface
@@ -54,7 +45,7 @@ export interface AudienceTextContent extends MCPTextContent {
 }
 
 // Create union type for JSON-RPC responses that can handle both success and error
-export type JSONRPCResponse = 
+export type JSONRPCResponse =
   | {
       jsonrpc: "2.0";
       id: string | number | null;
@@ -98,6 +89,7 @@ export interface ExtendedJSONSchema {
 }
 
 // Re-export commonly used types
-export * from './tool-types';
 export * from './chat-types';
+export * from './legacy/tool-types';
 export * from './network-types';
+

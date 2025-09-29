@@ -12,7 +12,7 @@ export class AnalyzeTerminalHistoryTool {
     this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService);
   }
   get name(): string {
-    return 'Analyze Terminal History';
+    return 'Analyze Session';
   }
 
   get id(): string {
@@ -21,6 +21,18 @@ export class AnalyzeTerminalHistoryTool {
 
   get description(): string {
     return 'Analyze terminal session history using the configured LLM provider within the sandboxed terminal environment. Provide a query about the terminal history and get intelligent analysis.';
+  }
+
+  get shortDescription(): string {
+    return 'Analyze terminal command history';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
   }
 
   get inputSchema() {
@@ -34,6 +46,16 @@ export class AnalyzeTerminalHistoryTool {
         query: {
           type: 'string',
           description: 'Question or analysis request about the terminal history (required). Examples: "What errors occurred?", "Summarize the commands run", "What was the last successful command?"'
+        },
+        continueFromBefore: {
+          type: 'boolean',
+          description: 'Continue from a previous analysis session if it was interrupted or timed out',
+          default: false
+        },
+        headless: {
+          type: 'boolean',
+          description: 'Run the analysis in headless mode without opening a terminal window',
+          default: true
         }
       },
       required: ['sessionId', 'query']
@@ -47,13 +69,19 @@ export class AnalyzeTerminalHistoryTool {
     if (!args.query || typeof args.query !== 'string') {
       throw new Error('query is required and must be a string');
     }
+    if (args.continueFromBefore !== undefined && typeof args.continueFromBefore !== 'boolean') {
+      throw new Error('continueFromBefore must be a boolean');
+    }
+    if (args.headless !== undefined && typeof args.headless !== 'boolean') {
+      throw new Error('headless must be a boolean');
+    }
   }
 
   async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
-      const { sessionId, query } = args;
+      const { sessionId, query, continueFromBefore = false, headless = true } = args;
 
       console.log(`🔍 [AnalyzeTerminalHistoryTool] Analyzing history for session ${sessionId} with query: ${query}`);
 
@@ -97,20 +125,94 @@ No command history available yet. Use \`execute_command\` to run commands in thi
         };
       }
 
-      // Get session storage directory for analysis
-      const sessionPath = `/tmp/terminal-sessions/${session.agentId || 'default'}/${sessionId}`;
+      // Get session storage directory for analysis (same path as TerminalService uses)
+      const sessionPath = terminalService.getSessionFolderPath(sessionId, session.agentId);
 
-      // Ensure directory exists
+      console.log(`📁 [AnalyzeTerminalHistoryTool] Session path: ${sessionPath}`);
+
+      // Check if directory exists and list contents for debugging
       try {
         if (!fs.existsSync(sessionPath)) {
+          console.log(`📂 [AnalyzeTerminalHistoryTool] Session directory does not exist, creating: ${sessionPath}`);
           fs.mkdirSync(sessionPath, { recursive: true });
+
+          // Create basic session structure
+          console.log(`📂 [AnalyzeTerminalHistoryTool] Created empty session directory`);
+        }
+
+        // List directory contents for debugging
+        const files = fs.readdirSync(sessionPath);
+        console.log(`📋 [AnalyzeTerminalHistoryTool] Session directory contents: ${files.length} items`);
+        files.forEach(file => {
+          const filePath = path.join(sessionPath, file);
+          const stats = fs.statSync(filePath);
+          console.log(`  - ${file} (${stats.isDirectory() ? 'dir' : 'file'}, ${stats.size} bytes)`);
+        });
+
+        if (files.length === 0) {
+          return {
+            content: [{
+              type: 'text',
+              text: `**Empty Session Directory**
+
+Session: \`${sessionId}\`
+Path: \`${sessionPath}\`
+
+The session directory exists but contains no analysis files yet. This happens when:
+- Session was just created
+- No commands have been executed yet
+- Session data hasn't been saved to disk
+
+**Suggested actions:**
+1. Use \`execute_command\` or \`type\` tool to run commands in this session
+2. Commands and their output will be saved for analysis
+3. Try the analysis again after running some commands`
+            }],
+            isError: false,
+            _meta: {
+              sessionId,
+              sessionPath,
+              isEmpty: true,
+              directoryExists: true,
+              fileCount: 0
+            }
+          };
         }
       } catch (error) {
-        console.warn(`⚠️ [AnalyzeTerminalHistoryTool] Could not create session directory: ${error}`);
+        console.warn(`⚠️ [AnalyzeTerminalHistoryTool] Error with session directory: ${error}`);
+
+        return {
+          content: [{
+            type: 'text',
+            text: `**Session Directory Error**
+
+Session: \`${sessionId}\`
+Path: \`${sessionPath}\`
+Error: ${error instanceof Error ? error.message : String(error)}
+
+Could not access session directory for analysis.`
+          }],
+          isError: true,
+          _meta: {
+            sessionId,
+            sessionPath,
+            error: error instanceof Error ? error.message : String(error)
+          }
+        };
       }
 
       // Use default provider for now (can be enhanced later with profile support)
       let provider: LLMProvider = 'claude';
+
+      // Modify query if continuing from before
+      let analysisQuery = query;
+      if (continueFromBefore) {
+        analysisQuery = `CONTINUE FROM PREVIOUS ANALYSIS: ${query}
+
+Previous analysis may have been interrupted or timed out. Please continue where you left off, picking up any incomplete analysis and building upon any previous findings. If you can identify where the previous analysis stopped, resume from that point.
+
+Original query: ${query}`;
+      }
 
       // Build context description for terminal history
       const contextDescription = `terminal session history and output logs including:
@@ -133,20 +235,15 @@ Session Info:
 Available files:
 - \`command-history.json\` - Complete command history with metadata
 - \`commands/\` - Individual command execution logs
-- \`session-metadata.json\` - Session configuration and state
-
-Security Context:
-- Analysis runs within TerminalService sandboxed environment
-- Session execution mode: ${session.executionMode}
-- Commands executed via aglit CLI with provider: ${provider}`;
+- \`session-metadata.json\` - Session configuration and state`;
 
       // Use the FileAndFolderAnalysisLLMActionTool to perform the analysis
       return await this.baseAnalysisTool.analyzeFolder({
         folderPath: sessionPath,
-        query,
+        query: analysisQuery,
         contextDescription,
-        timeoutMs: 60000, // 60 second timeout
-        provider
+        provider,
+        headless
       });
 
     } catch (error: any) {

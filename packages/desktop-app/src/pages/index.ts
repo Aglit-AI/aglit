@@ -1,3 +1,4 @@
-export { HomePage } from './HomePage';
-export { AgentsPage } from './AgentsPage';
+export { AgentsPage } from './agent/AgentsPage';
 export { ChatPage } from './ChatPage';
+export { HomePage } from './HomePage';
+

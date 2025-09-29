@@ -16,17 +16,6 @@ export function SecurityPresetsTab({ item }: SecurityPresetsTabProps) {
   return (
     <div className={typography.container}>
       <div className={typography.section}>
-        <div>
-          <h3 className={typography.sectionHeader}>
-            <Shield size={20} className="text-orange-500" />
-            Security Presets
-          </h3>
-          <p className={typography.body}>
-            These security presets provide pre-configured access controls for different use cases.
-            You can apply these when creating or editing terminal profiles.
-          </p>
-        </div>
-
         <div className="grid grid-cols-1 gap-4">
           {TERMINAL_SECURITY_PRESETS.map(preset => (
             <div

@@ -19,6 +19,18 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
     return 'Get a list of all available tool names, optionally filtered by category. Essential for discovering what tools are available for agent configuration.';
   }
 
+  get shortDescription(): string {
+    return 'List all available tool names';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -65,13 +77,13 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
 
       // Filter by category if specified
       const filteredTools = category
-        ? allTools.filter(tool => tool.category === category)
+        ? allTools.filter(tool => tool.categories?.includes(category))
         : allTools;
 
       // Create lightweight tool name list
       const toolNames = filteredTools.map(tool => ({
         name: tool.id,
-        category: tool.category
+        categories: tool.categories || []
       }));
 
       this.logExecution('Listed tool names', {

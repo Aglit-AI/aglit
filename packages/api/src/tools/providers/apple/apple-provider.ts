@@ -103,7 +103,9 @@ export class AppleProvider implements ToolProvider {
       id: tool.id,
       name: tool.name,
       description: tool.description,
-      category: 'Apple',
+      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      categories: ['Apple'],
+      providerId: 'apple-provider',
       inputSchema: tool.inputSchema as any
     }));
 

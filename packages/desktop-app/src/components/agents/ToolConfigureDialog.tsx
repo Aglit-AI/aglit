@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { Flag, Settings as SettingsIcon, Shield, User } from 'lucide-react';
+import { Flag, Settings as SettingsIcon, Shield, User, Lock } from 'lucide-react';
 
 import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
@@ -16,7 +16,7 @@ interface ToolConfigureDialogProps {
   onSave: () => void;
 }
 
-type TabType = 'context' | 'security' | 'setup';
+type TabType = 'context' | 'fixed-inputs' | 'setup';
 
 export function ToolConfigureDialog({
   isOpen,
@@ -32,21 +32,11 @@ export function ToolConfigureDialog({
   // Initialize local state when tool changes
   useEffect(() => {
     if (tool) {
-      // Initialize with current tool context
-      const defaultSecuritySettings: Record<string, any> = {};
-      if (tool.security?.properties) {
-        Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
-          if (schema.default !== undefined) {
-            defaultSecuritySettings[key] = schema.default;
-          }
-        });
-      }
-
       setLocalToolContext({
         customDescription: toolContext.customDescription || '',
         autoExecute: toolContext.autoExecute ?? false,
-        securitySettings: { ...defaultSecuritySettings, ...(toolContext.securitySettings || {}) },
         toolMetadata: toolContext.toolMetadata,
+        fixedInputs: toolContext.fixedInputs || {},
       });
     }
   }, [tool, toolContext]);
@@ -57,191 +47,188 @@ export function ToolConfigureDialog({
   };
 
   const handleReset = () => {
-    // Reset to defaults from schema if available
-    const defaultSecuritySettings: Record<string, any> = {};
-    if (tool?.security?.properties) {
-      Object.entries(tool.security.properties).forEach(([key, schema]: [string, any]) => {
-        if (schema.default !== undefined) {
-          defaultSecuritySettings[key] = schema.default;
-        }
-      });
-    }
-
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
       autoExecute: toolContext.autoExecute ?? false,
-      securitySettings: { ...defaultSecuritySettings, ...(toolContext.securitySettings || {}) },
       toolMetadata: toolContext.toolMetadata,
+      fixedInputs: toolContext.fixedInputs || {},
     });
   };
 
   const tabs = [
     { id: 'context' as TabType, name: 'Context', icon: <User size={14} /> },
-    { id: 'security' as TabType, name: 'Security', icon: <Shield size={14} /> },
+    { id: 'fixed-inputs' as TabType, name: 'Fixed Inputs', icon: <Lock size={14} /> },
     { id: 'setup' as TabType, name: 'Setup', icon: <SettingsIcon size={14} /> },
   ];
 
-  const renderSecurityForm = () => {
-    if (!tool?.security?.properties) {
+  const renderFixedInputsTab = () => {
+    const inputSchema = tool?.inputSchema;
+    const fixedInputs = localToolContext.fixedInputs || {};
+
+    if (!inputSchema || !inputSchema.properties) {
       return (
-        <div className="text-center py-8">
-          <Shield className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
+        <div className="text-center py-6">
+          <Lock className="mx-auto h-12 w-12 text-neutral-400 mb-4" />
+          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+            No Input Schema Available
+          </h3>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            This tool doesn't have configurable security settings.
+            This tool doesn't have an input schema defined, so fixed inputs cannot be configured.
           </p>
         </div>
       );
     }
 
-    const properties = tool.security.properties;
+    const handleFixedInputChange = (key: string, value: any) => {
+      setLocalToolContext(prev => ({
+        ...prev,
+        fixedInputs: {
+          ...prev.fixedInputs,
+          [key]: value,
+        },
+      }));
+    };
+
+    const handleRemoveFixedInput = (key: string) => {
+      setLocalToolContext(prev => {
+        const newFixedInputs = { ...prev.fixedInputs };
+        delete newFixedInputs[key];
+        return {
+          ...prev,
+          fixedInputs: newFixedInputs,
+        };
+      });
+    };
 
     return (
-      <div className="space-y-4">
-        {Object.entries(properties).map(([key, schema]: [string, any]) => (
-          <div key={key} className="space-y-2">
-            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              {schema.title || key.charAt(0).toUpperCase() + key.slice(1)}
-            </label>
-            {schema.description && (
-              <p className="text-xs text-neutral-600 dark:text-neutral-400">{schema.description}</p>
-            )}
+      <div className="space-y-6">
+        <div>
+          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+            Configure Fixed Inputs
+          </h3>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
+            Set fixed values for tool parameters that should always use the same value for this agent.
+            When a parameter is fixed, the agent won't be able to modify it during execution.
+          </p>
+        </div>
 
-            {schema.type === 'string' ? (
-              <input
-                type="text"
-                value={
-                  localToolContext.securitySettings?.[key] != null
-                    ? String(localToolContext.securitySettings[key])
-                    : ''
-                }
-                onChange={e =>
-                  setLocalToolContext(prev => ({
-                    ...prev,
-                    securitySettings: { ...prev.securitySettings, [key]: e.target.value },
-                  }))
-                }
-                className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder={schema.default ? `Default: ${schema.default}` : 'Enter value...'}
-              />
-            ) : schema.type === 'number' ? (
-              <input
-                type="number"
-                value={
-                  localToolContext.securitySettings?.[key] != null
-                    ? String(localToolContext.securitySettings[key])
-                    : ''
-                }
-                onChange={e =>
-                  setLocalToolContext(prev => ({
-                    ...prev,
-                    securitySettings: {
-                      ...prev.securitySettings,
-                      [key]: e.target.value ? Number(e.target.value) : undefined,
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder={
-                  schema.default !== undefined ? `Default: ${schema.default}` : 'Enter number...'
-                }
-              />
-            ) : schema.type === 'boolean' ? (
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  checked={
-                    localToolContext.securitySettings?.[key] !== undefined
-                      ? localToolContext.securitySettings[key]
-                      : schema.default || false
-                  }
-                  onChange={e =>
-                    setLocalToolContext(prev => ({
-                      ...prev,
-                      securitySettings: { ...prev.securitySettings, [key]: e.target.checked },
-                    }))
-                  }
-                  className="rounded border-neutral-300 dark:border-neutral-600 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="ml-2 text-sm text-neutral-900 dark:text-neutral-100">
-                  {schema.title || key}
-                  {schema.default !== undefined && (
-                    <span className="text-xs text-neutral-500 ml-1">
-                      (default: {schema.default.toString()})
-                    </span>
-                  )}
-                </span>
-              </label>
-            ) : schema.type === 'array' ? (
-              <textarea
-                value={
-                  Array.isArray(localToolContext.securitySettings?.[key])
-                    ? localToolContext.securitySettings[key].join('\n')
-                    : localToolContext.securitySettings?.[key] != null
-                      ? String(localToolContext.securitySettings[key])
-                      : ''
-                }
-                onChange={e =>
-                  setLocalToolContext(prev => ({
-                    ...prev,
-                    securitySettings: {
-                      ...prev.securitySettings,
-                      [key]: e.target.value.split('\n').filter(Boolean),
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                rows={3}
-                placeholder={
-                  schema.default && Array.isArray(schema.default) && schema.default.length > 0
-                    ? `Default: ${schema.default.join(', ')}\n\nEnter one item per line`
-                    : 'Enter one item per line'
-                }
-              />
-            ) : (
-              <input
-                type="text"
-                value={
-                  typeof localToolContext.securitySettings?.[key] === 'object'
-                    ? JSON.stringify(localToolContext.securitySettings[key] || '')
-                    : localToolContext.securitySettings?.[key] != null
-                      ? String(localToolContext.securitySettings[key])
-                      : ''
-                }
-                onChange={e => {
-                  try {
-                    setLocalToolContext(prev => ({
-                      ...prev,
-                      securitySettings: {
-                        ...prev.securitySettings,
-                        [key]: JSON.parse(e.target.value),
-                      },
-                    }));
-                  } catch {
-                    setLocalToolContext(prev => ({
-                      ...prev,
-                      securitySettings: { ...prev.securitySettings, [key]: e.target.value },
-                    }));
-                  }
-                }}
-                className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
-                placeholder={
-                  schema.default !== undefined ? `Default: ${schema.default}` : 'Enter value...'
-                }
-              />
-            )}
+        <div className="space-y-4">
+          {Object.entries(inputSchema.properties).map(([paramKey, paramSchema]: [string, any]) => {
+            const isFixed = fixedInputs.hasOwnProperty(paramKey);
+            const currentValue = fixedInputs[paramKey] || '';
+
+            return (
+              <div key={paramKey} className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                      {paramKey}
+                    </label>
+                    {inputSchema.required?.includes(paramKey) && (
+                      <span className="text-xs bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 px-2 py-1 rounded">
+                        Required
+                      </span>
+                    )}
+                    {isFixed && (
+                      <span className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 px-2 py-1 rounded flex items-center gap-1">
+                        <Lock size={10} />
+                        Fixed
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (isFixed) {
+                        handleRemoveFixedInput(paramKey);
+                      } else {
+                        handleFixedInputChange(paramKey, '');
+                      }
+                    }}
+                    className={`text-xs px-3 py-1 rounded transition-colors ${
+                      isFixed
+                        ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-800'
+                        : 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800'
+                    }`}
+                  >
+                    {isFixed ? 'Unfix' : 'Fix Value'}
+                  </button>
+                </div>
+
+                {paramSchema.description && (
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                    {paramSchema.description}
+                  </p>
+                )}
+
+                {isFixed && (
+                  <div className="space-y-2">
+                    {paramSchema.type === 'boolean' ? (
+                      <select
+                        value={currentValue.toString()}
+                        onChange={e => handleFixedInputChange(paramKey, e.target.value === 'true')}
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      >
+                        <option value="false">false</option>
+                        <option value="true">true</option>
+                      </select>
+                    ) : paramSchema.type === 'number' ? (
+                      <input
+                        type="number"
+                        value={currentValue}
+                        onChange={e => handleFixedInputChange(paramKey, parseFloat(e.target.value) || 0)}
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                        placeholder="Enter number value"
+                      />
+                    ) : paramSchema.enum ? (
+                      <select
+                        value={currentValue}
+                        onChange={e => handleFixedInputChange(paramKey, e.target.value)}
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      >
+                        <option value="">Select value...</option>
+                        {paramSchema.enum.map((option: any) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <textarea
+                        value={currentValue}
+                        onChange={e => handleFixedInputChange(paramKey, e.target.value)}
+                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                        rows={3}
+                        placeholder="Enter fixed value"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {Object.keys(fixedInputs).length > 0 && (
+          <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
+            <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+              Active Fixed Inputs
+            </h4>
+            <div className="space-y-1">
+              {Object.entries(fixedInputs).map(([key, value]) => (
+                <div key={key} className="text-xs text-blue-700 dark:text-blue-300">
+                  <span className="font-mono">{key}</span>: <span className="font-mono">{JSON.stringify(value)}</span>
+                </div>
+              ))}
+            </div>
           </div>
-        ))}
+        )}
       </div>
     );
   };
 
   const renderSetupTab = () => {
-    // Check if tool has OAuth requirements from security schema
-    const requiresAuth =
-      tool?.security?.properties &&
-      Object.keys(tool.security.properties).some(
-        key => key.toLowerCase().includes('auth') || key.toLowerCase().includes('token')
-      );
+    // For now, assume no OAuth requirements since security property is removed
+    const requiresAuth = false;
 
     return (
       <div className="space-y-6">
@@ -351,7 +338,8 @@ export function ToolConfigureDialog({
               </div>
             )}
 
-            {activeTab === 'security' && renderSecurityForm()}
+            {activeTab === 'fixed-inputs' && renderFixedInputsTab()}
+
             {activeTab === 'setup' && renderSetupTab()}
           </div>
 

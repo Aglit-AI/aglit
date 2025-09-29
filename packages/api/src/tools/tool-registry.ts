@@ -6,7 +6,6 @@ import { OAuthManager } from './auth/oauth-manager';
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
 import { AppleProvider } from '../tools/providers/apple/apple-provider';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
-import { CodexToolProvider } from '../tools/providers/codex/codex-tool-provider';
 import { GitHubProvider } from '../tools/providers/github/github-provider';
 import { GoogleProvider } from '../tools/providers/google/google-provider';
 import { SystemToolsProvider3P } from '../tools/providers/system/system-tools-3p';
@@ -16,10 +15,11 @@ export interface Tool {
   id: string;
   name: string;
   description: string;
-  category: string;
+  shortDescription: string;
+  categories: string[];
+  providerId: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
-  security?: ExtendedJSONSchema;
   requiresAuth?: boolean;
   maxTimeout?: number; // Maximum execution timeout in milliseconds
   defaultTimeout?: number; // Default execution timeout in milliseconds (fallback if maxTimeout not set)
@@ -125,7 +125,6 @@ export class ToolRegistry {
         AppleProvider,
         TerminalProvider,
         AgentBuilderProvider,
-        CodexToolProvider,
         SystemToolsProvider3P,
       ];
 
@@ -158,7 +157,7 @@ export class ToolRegistry {
   // Registry methods
   registerTool(tool: Tool): void {
     this.tools.set(tool.id, tool);
-    console.log(`🔧 Registered tool: ${tool.id} (${tool.category})`);
+    console.log(`🔧 Registered tool: ${tool.id} (${tool.categories?.join(', ') || 'No categories'})`);
   }
 
   getTool(name: string): Tool | undefined {
@@ -170,7 +169,7 @@ export class ToolRegistry {
   }
 
   getToolsByCategory(category: string): Tool[] {
-    return this.getAllTools().filter(tool => tool.category === category);
+    return this.getAllTools().filter(tool => tool.categories?.includes(category));
   }
 
 
@@ -186,9 +185,9 @@ export class ToolRegistry {
     console.log(`🔧 [registerProvider] Provider returned ${tools.length} tools`);
 
     for (const tool of tools) {
-      // Validate that tool has a category
-      if (!tool.category) {
-        console.warn(`Warning: Tool '${tool.id || tool.name}' from provider '${provider.name}' is missing a category. This may affect filtering.`);
+      // Validate that tool has categories
+      if (!tool.categories || tool.categories.length === 0) {
+        console.warn(`Warning: Tool '${tool.id || tool.name}' from provider '${provider.name}' is missing categories. This may affect filtering.`);
       }
 
       // Use tool as-is without schema enhancement
@@ -201,10 +200,26 @@ export class ToolRegistry {
         name: (tool as any).name || (tool as any).id, // Use name if available, fallback to id
         execute: async (parameters: any, context?: any) => {
 
+          // Apply fixed inputs if available in context
+          let finalParameters = parameters;
+          if (context?.toolContext?.fixedInputs) {
+            // Fixed inputs take precedence over provided parameters
+            finalParameters = {
+              ...parameters,
+              ...context.toolContext.fixedInputs
+            };
+
+            console.log(`🔒 [PROVIDER] Applied fixed inputs for ${(tool as any).id || (tool as any).name}:`, {
+              originalParams: parameters,
+              fixedInputs: context.toolContext.fixedInputs,
+              finalParams: finalParameters
+            });
+          }
+
           // Validate arguments using the tool's validation method
           if (tool.validateArgs) {
             try {
-              tool.validateArgs(parameters);
+              tool.validateArgs(finalParameters);
             } catch (error) {
               throw new Error(`Tool argument validation failed: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -217,7 +232,7 @@ export class ToolRegistry {
           const userConnection = null;
 
           // Execute tool with context - no parameter enhancement needed
-          return await provider.executeTool(toolName, parameters, userConnection, context);
+          return await provider.executeTool(toolName, finalParameters, userConnection, context);
         }
       };
 
@@ -347,15 +362,56 @@ export class ToolRegistry {
         }
       }
 
-      // Execute tool with context
-      const result = await tool.execute(params.arguments, {
+      // Universal 30-second timeout for all tool executions
+      const UNIVERSAL_TIMEOUT_MS = 30000;
+
+      // Create a timeout promise
+      const timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+        setTimeout(() => {
+          reject(new Error(`Tool '${params.name}' exceeded universal timeout of ${UNIVERSAL_TIMEOUT_MS}ms`));
+        }, UNIVERSAL_TIMEOUT_MS);
+      });
+
+      // Merge fixed inputs with provided arguments
+      let finalArguments = params.arguments;
+      if (toolContext?.fixedInputs) {
+        // Fixed inputs take precedence over provided arguments
+        finalArguments = {
+          ...params.arguments,
+          ...toolContext.fixedInputs
+        };
+
+        console.log(`🔒 [TOOL REGISTRY] Applied fixed inputs for ${params.name}:`, {
+          originalArgs: params.arguments,
+          fixedInputs: toolContext.fixedInputs,
+          finalArgs: finalArguments
+        });
+      }
+
+      // Race the tool execution against the timeout
+      const executionPromise = tool.execute(finalArguments, {
         ...params.context,
         toolContext
       });
 
+      const result = await Promise.race([executionPromise, timeoutPromise]);
+
       return this.formatMCPResponse(result);
     } catch (error: any) {
       console.error(`❌ Tool ${params.name} execution failed:`, error);
+
+      // Handle timeout errors specially
+      if (error.message && error.message.includes('exceeded universal timeout')) {
+        return {
+          content: [{ type: 'text', text: `Tool '${params.name}' timed out after 30 seconds`, mimeType: 'text/markdown' }],
+          isError: true,
+          _meta: {
+            error: 'TIMEOUT',
+            timeoutMs: 30000,
+            toolName: params.name
+          }
+        };
+      }
 
       // Handle OAuth/scope errors specially
       if (error.message === 'SCOPE_REQUIRED' && error.scopeError) {
@@ -398,10 +454,11 @@ export class ToolRegistry {
 
     // Group tools by category
     this.getAllTools().forEach(tool => {
-      if (!toolsByCategory.has(tool.category)) {
-        toolsByCategory.set(tool.category, []);
+      const primaryCategory = tool.categories?.[0] || 'Uncategorized';
+      if (!toolsByCategory.has(primaryCategory)) {
+        toolsByCategory.set(primaryCategory, []);
       }
-      toolsByCategory.get(tool.category)!.push(tool);
+      toolsByCategory.get(primaryCategory)!.push(tool);
     });
 
     // Build prompt string
@@ -427,15 +484,6 @@ export class ToolRegistry {
           });
           if (outputFields.length > 0) {
             prompt += `  Returns:\n${outputFields.map(f => `    • ${f}`).join('\n')}\n`;
-          }
-        }
-        if (tool.security && tool.security.properties) {
-          const flagFields = Object.entries(tool.security.properties).map(([name, prop]: [string, any]) => {
-            const description = prop.description ? ` - ${prop.description}` : '';
-            return `${name} (${prop.type})${description}`;
-          });
-          if (flagFields.length > 0) {
-            prompt += `  Security Configuration:\n${flagFields.map(f => `    • ${f}`).join('\n')}\n`;
           }
         }
       });

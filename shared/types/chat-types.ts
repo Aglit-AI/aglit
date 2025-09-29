@@ -1,4 +1,4 @@
-import { ToolExecution, ProposedAction } from './tool-types';
+import { ProposedAction, ToolExecution } from './legacy/tool-types';
 
 // Chat-related types
 export interface ChatMessage {

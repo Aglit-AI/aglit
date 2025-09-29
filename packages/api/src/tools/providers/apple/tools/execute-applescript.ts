@@ -19,6 +19,18 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
     return 'Execute custom Apple Script code with security validation and error handling';
   }
 
+  get shortDescription(): string {
+    return 'Execute custom Apple Script code';
+  }
+
+  get categories(): string[] {
+    return ['Apple', 'macOS', 'System Integration'];
+  }
+
+  get providerId(): string {
+    return 'apple';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -45,9 +57,6 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
     };
   }
 
-  get suggestedTimeout(): number {
-    return EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
-  }
 
   validateArgs(args: any): void {
     if (!args.script || typeof args.script !== 'string') {
@@ -79,7 +88,7 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
       // Validate arguments
       this.validateArgs(args);
 
-      const { script, returnType = 'string', timeout = this.suggestedTimeout } = args;
+      const { script, returnType = 'string', timeout = EXECUTION_TIMEOUTS.GENERIC_SCRIPT } = args;
 
       console.log(`🍎 [ExecuteAppleScript] Executing custom Apple Script (${script.length} chars)`);
 

@@ -29,6 +29,7 @@ type Variables = {
 
 interface Env {
   USER_REGISTRY: KVNamespace;
+  SUBSCRIPTION_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -48,7 +49,7 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
   const authService = new AuthorizationService(c.env.USER_REGISTRY);
-  const subscriptionService = new SubscriptionService(c.env.USER_REGISTRY, c.env.STRIPE_SECRET_KEY, c.env);
+  const subscriptionService = new SubscriptionService(c.env.SUBSCRIPTION_REGISTRY, c.env.STRIPE_SECRET_KEY, c.env, c.env.USER_REGISTRY);
 
   c.set('userService', userService);
   c.set('authService', authService);
@@ -261,14 +262,21 @@ app.get('/receipts', requireAuth, async (c) => {
   }
 });
 
+// GET /webhook - Stripe webhook endpoint validation
+app.get('/webhook', async (c) => {
+  return c.json({ message: 'Webhook endpoint is active' }, 200);
+});
+
 // POST /webhook - Stripe webhook endpoint
 app.post('/webhook', async (c) => {
   try {
     const subscriptionService = c.get('subscriptionService');
 
-    // Get raw body for signature verification
+    // Get raw body for signature verification - must be exact bytes
     const rawBody = await c.req.text();
     const signature = c.req.header('stripe-signature');
+
+    console.log(`🔍 [Subscription] Webhook received - Body length: ${rawBody.length}, Signature: ${signature?.substring(0, 50)}...`);
 
     // Verify webhook signature for security
     if (!signature) {
@@ -283,19 +291,23 @@ app.post('/webhook', async (c) => {
       return c.json({ error: 'Webhook not configured' }, 500);
     }
 
+    console.log(`🔍 [Subscription] Using webhook secret: ${webhookSecret?.substring(0, 10)}...`);
+
     let event;
     try {
       // Import Stripe for webhook verification
       const Stripe = (await import('stripe')).default;
       const stripe = new Stripe(c.env.STRIPE_SECRET_KEY, {
-        apiVersion: '2025-02-24.acacia',
+        apiVersion: '2024-06-20', // Use stable API version
       });
 
-      // Verify the webhook signature
-      event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+      // Verify the webhook signature (async version for Cloudflare Workers)
+      event = await stripe.webhooks.constructEventAsync(rawBody, signature, webhookSecret);
       console.log(`✅ [Subscription] Verified Stripe webhook: ${event.type}`);
     } catch (err) {
       console.error('❌ [Subscription] Webhook signature verification failed:', err);
+      console.error('❌ [Subscription] Raw body preview:', rawBody.substring(0, 200));
+      console.error('❌ [Subscription] Signature header:', signature);
       return c.json({ error: 'Invalid signature' }, 400);
     }
 

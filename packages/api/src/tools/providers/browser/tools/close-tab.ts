@@ -23,6 +23,18 @@ export class CloseTabTool {
     return 'Close a specific tab by its index in a browser session. Lists remaining tabs after closing.';
   }
 
+  get shortDescription(): string {
+    return 'Close specific browser tabs';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

@@ -20,12 +20,21 @@ export class ClickTool {
   }
 
   get description(): string {
-    return 'Click at specific x,y coordinates on the page. Captures a screenshot after clicking to show the result. Use this tool with a screenshot to determine where to click.';
+    return 'Click at specific x,y coordinates on the page. Use browser_analyze to ask for x, y coordiantes of elements.';
   }
 
-  get suggestedTimeout(): number {
-    return 15000; // 15 seconds
+  get shortDescription(): string {
+    return 'Click on page elements using selectors';
   }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {
@@ -89,72 +98,41 @@ export class ClickTool {
         args.y
       );
 
-      // Wait for any page changes
-      const waitTime = args.waitAfter || 1000;
+      // Only wait if specified (default to 100ms for fast clicks)
+      const waitTime = args.waitAfter || 100;
       await session.page.waitForTimeout(waitTime);
-
-      // Extract updated page overview
-      console.log(`🔍 [Click] Extracting page overview after click`);
-      const pageOverview = await this.browserService.extractPageOverview(args.sessionId);
-
-      // Always capture full page data after click
-      console.log(`📄 [Click] Capturing page data after click`);
-      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
-
-      const sessionStats = this.browserService.getSessionStats(args.sessionId);
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
 
-      // Save session logs to disk for analysis
-      await this.saveSessionLogs(session, args.agentId);
+      // Fast mode - no screenshot capture, no heavy operations:
+      // - Screenshots handled by analyze tool only
+      // - No page overview extraction (expensive DOM parsing)
+      // - No full page capture (saves tons of data)
+      // - No session log saving (not needed for every click)
+      // - No trace snapshot (can be done manually if needed)
 
-      // Take trace snapshot after click
-      await this.browserService.takeTraceSnapshot(args.sessionId);
-
-      // Format results
-      const clickedCoordinatesText = `**Clicked at Coordinates**: (${args.x}, ${args.y})`;
-      const screenshotText = clickResult.screenshot ? `\n**Screenshot**: ${clickResult.screenshot} (captured after click)` : '';
-
-      const overviewText = pageOverview ? `
-**Current Page Overview**:
-- **Title**: ${pageOverview.page.title}
-- **URL**: ${pageOverview.page.url}
-- **Headings**: ${pageOverview.structure.headings.length} found (${pageOverview.structure.headings.slice(0, 3).map((h: any) => `${h.tag}: "${h.text}"`).join(', ')})
-- **Links**: ${pageOverview.structure.links.length} found (${pageOverview.structure.links.slice(0, 2).map((l: any) => `"${l.text}"`).join(', ')})
-- **Forms**: ${pageOverview.structure.forms.length} found
-- **Buttons**: ${pageOverview.structure.buttons.length} found (${pageOverview.structure.buttons.slice(0, 3).map((b: any) => `"${b.text}"`).join(', ')})
-- **Body Text Preview**: "${pageOverview.structure.bodyText.substring(0, 200)}..."
-
-**Recent Activity**:
-- Network requests: ${pageOverview.activity.networkRequests.length} recent
-- Console logs: ${pageOverview.activity.consoleLogs.length} recent` : '';
+      // Get basic page info for response
+      const currentUrl = session.page.url();
+      const title = await session.page.title();
 
       return {
         content: [{
           type: 'text',
-          text: `🎯 Coordinate click completed successfully!
+          text: `🎯 Click completed successfully!
 
-${clickedCoordinatesText}${screenshotText}
+**Clicked at**: (${args.x}, ${args.y})
 **Session**: ${args.sessionId}
-**Current URL**: ${clickResult.currentUrl}
-${overviewText}
+**Current URL**: ${currentUrl}
+**Page Title**: ${title}
 
-${args.captureAfter ? `**Page Data Captured**:
-- HTML content saved
-- Network requests: ${sessionStats?.networkRequests || 0}
-- Console logs: ${sessionStats?.consoleLogs || 0}
-
-**Capture Location**: \`${capturePath}\`` : ''}
-
-The page has been updated after the click. Look at the screenshot to see the result, then use additional \`click\` or \`type\` tools to continue interacting.`
+Use \`browser_analyze\` if you need detailed page analysis.`
         }],
         isError: false,
         _meta: {
           sessionId: args.sessionId,
-          clickResult,
-          pageOverview,
-          capturePath,
-          sessionStats
+          clickCoordinates: { x: args.x, y: args.y },
+          currentUrl,
+          title
         }
       };
 
@@ -170,64 +148,4 @@ The page has been updated after the click. Look at the screenshot to see the res
     }
   }
 
-  /**
-   * Save session logs to disk for analysis
-   */
-  private async saveSessionLogs(session: any, agentId: string): Promise<void> {
-    try {
-      if (!agentId) {
-        console.warn(`⚠️ [Click] No agentId provided, skipping log save`);
-        return;
-      }
-
-      // Get session folder path
-      const { container } = require('tsyringe');
-      const storageManager = container.resolve('StorageManager');
-      const sessionPath = await storageManager.getBrowserSessionPath(session.sessionId, agentId);
-
-      // Ensure directory exists
-      await require('fs').promises.mkdir(sessionPath, { recursive: true });
-
-      // Prepare file paths
-      const networkLogsPath = require('path').join(sessionPath, 'network-logs.json');
-      const consoleLogsPath = require('path').join(sessionPath, 'console-logs.json');
-      const metadataPath = require('path').join(sessionPath, 'page-metadata.json');
-
-      // Get page metadata
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
-      const metadata = {
-        sessionId: session.sessionId,
-        agentId: agentId,
-        title,
-        url: currentUrl,
-        timestamp: new Date().toISOString(),
-        networkRequestsCount: session.networkLogs.length,
-        consoleLogsCount: session.consoleLogs.length
-      };
-
-      // Write all files in parallel
-      await Promise.all([
-        require('fs').promises.writeFile(
-          networkLogsPath,
-          JSON.stringify(session.networkLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          consoleLogsPath,
-          JSON.stringify(session.consoleLogs, null, 2),
-          'utf-8'
-        ),
-        require('fs').promises.writeFile(
-          metadataPath,
-          JSON.stringify(metadata, null, 2),
-          'utf-8'
-        )
-      ]);
-
-      console.log(`📝 [Click] Saved session logs: ${session.networkLogs.length} network logs, ${session.consoleLogs.length} console logs to ${sessionPath}`);
-    } catch (error) {
-      console.warn(`⚠️ [Click] Failed to save session logs:`, error);
-    }
-  }
 }

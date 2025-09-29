@@ -19,6 +19,18 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
     return 'Test any available tool for validation purposes. Use this to actively test integrations before recommending them.';
   }
 
+  get shortDescription(): string {
+    return 'Test and validate available tools';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -124,7 +136,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         testContext: testContext || null,
         toolInfo: {
           name: tool.id,
-          category: tool.category
+          categories: tool.categories || []
         }
       };
 

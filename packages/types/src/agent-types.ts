@@ -10,7 +10,6 @@ export interface AgentTool {
   category?: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
-  security?: ExtendedJSONSchema;
 }
 
 // New consolidated tool context structure
@@ -26,6 +25,9 @@ export interface AgentToolContext {
 
   // Auto-execution setting (replaces autoExecuteTools entries)
   autoExecute?: boolean;
+
+  // Fixed input values that are pre-configured for this agent
+  fixedInputs?: Record<string, any>;
 }
 
 // Legacy security configuration for agents (deprecated - use AgentSecurityConfig from vm-types)
@@ -115,6 +117,13 @@ export const AgentConfigHelpers = {
    */
   getToolMetadata(agentConfig: AgentConfig, toolId: string): AgentTool | undefined {
     return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.toolMetadata;
+  },
+
+  /**
+   * Gets fixed input values
+   */
+  getFixedInputs(agentConfig: AgentConfig, toolId: string): Record<string, any> | undefined {
+    return agentConfig.toolIdToAgentSpecificToolContext[toolId]?.fixedInputs;
   },
 
   /**

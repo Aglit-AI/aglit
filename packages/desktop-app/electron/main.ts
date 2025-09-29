@@ -51,6 +51,7 @@ import {
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalProfileRouter,
+  createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
   createVMInstallationRouter,
@@ -70,6 +71,7 @@ import {
   TerminalProfileService,
   TerminalService,
   ToolRegistry,
+  ToolsProviderService,
   UserInformationService,
   UserToolsService,
   VMProfileService,
@@ -360,11 +362,6 @@ async function initializeServices() {
       // Set the ToolRegistry reference in AgentManagementService after ToolRegistry is created
       (agentManagementService as any).toolRegistry = toolRegistry;
 
-      // Initialize UserToolsService with dependency injection (now ToolRegistry is already registered)
-      const userToolsService = container.resolve(UserToolsService);
-      container.registerInstance('UserToolsService', userToolsService);
-      console.log('✅ User tools service initialized');
-
       // Explicitly initialize providers and wait for completion
       await toolRegistry.initialize();
 
@@ -393,6 +390,12 @@ async function initializeServices() {
       const oauthCredentialService = container.resolve(OAuthCredentialService);
       container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
+      // Create ToolsProviderService (depends on FileStorageManager and OAuthCredentialService)
+      console.log('🔧 Creating tools provider service...');
+      const toolsProviderService = container.resolve(ToolsProviderService);
+      container.registerInstance('ToolsProviderService', toolsProviderService);
+      console.log('✅ Tools provider service created');
+
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
       const dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
@@ -409,6 +412,17 @@ async function initializeServices() {
       const userInformationService = container.resolve(UserInformationService);
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
+
+      // Initialize UserToolsService (depends on ToolRegistry and ToolsProviderService)
+      const userToolsService = container.resolve(UserToolsService);
+      container.registerInstance('UserToolsService', userToolsService);
+      console.log('✅ User tools service initialized');
+
+      // Initialize SubscriptionProxyService
+      const { SubscriptionService } = await import('@aglit-ai/api');
+      const subscriptionProxyService = container.resolve(SubscriptionService);
+      container.registerInstance('SubscriptionProxyService', subscriptionProxyService);
+      console.log('✅ Subscription proxy service initialized');
 
       // Tunnel integration services removed - using TryCloudflareService directly
 
@@ -670,6 +684,15 @@ Disallow: /
         prefix: 'user'
       });
       console.log('✅ User router created');
+
+      // Create tool providers router (ToolsProviderService already created earlier)
+      console.log('🔧 Creating tool providers router...');
+      const toolProvidersRouter = createToolProvidersRouter({
+        toolsProviderService,
+      }, {
+        prefix: 'tool-providers'
+      });
+      console.log('✅ Tool providers router created');
 
       // Create OAuth router
       console.log('🔧 Creating OAuth router...');
@@ -1105,6 +1128,7 @@ Disallow: /
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');
       validateAndMountRouter('/vm-installation', vmInstallationRouter, 'VM Installation');
@@ -1380,6 +1404,7 @@ async function createWindow() {
       plugins: false, // Disable plugins for security
       experimentalFeatures: false,
       webviewTag: false, // Disable unless specifically needed
+      nativeWindowOpen: false, // Prevent new window creation
       // Add proper Content Security Policy
       additionalArguments: [
         '--enable-features=ElectronSerialChooser,ElectronWebUSB'
@@ -1501,6 +1526,43 @@ async function createWindow() {
   }
 
   // Services are now initialized before window creation
+
+  // Configure external link handling - open all links in native browser
+  mainWindow.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+    console.log('🔗 Intercepting window.open for URL:', url);
+    // Open in native browser
+    const { shell } = require('electron');
+    shell.openExternal(url);
+    // Prevent creating new Electron windows
+    return { action: 'deny' };
+  });
+
+  // Handle new window navigation - redirect to native browser
+  mainWindow.webContents.on('new-window', (event: any, navigationUrl: string) => {
+    console.log('🔗 Intercepting new-window for URL:', navigationUrl);
+    event.preventDefault();
+    const { shell } = require('electron');
+    shell.openExternal(navigationUrl);
+  });
+
+  // Handle all external navigation - redirect to native browser
+  mainWindow.webContents.on('will-navigate', (event: any, navigationUrl: string) => {
+    const parsedUrl = new URL(navigationUrl);
+    const currentUrl = mainWindow.webContents.getURL();
+    const currentParsedUrl = new URL(currentUrl);
+
+    // Allow navigation within the same origin (our app)
+    if (parsedUrl.origin === currentParsedUrl.origin) {
+      console.log('🔗 Allowing same-origin navigation:', navigationUrl);
+      return;
+    }
+
+    // Redirect external links to native browser
+    console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
+    event.preventDefault();
+    const { shell } = require('electron');
+    shell.openExternal(navigationUrl);
+  });
 
   // Handle traffic light visibility
   let trafficLightVisible = false;
@@ -1858,6 +1920,44 @@ function setupBrowserViewHandlers() {
 
       const browserView = new BrowserView({
         webPreferences
+      });
+
+      // Configure external link handling for browser view
+      browserView.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+        console.log('🔗 Browser view intercepting window.open for URL:', url);
+        // Open in native browser
+        const { shell } = require('electron');
+        shell.openExternal(url);
+        // Prevent creating new Electron windows
+        return { action: 'deny' };
+      });
+
+      // Handle new window navigation for browser view
+      browserView.webContents.on('new-window', (event: any, navigationUrl: string) => {
+        console.log('🔗 Browser view intercepting new-window for URL:', navigationUrl);
+        event.preventDefault();
+        const { shell } = require('electron');
+        shell.openExternal(navigationUrl);
+      });
+
+      // Handle external navigation for browser view
+      browserView.webContents.on('will-navigate', (event: any, navigationUrl: string) => {
+        const parsedUrl = new URL(navigationUrl);
+        const currentUrl = browserView.webContents.getURL();
+
+        // Check if this is an external link (different domain)
+        try {
+          const currentParsedUrl = new URL(currentUrl);
+          if (parsedUrl.origin !== currentParsedUrl.origin) {
+            console.log('🔗 Browser view redirecting external navigation to native browser:', navigationUrl);
+            event.preventDefault();
+            const { shell } = require('electron');
+            shell.openExternal(navigationUrl);
+          }
+        } catch (error) {
+          // If current URL is not valid (e.g., about:blank), allow navigation
+          console.log('🔗 Browser view allowing navigation from invalid current URL:', navigationUrl);
+        }
       });
 
       // Set the bounds to cover most of the main window

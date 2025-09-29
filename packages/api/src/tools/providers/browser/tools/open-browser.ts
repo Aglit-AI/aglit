@@ -23,9 +23,18 @@ export class OpenBrowserTool {
     return 'Open a new browser session. Creates a visible browser window ready for navigation and interaction.';
   }
 
-  get suggestedTimeout(): number {
-    return 10000; // 10 seconds
+  get shortDescription(): string {
+    return 'Open new browser sessions';
   }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {
@@ -59,7 +68,7 @@ export class OpenBrowserTool {
 
       const options: BrowserSecurityOptions = {
         headless: args.headless ?? false,
-        timeoutMs: this.suggestedTimeout,
+        timeoutMs: 10000,
         browserProfileId: args.browserProfileId
       };
 
@@ -69,6 +78,17 @@ export class OpenBrowserTool {
       const agentId = args.agentId || context?.agentId;
       if (!agentId) {
         throw new Error('Agent ID is required for browser session management');
+      }
+
+      // Check if session already exists and clear its data for a fresh start
+      const existingSession = this.browserService.getSession(sessionId);
+      if (existingSession) {
+        console.log(`🧹 [OpenBrowser] Session ${sessionId} already exists, clearing old data for fresh start`);
+        try {
+          await this.browserService.clearSessionData(sessionId, agentId);
+        } catch (clearError) {
+          console.warn(`⚠️ [OpenBrowser] Failed to clear session data, continuing anyway:`, clearError);
+        }
       }
 
       const session = await this.browserService.getOrCreateSession(
@@ -101,6 +121,8 @@ export class OpenBrowserTool {
 
       const sessionStats = this.browserService.getSessionStats(sessionId);
 
+      const sessionCleanupText = existingSession ? '\n**Session Data**: Previous session data cleared for fresh start' : '';
+
       return {
         content: [{
           type: 'text',
@@ -108,7 +130,7 @@ export class OpenBrowserTool {
 
 **Session ID**: ${sessionId}
 **Headless**: ${options.headless ? 'Yes' : 'No'}
-**Agent**: ${session.agentId}
+**Agent**: ${session.agentId}${sessionCleanupText}
 
 ${navigationText}`
         }],
@@ -116,7 +138,8 @@ ${navigationText}`
         _meta: {
           sessionId,
           sessionStats,
-          agentId: session.agentId
+          agentId: session.agentId,
+          wasExistingSession: !!existingSession
         }
       };
 

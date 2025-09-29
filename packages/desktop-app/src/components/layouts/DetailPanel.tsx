@@ -93,7 +93,7 @@ export function DetailPanel<T>({
   const TabComponent = activeTabConfig?.component;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-dark-surface-100">
+    <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-neutral-900">
       {/* Header */}
       {renderHeader ? (
         renderHeader(item)
@@ -115,7 +115,7 @@ export function DetailPanel<T>({
       )}
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 px-12">
         {TabComponent ? (
           <TabComponent item={item} />
         ) : (

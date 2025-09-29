@@ -147,9 +147,9 @@ export function ToolsList({
                             {tool.name}
                           </h3>
                           <div className="flex items-center gap-2 shrink-0">
-                            {tool.category && (
+                            {tool.categories?.[0] && (
                               <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-warm-100 text-warm-700 capitalize">
-                                {tool.category}
+                                {tool.categories[0]}
                               </span>
                             )}
                             {showTestButtons && (

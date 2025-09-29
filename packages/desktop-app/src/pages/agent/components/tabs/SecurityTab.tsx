@@ -21,22 +21,15 @@ export function SecurityTab({
   saveStatus,
 }: SecurityTabProps) {
   return (
-    <div className={typography.container}>
+    <div className={`${typography.container} bg-neutral-100 dark:bg-neutral-800 min-h-full`}>
       <div className={typography.section}>
-        <h3 className={typography.sectionHeader}>
-          <Shield size={20} className="text-red-500" />
-          Security Configuration
-        </h3>
-        <p className={typography.small}>
-          Configure security settings and access controls for this agent
-        </p>
-
         <AgentSecurity
           agent={item}
           onSecurityConfigChange={onSecurityConfigChange}
           onSave={onSave}
           onRevert={onRevert}
           saveStatus={saveStatus}
+          disabled={item?.isDefault || false}
         />
       </div>
     </div>

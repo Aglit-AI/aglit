@@ -21,9 +21,6 @@ export abstract class BaseTool {
     return undefined;
   }
 
-  get security(): ExtendedJSONSchema | undefined {
-    return undefined;
-  }
 
   abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
 

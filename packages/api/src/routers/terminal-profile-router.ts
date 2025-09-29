@@ -356,7 +356,6 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         enableNetworking: true, // Default to true for terminal access
         workingDirectory: workingDirectory || securitySettings.workingDirectory || process.cwd(),
         environmentVariables: securitySettings.environmentVariables || {},
-        timeoutMs: (securitySettings.timeoutSeconds || 30) * 1000,
         executionMode: selectedExecutionMode
       };
 

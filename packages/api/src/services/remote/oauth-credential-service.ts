@@ -1,5 +1,4 @@
 import * as crypto from 'crypto';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from './remote-access-service';
@@ -285,14 +284,8 @@ export class OAuthCredentialService {
    */
   private loadCredentials(): void {
     try {
-      const authDir = path.join(this.storageManager.userDataPath, 'auth');
-      const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
-      const fs = require('fs');
-
-      if (fs.existsSync(credentialsPath)) {
-        const data = fs.readFileSync(credentialsPath, 'utf8');
-        const saved = JSON.parse(data);
-
+      const saved = this.storageManager.get('oauth', 'credentials');
+      if (saved) {
         // Convert dates back from strings
         for (const [agentId, config] of Object.entries(saved)) {
           const agentConfig = config as AgentOAuthConfig;
@@ -321,17 +314,8 @@ export class OAuthCredentialService {
    */
   private saveCredentials(): void {
     try {
-      const authDir = path.join(this.storageManager.userDataPath, 'auth');
-      const credentialsPath = require('path').join(authDir, 'oauth-credentials.json');
-      const fs = require('fs');
-
-      // Ensure auth directory exists
-      if (!fs.existsSync(authDir)) {
-        fs.mkdirSync(authDir, { recursive: true });
-      }
-
       const data = Object.fromEntries(this.credentials.entries());
-      fs.writeFileSync(credentialsPath, JSON.stringify(data, null, 2));
+      this.storageManager.put('oauth', 'credentials', data);
     } catch (error) {
       console.error('❌ [OAUTH-CREDS] Failed to save credentials:', error);
     }

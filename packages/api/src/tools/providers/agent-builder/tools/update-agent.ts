@@ -19,6 +19,18 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
     return 'Update an existing agent configuration. Use this to refine agents based on testing results and user feedback.';
   }
 
+  get shortDescription(): string {
+    return 'Update existing agent configurations';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

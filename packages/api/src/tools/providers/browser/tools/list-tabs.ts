@@ -23,6 +23,18 @@ export class ListTabsTool {
     return 'List all open tabs in a browser session with their titles, URLs, and active status. Shows which tab is currently active for interaction.';
   }
 
+  get shortDescription(): string {
+    return 'List all open browser tabs';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

@@ -23,9 +23,18 @@ export class TypeTool {
     return 'Type text into the currently focused element (click first to focus). Supports escape sequences like \\n for Enter and individual character typing. Use after clicking on an input field.';
   }
 
-  get suggestedTimeout(): number {
-    return 10000; // 10 seconds
+  get shortDescription(): string {
+    return 'Type text into page input fields';
   }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {

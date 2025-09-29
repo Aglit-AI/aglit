@@ -4,6 +4,7 @@ export { ListSidebar } from './ListSidebar';
 export { DetailPanel } from './DetailPanel';
 export { DetailHeader } from './DetailHeader';
 export { FilterPills } from './FilterPills';
+export { PageFooter, type FooterAction } from './PageFooter';
 
 // Typography utilities
 export { typography, cn } from './typography';

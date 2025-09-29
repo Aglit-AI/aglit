@@ -23,9 +23,18 @@ export class CloseBrowserTool {
     return 'Close a browser session or all browser sessions. Cleans up resources and saves final session data.';
   }
 
-  get suggestedTimeout(): number {
-    return 5000; // 5 seconds
+  get shortDescription(): string {
+    return 'Close browser sessions and cleanup resources';
   }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {

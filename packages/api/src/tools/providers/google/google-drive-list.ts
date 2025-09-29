@@ -11,6 +11,18 @@ export class GoogleDriveListTool extends GoogleToolBase {
   protected readonly toolDescription = 'Search for files in Google Drive by name, content, or properties';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive.readonly';
 
+  get shortDescription(): string {
+    return 'List files from Google Drive';
+  }
+
+  get categories(): string[] {
+    return ['Google', 'Workspace', 'Cloud'];
+  }
+
+  get providerId(): string {
+    return 'google';
+  }
+
   public getInputSchema() {
     return {
       type: 'object',

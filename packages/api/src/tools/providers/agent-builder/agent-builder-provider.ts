@@ -92,7 +92,9 @@ export class AgentBuilderProvider implements ToolProvider {
       id: tool.name,
       name: tool.name.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
       description: tool.description,
-      category: 'agent-builder',
+      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      categories: ['agent-builder'],
+      providerId: 'AgentBuilder',
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema
     }));

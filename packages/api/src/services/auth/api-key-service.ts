@@ -9,18 +9,18 @@ import { FileStorageManager } from '../core/file-storage-manager';
  * Provides API key CRUD operations separate from agent management
  * to prevent unnecessary agent versioning when keys are created/deleted.
  *
- * Storage: Uses StorageManager database-style methods for atomic operations
- * Location: /Users/allen/.aglit-ai/api-keys.json
- * Structure: { "agentId": [ApiKey[], ...] }
+ * Storage: Uses folder-based structure for better concurrency and isolation
+ * Location: /Users/allen/.aglit-ai/api-keys/{agentId}.json
+ * Structure: Each agent has its own file containing [ApiKey[], ...]
  */
 @injectable()
 export class ApiKeyService {
-  private readonly DATABASE_NAME = 'api-keys';
+  private readonly API_KEYS_FOLDER = 'api-keys';
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager
   ) {
-    console.log('🔑 [ApiKeyService] Initialized independent API key service');
+    console.log('🔑 [ApiKeyService] Initialized independent API key service with folder-based storage');
   }
 
   /**
@@ -30,7 +30,7 @@ export class ApiKeyService {
     try {
       console.log(`🔑 [ApiKeyService] Getting API keys for agent: ${agentId}`);
 
-      const agentApiKeys = await this.storageManager.get<ApiKey[]>(this.DATABASE_NAME, agentId);
+      const agentApiKeys = await this.storageManager.get<ApiKey[]>(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys');
       const keys = agentApiKeys || [];
 
       console.log(`🔑 [ApiKeyService] Storage result for agent ${agentId}:`, {
@@ -96,7 +96,7 @@ export class ApiKeyService {
       const updatedKeys = [...currentKeys, newApiKey];
 
       // Save updated keys list using atomic operation
-      await this.storageManager.put(this.DATABASE_NAME, agentId, updatedKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', updatedKeys);
 
       console.log(`✅ [ApiKeyService] Created API key ${keyId} for agent ${agentId}`);
       return newApiKey;
@@ -127,7 +127,7 @@ export class ApiKeyService {
       const updatedKeys = currentKeys.filter(key => key.id !== keyId);
 
       // Save updated keys list using atomic operation
-      await this.storageManager.put(this.DATABASE_NAME, agentId, updatedKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', updatedKeys);
 
       console.log(`✅ [ApiKeyService] Deleted API key ${keyId} for agent ${agentId}`);
       return true;
@@ -154,7 +154,7 @@ export class ApiKeyService {
       currentKeys[keyIndex].lastUsed = new Date().toISOString();
 
       // Save updated keys list
-      await this.storageManager.put(this.DATABASE_NAME, agentId, currentKeys);
+      await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', currentKeys);
 
       console.log(`🔑 [ApiKeyService] Updated last used for key ${keyId}`);
     } catch (error) {
@@ -223,33 +223,36 @@ export class ApiKeyService {
    */
   async getTotalApiKeyCount(): Promise<number> {
     try {
-      // This would require reading the entire database file
-      // For now, return a simple implementation
-      // In a real database, this would be more efficient
-      const dbPath = this.storageManager.userDataPath;
-      const apiKeysPath = `${dbPath}/${this.DATABASE_NAME}.json`;
+      const fs = require('fs');
+      const path = require('path');
+      const apiKeysDir = path.join(this.storageManager.userDataPath, this.API_KEYS_FOLDER);
 
-      try {
-        const fs = require('fs');
-        if (!fs.existsSync(apiKeysPath)) {
-          return 0;
-        }
-
-        const data = fs.readFileSync(apiKeysPath, 'utf8');
-        const allKeys = JSON.parse(data);
-
-        let total = 0;
-        for (const agentKeys of Object.values(allKeys)) {
-          if (Array.isArray(agentKeys)) {
-            total += agentKeys.length;
-          }
-        }
-
-        return total;
-      } catch (error) {
-        console.warn('Failed to read total API key count:', error);
+      // Check if api-keys folder exists
+      if (!fs.existsSync(apiKeysDir)) {
         return 0;
       }
+
+      let total = 0;
+      const files = fs.readdirSync(apiKeysDir);
+
+      for (const file of files) {
+        if (file.endsWith('.json')) {
+          try {
+            const filePath = path.join(apiKeysDir, file);
+            const data = fs.readFileSync(filePath, 'utf8');
+            const fileContent = JSON.parse(data);
+
+            // Each file should have a 'keys' property with an array
+            if (fileContent.keys && Array.isArray(fileContent.keys)) {
+              total += fileContent.keys.length;
+            }
+          } catch (error) {
+            console.warn(`Failed to read API key file ${file}:`, error);
+          }
+        }
+      }
+
+      return total;
     } catch (error) {
       console.error('Failed to get total API key count:', error);
       return 0;
@@ -282,51 +285,4 @@ export class ApiKeyService {
     return { keyId, keyValue };
   }
 
-  /**
-   * Migrate existing API keys from agent objects to separate storage
-   * This will be called automatically when the service is first used
-   */
-  async migrateExistingApiKeys(agentManagementService: any): Promise<{
-    migrated: number;
-    errors: string[]
-  }> {
-    try {
-      console.log('🔄 [ApiKeyService] Starting migration of existing API keys from agent objects...');
-
-      let migrated = 0;
-      const errors: string[] = [];
-
-      // Get all agents to check for embedded API keys
-      const agents = await agentManagementService.getAllAgents();
-
-      for (const agent of agents) {
-        try {
-          if (agent.apiKeys && Array.isArray(agent.apiKeys) && agent.apiKeys.length > 0) {
-            console.log(`🔄 [ApiKeyService] Migrating ${agent.apiKeys.length} API keys for agent ${agent.id}`);
-
-            // Check if keys already exist in new storage
-            const existingKeys = await this.getApiKeys(agent.id);
-            if (existingKeys.length === 0) {
-              // Migrate the keys
-              await this.storageManager.put(this.DATABASE_NAME, agent.id, agent.apiKeys);
-              migrated += agent.apiKeys.length;
-              console.log(`✅ [ApiKeyService] Migrated ${agent.apiKeys.length} API keys for agent ${agent.id}`);
-            } else {
-              console.log(`⚠️ [ApiKeyService] API keys already exist for agent ${agent.id}, skipping migration`);
-            }
-          }
-        } catch (error) {
-          const errorMsg = `Failed to migrate API keys for agent ${agent.id}: ${error}`;
-          console.error(`❌ [ApiKeyService] ${errorMsg}`);
-          errors.push(errorMsg);
-        }
-      }
-
-      console.log(`🔄 [ApiKeyService] Migration completed. Migrated ${migrated} API keys with ${errors.length} errors`);
-      return { migrated, errors };
-    } catch (error) {
-      console.error('❌ [ApiKeyService] Migration failed:', error);
-      return { migrated: 0, errors: [String(error)] };
-    }
-  }
 }

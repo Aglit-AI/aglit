@@ -28,6 +28,19 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [visibleKeys, setVisibleKeys] = useState<Set<string>>(new Set());
+
+  // Guard clause for undefined agent
+  if (!agent) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex items-center justify-center py-16">
+          <div className="text-sm text-neutral-600 dark:text-neutral-400">
+            No agent selected
+          </div>
+        </div>
+      </div>
+    );
+  }
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Pagination state
@@ -289,16 +302,6 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
               <p className="text-xs">Generate your first API key above to get started</p>
             </div>
           )}
-        </div>
-
-        {/* Usage Information */}
-        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
-          <h5 className="text-xs font-medium text-blue-900 dark:text-blue-100 mb-1">
-            Using API Keys
-          </h5>
-          <p className="text-xs text-blue-800 dark:text-blue-200">
-            API keys provide secure access to your agent's tools and capabilities.
-          </p>
         </div>
       </div>
     </div>

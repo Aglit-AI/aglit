@@ -21,6 +21,18 @@ export class OpenTerminalTool {
     return 'Create a new terminal session with unique ID for command execution. Supports terminal app selection and profile-based security controls.';
   }
 
+  get shortDescription(): string {
+    return 'Open new terminal sessions';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

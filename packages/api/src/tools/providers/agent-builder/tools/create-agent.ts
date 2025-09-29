@@ -19,6 +19,18 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
     return 'Create a new agent configuration with specified tools and settings. Use this to build agents tailored to specific use cases.';
   }
 
+  get shortDescription(): string {
+    return 'Create new custom agents';
+  }
+
+  get categories(): string[] {
+    return ['Agent', 'Development', 'AI Tools'];
+  }
+
+  get providerId(): string {
+    return 'agent-builder';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

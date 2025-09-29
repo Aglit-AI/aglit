@@ -11,7 +11,7 @@ import * as path from 'path';
 
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
-const AGENT_ID = 'web-development-agent-claude';
+const AGENT_ID = 'web-development-agent';
 const TEST_PAGE_PORT = 9876;
 
 interface Chat {

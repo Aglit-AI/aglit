@@ -25,7 +25,7 @@ export function BuiltinTools() {
 
   // Get unique categories
   const categories = useMemo(() => {
-    const cats = Array.from(new Set(builtinTools.map(t => t.category).filter(Boolean)));
+    const cats = Array.from(new Set(builtinTools.flatMap(t => t.categories || []).filter(Boolean)));
     return ['all', ...cats.sort()];
   }, [builtinTools]);
 
@@ -43,7 +43,7 @@ export function BuiltinTools() {
       }
 
       // Category filter
-      if (selectedCategory !== 'all' && tool.category !== selectedCategory) {
+      if (selectedCategory !== 'all' && !tool.categories?.includes(selectedCategory)) {
         return false;
       }
 

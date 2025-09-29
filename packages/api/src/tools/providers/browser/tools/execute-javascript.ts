@@ -15,6 +15,18 @@ export class ExecuteJavaScriptTool extends BaseTool {
     return 'Execute JavaScript code in the browser context and return results';
   }
 
+  get shortDescription(): string {
+    return 'Execute JavaScript code in browser pages';
+  }
+
+  get categories(): string[] {
+    return ['Browser', 'Automation', 'Web'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
 
   get inputSchema() {
     return {

@@ -230,6 +230,41 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
+
+  /**
+   * List keys with optional prefix
+   * @param database Database name (becomes filename: {database}.json)
+   * @param prefix Optional prefix to filter keys
+   * @returns Promise resolving to array of keys
+   */
+  async list(database: string, prefix?: string): Promise<string[]> {
+    try {
+      const dbPath = path.join(this.paths.userData, `${database}.json`);
+
+      // Return empty array if database file doesn't exist
+      if (!await this.fileExists(dbPath)) {
+        return [];
+      }
+
+      // Read and parse database file
+      const data = await fsPromises.readFile(dbPath, 'utf8');
+      const dbContent = JSON.parse(data);
+
+      // Get all keys
+      let keys = Object.keys(dbContent);
+
+      // Filter by prefix if provided
+      if (prefix) {
+        keys = keys.filter(key => key.startsWith(prefix));
+      }
+
+      return keys;
+    } catch (error) {
+      console.error(`🗄️ [FileStorageManager] Failed to list keys for ${database}:`, error);
+      return [];
+    }
+  }
+
   /**
    * Check if file exists (async helper)
    */

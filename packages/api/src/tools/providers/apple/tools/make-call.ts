@@ -19,6 +19,18 @@ export class MakeCallTool extends BaseAppleTool {
     return 'Make a phone call or FaceTime call to a contact using macOS Phone or FaceTime apps';
   }
 
+  get shortDescription(): string {
+    return 'Make phone calls or FaceTime calls';
+  }
+
+  get categories(): string[] {
+    return ['Apple', 'macOS', 'System Integration'];
+  }
+
+  get providerId(): string {
+    return 'apple';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -38,9 +50,6 @@ export class MakeCallTool extends BaseAppleTool {
     };
   }
 
-  get suggestedTimeout(): number {
-    return EXECUTION_TIMEOUTS.MAKE_CALL;
-  }
 
   validateArgs(args: any): void {
     if (!args.recipient || typeof args.recipient !== 'string') {
@@ -175,7 +184,7 @@ export class MakeCallTool extends BaseAppleTool {
 
     const context: AppleScriptContext = {
       script,
-      timeout: this.suggestedTimeout
+      timeout: EXECUTION_TIMEOUTS.MAKE_CALL
     };
 
     return await this.executeAppleScript(context);

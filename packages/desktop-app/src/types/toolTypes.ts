@@ -15,11 +15,10 @@ export interface MCPTool {
   name: string;
   description: string;
   providerId?: string;
-  category?: string;
+  categories?: string[];
   requiredScopes?: string[];
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
-  security?: ExtendedJSONSchema;
 }
 
 // MCP Provider interface

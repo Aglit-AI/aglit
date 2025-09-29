@@ -10,7 +10,6 @@ export interface ToolFormState {
   category: string;
   type: CustomToolType;
   language: string;
-  security: string;
   setup: string;
   code: string;
   browserStartUrl: string;
@@ -32,9 +31,9 @@ export interface ToolListItem {
   id: string;
   name: string;
   description?: string;
-  category: string;
-  security?: string;
-  providerId?: string;
+  shortDescription: string;
+  categories: string[];
+  providerId: string;
   requiresAuth?: boolean;
   inputSchema?: any;
   outputSchema?: any;
@@ -45,6 +44,8 @@ export interface ToolListItem {
   testCases?: any[];
   metadata?: any;
   body?: ToolBody;
+  isCustom?: boolean;
+  isDraft?: boolean;
 }
 
 export type ToolFormErrors = Partial<Record<keyof ToolFormState, string>>;

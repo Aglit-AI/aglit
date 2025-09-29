@@ -13,7 +13,6 @@ const execAsync = promisify(exec);
 export interface TerminalSecurityOptions {
   allowedDirectories?: string[];
   allowedCommands?: string[]; // Use ["*"] for all commands
-  timeoutMs?: number;
   workingDirectory?: string;
   enableNetworking?: boolean;
   environmentVariables?: Record<string, string>;
@@ -179,7 +178,7 @@ export class TerminalService {
         console.log(`🐋 [TerminalService] Created container session: ${session.containerSession.containerId}`);
       }
 
-      const { timeoutMs = 30000 } = options;
+      const timeoutMs = 20000; // Universal 20-second timeout
 
       console.log(`🔐 [TerminalService] Executing containerized command: ${command}`);
       console.log(`🔐 [TerminalService] Container: ${session.containerSession.containerId}`);
@@ -236,9 +235,10 @@ export class TerminalService {
       }
 
       const {
-        workingDirectory = process.cwd(),
-        timeoutMs = 30000
+        workingDirectory = process.cwd()
       } = options;
+
+      const timeoutMs = 20000; // Universal 20-second timeout
 
       // Build environment with restricted PATH
       const env = {
@@ -293,7 +293,7 @@ export class TerminalService {
   /**
    * Get session folder path using StorageManager
    */
-  private getSessionFolderPath(sessionId: string, agentId?: string): string {
+  public getSessionFolderPath(sessionId: string, agentId?: string): string {
     const userData = this.storageManager.userDataPath;
     const baseDir = agentId
       ? path.join(userData, 'terminal-sessions', agentId, sessionId)
@@ -358,7 +358,7 @@ export class TerminalService {
     const {
       workingDirectory = process.cwd(),
       environmentVariables = {},
-      executionMode = 'container',
+      executionMode = 'unrestricted',
       headless = true
     } = options;
 
@@ -436,7 +436,12 @@ export class TerminalService {
     const startTime = Date.now();
 
     try {
-      const session = await this.getOrCreateSession(sessionId, options);
+      // Get existing session first, don't create a new one
+      let session = this.getSession(sessionId);
+      if (!session) {
+        // Only create if it doesn't exist
+        session = await this.getOrCreateSession(sessionId, options);
+      }
 
       console.log(`⚡ [TerminalService] Executing command in session ${sessionId}: ${command}`);
 
@@ -468,11 +473,17 @@ export class TerminalService {
           throw new Error(`Container execution failed: ${containerError instanceof Error ? containerError.message : String(containerError)}`);
         }
       } else {
-        // Unrestricted mode - use raw execution
-        execResult = await this.executeRaw(command, options.timeoutMs || 30000, {
-          cwd: session.workingDirectory,
-          env: session.environmentVariables
-        });
+        // Unrestricted mode - check if session has visible terminal
+        if (!session.headless) {
+          // Send command to visible tmux session
+          execResult = await this.executeInVisibleTerminal(command, sessionId, session, 20000);
+        } else {
+          // Use raw execution for headless mode
+          execResult = await this.executeRaw(command, 20000, {
+            cwd: session.workingDirectory,
+            env: session.environmentVariables
+          });
+        }
       }
 
       const duration = Date.now() - startTime;
@@ -558,10 +569,11 @@ export class TerminalService {
     const {
       allowedDirectories = [],
       allowedCommands = [],
-      timeoutMs = 30000,
       workingDirectory,
       enableNetworking = false
     } = options;
+
+    const timeoutMs = 20000; // Universal 20-second timeout
 
     // Validate command against allowed commands if specified
     // if (allowedCommands.length > 0) {
@@ -586,7 +598,8 @@ export class TerminalService {
     command: string,
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
-    const { timeoutMs = 30000, workingDirectory } = options;
+    const { workingDirectory } = options;
+    const timeoutMs = 20000; // Universal 20-second timeout
 
     console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
     console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);
@@ -1013,6 +1026,104 @@ Remember: This data persists until the terminal session is closed. Use it to und
   }
 
   /**
+   * Execute command in visible terminal tmux session
+   */
+  private async executeInVisibleTerminal(
+    command: string,
+    sessionId: string,
+    session: TerminalSession,
+    timeoutMs: number
+  ): Promise<TerminalExecutionResult> {
+    const startTime = Date.now();
+    const tmuxSessionName = `aglit-terminal-${sessionId}`;
+
+    console.log(`🖥️ [TerminalService] Sending command to visible tmux session: ${tmuxSessionName}`);
+    console.log(`📝 [TerminalService] Command: ${command}`);
+
+    // Send the command to the tmux session
+    await new Promise((resolve, reject) => {
+      exec(`tmux send-keys -t "${tmuxSessionName}" "${command}" Enter`, (error: any, stdout: string, stderr: string) => {
+        if (error) {
+          console.error(`❌ [TerminalService] Failed to send command to tmux:`, error.message);
+          reject(new Error(`Failed to send command to visible terminal: ${error.message}`));
+        } else {
+          console.log(`✅ [TerminalService] Command sent to tmux session successfully`);
+          resolve(stdout);
+        }
+      });
+    });
+
+    // Wait 2 seconds for command to execute, then capture output
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    // Capture the actual command output from tmux session
+    let commandOutput = '';
+    let exitCode = 0;
+
+    try {
+      // Get the tmux session content
+      const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
+        exec(`tmux capture-pane -t "${tmuxSessionName}" -p`, (error: any, stdout: string, stderr: string) => {
+          if (error) {
+            reject(error);
+          } else {
+            resolve({ stdout });
+          }
+        });
+      });
+
+      // Parse the output to extract just the command result
+      const lines = stdout.split('\n');
+
+      // Find the line with our command (search from bottom up for most recent)
+      let commandLineIndex = -1;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].includes(command)) {
+          commandLineIndex = i;
+          break;
+        }
+      }
+
+      if (commandLineIndex !== -1) {
+        // Extract output between command line and next prompt
+        const outputLines = [];
+        for (let i = commandLineIndex + 1; i < lines.length; i++) {
+          const line = lines[i].trim();
+          // Stop at next prompt (contains $ or ➜ or similar prompt indicators)
+          if (line.includes('$') || line.includes('➜') || line.includes('#') || line.match(/^\w+@\w+:/)) {
+            break;
+          }
+          if (line) {
+            outputLines.push(line);
+          }
+        }
+        commandOutput = outputLines.join('\n');
+      }
+
+      // If we didn't capture meaningful output, show a helpful message
+      if (!commandOutput.trim()) {
+        commandOutput = '(command executed in visible terminal - check terminal window for output)';
+      }
+
+    } catch (captureError) {
+      console.warn(`⚠️ [TerminalService] Failed to capture command output:`, captureError);
+      commandOutput = '(command executed in visible terminal - unable to capture output)';
+    }
+
+    const duration = Date.now() - startTime;
+
+    return {
+      output: commandOutput,
+      error: undefined,
+      exitCode,
+      duration,
+      sessionId,
+      command,
+      workingDirectory: session.workingDirectory
+    };
+  }
+
+  /**
    * Open a visible terminal window using the same mechanism as browser_analyze
    * This method is reused across tools that need to open terminal windows
    */
@@ -1089,6 +1200,313 @@ Remember: This data persists until the terminal session is closed. Use it to und
     } catch (error: any) {
       console.error(`❌ [TerminalService] Failed to open visible terminal:`, error);
       throw new Error(`Failed to open terminal window: ${error.message}`);
+    }
+  }
+
+  /**
+   * Send input to a terminal session (like typing)
+   */
+  async sendInput(sessionId: string, input: string, waitForOutput: boolean = false): Promise<{ output?: string; duration: number }> {
+    const startTime = Date.now();
+    const session = this.getSession(sessionId);
+
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+
+    if (!session.isActive) {
+      throw new Error(`Session ${sessionId} is not active`);
+    }
+
+    console.log(`⌨️ [TerminalService] Sending input to session ${sessionId}: ${JSON.stringify(input)}`);
+
+    if (session.headless) {
+      // For headless sessions, handle stdin input
+      if (session.process && session.process.stdin && !session.process.stdin.destroyed) {
+        console.log(`📥 [TerminalService] Sending to existing process: ${JSON.stringify(input)}`);
+
+        // Set up temporary output capture for this input
+        let outputBuffer = '';
+        let errorBuffer = '';
+
+        const stdoutHandler = (data: Buffer) => {
+          const output = data.toString();
+          outputBuffer += output;
+          console.log(`📤 [TerminalService] existing stdout: ${JSON.stringify(output)}`);
+        };
+
+        const stderrHandler = (data: Buffer) => {
+          const error = data.toString();
+          errorBuffer += error;
+          console.log(`📤 [TerminalService] existing stderr: ${JSON.stringify(error)}`);
+        };
+
+        // Add temporary listeners
+        session.process.stdout?.on('data', stdoutHandler);
+        session.process.stderr?.on('data', stderrHandler);
+
+        // Send to existing process
+        session.process.stdin.write(input);
+
+        let output = '';
+        if (waitForOutput) {
+          console.log(`⏳ [TerminalService] Waiting for output from existing process...`);
+
+          // Wait for output with longer timeout
+          await new Promise(resolve => setTimeout(resolve, 1500));
+
+          // Combine outputs
+          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
+          output = combinedOutput.trim();
+
+          console.log(`📊 [TerminalService] Captured from existing process (${output.length} chars): ${JSON.stringify(output)}`);
+        }
+
+        // Remove temporary listeners
+        session.process.stdout?.removeListener('data', stdoutHandler);
+        session.process.stderr?.removeListener('data', stderrHandler);
+
+        // Add to history as a terminal buffer entry
+        await this.addToTerminalBuffer(sessionId, input, output);
+
+        return {
+          output,
+          duration: Date.now() - startTime
+        };
+      } else {
+        // No active process - start a new shell process to handle the input
+        console.log(`🔄 [TerminalService] Starting shell process for input in headless session ${sessionId}`);
+
+        const { spawn } = require('child_process');
+
+        // Use non-interactive shell for better output capture
+        const shellProcess = spawn(session.shell || '/bin/bash', ['-l'], {
+          cwd: session.workingDirectory,
+          env: {
+            ...process.env,
+            ...session.environmentVariables,
+            PS1: '$ ',  // Simple prompt
+            TERM: 'xterm-256color'
+          },
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+
+        // Store the process in the session
+        session.process = shellProcess;
+
+        // Set up output capture with better buffering
+        let outputBuffer = '';
+        let errorBuffer = '';
+
+        shellProcess.stdout.on('data', (data: Buffer) => {
+          const output = data.toString();
+          outputBuffer += output;
+          console.log(`📤 [TerminalService] stdout: ${JSON.stringify(output)}`);
+        });
+
+        shellProcess.stderr.on('data', (data: Buffer) => {
+          const error = data.toString();
+          errorBuffer += error;
+          console.log(`📤 [TerminalService] stderr: ${JSON.stringify(error)}`);
+        });
+
+        // Set up event handlers
+        shellProcess.on('exit', (code: number | null) => {
+          console.log(`🏁 [TerminalService] Shell process for session ${sessionId} exited with code ${code}`);
+          session.process = undefined;
+        });
+
+        shellProcess.on('error', (error: Error) => {
+          console.error(`❌ [TerminalService] Shell process error for session ${sessionId}:`, error);
+        });
+
+        // Send the input immediately
+        console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
+        shellProcess.stdin.write(input);
+
+        // Wait for output if requested
+        let output = '';
+        if (waitForOutput) {
+          console.log(`⏳ [TerminalService] Waiting for output...`);
+
+          // Wait longer for command to execute and produce output
+          await new Promise(resolve => setTimeout(resolve, 1500));
+
+          // Combine stdout and stderr
+          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
+          output = combinedOutput.trim();
+
+          console.log(`📊 [TerminalService] Captured output (${output.length} chars): ${JSON.stringify(output)}`);
+        }
+
+        // Add to history
+        await this.addToTerminalBuffer(sessionId, input, output);
+
+        return {
+          output,
+          duration: Date.now() - startTime
+        };
+      }
+    } else {
+      // For visible sessions, send to tmux
+      const tmuxSessionName = `aglit-terminal-${sessionId}`;
+
+      return new Promise((resolve, reject) => {
+        // Send raw input to tmux (no Enter added automatically)
+        exec(`tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`, async (error: any) => {
+          if (error) {
+            console.error(`❌ [TerminalService] Failed to send input to tmux:`, error.message);
+            reject(new Error(`Failed to send input to terminal: ${error.message}`));
+            return;
+          }
+
+          let output = '';
+          if (waitForOutput) {
+            // Wait a bit then capture the terminal buffer
+            await new Promise(resolve => setTimeout(resolve, 100));
+            try {
+              const captureResult = await new Promise<string>((captureResolve) => {
+                exec(`tmux capture-pane -t "${tmuxSessionName}" -p`, (captureError: any, stdout: string) => {
+                  captureResolve(captureError ? '' : stdout);
+                });
+              });
+              output = captureResult;
+            } catch (captureError) {
+              console.warn(`⚠️ [TerminalService] Could not capture output after input:`, captureError);
+            }
+          }
+
+          resolve({
+            output,
+            duration: Date.now() - startTime
+          });
+        });
+      });
+    }
+  }
+
+  /**
+   * Wait for output from a headless process
+   */
+  private async waitForProcessOutput(session: TerminalSession, timeoutMs: number): Promise<string> {
+    return new Promise((resolve) => {
+      let output = '';
+      let resolved = false;
+
+      // Set up timeout
+      const timeout = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          resolve(output);
+        }
+      }, timeoutMs);
+
+      // Listen for output
+      if (session.process && session.process.stdout) {
+        const dataHandler = (data: any) => {
+          output += data.toString();
+        };
+
+        session.process.stdout.on('data', dataHandler);
+
+        // Clean up after timeout
+        setTimeout(() => {
+          if (session.process && session.process.stdout) {
+            session.process.stdout.removeListener('data', dataHandler);
+          }
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            resolve(output);
+          }
+        }, timeoutMs);
+      } else {
+        clearTimeout(timeout);
+        resolve('');
+      }
+    });
+  }
+
+  /**
+   * Add input/output to terminal buffer and save to files
+   */
+  private async addToTerminalBuffer(sessionId: string, input: string, output: string) {
+    const session = this.getSession(sessionId);
+    if (!session) return;
+
+    const entry: CommandHistoryEntry = {
+      id: `input-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+      timestamp: Date.now(),
+      command: input, // Store the input
+      output: output, // Store any output
+      workingDirectory: session.workingDirectory,
+      duration: 0
+    };
+
+    session.commandHistory.push(entry);
+    session.lastActivity = new Date();
+
+    // Save to file asynchronously
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+      await this.saveTerminalBufferEntry(sessionPath, entry);
+      await this.updateTerminalLog(sessionPath, input, output);
+    } catch (error) {
+      console.warn(`⚠️ [TerminalService] Failed to save terminal buffer to file:`, error);
+    }
+
+    // Keep only last 100 entries in memory to avoid memory issues
+    if (session.commandHistory.length > 100) {
+      session.commandHistory = session.commandHistory.slice(-100);
+    }
+  }
+
+  /**
+   * Save terminal buffer entry to individual file
+   */
+  private async saveTerminalBufferEntry(sessionPath: string, entry: CommandHistoryEntry): Promise<void> {
+    try {
+      // Create terminal-buffer directory if it doesn't exist
+      const bufferPath = path.join(sessionPath, 'terminal-buffer');
+      await fs.mkdir(bufferPath, { recursive: true });
+
+      // Save individual buffer entry file
+      const entryFileName = `${entry.id}.json`;
+      const entryFilePath = path.join(bufferPath, entryFileName);
+
+      await fs.writeFile(entryFilePath, JSON.stringify({
+        ...entry,
+        savedAt: new Date().toISOString()
+      }, null, 2));
+
+    } catch (error) {
+      console.error(`❌ [TerminalService] Failed to save terminal buffer entry:`, error);
+    }
+  }
+
+  /**
+   * Update continuous terminal log file (like a real terminal session)
+   */
+  private async updateTerminalLog(sessionPath: string, input: string, output: string): Promise<void> {
+    try {
+      const logFilePath = path.join(sessionPath, 'terminal.log');
+      const timestamp = new Date().toISOString();
+
+      // Create log entry that looks like real terminal output
+      let logEntry = '';
+      if (input) {
+        logEntry += `[${timestamp}] INPUT: ${input}\n`;
+      }
+      if (output) {
+        logEntry += `[${timestamp}] OUTPUT:\n${output}\n`;
+      }
+      logEntry += '\n';
+
+      // Append to log file
+      await fs.appendFile(logFilePath, logEntry);
+
+    } catch (error) {
+      console.error(`❌ [TerminalService] Failed to update terminal log:`, error);
     }
   }
 }

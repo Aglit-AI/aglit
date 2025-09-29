@@ -34,10 +34,6 @@ export function ProfileInfoTab({ item }: ProfileInfoTabProps) {
     <div className={typography.container}>
       <div className={typography.section}>
         <div>
-          <h3 className={typography.sectionHeader}>
-            <Monitor size={20} className="text-blue-500" />
-            Profile Information
-          </h3>
           <div className={typography.fieldGrid}>
             <div>
               <span className={typography.fieldLabel}>Created:</span>

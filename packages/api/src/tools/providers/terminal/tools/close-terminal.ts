@@ -14,6 +14,18 @@ export class CloseTerminalTool {
     return 'Close a terminal session and clean up its resources. This will terminate the PTY process and remove the session from memory.';
   }
 
+  get shortDescription(): string {
+    return 'Close terminal sessions';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'Command Line', 'System'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

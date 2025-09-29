@@ -19,6 +19,18 @@ export class SendMessageTool extends BaseAppleTool {
     return 'Send an iMessage or SMS to a contact using the macOS Messages app';
   }
 
+  get shortDescription(): string {
+    return 'Send iMessages or SMS';
+  }
+
+  get categories(): string[] {
+    return ['Apple', 'macOS', 'System Integration'];
+  }
+
+  get providerId(): string {
+    return 'apple';
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -42,9 +54,6 @@ export class SendMessageTool extends BaseAppleTool {
     };
   }
 
-  get suggestedTimeout(): number {
-    return EXECUTION_TIMEOUTS.SEND_MESSAGE;
-  }
 
   validateArgs(args: any): void {
     if (!args.recipient || typeof args.recipient !== 'string') {
@@ -160,7 +169,7 @@ export class SendMessageTool extends BaseAppleTool {
 
     const context: AppleScriptContext = {
       script,
-      timeout: this.suggestedTimeout
+      timeout: EXECUTION_TIMEOUTS.SEND_MESSAGE
     };
 
     return await this.executeAppleScript(context);

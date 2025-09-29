@@ -191,6 +191,10 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
     handler: unpublishAgentHandler
   });
 
+  // Rate limiting for cloudflare URL requests (prevent spam)
+  const lastCloudflareRequest = new Map<string, number>();
+  const CLOUDFLARE_REQUEST_COOLDOWN = 2000; // 2 seconds
+
   // Get temporary cloudflare URL for an agent
   const getTempCloudflareUrlHandler = async (req: Request, res: Response) => {
     try {
@@ -203,6 +207,23 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
         });
       }
 
+      // Rate limiting to prevent spam
+      const now = Date.now();
+      const lastRequest = lastCloudflareRequest.get(agentId) || 0;
+      const timeSinceLastRequest = now - lastRequest;
+
+      if (timeSinceLastRequest < CLOUDFLARE_REQUEST_COOLDOWN) {
+        // Too frequent - just return existing mapping without logging
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        return res.json({
+          success: true,
+          mapping: mapping || null,
+          status: 'cached'
+        });
+      }
+
+      lastCloudflareRequest.set(agentId, now);
       console.log(`🌐 [RemoteAccess] Getting temporary cloudflare URL for agent: ${agentId}`);
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');

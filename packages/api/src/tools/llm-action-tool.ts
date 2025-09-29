@@ -23,7 +23,6 @@ type ActivePtySession = {
  */
 export interface LLMActionOptions {
   prompt: string;
-  timeoutMs?: number;
   provider?: LLMProvider;
   securityOptions?: TerminalSecurityOptions;
   workingDirectory?: string;
@@ -74,7 +73,6 @@ export class LLMActionTool {
   async executeLLMAction(options: LLMActionOptions): Promise<CallToolResult> {
     const {
       prompt,
-      timeoutMs = 60000,
       provider = 'claude',
       securityOptions = {},
       workingDirectory = process.cwd(),
@@ -96,7 +94,6 @@ export class LLMActionTool {
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Allow aglit CLI and required commands
         workingDirectory, // Set working directory
         enableNetworking: false, // Disable network access for security
-        timeoutMs,
         ...securityOptions // Allow override of security options
       };
 
@@ -193,7 +190,7 @@ export class LLMActionTool {
           };
 
           // Wait for the command to complete with a reasonable timeout
-          const timeout = timeoutMs || 30000;
+          const timeout = 30000;
           const startTime = Date.now();
           let finalOutput = '';
 
@@ -343,7 +340,8 @@ Please verify the working directory exists and Aglit CLI is properly installed.`
    */
   private async executeWithSpawn(command: string, options: TerminalSecurityOptions): Promise<any> {
     const { spawn } = require('child_process');
-    const { timeoutMs = 60000, workingDirectory } = options;
+    const { workingDirectory } = options;
+    const timeoutMs = 60000; // Universal timeout extended for LLM operations
 
     console.log(`🚀 [LLMActionTool] Spawning command: ${command}`);
     console.log(`📂 [LLMActionTool] Working directory: ${workingDirectory}`);
