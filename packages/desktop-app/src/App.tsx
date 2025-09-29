@@ -4,11 +4,13 @@ import analyticsService from './analytics';
 import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
+import { ToastContainer } from './components/ui/ToastNotification';
 import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
 import api from './hooks/api';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
+import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
@@ -42,6 +44,9 @@ export default function App() {
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
+
+  // Toast notifications
+  const { toasts, removeToast } = useToastStore();
 
   // Auto-updater notifications
   const {
@@ -278,6 +283,9 @@ export default function App() {
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
+
+      {/* Toast Notification Container */}
+      <ToastContainer toasts={toasts} onRemoveToast={removeToast} />
 
       {/* Update Notification Container */}
       <UpdateNotificationContainer

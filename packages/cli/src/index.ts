@@ -35,6 +35,10 @@ program
 
     if (verbose) {
       console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot });
+    } else if (agent) {
+      console.log(`Configuring ${provider} for agent ${agent}...`);
+    } else {
+      console.log(`Starting ${provider}...`);
     }
 
     // Validate provider
@@ -68,13 +72,21 @@ program
       const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot });
 
       if (agent) {
-        console.log(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
+        if (verbose) {
+          console.log(`🚀 [Aglit CLI] Configuring ${provider} for agent: ${agent}`);
+        }
         await handler.execute(agent);
-        console.log(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
+        if (verbose) {
+          console.log(`✅ [Aglit CLI] Successfully configured ${provider} for agent: ${agent}`);
+        }
       } else {
-        console.log(`🚀 [Aglit CLI] Starting ${provider} directly (no agent configuration)`);
+        if (verbose) {
+          console.log(`🚀 [Aglit CLI] Starting ${provider} directly (no agent configuration)`);
+        }
         await handler.executeDirectly();
-        console.log(`✅ [Aglit CLI] Successfully ran ${provider}`);
+        if (verbose) {
+          console.log(`✅ [Aglit CLI] Successfully ran ${provider}`);
+        }
       }
     } catch (error) {
       console.error(`❌ [Aglit CLI] Failed to run ${provider}:`, error instanceof Error ? error.message : error);

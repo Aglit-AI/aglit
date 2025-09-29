@@ -265,6 +265,11 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         console.warn('Failed to sync subscription on modal open:', error);
       });
 
+      // Force refresh agent status to get latest published state
+      if (agent?.id) {
+        useAgentStatusStore.getState().refreshAgent(agent.id);
+      }
+
       // Set initial step based on agent status
       if (remoteAccessEnabled || tunnelUrl || remoteAccessDomain) {
         setCurrentStep('success');
@@ -272,7 +277,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         setCurrentStep('confirm');
       }
     }
-  }, [isOpen, resetDomainSetup, remoteAccessEnabled, tunnelUrl, remoteAccessDomain, syncSubscriptionStatus]);
+  }, [isOpen, resetDomainSetup, remoteAccessEnabled, tunnelUrl, remoteAccessDomain, syncSubscriptionStatus, agent?.id]);
 
   useEffect(() => {
     if (domainStatus === 'idle') return;
@@ -334,7 +339,10 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
       if (success) {
         setAgentRemoteAccess(agent.id, false);
         await refreshAgents();
-        onClose();
+        // Refresh agent status to sync the remoteAccessEnabled state - wait for it to complete
+        await useAgentStatusStore.getState().refreshAgent(agent.id);
+        // After refresh, the modal will automatically show 'confirm' state due to useEffect
+        setCurrentStep('confirm');
       } else {
         setCurrentStep('error');
       }
@@ -477,7 +485,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
               <div className="space-y-4">
                 {activeAnthropicProvider === 'claude-web' && (
                   <div>
-                    {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+                    {(remoteAccessEnabled) ? (
                       <div className="space-y-3">
                         <MCPEndpointSection
                           displayUrl={
@@ -722,7 +730,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         {/* Footer - Only for Claude Web/Mobile */}
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-web' && (
           <div className="flex-shrink-0">
-            {(remoteAccessEnabled || tunnelUrl || remoteAccessDomain) ? (
+            {(remoteAccessEnabled) ? (
               <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
                 <div className="flex justify-between items-center min-h-[40px]">
                   <span className="text-sm text-neutral-600 dark:text-neutral-400">

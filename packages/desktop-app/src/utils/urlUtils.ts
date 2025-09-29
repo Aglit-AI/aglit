@@ -80,7 +80,7 @@ export function truncateUrl(url: string, maxLength: number = 50): string {
 }
 
 /**
- * Copies text to clipboard
+ * Copies text to clipboard and shows a toast notification
  * @param text - Text to copy
  * @returns Promise that resolves when copy is complete
  */
@@ -90,8 +90,17 @@ export async function copyToClipboard(text: string): Promise<void> {
   if (navigator?.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
+
+      // Show toast notification
+      const { useToastStore } = await import('../hooks/useToast');
+      useToastStore.getState().addToast('Copied to clipboard', 'success', 2000);
     } catch (error) {
       console.error('Failed to copy text:', error);
+
+      // Show error toast
+      const { useToastStore } = await import('../hooks/useToast');
+      useToastStore.getState().addToast('Failed to copy', 'error', 2000);
+
       throw error;
     }
   } else {

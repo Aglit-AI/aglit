@@ -187,16 +187,13 @@ export class PathManager {
       try {
         const { execSync } = require('child_process');
         const systemNodePath = execSync('which node', { encoding: 'utf8' }).trim();
-        console.log('🔍 [Path Detection] Electron context: Using system node for spawning:', systemNodePath);
         return systemNodePath;
       } catch (error) {
-        console.warn('🔍 [Path Detection] Could not find system node, using "node" from PATH');
         return 'node';
       }
     }
 
     // Not in Electron - use current process path
-    console.log('🔍 [Path Detection] Using current process node path:', process.execPath);
     return process.execPath;
   }
 
@@ -250,25 +247,20 @@ export class PathManager {
       path.join(fixedWorkspaceRoot, 'node_modules/.bin/claude'), // Binary symlink
     ];
 
-    console.log('🔍 [Path Detection] Searching for Claude CLI in candidates:', candidatePaths);
-
     // Try each candidate path and return the first one that exists
     try {
       const fs = require('fs');
       for (const candidatePath of candidatePaths) {
         if (fs.existsSync(candidatePath)) {
-          console.log('🔍 [Path Detection] Found Claude CLI at:', candidatePath);
           return candidatePath;
         }
       }
     } catch (error) {
-      console.error('🔍 [Path Detection] Error checking Claude CLI existence:', error);
+      // Silent fallback
     }
 
     // Fallback - return the most likely path based on scenario
-    const fallbackPath = candidatePaths[0];
-    console.log('🔍 [Path Detection] No Claude CLI candidates found, using fallback:', fallbackPath);
-    return fallbackPath;
+    return candidatePaths[0];
   }
 
   /**

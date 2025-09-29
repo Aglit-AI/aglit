@@ -40,13 +40,13 @@ export class ClaudeCliHandler extends BaseCommandHandler {
   private async checkClaudeCli(): Promise<void> {
     try {
       // Use bundled Claude CLI instead of system claude
-      const { execSync } = require('child_process');
       const claudeCommand = `${this.getClaudeCliPath()} --version`;
-      execSync(claudeCommand, { encoding: 'utf8', stdio: 'pipe' });
-      this.log('Claude CLI (bundled) is available');
-    } catch (error) {
+      const version = await this.runCommand(claudeCommand, 'Checking Claude CLI availability', { ignoreDryRun: true });
+      this.log(`Claude CLI (bundled) is available${version ? ` (version ${version})` : ''}`);
+    } catch (error: any) {
+      const details = error?.message || error?.stderr?.toString?.() || 'Unknown error';
       throw new Error(
-        'Bundled Claude CLI failed to start. This may be a dependency issue.'
+        `Bundled Claude CLI failed to start. ${details}`
       );
     }
   }
@@ -71,7 +71,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
 
         // Copy config to backup location
         fs.copyFileSync(configPath, backupPath);
-        this.log(`✅ Backed up config to: ${backupPath}`);
+      this.log(`✅ Backed up config to: ${backupPath}`);
       } else {
         this.log('No existing Claude CLI config found to backup');
       }
@@ -120,7 +120,13 @@ done`;
       const listOutput = await this.runCommand(`${claudeCommand} mcp list`, 'Verifying configuration');
 
       if (listOutput.includes(serverName)) {
-        this.log(`✅ Agent ${agentId} successfully configured as ${serverName}`);
+        if (/✓\s+Connected/.test(listOutput)) {
+          this.log(`✅ Agent ${agentId} successfully configured as ${serverName}`);
+        } else if (/✗/.test(listOutput)) {
+          this.warn(`Agent ${agentId} reported a connection issue. Run 'claude mcp list' for details.`);
+        } else {
+          this.log(`Agent ${agentId} registered as ${serverName}`);
+        }
       } else {
         this.warn(`Agent ${agentId} may not be properly configured. Check 'claude mcp list' output.`);
       }
@@ -129,11 +135,13 @@ done`;
     }
 
     // Provide usage instructions
-    console.log('\n📋 Usage Instructions:');
-    console.log('  1. Make sure Claude CLI MCP beta is enabled in Anthropic settings');
-    console.log('  2. Run commands from the project directory for proper path resolution');
-    console.log(`  3. The agent is now available as "${serverName}" in Claude CLI`);
-    console.log('  4. Test with: claude mcp list');
+    if (this.verbose) {
+      console.log('\n📋 Usage Instructions:');
+      console.log('  1. Make sure Claude CLI MCP beta is enabled in Anthropic settings');
+      console.log('  2. Run commands from the project directory for proper path resolution');
+      console.log(`  3. The agent is now available as "${serverName}" in Claude CLI`);
+      console.log('  4. Test with: claude mcp list');
+    }
   }
 
   private async startClaudeCli(agentId: string): Promise<void> {
@@ -145,14 +153,18 @@ done`;
     const baseCommand = claudeCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
-    console.log('\n🚀 Starting Claude CLI with configured agent...');
-    console.log(`📡 MCP Server: ${serverName}`);
-    console.log(`🎯 Agent: ${agentId}`);
-    if (this.additionalArgs.length > 0) {
-      console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
+    if (this.verbose) {
+      console.log('\n🚀 Starting Claude CLI with configured agent...');
+      console.log(`📡 MCP Server: ${serverName}`);
+      console.log(`🎯 Agent: ${agentId}`);
+      if (this.additionalArgs.length > 0) {
+        console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
+      }
+      console.log('🔍 Command to execute:');
+      console.log(`   ${command}`);
+    } else {
+      console.log('Starting Claude CLI…');
     }
-    console.log('🔍 Command to execute:');
-    console.log(`   ${command}`);
 
     if (this.dryRun) {
       console.log('\n🔍 [Dry Run] Would start Claude CLI with the above configuration');
@@ -174,15 +186,33 @@ done`;
       }
     }
 
-    console.log('\n📋 Starting Claude CLI:');
-    console.log('  • Claude CLI will start with your configured agent');
-    console.log('  • You can ask "what tools do you have access to" to test the integration');
-    console.log('  • Use Ctrl+C to exit Claude CLI when done');
-    console.log('  • Your agent tools will be available during the session');
+      if (this.verbose) {
+        console.log('\n📋 Starting Claude CLI:');
+        console.log('  • Claude CLI will start with your configured agent');
+        console.log('  • You can ask "what tools do you have access to" to test the integration');
+        console.log('  • Use Ctrl+C to exit Claude CLI when done');
+        console.log('  • Your agent tools will be available during the session');
+      }
 
-    // Just exec Claude CLI directly
-    exec(command, {
+    // Use spawn with stdio inherit for proper interactive mode
+    const { spawn } = require('child_process');
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const claudeCliPath = PathManager.getClaudeCliPath();
+
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.additionalArgs], {
+      stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
+    });
+
+    claudeProcess.on('close', (code: number) => {
+      if (code === 0) {
+        if (this.verbose) {
+          console.log('\n✅ Claude CLI session ended successfully');
+        }
+      } else if (code !== null) {
+        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+      }
+      process.exit(code || 0);
     });
   }
 

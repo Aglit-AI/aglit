@@ -40,7 +40,11 @@ export function MCPEndpointSection({
           )}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <div className="text-xs text-neutral-600 font-mono break-all flex-1 bg-white border border-neutral-200 rounded px-2 py-1">
+          <div
+            className="text-xs text-neutral-600 font-mono break-all flex-1 bg-white border border-neutral-200 rounded px-2 py-1 cursor-pointer hover:bg-neutral-50 transition-colors select-none"
+            onClick={() => copyToClipboard(displayUrl)}
+            title={`Click to copy: ${displayUrl}`}
+          >
             {truncateUrl(displayUrl, 50)}
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
@@ -84,7 +88,11 @@ export function MCPEndpointSection({
         )}
       </div>
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs text-neutral-600 font-mono break-all flex-1 bg-white border border-neutral-200 rounded px-2 py-1">
+        <div
+          className="text-xs text-neutral-600 font-mono break-all flex-1 bg-white border border-neutral-200 rounded px-2 py-1 cursor-pointer hover:bg-neutral-50 transition-colors select-none"
+          onClick={() => copyToClipboard(displayUrl)}
+          title={`Click to copy: ${displayUrl}`}
+        >
           {truncateUrl(displayUrl, 50)}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
