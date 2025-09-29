@@ -17,7 +17,9 @@ export class CloudflareKVStorage implements StorageInterface {
   }
 
   private makeKey(database: string, key: string): string {
-    return `${database}:${key}`;
+    // For Cloudflare KV, we don't need to prefix with database name
+    // The database concept is handled by using different KV namespaces
+    return key;
   }
 
   async get<T>(database: string, key: string): Promise<T | null> {
@@ -40,7 +42,7 @@ export class CloudflareKVStorage implements StorageInterface {
       }
 
       await this.kv.put(kvKey, JSON.stringify(value), options);
-      console.log(`🗄️ [CloudflareKVStorage] Saved ${database}.${key}${ttl ? ` (TTL: ${ttl}s)` : ''}`);
+      console.log(`🗄️ [CloudflareKVStorage] Saved ${kvKey}${ttl ? ` (TTL: ${ttl}s)` : ''}`);
     } catch (error) {
       console.error(`🗄️ [CloudflareKVStorage] Failed to put ${database}.${key}:`, error);
       throw error;
@@ -51,7 +53,7 @@ export class CloudflareKVStorage implements StorageInterface {
     try {
       const kvKey = this.makeKey(database, key);
       await this.kv.delete(kvKey);
-      console.log(`🗄️ [CloudflareKVStorage] Deleted ${database}.${key}`);
+      console.log(`🗄️ [CloudflareKVStorage] Deleted ${kvKey}`);
     } catch (error) {
       console.error(`🗄️ [CloudflareKVStorage] Failed to delete ${database}.${key}:`, error);
       throw error;
@@ -60,13 +62,11 @@ export class CloudflareKVStorage implements StorageInterface {
 
   async list(database: string, prefix?: string): Promise<string[]> {
     try {
-      const searchPrefix = prefix ? `${database}:${prefix}` : `${database}:`;
+      // Since we don't prefix with database name, just use the prefix directly
+      const searchPrefix = prefix || '';
       const { keys } = await this.kv.list({ prefix: searchPrefix });
 
-      return keys
-        .map(key => key.name)
-        .filter(name => name.startsWith(`${database}:`))
-        .map(name => name.substring(`${database}:`.length));
+      return keys.map(key => key.name);
     } catch (error) {
       console.error(`🗄️ [CloudflareKVStorage] Failed to list keys for ${database} with prefix: ${prefix}`, error);
       return [];

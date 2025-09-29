@@ -296,16 +296,17 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
         });
       }
 
-      // Get the stable subdomain URL using RemoteAccessService
-      const remoteAccessService = container.resolve('RemoteAccessService') as any;
-      const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
-      const stableAuthServer = `${resourceUrl}`;
-      console.log(`🔑 [OAuth PRM] Resource: ${resourceUrl}, Auth Server: ${stableAuthServer}`);
+      // Get the current request URL (what the client actually accessed)
+      const protocol = req.protocol || 'https';
+      const host = req.get('host') || req.hostname;
+      const currentUrl = `${protocol}://${host}/`;
+
+      console.log(`🔑 [OAuth PRM] Using current request URL: ${currentUrl}`);
 
       const prm = {
-        resource: resourceUrl,
+        resource: currentUrl,
         resource_name: `${agentId} MCP Server`,
-        authorization_servers: [stableAuthServer],
+        authorization_servers: [currentUrl],
         scopes_supported: ["mcp:read", "mcp:execute"],
         bearer_methods_supported: ["header"]
       };
@@ -317,7 +318,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
       });
 
       console.log(`🔍 [OAuth PRM] Served Protected Resource Metadata for agent ${agentId}`);
-      console.log(`🔍 [OAuth PRM] Resource: ${prm.resource}, Auth Server: ${stableAuthServer}`);
+      console.log(`🔍 [OAuth PRM] Resource: ${prm.resource}, Auth Server: ${prm.authorization_servers[0]}`);
       res.json(prm);
     } catch (error) {
       console.error('OAuth PRM error:', error);
