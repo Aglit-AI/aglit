@@ -1,5 +1,5 @@
-import { AgentConfig } from '../../../../../shared/types/agent-types';
 import type { RemoteAccessResult } from '../../../../../hooks/useDomainSetup';
+import { AgentConfig } from '../../../../../shared/types/agent-types';
 
 export type ImplementationType = 'website' | 'sdk';
 
@@ -13,7 +13,7 @@ export interface RemoteTabProps {
   };
   remoteAccessResult?: RemoteAccessResult | null;
   remoteAccessDomain?: string | null;
-  trycloudflareUrl?: string | null;
+  tunnelUrl?: string | null;
   copyToClipboard: (text: string) => void;
   truncateUrl: (url: string, maxLength: number) => string;
 }

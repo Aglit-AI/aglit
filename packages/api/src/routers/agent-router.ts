@@ -949,7 +949,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
         // Add try.cloudflare.com URL for non-premium users
-        trycloudflareUrl: remoteAccessMapping?.tunnelUrl || null
+        tunnelUrl: remoteAccessMapping?.tunnelUrl || null
       };
 
       res.json(status);

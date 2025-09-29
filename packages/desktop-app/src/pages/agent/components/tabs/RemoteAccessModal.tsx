@@ -41,12 +41,12 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, trycloudflareUrl } = agentStatus || {
+  const { isOnline, lastHeartbeat, remoteAccessEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
     isOnline: false,
     lastHeartbeat: null,
     remoteAccessEnabled: false,
     remoteAccessDomain: null,
-    trycloudflareUrl: null
+    tunnelUrl: null
   };
 
   // Replace the old startMonitoring/stopMonitoring functions with store operations
@@ -93,7 +93,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
       try {
         const response = await api.call<{
           success: boolean;
-          trycloudflareUrl: string | null;
+          tunnelUrl: string | null;
           isActive: boolean;
           tunnelStatus: string | null;
           message: string;
@@ -102,8 +102,8 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
           path: `/remote-access/agent/${agentId}/temp-url`
         });
 
-        if (response.success && response.trycloudflareUrl) {
-          console.log(`✅ [Modal] Got temp URL for ${agentId}: ${response.trycloudflareUrl}`);
+        if (response.success && response.tunnelUrl) {
+          console.log(`✅ [Modal] Got temp URL for ${agentId}: ${response.tunnelUrl}`);
           // Force re-render by updating the status service hook
           if (agentId) {
             useAgentStatusStore.getState().refreshAgent(agentId);
@@ -370,7 +370,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
           {currentStep === 'success' && (
             <>
               {/* Show endpoint information based on user plan and available data */}
-              {(remoteAccessResult || trycloudflareUrl || !subscription.tier || subscription.tier === 'free') && (
+              {(remoteAccessResult || tunnelUrl || !subscription.tier || subscription.tier === 'free') && (
                 <TabContent className="space-y-0">
                   {/* Company Tabs */}
                   <FlexibleTabs
@@ -425,8 +425,8 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
 
                       if (!subscription.tier || subscription.tier === 'free') {
                         // Free tier or unauthenticated users: Show temporary cloudflare URL
-                        if (trycloudflareUrl) {
-                          displayUrl = `https://${trycloudflareUrl}`;
+                        if (tunnelUrl) {
+                          displayUrl = `https://${tunnelUrl}`;
                           isTemporary = true;
                         }
                       } else {
@@ -439,8 +439,8 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                           displayUrl = `https://${remoteAccessDomain}`;
                           isTemporary = false;
                         }
-                        else if (trycloudflareUrl) {
-                          displayUrl = `https://${trycloudflareUrl}`;
+                        else if (tunnelUrl) {
+                          displayUrl = `https://${tunnelUrl}`;
                           isTemporary = true;
                         }
                       }
@@ -453,7 +453,7 @@ export function RemoteAccessModal({ agent, isOpen, onClose, onSuccess }: RemoteA
                         subscription,
                         remoteAccessResult,
                         remoteAccessDomain,
-                        trycloudflareUrl,
+                        tunnelUrl,
                         copyToClipboard,
                         truncateUrl,
                       };

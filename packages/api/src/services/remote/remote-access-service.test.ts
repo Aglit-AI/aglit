@@ -104,7 +104,7 @@ class HeartbeatTestUtils {
           publicKey: payload.publicKey,
           allowedAgents: payload.allowedAgents,
           registeredAt: new Date().toISOString(),
-          tunnelUrl: payload.mcpServerInfo?.trycloudflareUrl
+          tunnelUrl: payload.mcpServerInfo?.tunnelUrl
         };
 
         registrations.set(subdomainHash, registration);

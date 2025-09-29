@@ -894,7 +894,7 @@ export class RemoteAccessService extends EventEmitter {
         agentId, // Include agentId for subdomain hash calculation on worker side
         mcpServerInfo: {
           localPort: parseInt(process.env.SERVER_PORT || '49117', 10),
-          trycloudflareUrl: tunnelUrl,
+          tunnelUrl: tunnelUrl,
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active' as const
         }
@@ -1068,7 +1068,7 @@ export class RemoteAccessService extends EventEmitter {
     console.log(`🔗 [Worker] Payload:`, {
       endpoint,
       agentId: payload.agentId || 'unknown',
-      trycloudflareUrl: payload.mcpServerInfo?.trycloudflareUrl
+      tunnelUrl: payload.mcpServerInfo?.tunnelUrl
     });
 
     // Use access token for authentication

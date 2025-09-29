@@ -545,7 +545,6 @@ export class UserOAuthRouter {
       }
 
       if (!userSession) {
-        console.log('❌ [UserOAuth] No authenticated user found - user needs to re-authenticate');
         return res.status(401).json({ error: 'Not authenticated' });
       }
 

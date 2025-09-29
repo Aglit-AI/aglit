@@ -239,7 +239,7 @@ export function createRemoteAccessRouter(deps?: RemoteAccessRouterDependencies, 
       res.json({
         success: true,
         agentId,
-        trycloudflareUrl: mapping.tunnelUrl || null,
+        tunnelUrl: mapping.tunnelUrl || null,
         isActive: mapping.isActive || false,
         tunnelStatus: mapping.tunnelStatus || null,
         message: mapping.tunnelUrl
