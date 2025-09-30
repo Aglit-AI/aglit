@@ -368,16 +368,111 @@ export class ToolRegistry {
         if (customTool) {
           console.log(`🔧 [ToolRegistry] Found custom tool: ${params.name}`);
 
-          // Custom tools don't have execute methods yet - they need to be implemented
-          // For now, return a helpful message
-          return {
-            content: [{
-              type: 'text',
-              text: `Custom tool "${customTool.tool.name}" found but execution not yet implemented.\n\nTool details:\n- Type: ${customTool.tool.type}\n- Description: ${customTool.tool.description}\n- Version: ${customTool.version}`,
-              mimeType: 'text/markdown'
-            }],
-            isError: true
-          };
+          // Execute custom tool based on type
+          if (customTool.tool.type === 'code' && customTool.tool.body?.kind === 'code') {
+            const codeBody = customTool.tool.body as any;
+            const shellCommand = codeBody.code;
+
+            if (!shellCommand || !shellCommand.trim()) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Custom tool "${customTool.tool.name}" has no code to execute.`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: true
+              };
+            }
+
+            try {
+              // Get terminal profile from agent context if available
+              let terminalProfileId: string | undefined;
+              if (params.context?.agentId) {
+                try {
+                  const AgentManagementService = container.resolve<any>('AgentManagementService');
+                  const agentConfig = await AgentManagementService.getAgent(params.context.agentId);
+                  terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
+
+                  if (terminalProfileId) {
+                    console.log(`🔧 [ToolRegistry] Using terminal profile from agent ${params.context.agentId}: ${terminalProfileId}`);
+                  }
+                } catch (agentError) {
+                  console.warn(`⚠️ [ToolRegistry] Could not get agent terminal profile:`, agentError);
+                }
+              }
+
+              // Execute the shell command using TerminalService with terminal profile
+              const TerminalService = container.resolve<any>('TerminalService');
+              const TerminalProfileService = container.resolve<any>('TerminalProfileService');
+
+              // Get terminal profile settings if available
+              let executionOptions: any = {
+                workingDirectory: process.cwd(),
+                allowedCommands: ['*'], // Allow all commands for custom tools
+                executionMode: 'unrestricted' as const
+              };
+
+              if (terminalProfileId) {
+                try {
+                  const profile = await TerminalProfileService.getProfile(terminalProfileId);
+                  if (profile) {
+                    console.log(`🔧 [ToolRegistry] Loaded terminal profile: ${profile.name}`);
+                    executionOptions = {
+                      ...executionOptions,
+                      workingDirectory: profile.defaultWorkingDirectory || executionOptions.workingDirectory,
+                      allowedDirectories: profile.settings?.accessControls?.allowedDirectories,
+                      allowedCommands: profile.settings?.accessControls?.allowedCommands || executionOptions.allowedCommands,
+                      enableNetworking: true,
+                      environmentVariables: profile.settings?.environmentVariables || {}
+                    };
+                  }
+                } catch (profileError) {
+                  console.warn(`⚠️ [ToolRegistry] Could not load terminal profile ${terminalProfileId}:`, profileError);
+                }
+              }
+
+              const result = await TerminalService.executeCommand(shellCommand, executionOptions);
+
+              console.log(`✅ [ToolRegistry] Custom tool executed successfully: ${params.name}`);
+
+              return {
+                content: [{
+                  type: 'text',
+                  text: result.output || result.error || 'Command executed with no output',
+                  mimeType: 'text/plain'
+                }],
+                isError: result.exitCode !== 0
+              };
+            } catch (execError: any) {
+              console.error(`❌ [ToolRegistry] Custom tool execution error:`, execError);
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Failed to execute custom tool: ${execError.message}`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: true
+              };
+            }
+          } else if (customTool.tool.type === 'browser') {
+            return {
+              content: [{
+                type: 'text',
+                text: `Browser-based custom tools are not yet supported.`,
+                mimeType: 'text/markdown'
+              }],
+              isError: true
+            };
+          } else {
+            return {
+              content: [{
+                type: 'text',
+                text: `Unknown custom tool type: ${customTool.tool.type}`,
+                mimeType: 'text/markdown'
+              }],
+              isError: true
+            };
+          }
         }
       } catch (customToolError) {
         console.error(`❌ [ToolRegistry] Custom tool lookup error:`, customToolError);

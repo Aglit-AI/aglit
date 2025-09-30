@@ -196,28 +196,6 @@ export default function App() {
       className="relative h-screen app-background text-white"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      {/* Additional atmospheric effects */}
-      <div className="fixed inset-0 pointer-events-none" style={{ zIndex: 1 }}>
-        {/* Center accent orb */}
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full opacity-20 dark:opacity-30"
-          style={{
-            background: 'radial-gradient(circle, rgba(99, 102, 241, 0.3) 0%, transparent 70%)',
-            filter: 'blur(100px)',
-            animation: 'glow-pulse 15s ease-in-out infinite'
-          }}
-        />
-        {/* Subtle shimmer overlay */}
-        <div
-          className="absolute inset-0 opacity-0 dark:opacity-[0.02]"
-          style={{
-            background: 'linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.3) 50%, transparent 100%)',
-            backgroundSize: '1000px 100%',
-            animation: 'shimmer 20s linear infinite'
-          }}
-        />
-      </div>
-
       {/* Sidebar */}
       <div className="relative z-10 float-left h-full">
         <Sidebar
@@ -233,7 +211,7 @@ export default function App() {
         className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-48'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
-        <div className="h-full flex flex-col bg-white/95 dark:bg-slate-900/95 rounded-xl shadow-[0_8px_32px_rgba(15,23,42,0.12),0_0_80px_rgba(37,99,235,0.08)] dark:shadow-[0_8px_64px_rgba(0,0,0,0.4),0_0_120px_rgba(37,99,235,0.25),inset_0_1px_0_rgba(148,163,184,0.1)] relative overflow-hidden backdrop-blur-2xl">
+        <div className="h-full flex flex-col bg-neutral-50/95 dark:bg-[#101f38]/90 rounded-xl shadow-xl relative overflow-hidden backdrop-blur-lg">
           {/* macOS traffic light safe area with hover zone */}
           <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>

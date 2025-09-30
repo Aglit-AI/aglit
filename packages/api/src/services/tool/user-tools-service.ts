@@ -173,7 +173,7 @@ export class UserToolsService {
 
   private async loadToolVersion(userId: string, toolId: string, version: number): Promise<StoredCustomToolRecord | null> {
     try {
-      return await this.storageManager.get<StoredCustomToolRecord>(`tools/${userId}/${toolId}`, `${version}`) || null;
+      return await this.storageManager.get<StoredCustomToolRecord>(`tools/${userId}`, `${toolId}:${version}`) || null;
     } catch (error) {
       console.error(`Failed to load tool version ${version} for ${toolId}:`, error);
       return null;
@@ -182,7 +182,7 @@ export class UserToolsService {
 
   private async saveToolVersion(userId: string, toolId: string, version: number, record: StoredCustomToolRecord): Promise<void> {
     try {
-      await this.storageManager.put(`tools/${userId}/${toolId}`, `${version}`, record);
+      await this.storageManager.put(`tools/${userId}`, `${toolId}:${version}`, record);
     } catch (error) {
       console.error(`Failed to save tool version ${version} for ${toolId}:`, error);
       throw new Error(`Failed to save tool version ${version}`);
@@ -191,7 +191,7 @@ export class UserToolsService {
 
   private async loadToolMetadata(userId: string, toolId: string): Promise<VersionedToolMetadata | null> {
     try {
-      return await this.storageManager.get<VersionedToolMetadata>(`tools/${userId}/${toolId}`, 'metadata') || null;
+      return await this.storageManager.get<VersionedToolMetadata>(`tools/${userId}`, `${toolId}:metadata`) || null;
     } catch (error) {
       console.error(`Failed to load tool metadata for ${toolId}:`, error);
       return null;
@@ -200,7 +200,7 @@ export class UserToolsService {
 
   private async saveToolMetadata(userId: string, toolId: string, metadata: VersionedToolMetadata): Promise<void> {
     try {
-      await this.storageManager.put(`tools/${userId}/${toolId}`, 'metadata', metadata);
+      await this.storageManager.put(`tools/${userId}`, `${toolId}:metadata`, metadata);
     } catch (error) {
       console.error(`Failed to save tool metadata for ${toolId}:`, error);
       throw new Error('Failed to save tool metadata');
@@ -231,7 +231,7 @@ export class UserToolsService {
 
   private async deleteToolVersion(userId: string, toolId: string, version: number): Promise<void> {
     try {
-      await this.storageManager.delete(`tools/${userId}/${toolId}`, `${version}`);
+      await this.storageManager.delete(`tools/${userId}`, `${toolId}:${version}`);
     } catch (error) {
       console.error(`Failed to delete tool version ${version} for ${toolId}:`, error);
     }
@@ -270,22 +270,19 @@ export class UserToolsService {
       throw new Error('Tool definition is required');
     }
 
-    const type = this.coerceToolType(incomingTool.type || existing?.tool.type);
     const name = (incomingTool.name || '').trim();
     if (!name) {
       throw new Error('Tool name is required');
     }
 
-    const description = (incomingTool.description || '').trim();
-    const category = (incomingTool.category || 'custom').trim() || 'custom';
-
+    const type = this.coerceToolType(incomingTool.type);
     const body = this.parseIncomingBody(type, incomingTool.body, existing);
 
     const tool: ToolInterface = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
-      description,
-      category,
+      description: (incomingTool.description || '').trim(),
+      category: (incomingTool.category || 'custom').trim() || 'custom',
       inputSchema: incomingTool.inputSchema,
       outputSchema: incomingTool.outputSchema,
       type,
@@ -303,61 +300,36 @@ export class UserToolsService {
     existing?: StoredCustomToolRecord,
   ): ToolBody {
     if (type === 'code') {
-      const existingCodeBody =
-        existing?.tool.type === 'code' && existing.tool.body.kind === 'code' ? existing.tool.body : null;
-      const language = (body?.language || existingCodeBody?.language || 'typescript') as string;
-      const documentation = (body?.documentation || existingCodeBody?.documentation || '').toString();
-      const maxTimeout =
-        typeof body?.maxTimeout === 'number'
-          ? body.maxTimeout
-          : existingCodeBody?.maxTimeout !== undefined
-            ? existingCodeBody.maxTimeout
-            : undefined;
-      const code = typeof body?.code === 'string' ? body.code : undefined;
+      console.log('[USER-TOOLS] parseIncomingBody received code:', body?.code?.substring(0, 50));
 
-      if (!code && !existingCodeBody) {
+      if (!body?.code) {
         throw new Error('Code content is required for code tools');
       }
 
-      return {
-        kind: 'code',
-        code,
-        language,
-        documentation,
-        maxTimeout,
-        filePath: existingCodeBody?.filePath ?? '',
+      const result = {
+        kind: 'code' as const,
+        code: body.code,
+        language: body.language || 'bash',
+        documentation: body.documentation || '',
+        maxTimeout: body.maxTimeout,
+        filePath: '',
       };
+
+      console.log('[USER-TOOLS] parseIncomingBody returning code:', result.code.substring(0, 50));
+
+      return result;
     }
 
-    const existingBrowserBody =
-      existing?.tool.type === 'browser' && existing.tool.body.kind === 'browser' ? existing.tool.body : null;
-
-    const workflow =
-      typeof body?.workflow === 'string' && body.workflow.trim().length > 0
-        ? body.workflow
-        : existingBrowserBody?.workflow;
-
-    if (!workflow) {
+    if (!body?.workflow) {
       throw new Error('Browser tools require a workflow definition');
     }
 
-    const documentation =
-      typeof body?.documentation === 'string'
-        ? body.documentation
-        : existingBrowserBody?.documentation || '';
-
     return {
       kind: 'browser',
-      workflow,
-      startUrl:
-        typeof body?.startUrl === 'string' && body.startUrl.trim().length > 0
-          ? body.startUrl
-          : existingBrowserBody?.startUrl,
-      replayMode:
-        typeof body?.replayMode === 'string'
-          ? body.replayMode
-          : existingBrowserBody?.replayMode,
-      documentation,
+      workflow: body.workflow,
+      startUrl: body.startUrl || '',
+      replayMode: body.replayMode,
+      documentation: body.documentation || '',
     };
   }
 
@@ -366,48 +338,14 @@ export class UserToolsService {
     tool: ToolInterface,
     existing?: StoredCustomToolRecord,
   ): ToolInterface {
-    if (tool.type === 'code' && tool.body.kind === 'code') {
-      const body = tool.body;
-      const existingCodeBody =
-        existing?.tool.type === 'code' && existing.tool.body.kind === 'code' ? existing.tool.body : null;
-
-      const code =
-        typeof body.code === 'string'
-          ? body.code
-          : existingCodeBody?.code; // Code is already in body
-
-      if (code === undefined) {
-        throw new Error('Code content is required for code tools');
-      }
-
-      // Store code directly in body - no separate files needed
-      return {
-        ...tool,
-        id: toolId,
-        body: {
-          ...body,
-          code, // Store code directly in JSON
-          kind: 'code',
-        },
-      };
-    }
-
-    if (tool.type === 'browser' && tool.body.kind === 'browser') {
-      return {
-        ...tool,
-        id: toolId,
-        body: {
-          ...tool.body,
-          kind: 'browser',
-        },
-      };
-    }
-
     return { ...tool, id: toolId };
   }
 
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
     // Code is already stored in tool.body, no need to read from files
+    const codeBody = record.tool.body as any;
+    console.log('[USER-TOOLS] toApiModel returning code:', codeBody?.code?.substring(0, 50));
+
     return {
       id: record.id,
       tool: record.tool,
@@ -465,10 +403,10 @@ export class UserToolsService {
     };
 
     // Save the tool version and metadata
-    console.log(`💾 [USER-TOOLS] Saving to: tools/${userId}/${toolId}/0.json`);
+    console.log(`💾 [USER-TOOLS] Saving version to: tools/${userId}.json with key: ${toolId}:0`);
     await this.saveToolVersion(userId, toolId, 0, record);
 
-    console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}/${toolId}/metadata.json`);
+    console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}.json with key: ${toolId}:metadata`);
     await this.saveToolMetadata(userId, toolId, metadata);
 
     console.log(`✅ [USER-TOOLS] Successfully saved custom tool: ${record.tool.name} (${record.id}) version 0`);
@@ -518,13 +456,15 @@ export class UserToolsService {
   }
 
   async getCustomTools(userId: string): Promise<CustomToolApiModel[]> {
-    // Use storage manager to list all tool databases for this user
     console.log(`🔍 [USER-TOOLS] getCustomTools() called for user: ${userId}`);
 
-    // Get all database keys that start with "tools/{userId}/"
-    // This is a prefix match to find all tool IDs
-    const toolIds = await this.storageManager.list(`tools/${userId}`, '');
-    console.log(`🔍 [USER-TOOLS] Found ${toolIds.length} tool IDs:`, toolIds);
+    // Get all keys from the single database file
+    const allKeys = await this.storageManager.list(`tools/${userId}`, '');
+    console.log(`🔍 [USER-TOOLS] Found ${allKeys.length} keys in database:`, allKeys);
+
+    // Extract unique tool IDs from keys (format: toolId:version or toolId:metadata)
+    const toolIds = [...new Set(allKeys.map(key => key.split(':')[0]))];
+    console.log(`🔍 [USER-TOOLS] Extracted ${toolIds.length} unique tool IDs:`, toolIds);
 
     const tools: CustomToolApiModel[] = [];
     for (const toolId of toolIds) {
@@ -577,11 +517,11 @@ export class UserToolsService {
       const remainingVersions = Object.keys(metadata.versions).map(Number);
 
       if (remainingVersions.length === 0) {
-        // Delete the entire tool if no versions remain
+        // Delete the metadata key as well if no versions remain
         try {
-          await this.storageManager.delete(`tools/${userId}`, toolId);
+          await this.storageManager.delete(`tools/${userId}`, `${toolId}:metadata`);
         } catch (error) {
-          console.error(`Failed to delete tool directory for ${toolId}:`, error);
+          console.error(`Failed to delete tool metadata for ${toolId}:`, error);
         }
         console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool: ${record.tool.name} (${toolId})`);
       } else {
@@ -601,15 +541,21 @@ export class UserToolsService {
       return true;
     } else {
       // Delete entire tool (all versions)
+      const metadata = await this.loadToolMetadata(userId, toolId);
       const allVersions = await this.getAllToolVersions(userId, toolId);
 
-      // Code is stored in JSON, no separate file cleanup needed
+      // Delete all version keys
+      if (metadata) {
+        for (const version of Object.keys(metadata.versions).map(Number)) {
+          await this.deleteToolVersion(userId, toolId, version);
+        }
+      }
 
-      // Delete the entire tool directory
+      // Delete the metadata key
       try {
-        await this.storageManager.delete(`tools/${userId}`, toolId);
+        await this.storageManager.delete(`tools/${userId}`, `${toolId}:metadata`);
       } catch (error) {
-        console.error(`Failed to delete tool directory for ${toolId}:`, error);
+        console.error(`Failed to delete tool metadata for ${toolId}:`, error);
       }
 
       const toolName = allVersions[0]?.tool.name || toolId;
