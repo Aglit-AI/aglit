@@ -391,30 +391,46 @@ export class TerminalService {
       // Store session
       this.sessions.set(sessionId, session);
 
-      // Initialize session folder with claude.md and agents.md
+      // OPTIMIZATION: Parallelize all I/O operations to avoid blocking
+      const asyncOperations: Promise<void>[] = [];
+
+      // Initialize session folder with claude.md and agents.md (non-blocking)
       if (agentId) {
-        await this.sessionManager.initializeSession({
-          agentId,
-          sessionId,
-          agentName: agentId, // We don't have agent name here, use ID
-          tools: ['terminal']
-        });
+        asyncOperations.push(
+          this.sessionManager.initializeSession({
+            agentId,
+            sessionId,
+            agentName: agentId, // We don't have agent name here, use ID
+            tools: ['terminal']
+          }).then(() => {}).catch(err => {
+            console.warn(`⚠️ [TerminalService] Session folder initialization failed:`, err);
+          })
+        );
       }
 
-      // Persist initial session metadata via StorageManager
-      await this.saveSessionMetadata(session);
+      // Persist initial session metadata via StorageManager (non-blocking)
+      asyncOperations.push(
+        this.saveSessionMetadata(session).catch(err => {
+          console.warn(`⚠️ [TerminalService] Session metadata save failed:`, err);
+        })
+      );
 
-      // Open visible terminal window if not headless
+      // Open visible terminal window if not headless (non-blocking)
       if (!headless) {
         console.log(`🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`);
-        try {
-          await this.openVisibleTerminal(session.workingDirectory, sessionId);
-          console.log(`✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`);
-        } catch (terminalError) {
-          console.warn(`⚠️ [TerminalService] Failed to open terminal window (session still created):`, terminalError);
-          // Don't fail the session creation if terminal opening fails
-        }
+        asyncOperations.push(
+          this.openVisibleTerminal(session.workingDirectory, sessionId)
+            .then(() => console.log(`✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`))
+            .catch(terminalError => {
+              console.warn(`⚠️ [TerminalService] Failed to open terminal window (session still created):`, terminalError);
+            })
+        );
       }
+
+      // Fire and forget all async operations - don't wait for them
+      Promise.allSettled(asyncOperations).then(() => {
+        console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
+      });
 
       console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
       return session;

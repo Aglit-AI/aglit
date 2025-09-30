@@ -6,9 +6,9 @@ import { Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
+import { OneShotDialog } from '@/components/universal/OneShotDialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
-import { OneShotDialog } from '@/components/universal/OneShotDialog';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -77,7 +77,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [agents]);
 
   const handleCreateNewChat = async (message: string) => {
-    console.log('🚀 HomePage: Starting handleCreateNewChat with message:', message);
 
     try {
       // Track chat creation event
@@ -88,17 +87,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       });
 
       // Create a new chat WITH the initial message
-      console.log('🚀 HomePage: Creating new chat...');
       const chatId = await createChat(message); // Pass the message here
-      console.log('🚀 HomePage: Chat created with ID:', chatId);
 
       // Navigate to chat view immediately after creating the chat
-      console.log('🚀 HomePage: Navigating to chat view...');
       setActiveChat(chatId, 'chat');
-      console.log('🚀 HomePage: Navigation to chat view completed');
 
       // The createChat function now handles triggering the AI response
-      console.log('🚀 HomePage: Chat creation completed successfully');
     } catch (error) {
       console.error('🚀 HomePage: Failed to create chat:', error);
       // TODO: Show error message to user
@@ -155,7 +149,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         timestamp: Date.now()
       });
 
-      console.log('🚀 [HomePage] Launching agent:', agentId);
 
       // Get user's LLM provider preference
       const settingsResponse = await api.call<{
@@ -171,7 +164,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
 
       const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
 
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -179,7 +171,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         path: '/terminals/profiles'
       });
 
-      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
 
       const profileId = profilesResponse.profiles?.[0]?.id;
       if (!profileId) {
@@ -189,7 +180,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       // Build the launch command
       const command = `aglit -p ${provider} -a ${agentId}`;
 
-      console.log('🔧 [HomePage] Launching terminal with command:', command);
 
       // Launch terminal with aglit CLI command
       const result = await api.call({
@@ -202,7 +192,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         }
       });
 
-      console.log('✅ [HomePage] Agent launched successfully:', result);
     } catch (error) {
       console.error('❌ [HomePage] Failed to launch agent:', error);
     }
@@ -218,7 +207,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         timestamp: Date.now()
       });
 
-      console.log('🚀 [HomePage] Starting build agent flow...');
 
       // Get user's LLM provider preference
       const settingsResponse = await api.call<{
@@ -234,7 +222,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
 
       const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
 
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -242,7 +229,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         path: '/terminals/profiles'
       });
 
-      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
 
       const profileId = profilesResponse.profiles?.[0]?.id;
       if (!profileId) {
@@ -255,7 +241,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const escapedQuery = query.replace(/'/g, "'\\''");
       const command = `aglit -p ${provider} -a agent-builder -i '${escapedQuery}'`;
 
-      console.log('🔧 [HomePage] Launching terminal with command:', command);
 
       // Launch terminal with aglit CLI command for agent-builder
       const result = await api.call({
@@ -268,7 +253,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         }
       });
 
-      console.log('✅ [HomePage] Terminal launched successfully:', result);
 
       setShowBuildAgentDialog(false);
       setAgentDescription('');
@@ -287,7 +271,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         timestamp: Date.now()
       });
 
-      console.log('🚀 [HomePage] Starting build tool flow...');
 
       // Get user's LLM provider preference
       const settingsResponse = await api.call<{
@@ -303,7 +286,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
 
       const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
 
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -311,7 +293,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         path: '/terminals/profiles'
       });
 
-      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
 
       const profileId = profilesResponse.profiles?.[0]?.id;
       if (!profileId) {
@@ -323,7 +304,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const escapedQuery = query.replace(/'/g, "'\\''");
       const command = `aglit -p ${provider} -a tool-builder -i '${escapedQuery}'`;
 
-      console.log('🔧 [HomePage] Launching terminal with command:', command);
 
       // Launch terminal with aglit CLI command for tool-builder
       const result = await api.call({
@@ -336,7 +316,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         }
       });
 
-      console.log('✅ [HomePage] Terminal launched successfully:', result);
 
       setShowBuildToolDialog(false);
       setToolDescription('');
@@ -434,7 +413,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500 border-2 border-cyan-400/60 hover:border-cyan-300"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide">Build Agent</span>
+                  <span className="tracking-wide">Build an Agent</span>
                 </button>
 
                 <button
@@ -443,7 +422,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(100,116,139,0.4)] hover:shadow-[0_0_80px_rgba(100,116,139,0.8)] hover:scale-110 transition-all duration-500 border-2 border-slate-400/40 hover:border-slate-300"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide">Build Tool</span>
+                  <span className="tracking-wide">Build a Tool</span>
                 </button>
               </div>
             </div>

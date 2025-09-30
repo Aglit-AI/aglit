@@ -47,10 +47,6 @@ class UnifiedAPIService {
 
       try {
         const result = await electronAPI.invoke('api', request);
-        // Suppress frequent logging for status checks
-        if (!request.path.includes('claude-status') && !request.path.includes('/status')) {
-          console.log(`✅ [API] ${request.method} ${request.path} via IPC:`, result);
-        }
         return result;
       } catch (ipcError) {
         console.error(`❌ [API] ${request.method} ${request.path} IPC failed:`, ipcError);

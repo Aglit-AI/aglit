@@ -7,7 +7,7 @@ dist-electron
 dist-test
 out
 *.log
-.env
+.env.local
 oauth-tokens.json
 logs/
 # Local data directory (contains credentials.json with OAuth tokens)
@@ -52,7 +52,7 @@ coverage.xml
 .hypothesis/
 
 # Virtual environments
-.env
+.env.local
 .venv
 env/
 venv/

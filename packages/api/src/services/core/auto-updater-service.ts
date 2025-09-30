@@ -20,6 +20,7 @@ export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
   private updateDownloaded = false;
   private isChecking = false;
+  private readonly GITHUB_REPO_URL = process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
   constructor() {
     super();
@@ -172,7 +173,7 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     } else if (response === 1) {
       // View release notes
-      const releaseUrl = `https://github.com/anthropics/enterprise-desktop/releases/tag/v${updateInfo.version}`;
+      const releaseUrl = `${this.GITHUB_REPO_URL}/tag/v${updateInfo.version}`;
       await shell.openExternal(releaseUrl);
       return false;
     }

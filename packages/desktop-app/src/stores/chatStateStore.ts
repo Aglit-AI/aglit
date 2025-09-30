@@ -430,7 +430,6 @@ export const useChatStateStore = create<ChatState>()(
               }))
               .sort((a: any, b: any) => b.createdAt.getTime() - a.createdAt.getTime());
             set({ chats });
-            console.log(`✅ [CHAT] Loaded ${chats.length} chats from backend`);
           }
         } catch (error) {
           console.error('Failed to load chats from backend:', error);
@@ -446,7 +445,6 @@ export const useChatStateStore = create<ChatState>()(
         try {
           // Use API service for streaming
           api.startChatStream().then(() => {
-            console.log('🔄 [CHAT STREAM] Started streaming via API service');
           }).catch((error: any) => {
             console.error('Failed to start chat stream:', error);
           });

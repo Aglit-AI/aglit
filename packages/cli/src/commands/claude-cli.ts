@@ -213,7 +213,7 @@ done`;
 
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.additionalArgs], {
       stdio: 'inherit',
-      cwd: sessionPath  // Use session folder as working directory
+      cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
     });
 
     claudeProcess.on('close', (code: number) => {
@@ -272,7 +272,7 @@ done`;
       const claudeCliPath = PathManager.getClaudeCliPath();
       const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
-        cwd: sessionPath  // Use session folder as working directory
+        cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
       });
 
       // Forward stdout and stderr to both console and parent process
@@ -318,7 +318,7 @@ done`;
     const claudeCliPath = PathManager.getClaudeCliPath();
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath], {
       stdio: 'inherit',
-      cwd: sessionPath  // Use session folder as working directory
+      cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
     });
 
     claudeProcess.on('close', (code: number) => {

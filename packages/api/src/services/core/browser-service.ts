@@ -1780,53 +1780,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const url = page.url();
       const viewport = page.viewportSize();
 
-      // Extract page structure
-      const pageStructure = await page.evaluate(() => {
-        const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(h => ({
-          tag: h.tagName.toLowerCase(),
-          text: h.textContent?.trim().substring(0, 100) || '',
-          id: h.id || undefined
-        }));
-
-        const links = Array.from(document.querySelectorAll('a[href]')).map(a => ({
-          text: a.textContent?.trim().substring(0, 50) || '',
-          href: (a as HTMLAnchorElement).href,
-          internal: (a as HTMLAnchorElement).href.startsWith(window.location.origin)
-        })).slice(0, 20); // Limit to first 20 links
-
-        const forms = Array.from(document.querySelectorAll('form')).map(form => ({
-          action: (form as HTMLFormElement).action || 'current page',
-          method: (form as HTMLFormElement).method || 'get',
-          inputs: Array.from(form.querySelectorAll('input, select, textarea')).map(input => ({
-            type: (input as HTMLInputElement).type || 'text',
-            name: (input as HTMLInputElement).name || '',
-            placeholder: (input as HTMLInputElement).placeholder || ''
-          }))
-        }));
-
-        const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"]')).map(btn => ({
-          text: btn.textContent?.trim().substring(0, 30) || '',
-          type: (btn as HTMLButtonElement).type || 'button',
-          id: btn.id || undefined,
-          classes: Array.from(btn.classList)
-        })).slice(0, 10); // Limit to first 10 buttons
-
-        const images = Array.from(document.querySelectorAll('img')).map(img => ({
-          src: (img as HTMLImageElement).src,
-          alt: (img as HTMLImageElement).alt || '',
-          width: (img as HTMLImageElement).width || 0,
-          height: (img as HTMLImageElement).height || 0
-        })).slice(0, 10); // Limit to first 10 images
-
-        return {
-          headings,
-          links,
-          forms,
-          buttons,
-          images,
-          bodyText: document.body?.textContent?.trim().substring(0, 500) || ''
-        };
-      });
+      // Extract clean page text (innerText excludes scripts/styles automatically)
+      const pageText = await page.locator('body').innerText().catch(() => '');
 
       // Get recent network activity
       const recentRequests = [{
@@ -1847,7 +1802,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           url,
           viewport
         },
-        structure: pageStructure,
+        pageText: pageText,
         activity: {
           networkRequests: recentRequests,
           consoleLogs: recentConsole
@@ -2226,6 +2181,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
       consoleLogs: session.consoleLogs.length,
       currentUrl: session.page.url()
     };
+  }
+
+  /**
+   * Format captured files text for consistent output across all browser tools
+   */
+  formatCapturedFiles(capturePath: string, sessionStats: any): string {
+    return `**Captured Files** (analyze these for page content):
+- 📄 HTML: \`${capturePath}/index.html\`
+- 📸 Screenshot: \`${capturePath}/screenshot.png\`
+- 🌐 Network requests: \`${capturePath}/network-requests/\` (${sessionStats.networkRequests} requests)
+- 📋 Console logs: \`${capturePath}/console-logs.json\` (${sessionStats.consoleLogs} logs)
+
+Use terminal tools to analyze the HTML and screenshot to understand page content. Network requests contain API responses and data.`;
   }
 
   /**

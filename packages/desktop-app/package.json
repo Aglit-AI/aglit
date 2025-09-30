@@ -17,14 +17,15 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:cli": "npm run build --workspace=@aglit-ai/cli",
     "bundle:node": "node scripts/bundle-node.js",
-    "build": "npm run type-check && npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run rebuild",
+    "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
+    "build": "npm run type-check && npm run build:ui && npm run build:electron && npm run build:cli && npm run bundle:node && npm run obfuscate && npm run rebuild",
     "rebuild": "electron-rebuild -f -w node-pty --force-abi",
     "rebuild:dev": "electron-rebuild -f -w node-pty --force-abi",
     "postinstall": "npm run rebuild",
-    "package": "npm run build && electron-builder",
-    "package:all": "npm run build && electron-builder --mac --win --linux",
-    "release": "npm run build && electron-builder --publish=always",
-    "release:draft": "npm run build && electron-builder --publish=never",
+    "package": "NODE_ENV=production npm run build && electron-builder",
+    "package:all": "NODE_ENV=production npm run build && electron-builder --mac --win --linux",
+    "release": "NODE_ENV=production npm run build && electron-builder --publish=always",
+    "release:draft": "NODE_ENV=production npm run build && electron-builder --publish=never",
     "release:patch": "node ../../scripts/release.js patch",
     "release:minor": "node ../../scripts/release.js minor",
     "release:major": "node ../../scripts/release.js major",
@@ -132,6 +133,7 @@
     "eslint": "^9.34.0",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
+    "javascript-obfuscator": "^4.1.1",
     "jest": "^29.7.0",
     "jest-environment-jsdom": "^29.7.0",
     "lint-staged": "^16.1.6",
@@ -151,7 +153,12 @@
     "productName": "Aglit AI",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
-    "compression": "normal",
+    "compression": "maximum",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/node-pty/**/*",
+      "../api/node_modules/node-pty/**/*"
+    ],
     "files": [
       "dist/**",
       "dist-electron/**",
@@ -223,7 +230,7 @@
       "icon": "../../assets/icons/linux-icon.png",
       "target": "AppImage",
       "category": "Development",
-      "compression": "normal"
+      "compression": "maximum"
     },
     "nsis": {
       "oneClick": false,

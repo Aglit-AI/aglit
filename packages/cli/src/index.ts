@@ -49,7 +49,15 @@ program
       process.exit(1);
     }
 
-    // Get installation info
+    // Get installation info - set AGLIT_AI_PATH first to ensure consistent path resolution
+    if (!process.env.AGLIT_AI_PATH) {
+      const appPath = PathManager.getAppInstallationPath();
+      process.env.AGLIT_AI_PATH = appPath;
+      if (verbose) {
+        console.log('🔧 [Aglit CLI] Set AGLIT_AI_PATH:', appPath);
+      }
+    }
+
     const installationInfo = {
       appInstallationPath: PathManager.getAppInstallationPath(),
       mcpStandalonePath: PathManager.getMCPStandalonePath(),

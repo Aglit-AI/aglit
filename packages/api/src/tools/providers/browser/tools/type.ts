@@ -129,35 +129,18 @@ export class TypeTool {
         ? ` + ${typeResult.specialKeys.join(' + ')}`
         : '';
 
-      const overviewText = pageOverview ? `
-**Current Page Overview**:
-- **Title**: ${pageOverview.page.title}
-- **URL**: ${pageOverview.page.url}
-- **Forms**: ${pageOverview.structure.forms.length} found
-- **Buttons**: ${pageOverview.structure.buttons.length} found (${pageOverview.structure.buttons.slice(0, 3).map((b: any) => `"${b.text}"`).join(', ')})
-
-**Recent Activity**:
-- Network requests: ${pageOverview.activity.networkRequests.length} recent
-- Console logs: ${pageOverview.activity.consoleLogs.length} recent` : '';
+      // Get page title for output
+      const pageTitle = await session.page.title();
 
       return {
         content: [{
           type: 'text',
-          text: `🎯 Type action completed successfully!
+          text: `🎯 Text entered: "${args.text}"${specialKeysText}
 
-**Text Entered**: "${args.text}"${specialKeysText}
-**Session**: ${args.sessionId}
-**Current URL**: ${typeResult.currentUrl}
-${overviewText}
+**Page**: ${pageTitle}
+**URL**: ${typeResult.currentUrl}
 
-**Page Data Captured**:
-- HTML content saved
-- Network requests: ${sessionStats?.networkRequests || 0}
-- Console logs: ${sessionStats?.consoleLogs || 0}
-
-**Capture Location**: \`${capturePath}\`
-
-The text has been entered. Use \`click\` to submit forms or interact with buttons, or continue with more \`type\` actions.`
+${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
         }],
         isError: false,
         _meta: {

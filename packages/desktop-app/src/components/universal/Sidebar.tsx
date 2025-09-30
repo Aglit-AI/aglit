@@ -346,7 +346,6 @@ export function Sidebar({
 
         if (response.user) {
           setUser(response.user);
-          console.log('✅ Found existing user session:', response.user.email);
         }
       } catch (error) {
         // User not authenticated, stay as guest

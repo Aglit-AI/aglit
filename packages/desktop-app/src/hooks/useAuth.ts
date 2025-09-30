@@ -36,7 +36,6 @@ export function useAuth(): UseAuthResult {
       });
       if (response.user) {
         setUser(response.user);
-        console.log('✅ Found existing user session:', response.user.email);
       } else {
         setUser(null);
       }
