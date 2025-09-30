@@ -971,11 +971,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
   // Execute one-shot command handler
   const executeOneShotHandler = async (req: Request, res: Response) => {
+    console.log('🎯 [AgentRouter] executeOneShotHandler called');
+    console.log('🎯 [AgentRouter] Request params:', req.params);
+    console.log('🎯 [AgentRouter] Request body:', req.body);
+
     try {
       const { agentId } = req.params;
       const { provider, query } = req.body;
 
       if (!provider || !query) {
+        console.log('❌ [AgentRouter] Missing provider or query');
         return res.status(400).json({
           success: false,
           error: 'Provider and query are required'
@@ -983,70 +988,104 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       }
 
       console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
+      console.log('🚀 [AgentRouter] Provider:', provider);
+      console.log('🚀 [AgentRouter] Query:', query);
 
-      const { spawn } = require('child_process');
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      const cliPath = PathManager.getAglitCliPath();
-      const appPath = PathManager.getAppInstallationPath();
+      // Execute CLI and wait for completion
+      await new Promise<void>((resolve) => {
+        const { spawn } = require('child_process');
+        const nodeExecutable = PathManager.getNodeExecutablePath();
 
-      // Execute aglit CLI with one-shot flag
-      const args = [
-        cliPath,
-        '-p', provider,
-        '-a', agentId,
-        '--one-shot', query
-      ];
-
-      console.log('🔧 [AgentRouter] Executing command:', nodeExecutable, args.join(' '));
-
-      let output = '';
-      let errorOutput = '';
-
-      const childProcess = spawn(nodeExecutable, args, {
-        cwd: appPath,
-        env: { ...process.env }
-      });
-
-      childProcess.stdout.on('data', (data: Buffer) => {
-        const chunk = data.toString();
-        output += chunk;
-        console.log('[OneShot]', chunk);
-      });
-
-      childProcess.stderr.on('data', (data: Buffer) => {
-        const chunk = data.toString();
-        errorOutput += chunk;
-        console.error('[OneShot Error]', chunk);
-      });
-
-      childProcess.on('close', (code: number) => {
-        console.log(`✅ [AgentRouter] One-shot completed with code ${code}`);
-
-        if (code === 0) {
-          res.json({
-            success: true,
-            output: output || 'Command executed successfully'
-          });
-        } else {
-          res.json({
-            success: false,
-            error: `Command failed with code ${code}`,
-            output: errorOutput || output
-          });
+        let cliPath: string;
+        try {
+          cliPath = PathManager.getAglitCliPath();
+        } catch (e) {
+          const appPath = PathManager.getAppInstallationPath();
+          cliPath = path.join(appPath, 'packages', 'cli', 'bin', 'aglit.js');
+          console.log('⚠️ [AgentRouter] Using fallback CLI path:', cliPath);
         }
-      });
 
-      childProcess.on('error', (error: Error) => {
-        console.error('❌ [AgentRouter] One-shot execution failed:', error);
-        res.json({
-          success: false,
-          error: error.message,
-          output: errorOutput || output
+        const appPath = PathManager.getAppInstallationPath();
+        const startTime = Date.now();
+        let stdout = '';
+        let stderr = '';
+        let finished = false;
+
+        // Execute aglit CLI with one-shot flag
+        const args = [
+          cliPath,
+          '-p', provider,
+          '-a', agentId,
+          '--one-shot', query
+        ];
+
+        console.log('🔧 [AgentRouter] Executing:', nodeExecutable, args.join(' '));
+        console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
+
+        const childProcess = spawn(nodeExecutable, args, {
+          cwd: appPath,
+          env: { ...process.env },
+          stdio: ['inherit', 'pipe', 'pipe']  // stdin inherit like CLI handler
+        });
+
+        // Collect output
+        childProcess.stdout.on('data', (data: Buffer) => {
+          const chunk = data.toString();
+          stdout += chunk;
+          process.stdout.write(chunk); // Log to terminal
+        });
+
+        childProcess.stderr.on('data', (data: Buffer) => {
+          const chunk = data.toString();
+          stderr += chunk;
+          process.stderr.write(chunk); // Log to terminal
+        });
+
+        // Handle completion
+        childProcess.on('close', (code: number) => {
+          if (!finished) {
+            finished = true;
+            const duration = Date.now() - startTime;
+
+            console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
+            console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
+            console.log(`📊 [AgentRouter] Output length: ${stdout.length}, Error length: ${stderr.length}`);
+
+            if (code === 0 && stdout.trim()) {
+              console.log('📤 [AgentRouter] Sending success response');
+              res.json({
+                success: true,
+                output: stdout
+              });
+            } else {
+              console.log('📤 [AgentRouter] Sending error response');
+              res.json({
+                success: false,
+                error: stderr || `Command failed with exit code ${code}`,
+                output: stdout || 'No output received'
+              });
+            }
+            resolve();
+          }
+        });
+
+        // Handle process errors
+        childProcess.on('error', (error: Error) => {
+          if (!finished) {
+            finished = true;
+            console.error('❌ [AgentRouter] Process error:', error);
+            res.json({
+              success: false,
+              error: error.message,
+              output: stderr || stdout
+            });
+            resolve();
+          }
         });
       });
 
     } catch (error) {
-      console.error('❌ [AgentRouter] One-shot handler error:', error);
+      console.error('❌ [AgentRouter] Handler error:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error'

@@ -178,19 +178,25 @@ const VersionsTabContent = ({ item }: { item: Agent }) => (
 
 // Helper function to get agent icon
 const getAgentIcon = (agent: Agent) => {
+  const initials = agent.name
+    .split(' ')
+    .map(part => part.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   if (agent.picture) {
     return (
       <img
         src={agent.picture}
         alt={agent.name}
-        className="w-5 h-5 rounded object-cover bg-transparent"
-        style={{ backgroundColor: 'transparent' }}
+        className="w-5 h-5 rounded-lg object-cover shadow-sm"
       />
     );
   }
   return (
-    <div className="w-5 h-5 flex items-center justify-center font-semibold text-xs bg-gradient-to-br from-blue-500 to-purple-600 text-white rounded">
-      {agent.name.charAt(0).toUpperCase()}
+    <div className="flex h-5 w-5 items-center justify-center rounded-lg bg-cyan-500/20 text-[10px] font-semibold text-cyan-300 border border-cyan-400/30">
+      {initials}
     </div>
   );
 };

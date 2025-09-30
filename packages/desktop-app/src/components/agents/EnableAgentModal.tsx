@@ -6,6 +6,7 @@ import { AgentConfig } from '../../../shared/types/agent-types';
 import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
 import { useUserContext } from '../../hooks/useUser';
+import { useToast } from '../../hooks/useToast';
 import { MCPEndpointSection } from '../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
@@ -15,6 +16,7 @@ import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
 import { TabContent } from '../universal/TabContent';
 import { BackupRestoreButton } from './BackupRestoreButton';
+import { OneShotDialog } from '../universal/OneShotDialog';
 
 interface AgentPublishModalProps {
   agent: AgentConfig;
@@ -43,6 +45,10 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
   const [codexConfigStatus, setCodexConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
+  // One-shot dialog state
+  const [showOneShotDialog, setShowOneShotDialog] = useState(false);
+  const [oneShotProvider, setOneShotProvider] = useState<'claude' | 'codex'>('claude');
+
   // Remote access state (for ChatGPT/Codex remote integration)
   const [currentStep, setCurrentStep] = useState<ModalStep>('confirm');
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
@@ -54,6 +60,9 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
   // Get theme
   const { theme } = useThemeStore();
+
+  // Toast notifications
+  const { info } = useToast();
 
   // Get agent status from store
   const agentStatus = useAgentStatusStore(state =>
@@ -122,6 +131,10 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
   const handleEnableForClaudeCode = useCallback(async () => {
     setClaudeCodeConfigStatus('configuring');
+
+    // Show toast notification
+    info(`Starting interactive agent with ${agent.name}...`, 3000);
+
     try {
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -149,7 +162,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
       console.error('Failed to open terminal for Claude Code configuration:', error);
       setClaudeCodeConfigStatus('error');
     }
-  }, [agent.id]);
+  }, [agent.id, agent.name, info]);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
@@ -173,6 +186,10 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
 
   const handleEnableForCodex = useCallback(async () => {
     setCodexConfigStatus('configuring');
+
+    // Show toast notification
+    info(`Starting interactive agent with ${agent.name}...`, 3000);
+
     try {
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
@@ -200,7 +217,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
       console.error('Failed to open terminal for Codex configuration:', error);
       setCodexConfigStatus('error');
     }
-  }, [agent.id]);
+  }, [agent.id, agent.name, info]);
 
   // Remote access handlers (existing logic from RemoteAccessModal)
   const startMonitoring = useCallback(() => {
@@ -767,14 +784,14 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-web' && (
           <div className="flex-shrink-0">
             {(remoteAccessEnabled) ? (
-              <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-                <div className="flex justify-between items-center min-h-[40px]">
-                  <span className="text-sm text-neutral-600 dark:text-neutral-400">
+              <div className="px-8 py-6 border-t border-blue-400/20">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-blue-100/70">
                     Agent is live and reachable securely by external LLMs.
                   </span>
                   <button
                     onClick={handleDisable}
-                    className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+                    className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
                     disabled={currentStep === 'disabling'}
                   >
                     {currentStep === 'disabling' ? 'Unpublishing...' : 'Unpublish'}
@@ -782,17 +799,16 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                 </div>
               </div>
             ) : (
-              <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-                <div className="flex justify-end min-h-[40px] items-center">
-                  <GradientButton
+              <div className="px-8 py-6 border-t border-blue-400/20">
+                <div className="flex justify-end items-center">
+                  <button
                     onClick={handleEnableRemote}
                     disabled={domainStatus === 'running'}
-                    variant="primary"
-                    className="shine-button"
-                    size="md"
+                    className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {domainStatus === 'running' ? 'Publishing...' : 'Publish'}
-                  </GradientButton>
+                    <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                    <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -802,21 +818,22 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {/* Custom Footer for Claude Desktop */}
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-desktop' && (
           <div className="flex-shrink-0">
-            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-between min-h-[40px] items-center">
+            <div className="px-8 py-6 border-t border-blue-400/20">
+              <div className="flex justify-between items-center">
                 <BackupRestoreButton provider="claude-desktop" />
-                <GradientButton
+                <button
                   onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
                   disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
-                  variant="primary"
-                  className="shine-button"
-                  size="md"
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Launch'}
-                </GradientButton>
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Launch'}
+                  </span>
+                </button>
               </div>
             </div>
           </div>
@@ -825,21 +842,34 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {/* Custom Footer for Claude Code */}
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-code' && (
           <div className="flex-shrink-0">
-            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-between min-h-[40px] items-center">
+            <div className="px-8 py-6 border-t border-blue-400/20">
+              <div className="flex justify-between items-center">
                 <BackupRestoreButton provider="claude-cli" />
-                <GradientButton
-                  onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
-                  disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
-                  variant="primary"
-                  className="shine-button"
-                  size="md"
-                >
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                  {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Launch'}
-                </GradientButton>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => {
+                      setOneShotProvider('claude');
+                      setShowOneShotDialog(true);
+                    }}
+                    className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 font-bold text-white shadow-[0_0_20px_rgba(100,116,139,0.3)] hover:shadow-[0_0_40px_rgba(100,116,139,0.6)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
+                  >
+                    <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                    <span>One-shot</span>
+                  </button>
+                  <button
+                    onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
+                    disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
+                    className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                    <span>
+                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
+                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
+                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
+                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Interactive'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -848,20 +878,21 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {/* Custom Footer for ChatGPT */}
         {activeCompanyTab === 'openai' && activeOpenAIProvider === 'chatgpt' && (
           <div className="flex-shrink-0">
-            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-end min-h-[40px] items-center">
-                <GradientButton
+            <div className="px-8 py-6 border-t border-blue-400/20">
+              <div className="flex justify-end items-center">
+                <button
                   onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
                   disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
-                  variant="primary"
-                  className="shine-button"
-                  size="md"
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Generating...'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Generated'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Generate Instructions'}
-                </GradientButton>
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Generating...'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Generated'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Generate Instructions'}
+                  </span>
+                </button>
               </div>
             </div>
           </div>
@@ -870,25 +901,44 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {/* Custom Footer for Codex */}
         {activeCompanyTab === 'openai' && activeOpenAIProvider === 'codex' && (
           <div className="flex-shrink-0">
-            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-end min-h-[40px] items-center">
-                <GradientButton
+            <div className="px-8 py-6 border-t border-blue-400/20">
+              <div className="flex justify-end items-center gap-3">
+                <button
+                  onClick={() => {
+                    setOneShotProvider('codex');
+                    setShowOneShotDialog(true);
+                  }}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 font-bold text-white shadow-[0_0_20px_rgba(100,116,139,0.3)] hover:shadow-[0_0_40px_rgba(100,116,139,0.6)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
+                >
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>One-shot</span>
+                </button>
+                <button
                   onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
                   disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
-                  variant="primary"
-                  className="shine-button"
-                  size="md"
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Launching...'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Launched'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Launch'}
-                </GradientButton>
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Launching...'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Launched'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
+                    {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Interactive'}
+                  </span>
+                </button>
               </div>
             </div>
           </div>
         )}
       </div>
+
+      {/* One-shot Dialog */}
+      <OneShotDialog
+        isOpen={showOneShotDialog}
+        onClose={() => setShowOneShotDialog(false)}
+        agentId={agent.id}
+        provider={oneShotProvider}
+      />
     </div>,
     document.body
   );

@@ -24,39 +24,39 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
   const getIcon = () => {
     switch (toast.type) {
       case 'success':
-        return <CheckCircle className="h-5 w-5 text-green-600 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 flex-shrink-0" />;
       case 'error':
-        return <AlertCircle className="h-5 w-5 text-red-600 flex-shrink-0" />;
+        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 flex-shrink-0" />;
       case 'info':
-        return <Info className="h-5 w-5 text-blue-600 flex-shrink-0" />;
+        return <Info className="h-5 w-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />;
       default:
-        return <CheckCircle className="h-5 w-5 text-green-600 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 flex-shrink-0" />;
     }
   };
 
   const getBgColor = () => {
     switch (toast.type) {
       case 'success':
-        return 'bg-green-50 border-green-200';
+        return 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800';
       case 'error':
-        return 'bg-red-50 border-red-200';
+        return 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800';
       case 'info':
-        return 'bg-blue-50 border-blue-200';
+        return 'bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800';
       default:
-        return 'bg-green-50 border-green-200';
+        return 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800';
     }
   };
 
   const getTextColor = () => {
     switch (toast.type) {
       case 'success':
-        return 'text-green-800';
+        return 'text-green-800 dark:text-green-200';
       case 'error':
-        return 'text-red-800';
+        return 'text-red-800 dark:text-red-200';
       case 'info':
-        return 'text-blue-800';
+        return 'text-blue-800 dark:text-blue-200';
       default:
-        return 'text-green-800';
+        return 'text-green-800 dark:text-green-200';
     }
   };
 
@@ -95,10 +95,12 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-50 space-y-2">
-      {toasts.map((toast) => (
-        <ToastNotification key={toast.id} toast={toast} onClose={() => onRemoveToast(toast.id)} />
-      ))}
+    <div className="absolute top-4 right-4 z-50 pointer-events-none">
+      <div className="pointer-events-auto space-y-2">
+        {toasts.map((toast) => (
+          <ToastNotification key={toast.id} toast={toast} onClose={() => onRemoveToast(toast.id)} />
+        ))}
+      </div>
     </div>
   );
 };

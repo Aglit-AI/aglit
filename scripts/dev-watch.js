@@ -64,15 +64,25 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
         'page reload'
       ];
 
-      if (!verbosePatterns.some(pattern => output.includes(pattern))) {
-        console.log(`${colors.cyan}[${label}]${colors.reset} ${output.trim()}`);
-      }
+      const lines = output.split(/\r?\n/);
+      lines.forEach(line => {
+        const trimmed = line.trimEnd();
+        if (trimmed.length > 0 && !verbosePatterns.some(pattern => trimmed.includes(pattern))) {
+          console.log(`${colors.cyan}[${label}]${colors.reset} ${trimmed}`);
+        }
+      });
     });
 
     process.stderr.on('data', (data) => {
       const output = data.toString();
       stderr += output;
-      console.error(`${colors.red}[${label}]${colors.reset} ${output.trim()}`);
+      const lines = output.split(/\r?\n/);
+      lines.forEach(line => {
+        const trimmed = line.trimEnd();
+        if (trimmed.length > 0) {
+          console.error(`${colors.red}[${label}]${colors.reset} ${trimmed}`);
+        }
+      });
       // Log to file only (avoid double logging)
     });
 
@@ -103,31 +113,37 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '') {
   });
 
   process.stdout.on('data', (data) => {
-    const output = data.toString().trimEnd();
-    if (output.length > 0) {
-      // Filter out common verbose messages
-      const verbosePatterns = [
-        'Watching for file changes',
-        'webpack compiled',
-        'Local:',
-        'ready in',
-        'page reload',
-        '> Local:',
-        '> Network:'
-      ];
+    const lines = data.toString().split(/\r?\n/);
+    lines.forEach(line => {
+      const trimmed = line.trimEnd();
+      if (trimmed.length > 0) {
+        // Filter out common verbose messages
+        const verbosePatterns = [
+          'Watching for file changes',
+          'webpack compiled',
+          'Local:',
+          'ready in',
+          'page reload',
+          '> Local:',
+          '> Network:'
+        ];
 
-      if (!verbosePatterns.some(pattern => output.includes(pattern))) {
-        console.log(`${colors.cyan}[${label}]${colors.reset} ${output}`);
+        if (!verbosePatterns.some(pattern => trimmed.includes(pattern))) {
+          console.log(`${colors.cyan}[${label}]${colors.reset} ${trimmed}`);
+        }
       }
-    }
+    });
   });
 
   process.stderr.on('data', (data) => {
-    const output = data.toString().trimEnd();
-    if (output.length > 0) {
-      console.error(`${colors.red}[${label}]${colors.reset} ${output}`);
-      logger.warn(`[${label}] ${output}`); // Log errors to file
-    }
+    const lines = data.toString().split(/\r?\n/);
+    lines.forEach(line => {
+      const trimmed = line.trimEnd();
+      if (trimmed.length > 0) {
+        console.error(`${colors.red}[${label}]${colors.reset} ${trimmed}`);
+        logger.warn(`[${label}] ${trimmed}`); // Log errors to file
+      }
+    });
   });
 
   process.on('close', (code) => {

@@ -1,0 +1,171 @@
+import { Sparkles, X } from 'lucide-react';
+import { useState } from 'react';
+import api from '../../hooks/api';
+import analyticsService from '@/analytics';
+import { useToast } from '../../hooks/useToast';
+import { useAgentStore } from '../../stores/agentStore';
+
+interface OneShotDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
+  agentId: string;
+  provider: 'claude' | 'codex';
+}
+
+export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDialogProps) {
+  const [query, setQuery] = useState('');
+  const [response, setResponse] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // Toast notifications
+  const { info } = useToast();
+
+  // Get agent name
+  const agents = useAgentStore(state => state.agents);
+  const agent = agents.find(a => a.id === agentId);
+  const agentName = agent?.name || agentId;
+
+  const handleExecute = async () => {
+    if (!query.trim()) return;
+
+    try {
+      setLoading(true);
+      setResponse('');
+
+      // Show toast notification
+      info(`Starting one-shot with ${agentName}...`, 3000);
+
+      // Track one-shot launch event
+      analyticsService.trackEvent('agent_one_shot_launched', {
+        agent_id: agentId,
+        provider,
+        source: 'one_shot_dialog',
+        timestamp: Date.now()
+      });
+
+      console.log('🚀 [OneShotDialog] Starting one-shot execution for agent:', agentId);
+
+      // Execute one-shot command
+      const result = await api.call<{ output: string; success: boolean; error?: string }>({
+        method: 'POST',
+        path: '/agents/:agentId/execute-one-shot',
+        params: { agentId },
+        body: {
+          provider,
+          query
+        }
+      });
+
+      console.log('🔍 [OneShotDialog] API response:', result);
+
+      if (!result) {
+        setResponse('Error: No response from server');
+        return;
+      }
+
+      if (result.success) {
+        setResponse(result.output);
+      } else {
+        setResponse(`Error: ${result.error || 'Unknown error occurred'}`);
+      }
+
+      console.log('✅ [OneShotDialog] One-shot execution completed');
+    } catch (error) {
+      console.error('❌ [OneShotDialog] Failed to execute one-shot:', error);
+      setResponse(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClose = () => {
+    setQuery('');
+    setResponse('');
+    onClose();
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
+      onClick={handleClose}
+    >
+      <div
+        className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+          <div className="flex items-center gap-3">
+            <Sparkles className="h-6 w-6 text-cyan-300" />
+            <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+              One-shot: {agentName}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+          >
+            <X className="h-6 w-6 text-blue-300" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="px-8 py-6 space-y-6">
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-semibold text-blue-200 mb-2">
+                What do you want the agent to do?
+              </label>
+              <textarea
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="w-full h-32 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                placeholder="Example: Analyze the current page and tell me the top 3 headlines..."
+                disabled={loading}
+              />
+            </div>
+
+            {/* Response area */}
+            {response && (
+              <div className="bg-slate-800/50 border border-blue-400/20 rounded-lg p-4 max-h-96 overflow-y-auto">
+                <p className="text-sm font-semibold text-blue-200 mb-2">Response:</p>
+                <pre className="text-sm text-blue-100/80 whitespace-pre-wrap font-mono">{response}</pre>
+              </div>
+            )}
+
+            {loading && (
+              <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4 flex items-center gap-3">
+                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-300"></div>
+                <p className="text-sm text-blue-100/80">Executing...</p>
+              </div>
+            )}
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+              disabled={loading}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={handleExecute}
+              disabled={!query.trim() || loading}
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+              <span>Execute</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
