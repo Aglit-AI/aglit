@@ -76,7 +76,7 @@ export class NavigateTool {
 
       // Get or create session (always use getOrCreateSession to handle agent ID updates)
       const session = await this.browserService.getOrCreateSession(sessionId, {
-        headless: false,
+        // headless: false,  // Commented out - always run in headed mode
         browserProfileId: args.browserProfileId
       }, agentId);
 

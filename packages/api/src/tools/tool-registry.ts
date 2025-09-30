@@ -1,7 +1,9 @@
 import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { ChatService } from '../services/legacy/chat-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
+import { truncateToolOutput } from '../utils/tool-output-truncator';
 // Import all tool providers statically
 import { AgentBuilderProvider } from '../tools/providers/agent-builder/agent-builder-provider';
 import { AppleProvider } from '../tools/providers/apple/apple-provider';
@@ -81,17 +83,20 @@ export class ToolRegistry {
   private agentManagementService?: any;
   private toolsProviderService?: any; // ToolsProviderService for MCP tool execution
   private userToolsService?: any; // UserToolsService for custom tool execution
+  private storageManager?: FileStorageManager;
 
   constructor(
     @inject('OAuthManager') oauthManager?: OAuthManager,
     @inject('ChatService') chatService?: ChatService,
     @inject('ToolsProviderService') toolsProviderService?: any,
-    @inject('UserToolsService') userToolsService?: any
+    @inject('UserToolsService') userToolsService?: any,
+    @inject('StorageManager') storageManager?: FileStorageManager
   ) {
     this.oauthManager = oauthManager;
     this.chatService = chatService;
     this.toolsProviderService = toolsProviderService;
     this.userToolsService = userToolsService;
+    this.storageManager = storageManager;
 
     console.log('🔧 ToolRegistry initialized with DI');
   }
@@ -352,7 +357,22 @@ export class ToolRegistry {
           if (mcpTool) {
             // Execute MCP tool via ToolsProviderService
             console.log(`🔧 [ToolRegistry] Routing ${params.name} to MCP provider: ${mcpTool.providerId}`);
-            return await this.toolsProviderService.executeProviderTool(mcpTool.providerId, params.name, params.arguments);
+            let result = await this.toolsProviderService.executeProviderTool(mcpTool.providerId, params.name, params.arguments);
+
+            // Apply output truncation if StorageManager is available
+            if (this.storageManager && params.context.agentId) {
+              const sessionId = params.context.sessionId || 'default-session';
+              result = await truncateToolOutput(result, {
+                agentId: params.context.agentId,
+                sessionId,
+                toolName: params.name,
+                arguments: params.arguments,
+                context: params.context,
+                storageManager: this.storageManager
+              });
+            }
+
+            return result;
           }
         } catch (mcpError) {
           console.error(`❌ [ToolRegistry] MCP tool lookup error:`, mcpError);
@@ -435,7 +455,7 @@ export class ToolRegistry {
 
               console.log(`✅ [ToolRegistry] Custom tool executed successfully: ${params.name}`);
 
-              return {
+              let toolResult: CallToolResult = {
                 content: [{
                   type: 'text',
                   text: result.output || result.error || 'Command executed with no output',
@@ -443,6 +463,21 @@ export class ToolRegistry {
                 }],
                 isError: result.exitCode !== 0
               };
+
+              // Apply output truncation if StorageManager is available
+              if (this.storageManager && params.context.agentId) {
+                const sessionId = params.context.sessionId || 'default-session';
+                toolResult = await truncateToolOutput(toolResult, {
+                  agentId: params.context.agentId,
+                  sessionId,
+                  toolName: params.name,
+                  arguments: params.arguments,
+                  context: params.context,
+                  storageManager: this.storageManager
+                });
+              }
+
+              return toolResult;
             } catch (execError: any) {
               console.error(`❌ [ToolRegistry] Custom tool execution error:`, execError);
               return {
@@ -537,7 +572,22 @@ export class ToolRegistry {
         toolContext
       });
 
-      const result = await Promise.race([executionPromise, timeoutPromise]);
+      let result = await Promise.race([executionPromise, timeoutPromise]);
+
+      // Apply output truncation if StorageManager is available
+      if (this.storageManager && params.context.agentId) {
+        // Generate session ID if not provided
+        const sessionId = params.context.sessionId || 'default-session';
+
+        result = await truncateToolOutput(result, {
+          agentId: params.context.agentId,
+          sessionId,
+          toolName: params.name,
+          arguments: finalArguments,
+          context: params.context,
+          storageManager: this.storageManager
+        });
+      }
 
       return this.formatMCPResponse(result);
     } catch (error: any) {

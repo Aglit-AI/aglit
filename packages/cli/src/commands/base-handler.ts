@@ -1,6 +1,7 @@
 import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -106,6 +107,145 @@ export abstract class BaseCommandHandler {
 
   protected error(message: string): void {
     console.error(`❌ [${this.constructor.name}] ${message}`);
+  }
+
+  /**
+   * Generate a unique session ID for CLI execution
+   */
+  protected generateSessionId(): string {
+    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Get the session folder path for an agent and session ID
+   * Creates: ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/
+   */
+  protected getSessionPath(agentId: string, sessionId: string): string {
+    const basePath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions', sessionId);
+
+    // Ensure the directory exists
+    if (!fs.existsSync(basePath)) {
+      fs.mkdirSync(basePath, { recursive: true });
+    }
+
+    return basePath;
+  }
+
+  /**
+   * Initialize session folder with claude.md and agents.md files
+   */
+  protected async initializeSessionFolder(agentId: string, sessionId: string): Promise<void> {
+    const sessionPath = this.getSessionPath(agentId, sessionId);
+
+    // Create claude.md
+    const claudeMdPath = path.join(sessionPath, 'claude.md');
+    if (!fs.existsSync(claudeMdPath)) {
+      const claudeMd = this.generateClaudeMd(agentId, sessionId, sessionPath);
+      fs.writeFileSync(claudeMdPath, claudeMd, 'utf-8');
+      if (this.verbose) {
+        console.log(`📄 Created claude.md at: ${claudeMdPath}`);
+      }
+    }
+
+    // Create agents.md
+    const agentsMdPath = path.join(sessionPath, 'agents.md');
+    if (!fs.existsSync(agentsMdPath)) {
+      const agentsMd = this.generateAgentsMd(agentId);
+      fs.writeFileSync(agentsMdPath, agentsMd, 'utf-8');
+      if (this.verbose) {
+        console.log(`📄 Created agents.md at: ${agentsMdPath}`);
+      }
+    }
+  }
+
+  /**
+   * Generate claude.md content
+   */
+  private generateClaudeMd(agentId: string, sessionId: string, sessionPath: string): string {
+    return `# Session Analysis Guide
+
+## Overview
+This folder contains a complete session for agent **${agentId}** with session ID **${sessionId}**.
+
+All browser and terminal interactions are captured in their respective subfolders with full context preservation.
+
+## Session Structure
+
+\`\`\`
+${sessionPath}/
+├── claude.md          # This file - Session overview and analysis guide
+├── agents.md          # Agent configuration and capabilities
+├── browser/           # Browser session data (if browser tools were used)
+│   ├── history/       # Page navigation history with full captures
+│   ├── network-requests/ # HTTP request/response logs
+│   ├── screenshots/   # Page screenshots
+│   └── profiles/      # Browser profile data
+└── terminal/          # Terminal session data (if terminal tools were used)
+    ├── metadata.json  # Session metadata
+    ├── commandHistory.json # Complete command timeline
+    ├── commands/      # Individual command executions
+    ├── logs/          # Continuous terminal log
+    └── README.md      # Terminal-specific analysis guide
+\`\`\`
+
+## Working Directory
+
+**This session folder is the current working directory for this CLI execution.**
+
+All file operations and tool executions will use this folder as the base path unless absolute paths are specified.
+
+## Common Tasks
+
+### View Session Files
+\`\`\`bash
+# List all session contents
+ls -la
+
+# Check browser data
+ls -la browser/
+
+# Check terminal data
+ls -la terminal/
+\`\`\`
+
+### Analyze Tool Data
+\`\`\`bash
+# Search browser network logs
+grep -r "api/endpoint" browser/
+
+# Review terminal commands
+cat terminal/commandHistory.json | jq '.'
+\`\`\`
+
+This guide helps you understand and navigate the session data captured during CLI execution.
+`;
+  }
+
+  /**
+   * Generate agents.md content
+   */
+  private generateAgentsMd(agentId: string): string {
+    return `# Agent Configuration
+
+## Agent Information
+
+- **Agent ID**: ${agentId}
+- **Session**: CLI execution session
+- **Working Directory**: This session folder
+
+## CLI Execution
+
+This session was created by the aglit CLI when executing the agent **${agentId}**.
+
+All tools executed during this session have access to this working directory and can read/write files here.
+
+## Usage
+
+When working with this agent session:
+1. Check \`claude.md\` for overall session structure
+2. Review tool outputs in \`browser/\` and \`terminal/\` folders
+3. All relative paths in tool outputs are relative to this session folder
+`;
   }
 
   private retryWithFallbackHome(command: string, execOptions: ExecSyncOptionsWithStringEncoding, originalError: any): string | null {

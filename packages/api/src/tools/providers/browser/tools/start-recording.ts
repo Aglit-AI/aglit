@@ -63,7 +63,7 @@ export class StartRecordingTool {
 
       // Get or create session
       const session = await this.browserService.getOrCreateSession(sessionId, {
-        headless: false, // Recording needs visible browser
+        // headless: false,  // Commented out - always run in headed mode (recording needs visible browser)
         browserProfileId: args.browserProfileId
       }, agentId);
 
