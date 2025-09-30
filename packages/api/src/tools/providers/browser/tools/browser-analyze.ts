@@ -6,6 +6,7 @@ import { inject, injectable } from 'tsyringe';
 import { BrowserService } from '../../../../services/core/browser-service';
 import { FileStorageManager } from '../../../../services/core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
+import { UserInformationService } from '../../../../services/user/user-information-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { BaseTool } from '../../../base-tool';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
@@ -16,13 +17,14 @@ export class BrowserAnalyzeTool extends BaseTool {
   private storageManager: FileStorageManager;
 
   constructor(
-    @inject('BrowserService') private browserService: BrowserService
+    @inject('BrowserService') private browserService: BrowserService,
+    @inject('UserInformationService') private userInformationService: UserInformationService
   ) {
     super();
     this.storageManager = new FileStorageManager();
     // Create TerminalService for the base analysis tool
     const terminalService = new TerminalService(this.storageManager);
-    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService);
+    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService, userInformationService);
   }
 
   get name(): string {
@@ -466,7 +468,7 @@ Could not check the analysis status. This may be due to:
       }
 
       // Get LLM provider from terminal profile or use default
-      let provider: LLMProvider = 'claude'; // Default fallback
+      let provider: LLMProvider = 'default'; // Will resolve to user's preferred provider
 
       // Try to get terminal profile from agent's security configuration
       if (agentId) {

@@ -9,9 +9,27 @@ export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
 
-  const handleDownload = useCallback(() => {
-    // Add download logic here
-    window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
+  const handleDownload = useCallback(async () => {
+    try {
+      // Fetch latest release from GitHub API
+      const response = await fetch('https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest');
+      const release = await response.json();
+
+      // Find the DMG asset
+      const dmgAsset = release.assets.find((asset: any) => asset.name.endsWith('.dmg'));
+
+      if (dmgAsset) {
+        // Trigger download
+        window.location.href = dmgAsset.browser_download_url;
+      } else {
+        // Fallback to releases page if no DMG found
+        window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
+      }
+    } catch (error) {
+      console.error('Error downloading latest release:', error);
+      // Fallback to releases page on error
+      window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
+    }
   }, []);
 
   return (

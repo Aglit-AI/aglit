@@ -143,6 +143,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
       console.log('🚀 [HomePage] Starting build agent flow...');
 
+      // Get user's LLM provider preference
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
+        throw new Error('LLM provider not configured. Please complete setup in Settings.');
+      }
+
+      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
+
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
         method: 'GET',
@@ -156,11 +172,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      // Build the command with the user's description
+      // Build the command with the user's description and selected provider
       const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
       // Escape the query for shell: replace double quotes and escape single quotes
       const escapedQuery = query.replace(/'/g, "'\\''");
-      const command = `aglit -p claude -a agent-builder -i '${escapedQuery}'`;
+      const command = `aglit -p ${provider} -a agent-builder -i '${escapedQuery}'`;
 
       console.log('🔧 [HomePage] Launching terminal with command:', command);
 
@@ -196,6 +212,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
       console.log('🚀 [HomePage] Starting build tool flow...');
 
+      // Get user's LLM provider preference
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
+        throw new Error('LLM provider not configured. Please complete setup in Settings.');
+      }
+
+      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
+
       // Get available terminal profiles
       const profilesResponse = await api.call<{ profiles: any[] }>({
         method: 'GET',
@@ -209,10 +241,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         throw new Error('No terminal profiles available');
       }
 
-      // Build the command with the user's description
+      // Build the command with the user's description and selected provider
       const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
       const escapedQuery = query.replace(/'/g, "'\\''");
-      const command = `aglit -p claude -a tool-builder -i '${escapedQuery}'`;
+      const command = `aglit -p ${provider} -a tool-builder -i '${escapedQuery}'`;
 
       console.log('🔧 [HomePage] Launching terminal with command:', command);
 

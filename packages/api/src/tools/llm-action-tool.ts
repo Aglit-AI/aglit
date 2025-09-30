@@ -3,7 +3,7 @@ import * as path from 'path';
 import { CallToolResult, PathManager } from '@aglit-ai/types';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
-import { UserSettingsService } from '../services/user/user-settings-service';
+import { UserInformationService } from '../services/user/user-information-service';
 import { resolveProvider } from '../utils/provider-resolver';
 
 /**
@@ -39,12 +39,12 @@ export interface LLMActionOptions {
  */
 export class LLMActionTool {
   protected terminalService: TerminalService;
-  protected userSettingsService: UserSettingsService;
+  protected userInformationService: UserInformationService;
   private activePtySession: ActivePtySession | null = null;
 
-  constructor(terminalService: TerminalService, userSettingsService: UserSettingsService) {
+  constructor(terminalService: TerminalService, userInformationService: UserInformationService) {
     this.terminalService = terminalService;
-    this.userSettingsService = userSettingsService;
+    this.userInformationService = userInformationService;
   }
 
   /**
@@ -84,7 +84,7 @@ export class LLMActionTool {
     } = options;
 
     // Resolve provider (handles 'default' -> user setting)
-    const resolvedProvider = await resolveProvider(provider, this.userSettingsService);
+    const resolvedProvider = await resolveProvider(provider, this.userInformationService);
 
     console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${resolvedProvider} (requested: ${provider}), workingDirectory=${workingDirectory}`);
 
@@ -179,7 +179,7 @@ export class LLMActionTool {
           this.activePtySession = {
             ptyProcess: null, // Will be set after we capture output
             workingDirectory,
-            provider,
+            provider: resolvedProvider,
             prompt,
             dataDisposable: null,
             exitDisposable: null,
@@ -284,13 +284,13 @@ export class LLMActionTool {
 
       if (result.error || result.exitCode !== 0) {
         return this.createErrorResult({
-          message: `**${provider.toUpperCase()} LLM Action Failed**
+          message: `**${resolvedProvider.toUpperCase()} LLM Action Failed**
 
-**Provider:** ${provider.toUpperCase()}
+**Provider:** ${resolvedProvider.toUpperCase()}
 **Working Directory:** \`${workingDirectory}\`
 **Error:** ${result.error || `Command exited with code ${result.exitCode}`}
 
-${provider.toUpperCase()} could not process the request. This may be due to:
+${resolvedProvider.toUpperCase()} could not process the request. This may be due to:
 - Aglit CLI not being installed or accessible
 - Permission issues with the working directory
 - Invalid command syntax
@@ -306,7 +306,7 @@ Please ensure Aglit CLI is installed and accessible in your environment.`,
           workingDirectory,
           error: result.error || `Exit code ${result.exitCode}`,
           rawOutput: result.output,
-          provider
+          provider: resolvedProvider
         });
       }
 
@@ -315,11 +315,11 @@ Please ensure Aglit CLI is installed and accessible in your environment.`,
         output: result.output,
         duration: result.duration,
         exitCode: result.exitCode,
-        provider
+        provider: resolvedProvider
       });
 
     } catch (error: any) {
-      console.error(`❌ [BaseLLMActionTool] ${provider} LLM action failed:`, error);
+      console.error(`❌ [BaseLLMActionTool] ${resolvedProvider} LLM action failed:`, error);
 
       return this.createErrorResult({
         message: `**LLM Action Error**
@@ -337,7 +337,7 @@ Please ensure Aglit CLI is installed and accessible in your environment.`,
 Please verify the working directory exists and Aglit CLI is properly installed.`,
         workingDirectory,
         error: error.message,
-        provider
+        provider: resolvedProvider
       });
     }
   }

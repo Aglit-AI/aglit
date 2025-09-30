@@ -149,6 +149,12 @@ done`;
       console.log('Starting Codex CLI…');
     }
 
+    if (this.initial) {
+      console.log('\n⚡ Interactive mode with initial message...');
+      await this.executeOneShot(command, this.initial);
+      return;
+    }
+
     if (this.dryRun) {
       console.log('\n🔍 [Dry Run] Would start Codex CLI with the above configuration');
       console.log('💡 To actually start Codex CLI, run without --dry-run flag');
@@ -203,7 +209,11 @@ done`;
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
 
-    if (typeof this.oneShot === 'string') {
+    if (this.initial) {
+      // Execute with initial message
+      console.log('\n⚡ Interactive mode with initial message...');
+      await this.executeOneShot('codex', this.initial);
+    } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
       await this.executeOneShot('codex', this.oneShot);
@@ -219,15 +229,16 @@ done`;
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
-      console.log('\n🔍 [Dry Run] Would execute: codex -p "${userCommand}"');
+      console.log('\n🔍 [Dry Run] Would execute: codex "${userCommand}"');
       return;
     }
 
     console.log('\n🚀 Starting Codex CLI...');
 
     // Use spawn with stdio inherit for interactive Codex CLI
+    // Pass prompt as positional argument (same as Claude CLI)
     const { spawn } = require('child_process');
-    const codexProcess = spawn('codex', ['-p', userCommand], {
+    const codexProcess = spawn('codex', [userCommand], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });

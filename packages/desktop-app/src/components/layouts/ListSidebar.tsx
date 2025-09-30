@@ -135,14 +135,11 @@ export function ListSidebar<T extends BaseListItem>({
   const ITEM_HEIGHT = 92;
   const ITEM_GAP = 8; // matches space-y-2 spacing
 
-  const [itemMetrics, setItemMetrics] = React.useState({
-    height: ITEM_HEIGHT,
-    gap: ITEM_GAP
-  });
+  const [measuredHeight, setMeasuredHeight] = React.useState(ITEM_HEIGHT);
   const [hasMeasurements, setHasMeasurements] = React.useState(false); // prevents virtualization until row metrics are known
 
-  const itemHeight = itemMetrics.height || ITEM_HEIGHT;
-  const itemGap = itemMetrics.gap ?? ITEM_GAP;
+  const itemHeight = measuredHeight || ITEM_HEIGHT;
+  const itemGap = ITEM_GAP;
   const shouldVirtualize = items.length > 15;
   const virtualizationEnabled = shouldVirtualize && hasMeasurements;
 
@@ -172,35 +169,19 @@ export function ListSidebar<T extends BaseListItem>({
     const childRect = firstChild?.getBoundingClientRect();
     if (!childRect || childRect.height === 0) return;
 
-    const wrapperRect = firstWrapper.getBoundingClientRect();
-    let computedGap = itemGap;
-    if (nodes.length > 1) {
-      const secondWrapperRect = nodes[1].getBoundingClientRect();
-      const gap = secondWrapperRect.top - wrapperRect.bottom;
-      if (!Number.isNaN(gap) && gap >= 0) {
-        computedGap = gap;
-      }
-    }
-
     const measuredHeight = Math.max(1, Math.round(childRect.height));
-    const measuredGap = Math.max(0, Math.round(computedGap));
 
-    setItemMetrics(prev => {
-      const heightChanged = Math.abs(prev.height - measuredHeight) > 0.5;
-      const gapChanged = Math.abs(prev.gap - measuredGap) > 0.5;
-      if (!heightChanged && !gapChanged) {
+    setMeasuredHeight(prev => {
+      if (Math.abs(prev - measuredHeight) <= 0.5) {
         return prev;
       }
-      return {
-        height: measuredHeight,
-        gap: measuredGap
-      };
+      return measuredHeight;
     });
 
     if (!hasMeasurements && shouldVirtualize) {
       setHasMeasurements(true);
     }
-  }, [virtualItems, shouldVirtualize, hasMeasurements, itemGap]);
+  }, [virtualItems, items, shouldVirtualize, hasMeasurements]);
 
   const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
     <DefaultListItem
@@ -311,7 +292,7 @@ export function ListSidebar<T extends BaseListItem>({
           <div ref={containerRef} className="overflow-y-auto flex-1 min-h-0 px-4 pb-6">
             {isVirtualized ? (
               <VirtualizedContainer beforeHeight={beforeHeight} afterHeight={afterHeight}>
-                <div className="space-y-2">
+                <div className="flex flex-col gap-2">
                   {virtualItems.map(virtualItem => {
                     const item = items[virtualItem.index];
                     const isSelected = selectedId === item.id;
@@ -319,8 +300,10 @@ export function ListSidebar<T extends BaseListItem>({
                       <div
                         key={item.id}
                         data-virtualized-item
+                        data-item-index={virtualItem.index}
                         style={{
                           height: `${virtualItem.size}px`,
+                          width: '100%',
                           display: 'flex',
                           alignItems: 'stretch'
                         }}
@@ -332,11 +315,16 @@ export function ListSidebar<T extends BaseListItem>({
                 </div>
               </VirtualizedContainer>
             ) : (
-              <div className="space-y-2">
-                {visibleItems.map(item => {
+              <div className="flex flex-col gap-2">
+                {items.map((item, index) => {
                   const isSelected = selectedId === item.id;
                   return (
-                    <div key={item.id} data-virtualized-item>
+                    <div
+                      key={item.id}
+                      data-virtualized-item
+                      data-item-index={index}
+                      style={{ width: '100%' }}
+                    >
                       {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
                     </div>
                   );

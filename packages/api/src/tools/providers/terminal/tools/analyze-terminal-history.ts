@@ -3,13 +3,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
+import { UserInformationService } from '../../../../services/user/user-information-service';
 import { FileAndFolderAnalysisLLMActionTool } from '../../../file-and-folder-analysis-llm-action-tool';
 
 export class AnalyzeTerminalHistoryTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
 
-  constructor(private terminalService: TerminalService) {
-    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService);
+  constructor(
+    private terminalService: TerminalService,
+    private userInformationService: UserInformationService
+  ) {
+    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService, userInformationService);
   }
   get name(): string {
     return 'Analyze Session';
@@ -202,7 +206,7 @@ Could not access session directory for analysis.`
       }
 
       // Use default provider for now (can be enhanced later with profile support)
-      let provider: LLMProvider = 'claude';
+      let provider: LLMProvider = 'default';
 
       // Modify query if continuing from before
       let analysisQuery = query;

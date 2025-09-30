@@ -460,7 +460,7 @@ export class TerminalProfileService {
               'PATH': '/usr/local/bin:/usr/bin:/bin',
               'SHELL': '/bin/bash'
             },
-            primaryProvider: 'claude'
+            primaryProvider: 'default'
           }
         }
       });

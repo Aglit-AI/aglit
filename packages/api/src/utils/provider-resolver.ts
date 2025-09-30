@@ -1,5 +1,6 @@
 import { LLMProvider } from '../services/profile/terminal-profile-service';
-import { UserSettingsService, UserSettings } from '../services/user/user-settings-service';
+import { UserInformationService } from '../services/user/user-information-service';
+import { User } from '@aglit-ai/types';
 
 /**
  * Resolve an LLM provider to a concrete implementation
@@ -10,13 +11,13 @@ import { UserSettingsService, UserSettings } from '../services/user/user-setting
  * - Falls back to 'claude' if user settings not available
  *
  * @param requestedProvider - The provider requested by the tool/profile
- * @param userSettingsService - Service to fetch user settings
+ * @param userInformationService - Service to fetch user information
  * @param userId - Optional user ID (defaults to 'default-user')
  * @returns Resolved provider ('claude' | 'codex')
  */
 export async function resolveProvider(
   requestedProvider: LLMProvider,
-  userSettingsService: UserSettingsService,
+  userInformationService: UserInformationService,
   userId: string = 'default-user'
 ): Promise<'claude' | 'codex'> {
   // If not 'default', pass through the explicit provider
@@ -27,7 +28,7 @@ export async function resolveProvider(
 
   // Resolve 'default' using user settings
   try {
-    const defaultProvider = await userSettingsService.getDefaultProvider(userId);
+    const defaultProvider = await userInformationService.getDefaultProvider(userId);
     console.log(`✅ [ProviderResolver] Resolved 'default' to: ${defaultProvider}`);
     return defaultProvider;
   } catch (error) {
@@ -38,16 +39,16 @@ export async function resolveProvider(
 }
 
 /**
- * Synchronous version that uses pre-fetched user settings
- * Useful when you already have the settings object
+ * Synchronous version that uses pre-fetched user information
+ * Useful when you already have the user object
  *
  * @param requestedProvider - The provider requested
- * @param userSettings - Pre-fetched user settings (or null)
+ * @param user - Pre-fetched user object (or null)
  * @returns Resolved provider
  */
 export function resolveProviderSync(
   requestedProvider: LLMProvider,
-  userSettings: UserSettings | null
+  user: User | null
 ): 'claude' | 'codex' {
   // If not 'default', pass through
   if (requestedProvider !== 'default') {
@@ -55,8 +56,8 @@ export function resolveProviderSync(
   }
 
   // Resolve 'default' using user settings
-  if (!userSettings || !userSettings.llmProvider) {
-    console.log('ℹ️ [ProviderResolver] No user settings, defaulting to claude');
+  if (!user || !user.llmProvider) {
+    console.log('ℹ️ [ProviderResolver] No user LLM provider set, defaulting to claude');
     return 'claude';
   }
 
@@ -65,7 +66,7 @@ export function resolveProviderSync(
     'openai': 'codex'
   };
 
-  const resolved = providerMap[userSettings.llmProvider];
-  console.log(`✅ [ProviderResolver] Resolved 'default' to: ${resolved} (from ${userSettings.llmProvider})`);
+  const resolved = providerMap[user.llmProvider];
+  console.log(`✅ [ProviderResolver] Resolved 'default' to: ${resolved} (from ${user.llmProvider})`);
   return resolved;
 }

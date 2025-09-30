@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import analyticsService from './analytics';
 import { Sidebar } from './components';
 import { BackgroundTaskStatusBar } from './components/background/BackgroundTaskStatusBar';
+import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import { ErrorToastContainer } from './components/ui/ErrorToast';
 import { ToastContainer } from './components/ui/ToastNotification';
 import { UpdateNotificationContainer } from './components/ui/UpdateNotification';
@@ -41,6 +42,10 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
 
+  // LLM Provider Setup Dialog
+  const [showProviderSetup, setShowProviderSetup] = useState(false);
+  const [checkingSetupStatus, setCheckingSetupStatus] = useState(true);
+
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
 
@@ -60,6 +65,50 @@ export default function App() {
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
+
+  // Check if user has completed LLM provider setup
+  useEffect(() => {
+    const checkSetupStatus = async () => {
+      try {
+        const response = await api.call<{ success: boolean; hasCompletedSetup: boolean }>({
+          method: 'GET',
+          path: '/system/user-settings/setup-status'
+        });
+
+        if (response.success && !response.hasCompletedSetup) {
+          console.log('ℹ️ [App] LLM provider setup required');
+          setShowProviderSetup(true);
+        } else {
+          console.log('✅ [App] LLM provider already configured');
+        }
+      } catch (error) {
+        console.error('❌ [App] Failed to check setup status:', error);
+        // Show setup dialog on error to be safe
+        setShowProviderSetup(true);
+      } finally {
+        setCheckingSetupStatus(false);
+      }
+    };
+
+    checkSetupStatus();
+  }, []);
+
+  // Handle provider selection from setup dialog
+  const handleProviderSelected = async (provider: 'anthropic' | 'openai') => {
+    try {
+      await api.call({
+        method: 'PUT',
+        path: '/system/user-settings',
+        body: { llmProvider: provider }
+      });
+
+      console.log(`✅ [App] LLM provider set to: ${provider}`);
+      setShowProviderSetup(false);
+    } catch (error) {
+      console.error('❌ [App] Failed to save provider selection:', error);
+      throw error; // Re-throw to let dialog handle the error
+    }
+  };
 
   // Initialize analytics tracking
   useEffect(() => {
@@ -308,6 +357,14 @@ export default function App() {
         onDownload={downloadUpdate}
         onInstall={installUpdate}
       />
+
+      {/* LLM Provider Setup Dialog */}
+      {!checkingSetupStatus && (
+        <LLMProviderSetupDialog
+          isOpen={showProviderSetup}
+          onProviderSelected={handleProviderSelected}
+        />
+      )}
     </div>
   );
 }
