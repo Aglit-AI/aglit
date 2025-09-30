@@ -89,9 +89,11 @@ const DetailsTabContent = ({
     <div className="max-w-2xl mx-auto py-6 sm:py-8 space-y-6 sm:space-y-8">
       {/* Tool Name */}
       <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Tool Name</h4>
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+          Tool Name <span className="text-red-500">*</span>
+        </h4>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Display name for this tool
+          Display name for this tool (required)
         </p>
         <input
           type="text"
@@ -100,6 +102,7 @@ const DetailsTabContent = ({
           onChange={(e) => syncFieldChange('name', e.target.value)}
           disabled={item.isDefault}
           placeholder="Enter tool name..."
+          required
         />
       </div>
 
@@ -107,7 +110,7 @@ const DetailsTabContent = ({
       <div className="mb-6">
         <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Short Description</h4>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Brief summary shown in the tool list and header
+          Brief summary shown in the tool list and header (optional)
         </p>
         <input
           type="text"
@@ -121,9 +124,11 @@ const DetailsTabContent = ({
 
       {/* Description */}
       <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Description</h4>
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+          Description <span className="text-red-500">*</span>
+        </h4>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Detailed description of how this tool works - this is how the tool will be described to the LLM
+          Detailed description of how this tool works - this is how the tool will be described to the LLM (required)
         </p>
         <textarea
           className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
@@ -132,14 +137,17 @@ const DetailsTabContent = ({
           disabled={item.isDefault}
           rows={4}
           placeholder="Detailed description for the LLM..."
+          required
         />
       </div>
 
       {/* Category */}
       <div className="mb-6">
-        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">Category</h4>
+        <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+          Category <span className="text-red-500">*</span>
+        </h4>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-          Tool category for organization and filtering
+          Tool category for organization and filtering (required)
         </p>
         <input
           type="text"
@@ -148,6 +156,7 @@ const DetailsTabContent = ({
           onChange={(e) => syncFieldChange('category', e.target.value)}
           disabled={item.isDefault}
           placeholder="e.g., Browser Automation, File Operations..."
+          required
         />
       </div>
     </div>
@@ -155,13 +164,13 @@ const DetailsTabContent = ({
   );
 };
 
-const ImplementationTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
-  <ImplementationTab tool={item} />
+const ImplementationTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
+  <ImplementationTab tool={item} formState={formState} onFormChange={onFormChange} />
 ));
 ImplementationTabContent.displayName = 'ImplementationTabContent';
 
-const SetupTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
-  <SetupTab tool={item} />
+const SetupTabContent = React.memo(({ item, formState, onFormChange }: SchemaTabContentProps) => (
+  <SetupTab tool={item} formState={formState} onFormChange={onFormChange} />
 ));
 SetupTabContent.displayName = 'SetupTabContent';
 
@@ -476,26 +485,63 @@ export function ToolsPage() {
     [setFormState, setValidationErrors, setSaveError]
   );
 
-  const handleCreateTool = () => {
-    const { tool, form, meta } = createDraftTool();
-    const extendedTool: ExtendedToolListItem = {
-      ...tool,
-      createdAt: new Date().toISOString(),
-      isActive: false,
-      isCustom: true, // New tools are custom tools
-      isDefault: false, // New tools are not default
-      tags: []
-    };
-    setTools(prev => [extendedTool, ...prev]);
-    setSelectedToolId(tool.id);
-    setFormState(form);
-    setInitialFormState(form);
-    setCurrentMeta(meta);
-    setValidationErrors({});
-    setSaveStatus('idle');
-    setSaveError(null);
-    setTestResult(null);
-    setIsTesting(false);
+  const handleCreateTool = async () => {
+    // Create a new tool immediately with default values - no more drafts!
+    const { form } = createDraftTool();
+
+    const payload = buildSavePayload(
+      form,
+      { type: 'object', properties: {}, required: [] }, // Empty input schema
+      { type: 'object', properties: {}, required: [] }, // Empty output schema
+      [], // No test cases yet
+      undefined, // No timeout yet
+      null // No existing ID
+    );
+
+    try {
+      // Immediately save to backend to get a real ID
+      console.log('[handleCreateTool] Sending payload:', payload);
+      const data: any = await api.call({
+        method: 'POST',
+        path: '/user/tools',
+        body: payload,
+      });
+      console.log('[handleCreateTool] Received response:', data);
+
+      const savedTool = mapCustomTool(data as CustomToolApiModel);
+      console.log('[handleCreateTool] Mapped tool:', savedTool);
+
+      const extendedSavedTool: ExtendedToolListItem = {
+        ...savedTool,
+        createdAt: data.createdAt || new Date().toISOString(),
+        isActive: false,
+        isCustom: true,
+        isDefault: false,
+        tags: []
+      };
+
+      console.log('[handleCreateTool] Adding tool to state:', extendedSavedTool);
+      setTools(prev => {
+        console.log('[handleCreateTool] Previous tools:', prev.length);
+        const newTools = [extendedSavedTool, ...prev];
+        console.log('[handleCreateTool] New tools:', newTools.length);
+        return newTools;
+      });
+      setSelectedToolId(savedTool.id);
+
+      const { form: savedForm, meta } = toolToFormState(savedTool);
+      setFormState(savedForm);
+      setInitialFormState(savedForm);
+      setCurrentMeta(meta);
+      setValidationErrors({});
+      setSaveStatus('idle');
+      setSaveError(null);
+      setTestResult(null);
+      setIsTesting(false);
+    } catch (err) {
+      console.error('Failed to create tool:', err);
+      alert('Failed to create tool. Please try again.');
+    }
   };
 
   const handleRevert = () => {
@@ -520,8 +566,8 @@ export function ToolsPage() {
       return;
     }
 
-    // For existing tools, update them; for new tools without an ID, create them
-    const isNewTool = !selectedTool.id || selectedTool.id.startsWith('draft-');
+    // All tools have real IDs now - we update existing tools
+    const isNewTool = false; // No more drafts - all tools are saved immediately on creation
 
     const payload = buildSavePayload(
       formState,
@@ -546,10 +592,10 @@ export function ToolsPage() {
         path,
         body: payload,
       });
-      const savedTool = mapCustomTool(data.tool as CustomToolApiModel);
+      const savedTool = mapCustomTool(data as CustomToolApiModel);
       const extendedSavedTool: ExtendedToolListItem = {
         ...savedTool,
-        createdAt: data.tool?.createdAt || new Date().toISOString(),
+        createdAt: data.createdAt || new Date().toISOString(),
         isActive: false,
         isCustom: true,
         isDefault: false, // Saved custom tools are not default
@@ -580,13 +626,11 @@ export function ToolsPage() {
     if (!confirmed) return;
 
     try {
-      // Only call API if the tool has been saved (has a real ID)
-      if (selectedTool.id && !selectedTool.id.startsWith('draft-')) {
-        await api.call({
-          method: 'DELETE',
-          path: `/user/tools/${selectedTool.id}`,
-        });
-      }
+      // Delete the tool from backend
+      await api.call({
+        method: 'DELETE',
+        path: `/user/tools/${selectedTool.id}`,
+      });
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
       setTools(remaining);
@@ -606,7 +650,7 @@ export function ToolsPage() {
   };
 
   const handleRunTest = async () => {
-    if (!formState || !selectedTool || !selectedTool.id || selectedTool.id.startsWith('draft-')) return;
+    if (!formState || !selectedTool || !selectedTool.id) return;
 
     setIsTesting(true);
     setTestResult(null);
@@ -860,12 +904,20 @@ export function ToolsPage() {
         label: 'Setup',
         icon: <Settings size={16} />,
         component: SetupTabContent,
+        additionalProps: {
+          formState,
+          onFormChange: handleFieldChange,
+        },
       },
       {
         id: 'implementation',
         label: 'Implementation',
         icon: <Code size={16} />,
         component: ImplementationTabContent,
+        additionalProps: {
+          formState,
+          onFormChange: handleFieldChange,
+        },
       },
       {
         id: 'input',
@@ -966,7 +1018,7 @@ export function ToolsPage() {
           filters={filters}
           activeFilter={filter}
           onFilterChange={(filterId) => setFilter(filterId as ToolFilter)}
-          onCreateAction={handleCreateTool}
+          onCreateAction={filter === 'all' || filter === 'custom' ? handleCreateTool : undefined}
           createButtonText="Create"
           headerActions={headerActions}
           renderItem={renderListItem}

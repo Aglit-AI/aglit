@@ -146,9 +146,12 @@ export class FileStorageManager implements StorageInterface {
   async put<T>(database: string, key: string, value: T): Promise<void> {
     try {
       const dbPath = path.join(this.paths.userData, `${database}.json`);
+      console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
+      console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
 
       // Ensure parent directory exists
       await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
+      console.log(`🗄️ [FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
 
       // Read existing database content or create empty object
       let dbContent: Record<string, any> = {};
@@ -168,9 +171,9 @@ export class FileStorageManager implements StorageInterface {
       // Write directly to target file
       await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
 
-      console.log(`🗄️ [FileStorageManager] Saved ${database}.${key}`);
+      console.log(`✅ [FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to put ${database}.${key}:`, error);
+      console.error(`❌ [FileStorageManager] Failed to put ${database}.${key}:`, error);
       throw error;
     }
   }

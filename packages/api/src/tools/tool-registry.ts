@@ -80,15 +80,18 @@ export class ToolRegistry {
   private chatService?: ChatService;
   private agentManagementService?: any;
   private toolsProviderService?: any; // ToolsProviderService for MCP tool execution
+  private userToolsService?: any; // UserToolsService for custom tool execution
 
   constructor(
     @inject('OAuthManager') oauthManager?: OAuthManager,
     @inject('ChatService') chatService?: ChatService,
-    @inject('ToolsProviderService') toolsProviderService?: any
+    @inject('ToolsProviderService') toolsProviderService?: any,
+    @inject('UserToolsService') userToolsService?: any
   ) {
     this.oauthManager = oauthManager;
     this.chatService = chatService;
     this.toolsProviderService = toolsProviderService;
+    this.userToolsService = userToolsService;
 
     console.log('🔧 ToolRegistry initialized with DI');
   }
@@ -354,6 +357,30 @@ export class ToolRegistry {
         } catch (mcpError) {
           console.error(`❌ [ToolRegistry] MCP tool lookup error:`, mcpError);
         }
+      }
+
+      // Check if this is a custom tool
+      try {
+        // Dynamically resolve UserToolsService to avoid circular dependency
+        const UserToolsService = container.resolve<any>('UserToolsService');
+        const customTool = await UserToolsService.getCustomTool('default-user', params.name);
+
+        if (customTool) {
+          console.log(`🔧 [ToolRegistry] Found custom tool: ${params.name}`);
+
+          // Custom tools don't have execute methods yet - they need to be implemented
+          // For now, return a helpful message
+          return {
+            content: [{
+              type: 'text',
+              text: `Custom tool "${customTool.tool.name}" found but execution not yet implemented.\n\nTool details:\n- Type: ${customTool.tool.type}\n- Description: ${customTool.tool.description}\n- Version: ${customTool.version}`,
+              mimeType: 'text/markdown'
+            }],
+            isError: true
+          };
+        }
+      } catch (customToolError) {
+        console.error(`❌ [ToolRegistry] Custom tool lookup error:`, customToolError);
       }
 
       return {
