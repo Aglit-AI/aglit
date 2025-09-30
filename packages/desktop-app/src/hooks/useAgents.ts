@@ -199,7 +199,7 @@ export function useExecuteAgentTool() {
           userId,
         };
 
-        const response = await callApi(`/agents/agents/${agentId}/execute`, {
+        const response = await callApi(`/agents/${agentId}/tools/execute`, {
           method: 'POST',
           body: JSON.stringify(requestBody),
         });

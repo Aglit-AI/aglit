@@ -1,8 +1,6 @@
 import { AuthProvider, AuthState, UserConnection } from '@aglit-ai/types';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
-import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../../services/core/file-storage-manager';
 
@@ -11,16 +9,14 @@ export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();
   private providers: Map<string, AuthProvider> = new Map();
-  private dataDir: string;
+  private readonly DATABASE_KEY = 'auth';
+  private readonly CREDENTIALS_KEY = 'credentials';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
 
-    // Use StorageManager for auth storage directory
-    this.dataDir = path.join(this.storageManager.userDataPath, 'auth');
-
     // Load existing connections
-    this.loadConnections();
+    void this.loadConnections();
 
     // Clean up expired auth states every 5 minutes
     setInterval(() => this.cleanupExpiredStates(), 5 * 60 * 1000);
@@ -176,18 +172,14 @@ export class OAuthManager extends EventEmitter {
   }
 
   // Persistence methods
-  private getCredentialsFilePath(): string {
-    return path.join(this.dataDir, 'credentials.json');
-  }
-
-  private loadConnections(): void {
+  private async loadConnections(): Promise<void> {
     try {
-      const filePath = this.getCredentialsFilePath();
+      const allConnections = await this.storageManager.get<{ [userId: string]: UserConnection[] }>(
+        this.DATABASE_KEY,
+        this.CREDENTIALS_KEY
+      );
 
-      if (fs.existsSync(filePath)) {
-        const data = fs.readFileSync(filePath, 'utf8');
-        const allConnections: { [userId: string]: UserConnection[] } = JSON.parse(data);
-
+      if (allConnections) {
         // Convert date strings back to Date objects and load into memory
         for (const [userId, connections] of Object.entries(allConnections)) {
           connections.forEach(conn => {
@@ -199,25 +191,23 @@ export class OAuthManager extends EventEmitter {
         }
 
         const totalConnections = Object.values(allConnections).reduce((sum, conns) => sum + conns.length, 0);
-        console.log(`Loaded ${totalConnections} OAuth connections from credentials.json`);
+        console.log(`Loaded ${totalConnections} OAuth connections from storage`);
       }
     } catch (error) {
       console.error('Failed to load OAuth connections:', error);
     }
   }
 
-  private saveConnections(): void {
+  private async saveConnections(): Promise<void> {
     try {
-      const filePath = this.getCredentialsFilePath();
-
       // Convert Map to plain object for JSON serialization
       const allConnections: { [userId: string]: UserConnection[] } = {};
       for (const [userId, connections] of this.userConnections.entries()) {
         allConnections[userId] = connections;
       }
 
-      fs.writeFileSync(filePath, JSON.stringify(allConnections, null, 2));
-      console.log('OAuth connections saved to credentials.json');
+      await this.storageManager.put(this.DATABASE_KEY, this.CREDENTIALS_KEY, allConnections);
+      console.log('OAuth connections saved to storage');
     } catch (error) {
       console.error('Failed to save OAuth connections:', error);
     }

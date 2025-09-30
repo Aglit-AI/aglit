@@ -83,15 +83,12 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    // Terminal tools for command execution
-    'execute_command',
-    // Browser automation tools for testing (all except execute_javascript)
     'open_browser',
     'navigate',
     'click',
     'type',
     'close_browser',
-    'browser_analyze',
+    'snapshot', // Capture complete browser state for debugging
     'list_tabs',
     'open_tab',
     'close_tab',
@@ -99,32 +96,7 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     'start_recording',
     'stop_recording',
   ],
-  toolIdToAgentSpecificToolContext: {
-    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
-    conversation_complete: { autoExecute: true, customDescription: 'Mark development tasks as complete' },
-    execute_command: {
-      autoExecute: false, // Require approval for command execution
-      customDescription: 'Execute terminal commands for development tasks. The specific coding tool (Claude Code, Codex, etc.) is determined by the terminal profile configuration. IMPORTANT: Always use run_in_background=true for long-running commands like npm run dev, server starts, or commands that do not terminate quickly.',
-      securitySettings: {
-        timeout: 120000, // 2 minutes default timeout
-        allowedDirectories: [process.cwd(), process.env.HOME || '~'], // Allow project directory and home
-        preventSystemPackageManagers: true, // Block brew, apt, etc via restricted PATH
-        maxTimeout: 300 // 5 minutes maximum
-      }
-    },
-    open_browser: { autoExecute: true, customDescription: 'Open browser sessions for testing' },
-    navigate: { autoExecute: true, customDescription: 'Navigate to websites for testing and validation' },
-    click: { autoExecute: true, customDescription: 'Click elements for testing workflows' },
-    type: { autoExecute: true, customDescription: 'Input text for form testing' },
-    close_browser: { autoExecute: true, customDescription: 'Close browser sessions after testing' },
-    browser_analyze: { autoExecute: true, customDescription: 'Analyze browser session data for insights' },
-    list_tabs: { autoExecute: true, customDescription: 'List browser tabs for management' },
-    open_tab: { autoExecute: true, customDescription: 'Open new browser tabs' },
-    close_tab: { autoExecute: true, customDescription: 'Close browser tabs' },
-    switch_tab: { autoExecute: true, customDescription: 'Switch between browser tabs' },
-    start_recording: { autoExecute: true, customDescription: 'Start recording browser screen interactions as WebM video' },
-    stop_recording: { autoExecute: true, customDescription: 'Stop recording and save WebM video file' },
-  },
+  toolIdToAgentSpecificToolContext: {},
 }
 
 
@@ -149,45 +121,13 @@ const BROWSER_EXPLORER: AgentConfig = {
     'type',
     'close_browser',
     'execute_javascript',
-    'browser_analyze',
-    'tab_action',
+    'snapshot', // Capture complete browser state for user flow recreation
+    'list_tabs',
+    'open_tab',
+    'close_tab',
+    'switch_tab',
   ],
-  toolIdToAgentSpecificToolContext: {
-    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for browser context' },
-    conversation_complete: { autoExecute: true, customDescription: 'Mark browser sessions as complete' },
-    open_browser: {
-      autoExecute: true,
-      customDescription: 'Create browser sessions with proper agent context for data isolation'
-    },
-    navigate: {
-      autoExecute: true,
-      customDescription: 'Navigate websites and capture screenshots for analysis (creates browser session if needed)'
-    },
-    click: {
-      autoExecute: true,
-      customDescription: 'Click on page elements for user interaction'
-    },
-    type: {
-      autoExecute: true,
-      customDescription: 'Input text into forms and fields'
-    },
-    close_browser: {
-      autoExecute: true,
-      customDescription: 'Close browser sessions when done'
-    },
-    execute_javascript: {
-      autoExecute: true,
-      customDescription: 'Execute JavaScript with network search capabilities'
-    },
-    browser_analyze: {
-      autoExecute: true,
-      customDescription: 'Analyze browser session data including screenshots, network logs, and console logs'
-    },
-    tab_action: {
-      autoExecute: true,
-      customDescription: 'Manage browser tabs: list tabs, switch between tabs, create new tabs, or close tabs'
-    },
-  },
+  toolIdToAgentSpecificToolContext: {},
 }
 
 const EXECUTIVE_ASSISTANT: AgentConfig = {
@@ -206,24 +146,7 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
     'gmail_list_messages',
     'gmail_send_message',
   ],
-  toolIdToAgentSpecificToolContext: {
-    google_drive_list: {
-      autoExecute: true,
-      customDescription: 'Organize and locate important documents in Google Drive'
-    },
-    google_drive_read_file: {
-      autoExecute: true,
-      customDescription: 'Read and analyze important documents from Google Drive'
-    },
-    gmail_list_messages: {
-      autoExecute: true,
-      customDescription: 'Help with professional email management and reading'
-    },
-    gmail_send_message: {
-      autoExecute: false, // Email sending requires approval
-      customDescription: 'Send professional emails and manage communication'
-    },
-  },
+  toolIdToAgentSpecificToolContext: {},
 }
 
 // Root agent with dynamic tool access - gets all available tools from ToolRegistry
@@ -231,7 +154,7 @@ const TOOL_BUILDER: AgentConfig = {
   id: 'tool-builder',
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
-  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. You should prioritize using the code_feature tool for implementing code. Only in the cases where the user describes a legacy browser flow or some API they do not have access to, should try to create browser based scripts which run in the browser in that specified domain. For those situations, you can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
+  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. Only in the cases where the user describes a legacy browser flow or some API they do not have access to, should try to create browser based scripts which run in the browser in that specified domain. For those situations, you can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -251,7 +174,7 @@ const TOOL_BUILDER: AgentConfig = {
     'type',
     'close_browser',
     'execute_javascript',
-    'browser_analyze',
+    'snapshot', // Capture complete browser state for tool development
     'list_tabs',
     'open_tab',
     'close_tab',
@@ -260,7 +183,7 @@ const TOOL_BUILDER: AgentConfig = {
     'stop_recording',
     // Terminal tools for development and testing
     'execute_command',
-    'code_feature'
+    'terminal_snapshot' // Capture complete terminal state for debugging
   ],
   toolIdToAgentSpecificToolContext: {}
 }

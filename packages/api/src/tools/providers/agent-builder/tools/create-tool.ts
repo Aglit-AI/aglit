@@ -284,7 +284,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
 import { ToolProvider, Tool, ToolExecutionContext } from '../../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
 import { VM } from 'vm2';
-import * as fs from 'fs';
 import * as path from 'path';
 
 export class ${this.toPascalCase(name)}Provider implements ToolProvider {

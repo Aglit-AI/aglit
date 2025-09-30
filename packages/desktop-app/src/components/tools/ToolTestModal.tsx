@@ -31,6 +31,7 @@ interface ToolTestModalProps {
   onClose: () => void;
   onExecuteTool: (tool: MCPTool, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => Promise<any>;
   chatId?: string; // Optional chat context for variable substitution
+  hideBrowserAndTerminalProfiles?: boolean; // Hide browser/terminal profiles for agent-based testing
 }
 
 export function ToolTestModal({
@@ -39,6 +40,7 @@ export function ToolTestModal({
   onClose,
   onExecuteTool,
   chatId,
+  hideBrowserAndTerminalProfiles = false,
 }: ToolTestModalProps) {
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
@@ -361,70 +363,72 @@ export function ToolTestModal({
                   </div>
 
                   {/* Security */}
-                  <div>
-                    <h3 className="font-semibold mb-3">Security</h3>
-                    <div className="space-y-4">
-                      {/* Show browser profile for ALL tools as requested */}
-                      {true && (
+                  {!hideBrowserAndTerminalProfiles && (
+                    <div>
+                      <h3 className="font-semibold mb-3">Security</h3>
+                      <div className="space-y-4">
+                        {/* Show browser profile for ALL tools as requested */}
+                        {true && (
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                                <Globe size={16} className="inline mr-1" />
+                                Browser Profile
+                              </label>
+                              <select
+                                value={selectedBrowserProfile}
+                                onChange={(e) => setSelectedBrowserProfile(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                disabled={loadingProfiles}
+                              >
+                                <option value="">Default Browser Profile</option>
+                                {browserProfiles.map((profile) => (
+                                  <option key={profile.id} value={profile.id}>
+                                    {profile.name} {profile.isActive ? '(Active)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedBrowserProfile && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                  {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
                           <div>
                             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                              <Globe size={16} className="inline mr-1" />
-                              Browser Profile
+                              <Terminal size={16} className="inline mr-1" />
+                              Terminal Profile
                             </label>
-                            <select
-                              value={selectedBrowserProfile}
-                              onChange={(e) => setSelectedBrowserProfile(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                              disabled={loadingProfiles}
-                            >
-                              <option value="">Default Browser Profile</option>
-                              {browserProfiles.map((profile) => (
-                                <option key={profile.id} value={profile.id}>
-                                  {profile.name} {profile.isActive ? '(Active)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                            {selectedBrowserProfile && (
-                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                {browserProfiles.find(p => p.id === selectedBrowserProfile)?.description}
-                              </p>
-                            )}
+                              <select
+                                value={selectedTerminalProfile}
+                                onChange={(e) => setSelectedTerminalProfile(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                disabled={loadingProfiles}
+                              >
+                                <option value="">Default Terminal Profile</option>
+                                {terminalProfiles.map((profile) => (
+                                  <option key={profile.id} value={profile.id}>
+                                    {profile.name} {profile.isActive ? '(Active)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedTerminalProfile && (
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                  {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
+                                </p>
+                              )}
                           </div>
-                        )}
 
-                        <div>
-                          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                            <Terminal size={16} className="inline mr-1" />
-                            Terminal Profile
-                          </label>
-                            <select
-                              value={selectedTerminalProfile}
-                              onChange={(e) => setSelectedTerminalProfile(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                              disabled={loadingProfiles}
-                            >
-                              <option value="">Default Terminal Profile</option>
-                              {terminalProfiles.map((profile) => (
-                                <option key={profile.id} value={profile.id}>
-                                  {profile.name} {profile.isActive ? '(Active)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                            {selectedTerminalProfile && (
-                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                {terminalProfiles.find(p => p.id === selectedTerminalProfile)?.description}
-                              </p>
-                            )}
+                          {loadingProfiles && (
+                            <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                              <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
+                              Loading profiles...
+                            </div>
+                          )}
                         </div>
-
-                        {loadingProfiles && (
-                          <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
-                            <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
-                            Loading profiles...
-                          </div>
-                        )}
-                      </div>
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

@@ -223,32 +223,20 @@ export class ApiKeyService {
    */
   async getTotalApiKeyCount(): Promise<number> {
     try {
-      const fs = require('fs');
-      const path = require('path');
-      const apiKeysDir = path.join(this.storageManager.userDataPath, this.API_KEYS_FOLDER);
-
-      // Check if api-keys folder exists
-      if (!fs.existsSync(apiKeysDir)) {
-        return 0;
-      }
+      // List all agent ID keys in the api-keys database
+      const agentIds = await this.storageManager.list(this.API_KEYS_FOLDER);
 
       let total = 0;
-      const files = fs.readdirSync(apiKeysDir);
 
-      for (const file of files) {
-        if (file.endsWith('.json')) {
-          try {
-            const filePath = path.join(apiKeysDir, file);
-            const data = fs.readFileSync(filePath, 'utf8');
-            const fileContent = JSON.parse(data);
-
-            // Each file should have a 'keys' property with an array
-            if (fileContent.keys && Array.isArray(fileContent.keys)) {
-              total += fileContent.keys.length;
-            }
-          } catch (error) {
-            console.warn(`Failed to read API key file ${file}:`, error);
+      // Count keys for each agent
+      for (const agentId of agentIds) {
+        try {
+          const agentKeys = await this.storageManager.get<ApiKey[]>(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys');
+          if (agentKeys && Array.isArray(agentKeys)) {
+            total += agentKeys.length;
           }
+        } catch (error) {
+          console.warn(`Failed to count API keys for agent ${agentId}:`, error);
         }
       }
 

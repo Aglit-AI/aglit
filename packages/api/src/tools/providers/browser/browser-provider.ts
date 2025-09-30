@@ -10,7 +10,6 @@ import { ClickTool } from './tools/click';
 import { TypeTool } from './tools/type';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
-import { BrowserAnalyzeTool } from './tools/browser-analyze';
 import { OpenBrowserTool } from './tools/open-browser';
 import { ListTabsTool } from './tools/list-tabs';
 import { OpenTabTool } from './tools/open-tab';
@@ -18,6 +17,7 @@ import { CloseTabTool } from './tools/close-tab';
 import { SwitchTabTool } from './tools/switch-tab';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
+import { SnapshotTool } from './tools/snapshot';
 
 @injectable()
 export class BrowserProvider implements ToolProvider {
@@ -44,7 +44,6 @@ export class BrowserProvider implements ToolProvider {
       TypeTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
-      BrowserAnalyzeTool,
       // Individual tab management tools (replaces TabActionTool)
       ListTabsTool,
       OpenTabTool,
@@ -52,7 +51,9 @@ export class BrowserProvider implements ToolProvider {
       SwitchTabTool,
       // Video recording tools
       StartRecordingTool,
-      StopRecordingTool
+      StopRecordingTool,
+      // Snapshot tool for user flow recreation
+      SnapshotTool
     ]);
 
     console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);

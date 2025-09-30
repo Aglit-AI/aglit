@@ -1,5 +1,3 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { Chat, Message } from '@aglit-ai/types';
@@ -7,65 +5,70 @@ import { FileStorageManager } from '../core/file-storage-manager';
 
 @injectable()
 export class ChatService {
-  private dataDir: string;
   private chats: Map<string, Chat> = new Map();
   private chatUpdateListeners: ((eventData: any) => void)[] = [];
+  private readonly LEGACY_DATABASE = 'legacy-chats';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    // Use StorageManager for chat storage directory
-    this.dataDir = path.join(this.storageManager.userDataPath, 'chats');
-
-    // Load existing chats
-    this.loadChats();
+    // Load existing chats using async initialization
+    void this.loadChats();
   }
 
-  private getChatFilePath(userId: string, chatId: string): string {
-    return path.join(this.dataDir, `${userId}_${chatId}.json`);
+  private getChatDatabaseKey(userId: string): string {
+    return `${this.LEGACY_DATABASE}/${userId}`;
   }
 
-  private getUserChatsIndexPath(userId: string): string {
-    return path.join(this.dataDir, `${userId}_index.json`);
-  }
-
-  private loadChats(): void {
+  private async loadChats(): Promise<void> {
     try {
-      // Load all individual chat files
-      const files = fs.readdirSync(this.dataDir);
+      // List all user databases
+      const allKeys = await this.storageManager.list(this.LEGACY_DATABASE);
 
-      for (const file of files) {
-        if (file.endsWith('.json') && !file.endsWith('_index.json')) {
-          try {
-            // Parse filename: userId_chatId.json
-            const parts = file.replace('.json', '').split('_');
-            if (parts.length < 2) continue; // Skip malformed filenames
-
-            const userId = parts[0];
-            const chatId = parts.slice(1).join('_'); // Handle chat IDs with underscores
-
-            const filePath = path.join(this.dataDir, file);
-            const data = fs.readFileSync(filePath, 'utf8');
-            const chat: Chat = JSON.parse(data);
-
-            // Convert date strings back to Date objects
-            chat.createdAt = new Date(chat.createdAt);
-            chat.updatedAt = new Date(chat.updatedAt);
-
-            const key = `${userId}:${chat.id}`;
-
-            // Check if this is an orphaned delegated chat
-            if (this.isDelegatedChat(chat) && chat.parentChatId) {
-              const parentKey = `${chat.userId}:${chat.parentChatId}`;
-              // We need to defer this check until after all chats are loaded
-              // For now, load it and we'll clean up orphaned ones later
-            }
-
-            this.chats.set(key, chat);
-          } catch (error) {
-            console.warn(`Failed to load chat file ${file}:`, error);
-          }
+      // Extract unique user IDs from the keys
+      const userIds = new Set<string>();
+      for (const key of allKeys) {
+        // Keys are in format: userId/chatId, so extract userId
+        const parts = key.split('/');
+        if (parts.length > 0) {
+          userIds.add(parts[0]);
         }
       }
-      console.log(`📚 Loaded ${this.chats.size} chats from disk`);
+
+      let totalChats = 0;
+      for (const userId of userIds) {
+        try {
+          const userChatsDb = this.getChatDatabaseKey(userId);
+          const chatIds = await this.storageManager.list(userChatsDb);
+
+          for (const chatId of chatIds) {
+            try {
+              const chat = await this.storageManager.get<Chat>(userChatsDb, chatId);
+              if (!chat) continue;
+
+              // Convert date strings back to Date objects
+              chat.createdAt = new Date(chat.createdAt);
+              chat.updatedAt = new Date(chat.updatedAt);
+
+              const key = `${userId}:${chat.id}`;
+
+              // Check if this is an orphaned delegated chat
+              if (this.isDelegatedChat(chat) && chat.parentChatId) {
+                const parentKey = `${chat.userId}:${chat.parentChatId}`;
+                // We need to defer this check until after all chats are loaded
+                // For now, load it and we'll clean up orphaned ones later
+              }
+
+              this.chats.set(key, chat);
+              totalChats++;
+            } catch (error) {
+              console.warn(`Failed to load chat ${chatId} for user ${userId}:`, error);
+            }
+          }
+        } catch (error) {
+          console.warn(`Failed to load chats for user ${userId}:`, error);
+        }
+      }
+
+      console.log(`📚 Loaded ${totalChats} chats from storage`);
 
       // Clean up any orphaned delegated chats
       this.cleanupOrphanedDelegatedChats();
@@ -93,7 +96,7 @@ export class ChatService {
     console.log(`🗃️ [CLEANUP] Completed: No delegated chats deleted`);
   }
 
-  private saveChat(chat: Chat): void {
+  private async saveChat(chat: Chat): Promise<void> {
     try {
       // Persist all chats, including delegated chats (useful for debugging)
 
@@ -106,21 +109,18 @@ export class ChatService {
         contextVectorSets: chat.contextVectorSets || {},
       };
 
-      const filePath = this.getChatFilePath(chat.userId, chat.id);
-      fs.writeFileSync(filePath, JSON.stringify(chatToSave, null, 2));
+      const databaseKey = this.getChatDatabaseKey(chat.userId);
+      await this.storageManager.put(databaseKey, chat.id, chatToSave);
     } catch (error) {
       console.error('Failed to save chat:', error);
     }
   }
 
-  private deleteChatFile(userId: string, chatId: string): boolean {
+  private async deleteChatFile(userId: string, chatId: string): Promise<boolean> {
     try {
-      const filePath = this.getChatFilePath(userId, chatId);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        return true;
-      }
-      return false;
+      const databaseKey = this.getChatDatabaseKey(userId);
+      await this.storageManager.delete(databaseKey, chatId);
+      return true;
     } catch (error) {
       console.error('Failed to delete chat file:', error);
       return false;
@@ -184,7 +184,7 @@ export class ChatService {
 
     const key = `${userId}:${chatId}`;
     this.chats.set(key, chat);
-    this.saveChat(chat);
+    await this.saveChat(chat);
 
     // Emit chat created event
     this.emitChatUpdate(userId, 'chat_created', chat);
@@ -216,7 +216,7 @@ export class ChatService {
     };
 
     this.chats.set(key, updatedChat);
-    this.saveChat(updatedChat);
+    await this.saveChat(updatedChat);
 
     // Emit chat updated event
     this.emitChatUpdate(userId, 'chat_updated', updatedChat);
@@ -246,7 +246,7 @@ export class ChatService {
     }
 
     this.chats.set(key, chat);
-    this.saveChat(chat);
+    await this.saveChat(chat);
 
     // Emit message_added for low-cost listeners, and also emit chat_updated so UIs that don't handle
     // granular events still refresh their in-memory chat state immediately.
@@ -276,7 +276,7 @@ export class ChatService {
 
     chat.updatedAt = new Date();
     this.chats.set(key, chat);
-    this.saveChat(chat);
+    await this.saveChat(chat);
 
     return chat.messages[messageIndex];
   }
@@ -287,7 +287,7 @@ export class ChatService {
 
     if (exists) {
       this.chats.delete(key);
-      this.deleteChatFile(userId, chatId);
+      await this.deleteChatFile(userId, chatId);
 
       // Emit chat deleted event
       this.emitChatUpdate(userId, 'chat_deleted', { chatId });
@@ -308,7 +308,7 @@ export class ChatService {
     for (const key of keysToDelete) {
       const chat = this.chats.get(key);
       if (chat) {
-        this.deleteChatFile(chat.userId, chat.id);
+        await this.deleteChatFile(chat.userId, chat.id);
       }
       this.chats.delete(key);
     }

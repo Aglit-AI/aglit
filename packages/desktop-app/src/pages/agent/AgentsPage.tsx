@@ -9,6 +9,7 @@ import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndica
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { GradientButton } from '../../components/universal/GradientButton';
+import { ToolTestModal } from '../../components/tools/ToolTestModal';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
@@ -1213,16 +1214,40 @@ export function AgentsPage() {
     }
   };
 
-  const handleTestTool = useCallback(async (tool: MCPTool) => {
+  const handleTestTool = useCallback((tool: MCPTool) => {
+    openToolTestModal(tool);
+  }, []);
+
+  const handleExecuteTool = useCallback(async (tool: MCPTool, parameters: Record<string, any>, browserProfileId?: string, terminalProfileId?: string) => {
     try {
       const agentId = current?.id || 'default';
-      const result = await executeAgentTool(agentId, tool.id, {}, 'test-user');
+
+      const body: any = {
+        params: {
+          name: tool.id,
+          arguments: parameters
+        }
+      };
+
+      // Add profile information if provided
+      if (browserProfileId || terminalProfileId) {
+        body.profiles = {};
+        if (browserProfileId) body.profiles.browser = browserProfileId;
+        if (terminalProfileId) body.profiles.terminal = terminalProfileId;
+      }
+
+      const result = await api.call({
+        method: 'POST',
+        path: `/agents/${agentId}/tools/execute`,
+        body
+      });
+
       return result;
     } catch (error) {
-      console.error('Tool test failed:', error);
+      console.error('Tool execution failed:', error);
       throw error;
     }
-  }, [current?.id, executeAgentTool]);
+  }, [current?.id]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = current ? [
@@ -1618,6 +1643,15 @@ export function AgentsPage() {
           itemName={current.name}
         />
       )}
+
+      {/* Tool Test Modal */}
+      <ToolTestModal
+        tool={toolTestModalState.tool || null}
+        isOpen={toolTestModalState.isOpen}
+        onClose={closeToolTestModal}
+        onExecuteTool={handleExecuteTool}
+        hideBrowserAndTerminalProfiles={true}
+      />
     </div>
   );
 }

@@ -1,6 +1,4 @@
 import { randomUUID } from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -47,75 +45,53 @@ export interface UpdateTerminalProfileRequest {
 
 @injectable()
 export class TerminalProfileService {
-  private dataDir: string;
-  private profilesDir: string;
-  private metadataFile: string;
+  private readonly databaseKey = 'terminal-profiles';
+  private readonly metadataKey = '__metadata__';
   private profiles: Map<string, TerminalProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
+  private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    // Create terminal-profiles directory structure
-    this.dataDir = path.join(this.storageManager.userDataPath, 'terminal-profiles');
-    this.profilesDir = path.join(this.dataDir, 'profiles');
-    this.metadataFile = path.join(this.dataDir, 'metadata.json');
-
-    // Ensure directories exist
-    this.ensureDirectories();
-
-    // Load existing profiles
-    this.loadProfiles();
-
-    // Create default profiles if none exist
-    this.createDefaultProfilesIfNeeded();
+    void this.ensureInitialized();
   }
 
-  private ensureDirectories(): void {
-    try {
-      if (!fs.existsSync(this.dataDir)) {
-        fs.mkdirSync(this.dataDir, { recursive: true });
-      }
-      if (!fs.existsSync(this.profilesDir)) {
-        fs.mkdirSync(this.profilesDir, { recursive: true });
-      }
-    } catch (error) {
-      console.error('Failed to create terminal profile directories:', error);
+  private async ensureInitialized(): Promise<void> {
+    if (!this.initializationPromise) {
+      this.initializationPromise = this.initialize();
     }
+    return this.initializationPromise;
   }
 
-  private getProfileDataPath(profileId: string): string {
-    return path.join(this.profilesDir, profileId);
+  private async initialize(): Promise<void> {
+    await this.loadProfiles();
+    await this.createDefaultProfilesIfNeeded();
   }
 
-  private getProfileMetadataPath(profileId: string): string {
-    return path.join(this.getProfileDataPath(profileId), 'profile.json');
-  }
-
-  private loadProfiles(): void {
+  private async loadProfiles(): Promise<void> {
     try {
-      if (fs.existsSync(this.metadataFile)) {
-        const data = fs.readFileSync(this.metadataFile, 'utf8');
-        const metadata = JSON.parse(data);
+      const profileIds = await this.storageManager.list(this.databaseKey);
 
-        // Load each profile
-        for (const profileId of metadata.profiles || []) {
-          try {
-            const profilePath = this.getProfileMetadataPath(profileId);
-            if (fs.existsSync(profilePath)) {
-              const profileData = fs.readFileSync(profilePath, 'utf8');
-              const profile: TerminalProfile = JSON.parse(profileData);
+      for (const profileId of profileIds) {
+        if (profileId === this.metadataKey) {
+          continue;
+        }
 
-              // Convert date strings back to Date objects
-              profile.createdAt = new Date(profile.createdAt);
-              profile.updatedAt = new Date(profile.updatedAt);
-              if (profile.lastUsed) {
-                profile.lastUsed = new Date(profile.lastUsed);
-              }
-
-              this.profiles.set(profileId, profile);
-            }
-          } catch (error) {
-            console.error(`Failed to load terminal profile ${profileId}:`, error);
+        try {
+          const storedProfile = await this.storageManager.get<any>(this.databaseKey, profileId);
+          if (!storedProfile) {
+            continue;
           }
+
+          const profile: TerminalProfile = {
+            ...storedProfile,
+            createdAt: new Date(storedProfile.createdAt),
+            updatedAt: new Date(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
+          };
+
+          this.profiles.set(profileId, profile);
+        } catch (error) {
+          console.error(`Failed to load terminal profile ${profileId}:`, error);
         }
       }
 
@@ -125,40 +101,40 @@ export class TerminalProfileService {
     }
   }
 
-  private saveMetadata(): void {
+  private async saveMetadata(): Promise<void> {
     try {
       const metadata = {
         profiles: Array.from(this.profiles.keys()),
         lastUpdated: new Date().toISOString()
       };
 
-      fs.writeFileSync(this.metadataFile, JSON.stringify(metadata, null, 2));
+      await this.storageManager.put(this.databaseKey, this.metadataKey, metadata);
     } catch (error) {
       console.error('Failed to save terminal profiles metadata:', error);
       throw error;
     }
   }
 
-  private saveProfile(profile: TerminalProfile): void {
+  private getProfileDirectory(profileId: string): string {
+    return this.storageManager.getFullFilePath(['terminal-profiles', 'profiles', profileId], { ensureDirectory: true });
+  }
+
+  private async saveProfile(profile: TerminalProfile): Promise<void> {
     try {
-      const profileDir = this.getProfileDataPath(profile.id);
+      const serializedProfile = {
+        ...profile,
+        createdAt: profile.createdAt.toISOString(),
+        updatedAt: profile.updatedAt.toISOString(),
+        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined
+      };
 
-      // Ensure profile directory exists
-      if (!fs.existsSync(profileDir)) {
-        fs.mkdirSync(profileDir, { recursive: true });
-      }
+      await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
 
-      // Save profile metadata
-      const profilePath = this.getProfileMetadataPath(profile.id);
-      fs.writeFileSync(profilePath, JSON.stringify(profile, null, 2));
+      this.getProfileDirectory(profile.id);
 
-      // Update in-memory store
       this.profiles.set(profile.id, profile);
+      await this.saveMetadata();
 
-      // Save metadata index
-      this.saveMetadata();
-
-      // Notify listeners
       this.notifyListeners({
         type: 'profile_updated',
         profileId: profile.id,
@@ -192,6 +168,8 @@ export class TerminalProfileService {
   }
 
   public async createProfile(request: CreateTerminalProfileRequest): Promise<TerminalProfile> {
+    await this.ensureInitialized();
+
     const profileId = randomUUID();
     const now = new Date();
 
@@ -205,9 +183,9 @@ export class TerminalProfileService {
       settings: request.settings || {}
     };
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
-    console.log(`✅ [TerminalProfileService] Created profile: ${profile.name} (${profileId})`);
+    console.log(`✅ [TerminalProfileService] Created terminal profile: ${profile.name} (${profileId})`);
 
     this.notifyListeners({
       type: 'profile_created',
@@ -219,22 +197,24 @@ export class TerminalProfileService {
   }
 
   public async getProfile(profileId: string): Promise<TerminalProfile | null> {
+    await this.ensureInitialized();
     return this.profiles.get(profileId) || null;
   }
 
   public async listProfiles(): Promise<TerminalProfile[]> {
-    return Array.from(this.profiles.values()).sort((a, b) =>
-      b.updatedAt.getTime() - a.updatedAt.getTime()
-    );
+    await this.ensureInitialized();
+    return Array.from(this.profiles.values())
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   }
 
   public async updateProfile(profileId: string, request: UpdateTerminalProfileRequest): Promise<TerminalProfile> {
+    await this.ensureInitialized();
+
     const profile = this.profiles.get(profileId);
     if (!profile) {
-      throw new Error(`Terminal profile not found: ${profileId}`);
+      throw new Error(`Profile not found: ${profileId}`);
     }
 
-    // Update fields
     if (request.name !== undefined) profile.name = request.name;
     if (request.description !== undefined) profile.description = request.description;
     if (request.settings !== undefined) {
@@ -243,33 +223,29 @@ export class TerminalProfileService {
 
     profile.updatedAt = new Date();
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
-    console.log(`✅ [TerminalProfileService] Updated profile: ${profile.name} (${profileId})`);
+    console.log(`✅ [TerminalProfileService] Updated terminal profile: ${profile.name} (${profileId})`);
 
     return profile;
   }
 
   public async deleteProfile(profileId: string): Promise<void> {
+    await this.ensureInitialized();
+
     const profile = this.profiles.get(profileId);
     if (!profile) {
-      throw new Error(`Terminal profile not found: ${profileId}`);
+      throw new Error(`Profile not found: ${profileId}`);
     }
 
     try {
-      // Remove profile directory and all its contents
-      const profileDir = this.getProfileDataPath(profileId);
-      if (fs.existsSync(profileDir)) {
-        fs.rmSync(profileDir, { recursive: true, force: true });
-      }
-
-      // Remove from in-memory store
+      // Delete from database
       this.profiles.delete(profileId);
+      await this.storageManager.delete(this.databaseKey, profileId);
+      await this.saveMetadata();
 
-      // Update metadata
-      this.saveMetadata();
-
-      console.log(`✅ [TerminalProfileService] Deleted profile: ${profile.name} (${profileId})`);
+      // Note: Profile directory cleanup is handled by terminal sessions when they close
+      console.log(`✅ [TerminalProfileService] Deleted terminal profile: ${profile.name} (${profileId})`);
 
       this.notifyListeners({
         type: 'profile_deleted',
@@ -283,149 +259,25 @@ export class TerminalProfileService {
   }
 
   public async markProfileAsUsed(profileId: string): Promise<void> {
+    await this.ensureInitialized();
+
     const profile = this.profiles.get(profileId);
     if (!profile) {
-      throw new Error(`Terminal profile not found: ${profileId}`);
+      throw new Error(`Profile not found: ${profileId}`);
     }
 
-    // Mark all other profiles as inactive
-    for (const p of Array.from(this.profiles.values())) {
-      if (p.id !== profileId && p.isActive) {
-        p.isActive = false;
-        this.saveProfile(p);
-      }
-    }
-
-    // Mark this profile as active and update last used
     profile.isActive = true;
     profile.lastUsed = new Date();
     profile.updatedAt = new Date();
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
-    console.log(`✅ [TerminalProfileService] Marked profile as used: ${profile.name} (${profileId})`);
+    console.log(`✅ [TerminalProfileService] Marked terminal profile as used: ${profile.name} (${profileId})`);
   }
 
   public getProfileDataDirectory(profileId: string): string {
-    return this.getProfileDataPath(profileId);
-  }
-
-  public validateCommandExecution(profileId: string, command: string): { allowed: boolean; reason?: string } {
-    const profile = this.profiles.get(profileId);
-    if (!profile || !profile.settings.securitySettings) {
-      return { allowed: true }; // No restrictions if no profile or no security settings
-    }
-
-    const security = profile.settings.securitySettings;
-
-    // Validate directory access for commands that interact with filesystem
-    const directoryValidation = this.validateDirectoryAccess(command, security.allowedDirectories);
-    if (!directoryValidation.allowed) {
-      return directoryValidation;
-    }
-
-    // If allowlist exists, command must be on it
-    if (security.allowedCommands?.length) {
-      // If wildcard (*) is present, allow all commands
-      if (security.allowedCommands.includes('*')) {
-        return { allowed: true };
-      }
-
-      const commandBase = command.split(' ')[0]; // Get the base command
-      for (const allowedCommand of security.allowedCommands) {
-        if (commandBase === allowedCommand || command.startsWith(allowedCommand)) {
-          return { allowed: true };
-        }
-      }
-      return { allowed: false, reason: `Command '${commandBase}' is not on the allowlist` };
-    }
-
-    return { allowed: true };
-  }
-
-  /**
-   * Validate directory access for commands
-   */
-  private validateDirectoryAccess(command: string, allowedDirectories?: string[]): { allowed: boolean; reason?: string } {
-    // If no allowed directories specified, allow all
-    if (!allowedDirectories?.length) {
-      return { allowed: true };
-    }
-
-    // If wildcard (*) is present, allow all directories
-    if (allowedDirectories.includes('*')) {
-      return { allowed: true };
-    }
-
-    // Extract directory paths from command
-    const directoriesInCommand = this.extractDirectoriesFromCommand(command);
-
-    // Check each directory in the command against allowed directories
-    for (const dir of directoriesInCommand) {
-      let dirAllowed = false;
-
-      for (const allowedDir of allowedDirectories) {
-        if (this.isDirectoryAllowed(dir, allowedDir)) {
-          dirAllowed = true;
-          break;
-        }
-      }
-
-      if (!dirAllowed) {
-        return { allowed: false, reason: `Directory '${dir}' is not in allowed directories` };
-      }
-    }
-
-    return { allowed: true };
-  }
-
-  /**
-   * Extract directory paths from command arguments
-   */
-  private extractDirectoriesFromCommand(command: string): string[] {
-    const directories: string[] = [];
-    const parts = command.split(' ');
-
-    for (const part of parts) {
-      // Skip command flags and options
-      if (part.startsWith('-')) {
-        continue;
-      }
-
-      // Check if part looks like a directory path
-      if (part.includes('/') || part.startsWith('~') || part === '.') {
-        directories.push(part);
-      }
-    }
-
-    return directories;
-  }
-
-  /**
-   * Check if a directory is allowed based on the allowed directory pattern
-   */
-  private isDirectoryAllowed(directory: string, allowedPattern: string): boolean {
-    // Expand ~ in both directory and pattern
-    const expandedDir = directory.replace(/^~/, require('os').homedir());
-    const expandedPattern = allowedPattern.replace(/^~/, require('os').homedir());
-
-    // Exact match
-    if (expandedDir === expandedPattern) {
-      return true;
-    }
-
-    // Check if directory is within allowed pattern (subdirectory)
-    if (expandedDir.startsWith(expandedPattern + '/')) {
-      return true;
-    }
-
-    // Handle relative paths like . and ..
-    if (directory === '.' || directory === './') {
-      // Current directory access - check if current working directory would be allowed
-      return true; // Let the shell handle this based on working directory
-    }
-
-    return false;
+    void this.ensureInitialized();
+    return this.getProfileDirectory(profileId);
   }
 
   public getSecuritySettings(profileId: string): TerminalSecuritySettings | null {
@@ -435,39 +287,38 @@ export class TerminalProfileService {
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
     if (this.profiles.size > 0) {
-      return; // Profiles already exist
+      return;
     }
 
-    console.log('🔧 [TerminalProfileService] Creating default terminal profile...');
+    console.log('🔧 [TerminalProfileService] Creating default terminal profiles...');
 
     try {
-      // Create Default Terminal Profile with Firejail security
-      await this.createProfile({
+      const now = new Date();
+
+      const defaultProfile: TerminalProfile = {
+        id: randomUUID(),
         name: 'Default Terminal Profile',
-        description: 'Firejail-secured terminal with home directory access',
+        description: 'Full access terminal profile for trusted environments',
+        createdAt: now,
+        updatedAt: now,
+        isActive: false,
         settings: {
           securitySettings: {
             shell: 'bash',
-            workingDirectory: '~',
-            allowedCommands: [
-              'ls', 'cat', 'grep', 'find', 'head', 'tail', 'echo', 'pwd',
-              'wc', 'sort', 'uniq', 'cut', 'awk', 'sed', 'less', 'more'
-            ],
-            allowedDirectories: ['~'],
-            timeoutSeconds: 30,
-            maxProcesses: 5,
-            environmentVariables: {
-              'PATH': '/usr/local/bin:/usr/bin:/bin',
-              'SHELL': '/bin/bash'
-            },
+            allowedCommands: ['*'],
+            allowedDirectories: ['*'],
+            timeoutSeconds: 600,
+            maxProcesses: 10,
             primaryProvider: 'default'
           }
         }
-      });
+      };
 
-      console.log('✅ [TerminalProfileService] Default terminal profile created successfully');
+      await this.saveProfile(defaultProfile);
+
+      console.log('✅ [TerminalProfileService] Default terminal profiles created successfully');
     } catch (error) {
-      console.error('❌ [TerminalProfileService] Failed to create default profile:', error);
+      console.error('❌ [TerminalProfileService] Failed to create default terminal profiles:', error);
     }
   }
 }

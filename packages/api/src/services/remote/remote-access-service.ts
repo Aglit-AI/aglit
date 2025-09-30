@@ -784,7 +784,7 @@ export class RemoteAccessService extends EventEmitter {
    * Get or generate app-level RSA keypair (one per application)
    */
   private async getOrGenerateAppRSAKeypair(): Promise<RSAKeypairType> {
-    const keyPath = path.join(this.storageManager.userDataPath, 'app-rsa-key.pem');
+    const keyPath = this.storageManager.getFullFilePath(['app-rsa-key.pem'], { ensureParent: true });
 
     // Check if app-level RSA key already exists
     if (fs.existsSync(keyPath)) {
@@ -823,11 +823,8 @@ export class RemoteAccessService extends EventEmitter {
       publicExponent: RSA_PUBLIC_EXPONENT
     });
 
-    // Store app-level private key securely
-    const keyDir = path.dirname(keyPath);
-    if (!fs.existsSync(keyDir)) {
-      fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
-    }
+    // Store app-level private key securely with restricted permissions
+    // Note: Using fs directly here for security-critical file permission control (0o600)
     fs.writeFileSync(keyPath, privateKey, { mode: 0o600 });
 
     const fingerprint = derivePublicKeyFingerprint(publicKey);
@@ -1391,59 +1388,6 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  /**
-   * Migrate old remote-access-{agentId}.json files to new structure
-   * Removes the "remote-access-" prefix and moves files to the remote-access folder
-   * @returns Migration result with counts of renamed and skipped files
-   */
-  async migrateRemoteAccessFiles(): Promise<{ renamed: string[], skipped: string[] }> {
-    const renamed: string[] = [];
-    const skipped: string[] = [];
-
-    try {
-      console.log('🔄 [RemoteAccess] Starting migration of remote-access files...');
-
-      // Check for old format files in the user data directory
-      const userDataPath = this.storageManager.userDataPath;
-      const files = await fs.promises.readdir(userDataPath);
-
-      const remoteAccessFiles = files.filter(file =>
-        file.startsWith('remote-access-') && file.endsWith('.json')
-      );
-
-      console.log(`📋 [RemoteAccess] Found ${remoteAccessFiles.length} files to migrate`);
-
-      for (const oldFilename of remoteAccessFiles) {
-        try {
-          // Extract agent ID from filename (remove "remote-access-" prefix and ".json" suffix)
-          const agentId = oldFilename.replace('remote-access-', '').replace('.json', '');
-
-          // Read the old file
-          const oldFilePath = path.join(userDataPath, oldFilename);
-          const content = await fs.promises.readFile(oldFilePath, 'utf8');
-          const config = JSON.parse(content);
-
-          // Save to new location using StorageManager
-          await this.saveAgentConfig(agentId, config);
-
-          // Delete the old file
-          await fs.promises.unlink(oldFilePath);
-
-          renamed.push(`${oldFilename} → remote-access/${agentId}.json`);
-          console.log(`✅ [RemoteAccess] Migrated: ${oldFilename} → remote-access/${agentId}.json`);
-        } catch (error) {
-          console.error(`❌ [RemoteAccess] Failed to migrate ${oldFilename}:`, error);
-          skipped.push(oldFilename);
-        }
-      }
-
-      console.log(`🔄 [RemoteAccess] Migration complete. Renamed: ${renamed.length}, Skipped: ${skipped.length}`);
-      return { renamed, skipped };
-    } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to migrate remote-access files:`, error);
-      return { renamed, skipped };
-    }
-  }
 
   /**
    * Clean up orphaned remote access mappings for deleted agents

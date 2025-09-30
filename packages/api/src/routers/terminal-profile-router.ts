@@ -1,12 +1,14 @@
 import { Request, Response } from 'express';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import * as fs from 'fs';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { container } from 'tsyringe';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalProfileService, TerminalSecuritySettings } from '../services/profile/terminal-profile-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const execAsync = promisify(exec);
 
@@ -33,16 +35,13 @@ async function openTerminalWindow(
     const cdCommand = `cd "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
 
-    // Create temp directory for script files in ~/.aglit-ai/temp
-    const tempDir = path.join(homeDir, '.aglit-ai', 'temp');
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
+    // Get temp directory using StorageManager
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
+    const scriptPath = storageManager.getFullFilePath(['temp', scriptId], { ensureParent: true });
 
     // Write command to temp script file
-    const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
-    const scriptPath = path.join(tempDir, scriptId);
-    fs.writeFileSync(scriptPath, `#!/bin/bash\n${fullCommand}\n`, { mode: 0o755 });
+    await fs.writeFile(scriptPath, `#!/bin/bash\n${fullCommand}\n`, { mode: 0o755 });
 
     // osascript just runs the script file - ZERO ESCAPING NEEDED
     const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
@@ -56,9 +55,9 @@ async function openTerminalWindow(
       }
 
       // Cleanup temp script after 5 seconds
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
-          fs.unlinkSync(scriptPath);
+          await fs.unlink(scriptPath);
         } catch (cleanupError) {
           // Ignore cleanup errors
         }

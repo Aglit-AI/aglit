@@ -1,5 +1,4 @@
 import { ChildProcess, exec } from 'child_process';
-import * as fsSynx from 'fs';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -76,6 +75,11 @@ export class TerminalService {
     'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
   ];
 
+  private getSessionStorageBase(agentId: string | undefined, sessionId: string): string {
+    const resolvedAgentId = agentId || 'default';
+    return `agents/${resolvedAgentId}/sessions/${sessionId}/terminal`;
+  }
+
   constructor(@inject('StorageManager') storageManager: FileStorageManager) {
     this.storageManager = storageManager;
     console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
@@ -92,11 +96,10 @@ export class TerminalService {
    * Create session-isolated sandbox directory with whitelisted commands
    */
   private async createSessionSandbox(sessionId: string, allowedCommands?: string[]): Promise<string> {
-    const sandboxDir = `/tmp/llm-sandbox-${sessionId}`;
+    const sandboxDir = this.storageManager.getFullFilePath(['tmp', `llm-sandbox-${sessionId}`], { ensureDirectory: true });
 
     try {
-      // Create sandbox directory with owner-only permissions
-      await fs.mkdir(sandboxDir, { mode: 0o700 });
+      // Directory already created by getFullFilePath with ensureDirectory: true
 
       // Use provided commands or default safe commands
       const commands = allowedCommands?.includes('*')
@@ -230,7 +233,7 @@ export class TerminalService {
     try {
       // Get or create session sandbox
       let sandboxDir = this.sessionSandboxes.get(sessionId);
-      if (!sandboxDir || !fsSynx.existsSync(sandboxDir)) {
+      if (!sandboxDir) {
         sandboxDir = await this.createSessionSandbox(sessionId, options.allowedCommands);
       }
 
@@ -288,17 +291,6 @@ export class TerminalService {
         workingDirectory: options.workingDirectory || process.cwd()
       };
     }
-  }
-
-  /**
-   * Get session folder path using StorageManager
-   */
-  public getSessionFolderPath(sessionId: string, agentId?: string): string {
-    const userData = this.storageManager.userDataPath;
-    const baseDir = agentId
-      ? path.join(userData, 'terminal-sessions', agentId, sessionId)
-      : path.join(userData, 'terminal-sessions', 'default', sessionId);
-    return baseDir;
   }
 
   /**
@@ -363,8 +355,6 @@ export class TerminalService {
     } = options;
 
     // Prepare session profile directory
-    const sessionProfilePath = await this.prepareSessionProfile(sessionId, executionMode, agentId);
-
     try {
       const shell = this.getDefaultShell();
       const mergedEnv: Record<string, string> = {};
@@ -397,12 +387,8 @@ export class TerminalService {
       // Store session
       this.sessions.set(sessionId, session);
 
-      // Create session folder
-      const sessionPath = this.getSessionFolderPath(sessionId, agentId);
-      await fs.mkdir(sessionPath, { recursive: true });
-
-      // Save initial session metadata
-      await this.saveSessionMetadata(session, sessionPath);
+      // Persist initial session metadata via StorageManager
+      await this.saveSessionMetadata(session);
 
       // Open visible terminal window if not headless
       if (!headless) {
@@ -504,10 +490,11 @@ export class TerminalService {
       }
 
       // Save command to session folder
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-      await this.saveCommandExecution(session, sessionPath, commandEntry);
+      await this.saveCommandExecution(session, commandEntry);
 
       console.log(`✅ [TerminalService] Command completed successfully in ${duration}ms`);
+
+      const storageNamespace = this.getSessionStorageBase(session.agentId, session.sessionId);
 
       return {
         sessionId,
@@ -518,7 +505,7 @@ export class TerminalService {
         exitCode: execResult.exitCode,
         workingDirectory: session.workingDirectory,
         duration,
-        sessionPath
+        sessionPath: storageNamespace
       };
 
     } catch (error) {
@@ -542,9 +529,10 @@ export class TerminalService {
         session.lastActivity = new Date();
 
         // Save error to session folder
-        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-        await this.saveCommandExecution(session, sessionPath, commandEntry);
+        await this.saveCommandExecution(session, commandEntry);
       }
+
+      const fallbackNamespace = this.getSessionStorageBase(session?.agentId, session?.sessionId ?? sessionId);
 
       return {
         sessionId,
@@ -554,7 +542,8 @@ export class TerminalService {
         error: error instanceof Error ? error.message : String(error),
         exitCode: (error as any).code || 1,
         workingDirectory: session?.workingDirectory || process.cwd(),
-        duration
+        duration,
+        sessionPath: fallbackNamespace
       };
     }
   }
@@ -767,22 +756,9 @@ export class TerminalService {
   }
 
   /**
-   * Prepare session profile directory
-   */
-  private async prepareSessionProfile(sessionId: string, executionMode: string, agentId?: string): Promise<string> {
-    const baseDir = agentId
-      ? path.join(os.tmpdir(), 'terminal-sessions', agentId, sessionId)
-      : path.join(os.tmpdir(), 'terminal-sessions', 'default', sessionId);
-
-    const sessionProfilePath = path.join(baseDir, `${executionMode}-profile`);
-    await fs.mkdir(sessionProfilePath, { recursive: true });
-    return sessionProfilePath;
-  }
-
-  /**
    * Save session metadata
    */
-  private async saveSessionMetadata(session: TerminalSession, sessionPath: string): Promise<void> {
+  private async saveSessionMetadata(session: TerminalSession): Promise<void> {
     try {
       const metadata = {
         sessionId: session.sessionId,
@@ -791,14 +767,13 @@ export class TerminalService {
         shell: session.shell,
         createdAt: session.createdAt.toISOString(),
         lastActivity: session.lastActivity.toISOString(),
-        isActive: session.isActive
+        isActive: session.isActive,
+        executionMode: session.executionMode,
+        headless: session.headless
       };
 
-      await fs.writeFile(
-        path.join(sessionPath, 'session-metadata.json'),
-        JSON.stringify(metadata, null, 2),
-        'utf-8'
-      );
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      await this.storageManager.put(baseKey, 'metadata', metadata);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to save session metadata:`, error);
     }
@@ -807,33 +782,19 @@ export class TerminalService {
   /**
    * Save command execution details
    */
-  private async saveCommandExecution(session: TerminalSession, sessionPath: string, commandEntry: CommandHistoryEntry): Promise<void> {
+  private async saveCommandExecution(session: TerminalSession, commandEntry: CommandHistoryEntry): Promise<void> {
     try {
-      // Create commands directory if it doesn't exist
-      const commandsPath = path.join(sessionPath, 'commands');
-      await fs.mkdir(commandsPath, { recursive: true });
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
 
-      // Save individual command file
-      const commandFileName = `${commandEntry.id}.json`;
-      const commandFilePath = path.join(commandsPath, commandFileName);
+      await this.storageManager.put(`${baseKey}/commands`, commandEntry.id, {
+        ...commandEntry,
+        savedAt: new Date().toISOString()
+      });
 
-      await fs.writeFile(
-        commandFilePath,
-        JSON.stringify(commandEntry, null, 2),
-        'utf-8'
-      );
-
-      // Update command history file
-      const historyFilePath = path.join(sessionPath, 'command-history.json');
-      await fs.writeFile(
-        historyFilePath,
-        JSON.stringify(session.commandHistory, null, 2),
-        'utf-8'
-      );
+      await this.storageManager.put(baseKey, 'commandHistory', session.commandHistory);
 
       // Generate analysis guide if it doesn't exist
-      await this.generateClaudeAnalysisGuide(sessionPath);
-
+      await this.generateClaudeAnalysisGuide(session);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to save command execution:`, error);
     }
@@ -842,79 +803,55 @@ export class TerminalService {
   /**
    * Generate Claude analysis guide
    */
-  private async generateClaudeAnalysisGuide(sessionPath: string): Promise<void> {
-    const claudeMdPath = path.join(sessionPath, 'claude.md');
+  private async generateClaudeAnalysisGuide(session: TerminalSession): Promise<void> {
+    try {
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const existingGuide = await this.storageManager.get<string>(baseKey, 'analysisGuide');
+      if (existingGuide) {
+        return;
+      }
 
-    // Only generate if it doesn't exist (first command in session)
-    if (fsSynx.existsSync(claudeMdPath)) {
-      return;
+      const namespace = `agents/${session.agentId || 'default'}/sessions/${session.sessionId}/terminal`;
+      const guideLines = [
+        '# Terminal Session Analysis Guide',
+        '',
+        'All terminal session artifacts are stored via StorageManager under the namespace:',
+        '',
+        `- \`${namespace}\``,
+        '',
+        '## Data Collections',
+        '',
+        `- **metadata**: Session metadata snapshot (\`${baseKey}/metadata\`)`,
+        `- **commandHistory**: Chronological list of commands (key \`commandHistory\` in \`${baseKey}.json\`)`,
+        `- **commands**: Individual command executions (\`${baseKey}/commands\`)`,
+        `- **terminalBuffer**: Interactive terminal inputs/outputs (\`${baseKey}/terminalBuffer\`)`,
+        `- **logs**: Continuous terminal log entries (\`${baseKey}/logs\`)`,
+        `- **snapshots**: Saved session snapshots (\`${baseKey}/snapshots\`)`,
+        '',
+        '## Recommended Workflow',
+        '',
+        `1. Use \`storageManager.list('${baseKey}/commands')\` to view command IDs`,
+        `2. Fetch individual command details with \`storageManager.get('${baseKey}/commands', '<commandId>')\``,
+        `3. Inspect the full command timeline via \`storageManager.get('${baseKey}', 'commandHistory')\``,
+        `4. Review session state changes in \`storageManager.get('${baseKey}', 'metadata')\``,
+        `5. Retrieve terminal buffer interactions with \`storageManager.list('${baseKey}/terminalBuffer')\``,
+        '',
+        '## Analysis Tips',
+        '',
+        '- Filter command history for failures or long durations',
+        '- Correlate terminal buffer entries with command executions',
+        '- Inspect logs to understand sequential terminal activity',
+        '- Compare snapshots to track changes over time',
+        '',
+        'This guide is stored with the session for reuse by future tools.'
+      ];
+
+      const guide = guideLines.join('\n');
+
+      await this.storageManager.put(baseKey, 'analysisGuide', guide);
+    } catch (error) {
+      console.warn(`⚠️ [TerminalService] Failed to generate analysis guide:`, error);
     }
-
-    const guide = `# Terminal Session Analysis Guide
-
-## Overview
-This folder contains a complete capture of terminal session activity including all command executions, outputs, and metadata.
-
-## Folder Structure
-
-### commands/
-Each file represents a command execution with unique ID:
-- \`cmd_*.json\` - Individual command execution details including output, errors, and timing
-
-### session-metadata.json
-Session information including agent ID, working directory, shell type, and session timing.
-
-### command-history.json
-Complete chronological list of all commands executed in this session.
-
-## Analysis Priorities
-
-### 1. Command Flow Analysis
-- Check \`command-history.json\` for execution timeline
-- Look for patterns in command sequences
-- Identify successful vs failed operations
-
-### 2. Output Investigation
-- Search \`commands/\` folder for specific command outputs
-- Check for error patterns across multiple commands
-- Look for environment setup and configuration commands
-
-### 3. Working Directory Analysis
-- Track directory changes throughout the session
-- Understand project structure and navigation patterns
-- Identify file operations and modifications
-
-### 4. Performance and Debugging
-- Review command execution times and durations
-- Look for failed commands and error messages
-- Check for environment variable usage
-
-## Search Tips
-
-Use Claude Code's search tools to find specific information:
-- \`grep -r "npm install" commands/\` - Find package installations
-- \`grep -r "git" commands/\` - Find git operations
-- \`find . -name "*.json" -exec grep "error" {} +\` - Search for errors
-
-## Common Analysis Tasks
-
-1. **Development Workflow**: Look for build, test, and deployment commands
-2. **Error Investigation**: Check failed commands and their error outputs
-3. **Environment Setup**: Review configuration and installation commands
-4. **File Operations**: Track file creation, modification, and deletion
-5. **Performance Analysis**: Review command execution times and resource usage
-
-## Security Analysis
-
-- **Command Validation**: Review allowed/blocked commands if security options were used
-- **Directory Access**: Check working directory changes and file access patterns
-- **Environment Variables**: Review environment variable usage and exposure
-- **Permission Issues**: Look for permission-related errors and sudo usage
-
-Remember: This data persists until the terminal session is closed. Use it to understand the complete context of the user's terminal activity.
-`;
-
-    await fs.writeFile(claudeMdPath, guide, 'utf-8');
   }
 
   /**
@@ -962,8 +899,7 @@ Remember: This data persists until the terminal session is closed. Use it to und
       session.lastActivity = new Date();
 
       // Save final session state
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-      await this.saveSessionMetadata(session, sessionPath);
+      await this.saveSessionMetadata(session);
 
       this.sessions.delete(sessionId);
 
@@ -1417,13 +1353,12 @@ Remember: This data persists until the terminal session is closed. Use it to und
     session.commandHistory.push(entry);
     session.lastActivity = new Date();
 
-    // Save to file asynchronously
+    // Persist entry asynchronously
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-      await this.saveTerminalBufferEntry(sessionPath, entry);
-      await this.updateTerminalLog(sessionPath, input, output);
+      await this.saveTerminalBufferEntry(session, entry);
+      await this.updateTerminalLog(session, input, output);
     } catch (error) {
-      console.warn(`⚠️ [TerminalService] Failed to save terminal buffer to file:`, error);
+      console.warn(`⚠️ [TerminalService] Failed to persist terminal buffer entry:`, error);
     }
 
     // Keep only last 100 entries in memory to avoid memory issues
@@ -1435,21 +1370,13 @@ Remember: This data persists until the terminal session is closed. Use it to und
   /**
    * Save terminal buffer entry to individual file
    */
-  private async saveTerminalBufferEntry(sessionPath: string, entry: CommandHistoryEntry): Promise<void> {
+  private async saveTerminalBufferEntry(session: TerminalSession, entry: CommandHistoryEntry): Promise<void> {
     try {
-      // Create terminal-buffer directory if it doesn't exist
-      const bufferPath = path.join(sessionPath, 'terminal-buffer');
-      await fs.mkdir(bufferPath, { recursive: true });
-
-      // Save individual buffer entry file
-      const entryFileName = `${entry.id}.json`;
-      const entryFilePath = path.join(bufferPath, entryFileName);
-
-      await fs.writeFile(entryFilePath, JSON.stringify({
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      await this.storageManager.put(`${baseKey}/terminalBuffer`, entry.id, {
         ...entry,
         savedAt: new Date().toISOString()
-      }, null, 2));
-
+      });
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to save terminal buffer entry:`, error);
     }
@@ -1458,26 +1385,29 @@ Remember: This data persists until the terminal session is closed. Use it to und
   /**
    * Update continuous terminal log file (like a real terminal session)
    */
-  private async updateTerminalLog(sessionPath: string, input: string, output: string): Promise<void> {
+  private async updateTerminalLog(session: TerminalSession, input: string, output: string): Promise<void> {
     try {
-      const logFilePath = path.join(sessionPath, 'terminal.log');
       const timestamp = new Date().toISOString();
+      const logEntry = {
+        id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        timestamp,
+        input,
+        output
+      };
 
-      // Create log entry that looks like real terminal output
-      let logEntry = '';
-      if (input) {
-        logEntry += `[${timestamp}] INPUT: ${input}\n`;
-      }
-      if (output) {
-        logEntry += `[${timestamp}] OUTPUT:\n${output}\n`;
-      }
-      logEntry += '\n';
-
-      // Append to log file
-      await fs.appendFile(logFilePath, logEntry);
-
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      await this.storageManager.put(`${baseKey}/logs`, logEntry.id, logEntry);
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to update terminal log:`, error);
     }
+  }
+
+  async saveTerminalSnapshot(
+    session: TerminalSession,
+    snapshotId: string,
+    snapshot: Record<string, any>
+  ): Promise<void> {
+    const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+    await this.storageManager.put(`${baseKey}/snapshots`, snapshotId, snapshot);
   }
 }

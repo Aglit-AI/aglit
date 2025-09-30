@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import * as fs from 'fs';
+import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -237,15 +237,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Read existing config if it exists
       try {
-        if (fs.existsSync(claudeConfigPath)) {
-          const configContent = fs.readFileSync(claudeConfigPath, 'utf8');
-          config = JSON.parse(configContent);
-          if (!config.mcpServers) {
-            config.mcpServers = {};
-          }
+        const configContent = await fs.readFile(claudeConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+        if (!config.mcpServers) {
+          config.mcpServers = {};
         }
       } catch (readError) {
-        console.warn('Failed to read existing Claude config, creating new:', readError);
+        // File doesn't exist or is invalid, use default
         config = { mcpServers: {} };
       }
 
@@ -304,14 +302,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         }
       };
 
-      // Ensure the directory exists
+      // Ensure the directory exists and write config
       const configDir = path.dirname(claudeConfigPath);
-      if (!fs.existsSync(configDir)) {
-        fs.mkdirSync(configDir, { recursive: true });
-      }
-
-      // Write the updated config
-      fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(claudeConfigPath, JSON.stringify(config, null, 2));
 
       let restartResult: any = null;
       const versionInfo = version ? ` (version: ${version})` : ' (latest version)';
@@ -384,13 +378,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Read existing config if it exists
       try {
-        if (fs.existsSync(claudeConfigPath)) {
-          const configContent = fs.readFileSync(claudeConfigPath, 'utf8');
-          config = JSON.parse(configContent);
-          configExists = true;
-          if (!config.mcpServers) {
-            config.mcpServers = {};
-          }
+        const configContent = await fs.readFile(claudeConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+        configExists = true;
+        if (!config.mcpServers) {
+          config.mcpServers = {};
         }
       } catch (readError) {
         return res.status(400).json({
@@ -423,10 +415,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Write the updated config
       try {
         const configDir = path.dirname(claudeConfigPath);
-        if (!fs.existsSync(configDir)) {
-          fs.mkdirSync(configDir, { recursive: true });
-        }
-        fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2));
+        await fs.mkdir(configDir, { recursive: true });
+        await fs.writeFile(claudeConfigPath, JSON.stringify(config, null, 2));
       } catch (writeError) {
         return res.status(500).json({
           success: false,
@@ -492,8 +482,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       const claudeConfigPath = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
 
-      // Check if Claude Desktop config exists
-      if (!fs.existsSync(claudeConfigPath)) {
+      // Try to read Claude Desktop config
+      let config: any = {};
+      try {
+        const configContent = await fs.readFile(claudeConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+      } catch (readError) {
+        // File doesn't exist or is invalid
         return res.json({
           success: true,
           configured: false,
@@ -502,12 +497,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         });
       }
 
-      // Read existing config
-      let config: any = {};
-      try {
-        const configContent = fs.readFileSync(claudeConfigPath, 'utf8');
-        config = JSON.parse(configContent);
-      } catch (readError) {
+      // Config was successfully read above
+      if (!config.mcpServers) {
         return res.json({
           success: true,
           configured: false,
@@ -978,6 +969,91 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
   };
 
 
+  // Execute one-shot command handler
+  const executeOneShotHandler = async (req: Request, res: Response) => {
+    try {
+      const { agentId } = req.params;
+      const { provider, query } = req.body;
+
+      if (!provider || !query) {
+        return res.status(400).json({
+          success: false,
+          error: 'Provider and query are required'
+        });
+      }
+
+      console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
+
+      const { spawn } = require('child_process');
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const cliPath = PathManager.getAglitCliPath();
+      const appPath = PathManager.getAppInstallationPath();
+
+      // Execute aglit CLI with one-shot flag
+      const args = [
+        cliPath,
+        '-p', provider,
+        '-a', agentId,
+        '--one-shot', query
+      ];
+
+      console.log('🔧 [AgentRouter] Executing command:', nodeExecutable, args.join(' '));
+
+      let output = '';
+      let errorOutput = '';
+
+      const childProcess = spawn(nodeExecutable, args, {
+        cwd: appPath,
+        env: { ...process.env }
+      });
+
+      childProcess.stdout.on('data', (data: Buffer) => {
+        const chunk = data.toString();
+        output += chunk;
+        console.log('[OneShot]', chunk);
+      });
+
+      childProcess.stderr.on('data', (data: Buffer) => {
+        const chunk = data.toString();
+        errorOutput += chunk;
+        console.error('[OneShot Error]', chunk);
+      });
+
+      childProcess.on('close', (code: number) => {
+        console.log(`✅ [AgentRouter] One-shot completed with code ${code}`);
+
+        if (code === 0) {
+          res.json({
+            success: true,
+            output: output || 'Command executed successfully'
+          });
+        } else {
+          res.json({
+            success: false,
+            error: `Command failed with code ${code}`,
+            output: errorOutput || output
+          });
+        }
+      });
+
+      childProcess.on('error', (error: Error) => {
+        console.error('❌ [AgentRouter] One-shot execution failed:', error);
+        res.json({
+          success: false,
+          error: error.message,
+          output: errorOutput || output
+        });
+      });
+
+    } catch (error) {
+      console.error('❌ [AgentRouter] One-shot handler error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  };
+
   // No dynamic agent management needed
 
   // Register all routes
@@ -1021,6 +1097,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       path: '/:agentId/latest/tools/execute',
       method: 'POST',
       handler: executeLatestToolHandler
+    },
+    {
+      path: '/:agentId/execute-one-shot',
+      method: 'POST',
+      handler: executeOneShotHandler
     },
     {
       path: '/:agentId/configure-claude',
