@@ -253,18 +253,23 @@ export function ApiKeyGenerator({
                   </div>
 
                   <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                    <label className="block text-sm font-medium text-gray-700 dark:text-slate-200 mb-2">
                       Name
                     </label>
-                    <div className="text-sm text-gray-900 dark:text-slate-100">{generatedKey.name}</div>
+                    <input
+                      type="text"
+                      value={generatedKey.name}
+                      readOnly
+                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg bg-gray-50 dark:bg-slate-800/60 text-gray-900 dark:text-slate-100"
+                    />
                   </div>
 
                   <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                    <label className="block text-sm font-medium text-gray-700 dark:text-slate-200 mb-2">
                       API Key
                     </label>
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 px-3 py-2 text-sm font-mono bg-gray-100 dark:bg-slate-800/60 border border-gray-300 rounded-lg text-gray-800 truncate min-w-0">
+                      <code className="flex-1 px-3 py-2 text-sm font-mono bg-gray-100 dark:bg-slate-800/60 border border-gray-300 dark:border-slate-700 rounded-lg text-gray-800 dark:text-slate-100 truncate min-w-0">
                         {generatedKey.key}
                       </code>
                       <button
