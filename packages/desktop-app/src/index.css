@@ -129,19 +129,19 @@ html {
   color-scheme: light dark;
 }
 
-/* Tech-forward color system matching homepage with deep slate/blue tones */
+/* Tech-forward color system with deep charcoal base and electric blue accents */
 :root {
-  --bg1: #0f172a; /* slate-950 */
-  --bg2: #1e293b; /* slate-800 */
-  --wave1: #111827; /* slate-900 */
-  --wave2: #2563eb; /* blue-600 */
-  --wave3: #0f172a; /* slate-950 */
+  --bg1: #05070b; /* deep charcoal */
+  --bg2: #0f172a; /* ink blue */
+  --wave1: #111827; /* slate */
+  --wave2: #1d4ed8; /* accent blue */
+  --wave3: #0b1222; /* midnight blue */
   --accent-electric: #2563eb;
   --accent-electric-soft: rgba(37, 99, 235, 0.12);
   --accent-electric-glow: rgba(56, 189, 248, 0.16);
-  --sidebar-gradient-start: #0f172a;
-  --sidebar-gradient-mid: #1e293b;
-  --sidebar-gradient-end: #0f172a;
+  --sidebar-gradient-start: #0b172a;
+  --sidebar-gradient-mid: #101f38;
+  --sidebar-gradient-end: #0a1629;
   --sidebar-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
   --tab-strip-bg: #ffffff;
   --tab-strip-border: rgba(148, 163, 184, 0.25);
@@ -195,15 +195,7 @@ body {
 }
 
 /* Ensure all text elements inherit proper colors */
-p,
-span,
-div,
-label,
-button,
-input,
-textarea,
-select,
-option {
+p, span, div, label, button, input, textarea, select, option {
   color: inherit;
 }
 
@@ -212,9 +204,7 @@ button {
   color: inherit;
 }
 
-input,
-textarea,
-select {
+input, textarea, select {
   color: inherit;
 }
 
@@ -254,52 +244,18 @@ h4,
 h5,
 h6 {
   font-family: 'Sora', 'Manrope', sans-serif;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-
-h1 {
-  font-weight: 800;
-  letter-spacing: -0.04em;
-}
-
-h2 {
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 /* Startup-style animations */
 @keyframes float {
   0%,
   100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(-20px, -30px) scale(1.05);
-  }
-  66% {
-    transform: translate(20px, 15px) scale(0.98);
-  }
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: -1000px 0;
-  }
-  100% {
-    background-position: 1000px 0;
-  }
-}
-
-@keyframes glow-pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-    filter: blur(40px);
+    transform: translateY(0px);
   }
   50% {
-    opacity: 0.8;
-    filter: blur(60px);
+    transform: translateY(-10px);
   }
 }
 
@@ -439,78 +395,27 @@ h2 {
   );
 }
 
-/* Epic dark background with dramatic animated orbs */
+/* High-contrast app background with subtle blue undertones */
 .app-background {
-  background: radial-gradient(ellipse at top, #f8fafc 0%, #e2e8f0 50%, #cbd5e1 100%);
-  position: relative;
-  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    var(--sidebar-gradient-start) 0%,
+    var(--sidebar-gradient-mid) 50%,
+    var(--sidebar-gradient-end) 100%
+  );
 }
 
 .app-background.dark {
-  background: radial-gradient(ellipse at top, #1e293b 0%, #0f172a 40%, #020617 100%);
-  position: relative;
-  overflow: hidden;
+  background: linear-gradient(135deg, var(--sidebar-gradient-start) 0%, #0e1b33 55%, #081223 100%);
 }
 
-/* Large animated orbs with dramatic glow (only in dark mode) */
-.app-background.dark::before {
-  content: '';
-  position: fixed;
-  top: -10%;
-  left: -5%;
-  width: 800px;
-  height: 800px;
-  background: radial-gradient(
-    circle,
-    rgba(37, 99, 235, 0.4) 0%,
-    rgba(37, 99, 235, 0.2) 30%,
-    rgba(56, 189, 248, 0.15) 50%,
-    transparent 70%
-  );
-  border-radius: 50%;
-  filter: blur(60px);
-  animation: float 18s ease-in-out infinite;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.app-background.dark::after {
-  content: '';
-  position: fixed;
-  bottom: -15%;
-  right: -10%;
-  width: 1000px;
-  height: 1000px;
-  background: radial-gradient(
-    circle,
-    rgba(56, 189, 248, 0.35) 0%,
-    rgba(14, 165, 233, 0.2) 30%,
-    rgba(37, 99, 235, 0.15) 50%,
-    transparent 70%
-  );
-  border-radius: 50%;
-  filter: blur(80px);
-  animation: float 22s ease-in-out infinite reverse;
-  animation-delay: 1s;
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Sidebar selected item - vibrant gradient with glow */
+/* Sidebar selected item - lighter gradient */
 .sidebar-selected {
-  background: linear-gradient(90deg, #2563eb 0%, #3b82f6 50%, #60a5fa 100%);
-  box-shadow:
-    0 0 20px rgba(37, 99, 235, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  position: relative;
+  background: linear-gradient(90deg, #1d4ed8 0%, /* blue-600 */ #38bdf8 100% /* sky-400 */);
 }
 
 .sidebar-selected.dark {
-  background: linear-gradient(90deg, #2563eb 0%, #3b82f6 50%, #60a5fa 100%);
-  box-shadow:
-    0 0 30px rgba(37, 99, 235, 0.4),
-    0 0 60px rgba(56, 189, 248, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  background: linear-gradient(90deg, #2563eb 0%, /* blue-600 */ #60a5fa 100% /* blue-400 */);
 }
 
 /* Sidebar selected text color for tabs */
@@ -531,29 +436,12 @@ h2 {
 .sidebar-surface {
   background: linear-gradient(
     180deg,
-    rgba(15, 23, 42, 0.98) 0%,
-    rgba(30, 41, 59, 0.95) 50%,
-    rgba(15, 23, 42, 0.98) 100%
+    var(--sidebar-gradient-start) 0%,
+    var(--sidebar-gradient-mid) 55%,
+    var(--sidebar-gradient-end) 100%
   );
-  backdrop-filter: blur(40px) saturate(180%);
-  box-shadow:
-    0 0 60px rgba(37, 99, 235, 0.15),
-    0 0 120px rgba(56, 189, 248, 0.1),
-    0 8px 32px rgba(0, 0, 0, 0.3),
-    inset 0 0 0 1px rgba(148, 163, 184, 0.1);
-  border-right: 1px solid rgba(56, 189, 248, 0.2);
-  position: relative;
-}
-
-.sidebar-surface::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 200px;
-  background: radial-gradient(ellipse at top, rgba(37, 99, 235, 0.15) 0%, transparent 70%);
-  pointer-events: none;
+  backdrop-filter: blur(24px);
+  box-shadow: var(--sidebar-shadow);
 }
 
 .tab-strip {
