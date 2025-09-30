@@ -82,7 +82,7 @@ export function HomePage() {
 
             {/* Massive Headline with 3D effect */}
             <div className="space-y-4 perspective-1000">
-              <h1 className="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-[0.8] tracking-tighter space-y-0">
+              <h1 className="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-[0.95] tracking-tighter space-y-0">
                 <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>

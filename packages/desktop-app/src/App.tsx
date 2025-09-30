@@ -211,7 +211,7 @@ export default function App() {
         className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-48'} p-4 pl-0 h-full transition-all duration-300`}
       >
         {/* Content card container */}
-        <div className="h-full flex flex-col bg-neutral-50/95 dark:bg-[#101f38]/90 rounded-xl shadow-xl relative overflow-hidden backdrop-blur-lg">
+        <div className="h-full flex flex-col bg-white/95 dark:bg-slate-900/90 rounded-xl shadow-[0_0_60px_rgba(15,23,42,0.4)] dark:shadow-[0_0_80px_rgba(37,99,235,0.15)] relative overflow-hidden backdrop-blur-xl border border-slate-200/50 dark:border-blue-500/10">
           {/* macOS traffic light safe area with hover zone */}
           <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>
