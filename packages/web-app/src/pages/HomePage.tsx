@@ -1,359 +1,380 @@
 import {
   ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  ShieldCheck,
   Sparkles,
-  Users,
+  X,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
-import { useCallback } from 'react';
-
-import { DownloadSection } from '../components/DownloadSection';
-
-const navLinks = [
-  { label: 'Product', target: 'product' },
-  { label: 'Use cases', target: 'use-cases' },
-  { label: 'Security', target: 'security' },
-  { label: 'About', target: 'about' },
-];
-
-interface Metric {
-  value: string;
-  label: string;
-}
-
-const heroMetrics: Metric[] = [
-  { value: '12k+', label: 'secured agent runs / day' },
-  { value: '48 hrs', label: 'avg. pilot launch time' },
-  { value: '4.9 / 5', label: 'customer rollout score' },
-];
-
-interface FeatureCard {
-  icon: LucideIcon;
-  title: string;
-  description: string;
-}
-
-const featureCards: FeatureCard[] = [
-  {
-    icon: ShieldCheck,
-    title: 'Controls that travel with agents',
-    description:
-      'Enforce identity, permissions, and audit trails across desktop, browser, and API automations with one policy layer.',
-  },
-  {
-    icon: Users,
-    title: 'Designed with operators and IT',
-    description:
-      'Give every stakeholder a shared view of playbooks, run history, and approvals so collaboration stays tight.',
-  },
-  {
-    icon: Sparkles,
-    title: 'Practical from day one',
-    description:
-      'Start with curated playbooks, connect your systems, and iterate quickly with analytics that surface drift.',
-  },
-];
-
-const assurancePoints = [
-  'Self-healing playbooks with built-in runbooks and change tracking.',
-  'Session isolation keeps credentials and data scoped to each agent task.',
-  'Human-in-the-loop steps and approvals where compliance requires it.',
-];
-
-const useCaseHighlights = [
-  {
-    heading: 'Finance & Ops',
-    body: 'Auto-reconcile ledgers, sync billing systems, and prep close reviews with point-in-time visibility.',
-  },
-  {
-    heading: 'Customer teams',
-    body: 'Resolve issues end-to-end by blending browser actions, desktop tooling, and knowledge-base updates.',
-  },
-  {
-    heading: 'Security & IT',
-    body: 'Provision sandboxes, rotate secrets, and monitor agent behaviour with guardrails that pass audits.',
-  },
-];
+import { useCallback, useState } from 'react';
 
 export function HomePage() {
-  const handleAnchorClick = useCallback((target: string) => {
-    const el = document.getElementById(target);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, []);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
 
-  const handleLearnMore = useCallback(() => {
-    window.open('https://docs.aglit.ai', '_blank');
+  const handleDownload = useCallback(() => {
+    // Add download logic here
+    window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
   }, []);
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-white text-neutral-900">
-      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-4 sm:px-10">
-          <button
-            type="button"
-            onClick={() => handleAnchorClick('home')}
-            className="flex items-center gap-3"
-          >
-            <img src="./logo.png" alt="Aglit AI logo" className="h-8 w-8 object-contain" />
-            <span className="text-sm font-semibold uppercase tracking-[0.32em] text-neutral-800">Aglit</span>
-          </button>
+    <div className="relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
+      {/* Epic animated mesh background */}
+      <div className="absolute inset-0 overflow-hidden">
+        {/* Large animated orbs */}
+        <div className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 rounded-full blur-[150px] animate-pulse"></div>
+        <div className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 rounded-full blur-[150px] animate-pulse" style={{ animationDelay: '1s' }}></div>
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 rounded-full blur-[180px] animate-pulse" style={{ animationDelay: '2s' }}></div>
 
-          <nav className="hidden items-center gap-8 text-sm font-medium text-neutral-600 md:flex">
-            {navLinks.map(link => (
-              <button
-                key={link.target}
-                type="button"
-                onClick={() => handleAnchorClick(link.target)}
-                className="transition-colors hover:text-neutral-900"
-              >
-                {link.label}
-              </button>
-            ))}
-          </nav>
+        {/* Additional accent orbs */}
+        <div className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 rounded-full blur-[120px] animate-pulse" style={{ animationDelay: '1.5s' }}></div>
+        <div className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 rounded-full blur-[140px] animate-pulse" style={{ animationDelay: '2.5s' }}></div>
+      </div>
 
-          <button
-            type="button"
-            onClick={() => handleAnchorClick('download')}
-            className="hidden rounded-full border border-neutral-200 px-4 py-2 text-sm font-semibold text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-900 sm:block"
-          >
-            Download
-          </button>
-        </div>
-      </header>
+      {/* Animated grid overlay */}
+      <div className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse" style={{ animationDuration: '4s' }}></div>
 
-      <main id="home" className="flex-1">
-        <section className="relative overflow-hidden pb-16 pt-20 sm:pb-24 sm:pt-28">
-          <div className="absolute inset-x-0 top-0 -z-10 h-full bg-gradient-to-b from-sky-50 via-white to-white" aria-hidden />
-          <div className="mx-auto grid w-full max-w-6xl gap-12 px-6 sm:px-10 lg:grid-cols-[1.05fr_0.95fr]">
-            <div className="space-y-8">
-              <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.34em] text-sky-600">
-                Enterprise agents without the guesswork
+      {/* Floating particles with varied sizes */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        {[...Array(40)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute rounded-full"
+            style={{
+              width: `${2 + Math.random() * 4}px`,
+              height: `${2 + Math.random() * 4}px`,
+              background: i % 3 === 0 ? 'rgba(56, 189, 248, 0.4)' : i % 3 === 1 ? 'rgba(37, 99, 235, 0.4)' : 'rgba(147, 197, 253, 0.3)',
+              left: `${Math.random() * 100}%`,
+              top: `${Math.random() * 100}%`,
+              animation: `float ${5 + Math.random() * 10}s ease-in-out infinite`,
+              animationDelay: `${Math.random() * 5}s`,
+              boxShadow: '0 0 10px currentColor'
+            }}
+          />
+        ))}
+      </div>
+
+      {/* Animated light rays */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-30">
+        {[...Array(5)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute h-[200vh] w-1 bg-gradient-to-b from-transparent via-blue-400/50 to-transparent"
+            style={{
+              left: `${20 + i * 20}%`,
+              animation: `float ${10 + i * 2}s ease-in-out infinite`,
+              animationDelay: `${i * 0.5}s`,
+              transform: 'rotate(15deg)',
+              filter: 'blur(2px)'
+            }}
+          />
+        ))}
+      </div>
+
+      <main id="home" className="relative z-10 flex-1 flex items-center justify-center px-6 py-4">
+        <div className="w-full max-w-7xl">
+          <div className="text-center space-y-6 animate-fade-in-up">
+            {/* Epic Badge */}
+            <div className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
+              <img src="/logo.png" alt="Aglit AI" className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
+              <span className="text-sm font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
+                Aglit AI
               </span>
-              <h1 className="text-3xl font-semibold leading-tight text-neutral-900 sm:text-4xl lg:text-[2.75rem] lg:leading-[1.1]">
-                Launch copilots you can trust, across every high-stakes workflow.
-              </h1>
-              <p className="max-w-xl text-base text-neutral-600 sm:text-lg">
-                Aglit aligns operators, IT, and security around one automation stack. Ship AI-powered assistants in days, keep humans in the loop, and satisfy your compliance partners from the start.
-              </p>
-
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-                <button
-                  type="button"
-                  onClick={() => handleAnchorClick('download')}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-600"
-                >
-                  Get the desktop app
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLearnMore}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-5 py-3 text-sm font-medium text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:text-neutral-900"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  See documentation
-                </button>
-              </div>
+              <Sparkles className="h-5 w-5 text-cyan-300 group-hover:rotate-[360deg] group-hover:scale-125 transition-all duration-700" />
             </div>
 
-            <div className="rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_32px_70px_-38px_rgba(15,23,42,0.35)]">
-              <div className="space-y-6">
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-neutral-900">Launch checklist</p>
-                  <p className="text-xs text-neutral-500">Kick off with ready-made playbooks, guided security reviews, and shared runbooks.</p>
-                </div>
-                <ul className="space-y-3 text-sm text-neutral-700">
-                  {assurancePoints.map(point => (
-                    <li key={point} className="flex items-start gap-3">
-                      <span className="mt-1 flex h-5 w-5 items-center justify-center rounded-full bg-sky-500/10 text-sky-600">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      </span>
-                      <span>{point}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {heroMetrics.map(metric => (
-                    <div key={metric.label} className="rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3">
-                      <p className="text-lg font-semibold text-neutral-900 sm:text-xl">{metric.value}</p>
-                      <p className="mt-1 text-[11px] uppercase tracking-[0.28em] text-neutral-400">{metric.label}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="product" className="py-16 sm:py-20">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 sm:px-10">
-            <div className="max-w-2xl space-y-3">
-              <h2 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">Why teams choose Aglit</h2>
-              <p className="text-base text-neutral-600">
-                Ship automations with confidence. Everything from policy controls to replayable telemetry is built in, so you stay compliant while moving fast.
-              </p>
-            </div>
-
-            <div className="grid gap-6 md:grid-cols-3">
-              {featureCards.map(card => {
-                const Icon = card.icon;
-
-                return (
-                  <article
-                    key={card.title}
-                    className="rounded-3xl border border-neutral-200 bg-white p-6 shadow-[0_20px_45px_-32px_rgba(15,23,42,0.35)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_24px_55px_-32px_rgba(15,23,42,0.4)]"
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-neutral-900/90 text-white">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <h3 className="mt-5 text-lg font-semibold text-neutral-900">{card.title}</h3>
-                    <p className="mt-2 text-sm text-neutral-600">{card.description}</p>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        <section id="use-cases" className="py-16 sm:py-20">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 sm:px-10">
-            <div className="grid gap-10 lg:grid-cols-[1.05fr_0.95fr]">
-              <div className="space-y-4">
-                <h2 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">Where Aglit delivers the most impact</h2>
-                <p className="text-sm text-neutral-600 sm:text-base">
-                  Pair agents with the systems and policies your teams already rely on. Each rollout comes with a shared playbook so adoption stays consistent.
-                </p>
-              </div>
-
-              <div className="grid gap-4 text-sm text-neutral-600">
-                {useCaseHighlights.map(highlight => (
-                  <div key={highlight.heading} className="rounded-2xl border border-neutral-200 bg-white px-5 py-4">
-                    <p className="text-sm font-semibold text-neutral-900">{highlight.heading}</p>
-                    <p className="mt-1 text-neutral-600">{highlight.body}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="security" className="py-16 sm:py-20">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 sm:px-10">
-            <div className="rounded-[28px] border border-neutral-200 bg-white p-10 shadow-[0_30px_70px_-45px_rgba(15,23,42,0.3)] sm:p-12">
-              <div className="space-y-6 sm:text-center">
-                <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.32em] text-sky-600">
-                  Security-first launch pack
+            {/* Massive Headline with 3D effect */}
+            <div className="space-y-4 perspective-1000">
+              <h1 className="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-[0.8] tracking-tighter space-y-0">
+                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
+                  Build agents in
                 </span>
-                <h2 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">Ready to orchestrate your hardest workflows?</h2>
-                <p className="mx-auto max-w-2xl text-sm text-neutral-600 sm:text-base">
-                  We partner with your operators, IT, and security teams to connect systems, map guardrails, and ship the first production-ready agents in under 48 hours.
-                </p>
-                <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center sm:gap-4">
-                  <button
-                    type="button"
-                    onClick={() => handleAnchorClick('download')}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-500 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-600"
-                  >
-                    Start a pilot
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLearnMore}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-5 py-3 text-sm font-medium text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-900"
-                  >
-                    Talk to an expert
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+                <span className="block relative animate-fade-in-up my-2" style={{ animationDelay: '0.3s' }}>
+                  {/* Triple layer glow effect */}
+                  <span className="absolute inset-0 blur-[100px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-90 scale-110 animate-pulse"></span>
+                  <span className="absolute inset-0 blur-[60px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-80"></span>
+                  <span className="absolute inset-0 blur-[30px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-70 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
+                  {/* Main text with animated gradient */}
+                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300 inline-block">minutes</span>
+                </span>
+                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
+                  not months
+                </span>
+              </h1>
 
-        <section id="download" className="py-16 sm:py-20">
-          <div className="mx-auto w-full max-w-6xl px-6 sm:px-10">
-            <DownloadSection />
-          </div>
-        </section>
-
-        <section id="about" className="pb-24 pt-16">
-          <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 sm:px-10 lg:grid-cols-[1.05fr_0.95fr]">
-            <div className="space-y-6">
-              <span className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-neutral-600">
-                About Aglit
-              </span>
-              <h2 className="text-2xl font-semibold text-neutral-900 sm:text-3xl">A team that knows enterprise automation</h2>
-              <p className="text-base text-neutral-600">
-                We’ve led automation programs at global companies. Aglit blends that operational experience with modern guardrails so every team can rely on agents without creating risk.
+              <p className="text-lg md:text-xl text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-2 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
+                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold">Production-ready AI agents.</span>
               </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-2xl border border-neutral-200 bg-white p-5">
-                  <p className="text-2xl font-semibold text-neutral-900">48 teammates</p>
-                  <p className="text-sm text-neutral-500">Located in San Francisco, New York, Austin, and London.</p>
-                </div>
-                <div className="rounded-2xl border border-neutral-200 bg-white p-5">
-                  <p className="text-2xl font-semibold text-neutral-900">Backed by</p>
-                  <p className="text-sm text-neutral-500">SignalFire, Sequoia Angels, and operator founders from Atlassian & Datadog.</p>
-                </div>
-              </div>
-            </div>
 
-            <div className="rounded-3xl border border-neutral-200 bg-white p-6 shadow-[0_22px_60px_-40px_rgba(15,23,42,0.3)]">
-              <div className="flex flex-col gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-sky-500/10 text-sky-600">
-                    <Users className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-semibold text-neutral-900">Customer-first roadmap</p>
-                    <p className="text-xs text-neutral-500">Every release ships alongside playbooks and change logs your teams can adopt immediately.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
-                    <ShieldCheck className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-semibold text-neutral-900">Security in the loop</p>
-                    <p className="text-xs text-neutral-500">We iterate directly with your security leads on isolation, approvals, and monitoring.</p>
-                  </div>
+              {/* Epic CTA with explosion effect */}
+              <div className="pt-4 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
+                {/* Explosion rings */}
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping" style={{ animationDuration: '3s' }}></div>
+                  <div className="absolute w-[250px] h-[250px] rounded-full border-2 border-cyan-400/20 animate-ping" style={{ animationDuration: '2.5s', animationDelay: '0.3s' }}></div>
+                  <div className="absolute w-[200px] h-[200px] rounded-full border-2 border-sky-400/20 animate-ping" style={{ animationDuration: '2s', animationDelay: '0.6s' }}></div>
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleLearnMore}
-                  className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-sky-600 transition hover:text-sky-700"
+                  onClick={handleDownload}
+                  className="group relative inline-flex items-center justify-center gap-4 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-10 py-5 text-lg font-black text-white shadow-[0_0_100px_rgba(59,130,246,0.8),0_0_50px_rgba(59,130,246,0.6),0_20px_60px_-15px_rgba(59,130,246,0.8)] hover:shadow-[0_0_160px_rgba(59,130,246,1),0_0_80px_rgba(56,189,248,1),0_30px_90px_-20px_rgba(59,130,246,1)] hover:scale-125 transition-all duration-700 shine-button overflow-hidden border-2 border-cyan-400/60 hover:border-cyan-300 hover:-translate-y-2"
                 >
-                  Meet the team
-                  <ArrowRight className="h-4 w-4" />
+                  {/* Animated background layers */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
+                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
+                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
+                  </div>
+                  {/* Orbiting particles */}
+                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
+                    {[...Array(8)].map((_, i) => (
+                      <div
+                        key={i}
+                        className="absolute w-2 h-2 bg-cyan-300 rounded-full animate-pulse"
+                        style={{
+                          top: '50%',
+                          left: '50%',
+                          animation: `orbit 2s linear infinite`,
+                          animationDelay: `${i * 0.25}s`,
+                          transform: `rotate(${i * 45}deg) translateX(60px)`
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <Sparkles className="relative h-6 w-6 group-hover:rotate-[720deg] group-hover:scale-150 transition-all duration-1000" />
+                  <span className="relative tracking-wider">Download for Mac</span>
+                  <ArrowRight className="relative h-6 w-6 group-hover:translate-x-4 group-hover:scale-150 transition-all duration-700" />
                 </button>
+
+                {/* Disclaimer */}
+                <p className="text-xs text-white mt-4">
+                  By downloading, you agree to our{' '}
+                  <button
+                    type="button"
+                    onClick={() => setShowTerms(true)}
+                    className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                  >
+                    Terms
+                  </button>
+                  {' '}and{' '}
+                  <button
+                    type="button"
+                    onClick={() => setShowPrivacy(true)}
+                    className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                  >
+                    Privacy Policy
+                  </button>
+                </p>
               </div>
             </div>
+
           </div>
-        </section>
+        </div>
       </main>
 
-      <footer className="border-t border-neutral-200 bg-white text-neutral-500">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-6 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-10">
-          <p>© {new Date().getFullYear()} Aglit AI. All rights reserved.</p>
-          <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
-              Privacy
-            </button>
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
-              Terms
-            </button>
-            <button type="button" onClick={handleLearnMore} className="transition-colors hover:text-neutral-700">
-              Support
-            </button>
+      {/* Footer */}
+      <footer className="relative z-10 mt-auto border-t border-blue-400/10 py-6 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
+        <div className="mx-auto max-w-7xl px-6">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-blue-200/60 font-medium">
+              © {new Date().getFullYear()} Aglit AI Inc. All rights reserved.
+            </p>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setShowPrivacy(true)}
+                className="text-sm text-blue-300/70 hover:text-cyan-300 font-medium transition-colors duration-300 hover:underline"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTerms(true)}
+                className="text-sm text-blue-300/70 hover:text-cyan-300 font-medium transition-colors duration-300 hover:underline"
+              >
+                Terms
+              </button>
+            </div>
           </div>
         </div>
       </footer>
+
+      {/* Privacy Policy Modal */}
+      {showPrivacy && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowPrivacy(false)}>
+          <div className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Privacy Policy</h2>
+              <button
+                type="button"
+                onClick={() => setShowPrivacy(false)}
+                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+              >
+                <X className="h-6 w-6 text-blue-300" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
+              <p className="text-sm text-blue-200/60">Last Updated: {new Date().toLocaleDateString()}</p>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">1. Information We Collect</h3>
+                <p className="mb-3">We collect information to provide and improve our AI agent services:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>Usage data and interactions with AI agents</li>
+                  <li>System information and performance metrics</li>
+                  <li>Agent activities, commands, and results</li>
+                  <li>Browser data and automation logs</li>
+                  <li>Error reports and diagnostic information</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">2. How We Use Your Data</h3>
+                <p className="mb-3">We use the information we collect to:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li><strong>Improve and develop our services</strong> - analyze usage patterns and optimize performance</li>
+                  <li><strong>Train and improve AI models</strong> - use your data to develop better agent capabilities</li>
+                  <li><strong>Provide personalized experiences</strong> - customize features based on your usage</li>
+                  <li><strong>Ensure security</strong> - detect and prevent abuse or malicious activities</li>
+                  <li><strong>Communicate with you</strong> - send updates, notifications, and support messages</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">3. Data Sharing</h3>
+                <p className="mb-3">We may share your information with:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>Third-party AI model providers for processing</li>
+                  <li>Service providers who assist our operations</li>
+                  <li>Legal authorities when required by law</li>
+                  <li>Business partners with your consent</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">4. Your Rights</h3>
+                <p className="mb-3">Depending on your location, you may have rights to:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>Access your personal data</li>
+                  <li>Request deletion of your data</li>
+                  <li>Opt-out of data collection for AI training</li>
+                  <li>Export your data</li>
+                  <li>Object to automated decision-making</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Data Security</h3>
+                <p>We implement industry-standard security measures including encryption, access controls, and regular security audits to protect your data.</p>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Contact Us</h3>
+                <p>For privacy questions or requests, contact us at: <a href="mailto:privacy@aglit.ai" className="text-cyan-300 hover:text-cyan-200 underline">privacy@aglit.ai</a></p>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Terms of Service Modal */}
+      {showTerms && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowTerms(false)}>
+          <div className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Terms of Service</h2>
+              <button
+                type="button"
+                onClick={() => setShowTerms(false)}
+                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+              >
+                <X className="h-6 w-6 text-blue-300" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
+              <p className="text-sm text-blue-200/60">Last Updated: {new Date().toLocaleDateString()}</p>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">1. Acceptance of Terms</h3>
+                <p>By downloading and using Aglit AI, you agree to these Terms of Service. If you do not agree, do not use our software.</p>
+              </section>
+
+              <section className="bg-red-500/10 border border-red-400/30 rounded-lg p-6">
+                <h3 className="text-xl font-semibold text-red-300 mb-3">⚠️ CRITICAL WARNINGS</h3>
+                <p className="mb-3 font-semibold">AI agents have access to your computer, data, and systems. By using this software, you acknowledge:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li><strong>Inherent Risks:</strong> AI agents may cause data loss, system errors, security breaches, or unintended actions</li>
+                  <li><strong>Computer Access:</strong> Agents can read files, execute commands, access credentials, and modify your system</li>
+                  <li><strong>Unpredictable Behavior:</strong> AI models may produce unexpected or incorrect results</li>
+                  <li><strong>Your Responsibility:</strong> You assume ALL risks associated with giving agents system access</li>
+                  <li><strong>No Guarantees:</strong> We cannot guarantee agents will perform as expected or without errors</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">2. Disclaimer of Warranties</h3>
+                <p className="mb-3">THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>Warranties of merchantability or fitness for a particular purpose</li>
+                  <li>Warranties that the software will be error-free or uninterrupted</li>
+                  <li>Warranties regarding the accuracy or reliability of agent actions</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">3. Limitation of Liability</h3>
+                <p className="mb-3">TO THE MAXIMUM EXTENT PERMITTED BY LAW:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>We are NOT liable for any damages, losses, or harm caused by agent actions</li>
+                  <li>We are NOT responsible for data loss, system damage, security breaches, or financial losses</li>
+                  <li>Our maximum liability is limited to the amount you paid for the service in the past 12 months</li>
+                  <li>We are NOT liable for indirect, incidental, special, or consequential damages</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">4. User Responsibilities</h3>
+                <p className="mb-3">You agree to:</p>
+                <ul className="list-disc list-inside space-y-2 ml-4">
+                  <li>Maintain regular backups of your important data</li>
+                  <li>Review and verify agent actions before execution when possible</li>
+                  <li>Secure your credentials and sensitive information</li>
+                  <li>Use the software at your own risk</li>
+                  <li>Not hold us responsible for agent errors or damages</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Indemnification</h3>
+                <p>You agree to indemnify and hold harmless Aglit AI Inc. from any claims, damages, or losses arising from your use of the software or agent actions.</p>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Termination</h3>
+                <p>We may terminate or suspend your access at any time for violations of these terms or for any other reason at our discretion.</p>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">7. Changes to Terms</h3>
+                <p>We may modify these terms at any time. Continued use after changes constitutes acceptance of the modified terms.</p>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">8. Governing Law</h3>
+                <p>These terms are governed by the laws of the State of California, USA, without regard to conflict of law provisions.</p>
+              </section>
+
+              <section>
+                <h3 className="text-xl font-semibold text-blue-200 mb-3">9. Contact</h3>
+                <p>For questions about these terms, contact: <a href="mailto:legal@aglit.ai" className="text-cyan-300 hover:text-cyan-200 underline">legal@aglit.ai</a></p>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

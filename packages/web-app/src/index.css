@@ -1,12 +1,30 @@
 /* Align typography with desktop app */
 @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Sora:wght@400;500;600;700&display=swap');
 
-/* Import shared styles */
-@import '@aglit-ai/shared-ui/styles/colors.css';
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Tech-forward color system with deep charcoal base and electric blue accents */
+:root {
+  --accent-electric: #2563eb;
+  --accent-primary: #38bdf8;
+  --accent-primary-strong: #2563eb;
+  --accent-primary-soft: rgba(37, 99, 235, 0.18);
+  --sidebar-gradient-start: #0b172a;
+  --sidebar-gradient-mid: #101f38;
+  --sidebar-gradient-end: #0a1629;
+  --sidebar-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
+  --accent-chip-border: rgba(125, 211, 252, 0.55);
+  --accent-chip-text: #0f172a;
+}
+
+.dark {
+  --accent-primary: #60a5fa;
+  --accent-primary-soft: rgba(37, 99, 235, 0.3);
+  --accent-chip-border: rgba(56, 189, 248, 0.35);
+  --accent-chip-text: #e0f2fe;
+}
 
 /* App-specific global styles */
 body {
@@ -25,20 +43,222 @@ h6 {
   font-family: 'Sora', 'Manrope', system-ui, sans-serif;
 }
 
-.app-background {
-  background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+/* Glass morphism effect */
+.glass-light {
+  background: rgba(37, 99, 235, 0.1);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  box-shadow: 0 8px 32px rgba(37, 99, 235, 0.12);
+}
+
+/* Sidebar surface */
+.sidebar-surface {
+  background: linear-gradient(
+    180deg,
+    var(--sidebar-gradient-start) 0%,
+    var(--sidebar-gradient-mid) 55%,
+    var(--sidebar-gradient-end) 100%
+  );
+  backdrop-filter: blur(24px);
+  box-shadow: var(--sidebar-shadow);
+}
+
+/* Accent chip */
+.accent-chip {
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-chip-border);
+  color: var(--accent-primary-strong);
+  font-weight: 600;
+}
+
+.dark .accent-chip {
+  color: var(--accent-chip-text);
+}
+
+/* Accent gradient text */
+.accent-gradient-text {
+  background: linear-gradient(90deg, var(--accent-primary-strong), var(--accent-primary), #a855f7);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Accent button */
+.accent-button {
+  background: linear-gradient(135deg, var(--accent-primary-strong) 0%, var(--accent-primary) 100%);
+  color: #ffffff;
+  border: none;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    filter 0.2s ease;
+}
+
+.accent-button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 15px 35px -15px rgba(37, 99, 235, 0.6);
+}
+
+/* Accent link */
+.accent-link {
+  color: var(--accent-primary-strong);
+  transition: color 0.2s ease;
+}
+
+.accent-link:hover {
+  color: var(--accent-primary);
+}
+
+.accent-link-arrow {
+  color: var(--accent-primary-strong);
+  transition: color 0.2s ease;
+}
+
+.accent-link:hover .accent-link-arrow,
+.accent-link-arrow:hover {
+  color: var(--accent-primary);
+}
+
+/* Accent icon wrapper */
+.accent-icon-wrapper {
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--accent-primary-strong);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2);
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dark .accent-icon-wrapper {
+  background: rgba(37, 99, 235, 0.24);
+  color: var(--accent-chip-text);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.35);
 }
 
 @keyframes float {
   0%,
   100% {
+    transform: translateY(0) translateX(0);
+  }
+  33% {
+    transform: translateY(-8px) translateX(4px);
+  }
+  66% {
+    transform: translateY(4px) translateX(-4px);
+  }
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
     transform: translateY(0);
   }
+}
+
+@keyframes shine-horizontal {
+  0% {
+    left: -150%;
+  }
+  100% {
+    left: 150%;
+  }
+}
+
+@keyframes gradient {
+  0% {
+    background-position: 0% 50%;
+  }
   50% {
-    transform: translateY(-6px);
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes glow-pulse {
+  0%,
+  100% {
+    filter: brightness(1) drop-shadow(0 0 20px rgba(56, 189, 248, 0.5));
+  }
+  50% {
+    filter: brightness(1.2) drop-shadow(0 0 40px rgba(56, 189, 248, 0.8));
+  }
+}
+
+@keyframes slide-in-diagonal {
+  0% {
+    transform: translate(-100%, -100%) rotate(-45deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(0, 0) rotate(-45deg);
+    opacity: 1;
+  }
+}
+
+@keyframes orbit {
+  0% {
+    transform: rotate(0deg) translateX(60px) rotate(0deg);
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: rotate(360deg) translateX(60px) rotate(-360deg);
+    opacity: 1;
   }
 }
 
 .animate-float {
   animation: float 6s ease-in-out infinite;
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.8s ease-out forwards;
+  opacity: 0;
+}
+
+.animate-gradient {
+  animation: gradient 3s ease-in-out infinite;
+}
+
+.animate-glow-pulse {
+  animation: glow-pulse 2s ease-in-out infinite;
+}
+
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+/* Button shine animation */
+.shine-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.shine-button::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -150%;
+  height: 100%;
+  width: 50%;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: skewX(-20deg);
+  animation: shine-horizontal 2.25s ease-in-out infinite;
+  pointer-events: none;
 }
