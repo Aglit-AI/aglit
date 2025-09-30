@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
+import { UserInformationService } from '../services/user/user-information-service';
 import { LLMActionOptions, LLMActionTool } from './llm-action-tool';
 
 /**
@@ -26,8 +27,8 @@ export interface FileAndFolderAnalysisOptions {
  * functionality while leveraging the common LLM action infrastructure.
  */
 export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
-  constructor(terminalService: TerminalService) {
-    super(terminalService);
+  constructor(terminalService: TerminalService, userInformationService: UserInformationService) {
+    super(terminalService, userInformationService);
   }
 
   /**
@@ -41,7 +42,7 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
       query,
       contextDescription,
       focusArea,
-      provider = 'claude',
+      provider = 'default',
       securityOptions = {},
       headless = false
     } = options;
@@ -62,7 +63,7 @@ export class FileAndFolderAnalysisLLMActionTool extends LLMActionTool {
           message: `❌ **Folder Validation Failed**\n\nThe specified folder is not accessible: \`${folderPath}\`\n\nReason: ${folderValidation.reason}\n\nPlease ensure the folder exists and is accessible.`,
           workingDirectory: folderPath,
           error: folderValidation.reason || 'Folder validation failed',
-          provider
+          provider: 'default' // Fallback since provider resolution hasn't happened yet
         });
       }
 
@@ -323,7 +324,7 @@ ${output}
     const { PathManager } = require('@aglit-ai/types');
 
     try {
-      const { prompt, provider = 'claude', workingDirectory } = options;
+      const { prompt, provider = 'default', workingDirectory } = options;
       const timeoutMs = 60000; // Universal timeout extended for LLM operations
 
       console.log(`🚀 [FileAndFolderAnalysisLLMActionTool] Direct aglit CLI execution`);

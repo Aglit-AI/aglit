@@ -3,13 +3,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
+import { UserInformationService } from '../../../../services/user/user-information-service';
 import { FileAndFolderAnalysisLLMActionTool } from '../../../file-and-folder-analysis-llm-action-tool';
 
 export class CodeImplementationTool {
   private baseImplementationTool: FileAndFolderAnalysisLLMActionTool;
 
-  constructor(private terminalService: TerminalService) {
-    this.baseImplementationTool = new FileAndFolderAnalysisLLMActionTool(terminalService);
+  constructor(
+    private terminalService: TerminalService,
+    private userInformationService: UserInformationService
+  ) {
+    this.baseImplementationTool = new FileAndFolderAnalysisLLMActionTool(terminalService, userInformationService);
   }
 
   get name(): string {
@@ -180,7 +184,7 @@ Could not access working directory for code implementation.`
       }
 
       // Use default provider for now (can be enhanced later with profile support)
-      let provider: LLMProvider = 'claude';
+      let provider: LLMProvider = 'default';
 
       // Build context description for code implementation
       const contextDescription = `code project files and directory structure including:

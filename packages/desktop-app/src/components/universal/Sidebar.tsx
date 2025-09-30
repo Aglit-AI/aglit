@@ -6,6 +6,7 @@ import {
   CheckCircle,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Crown,
   Download,
   Globe,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 
 import { User as UserType } from '@aglit-ai/types';
+import api from '../../hooks/api';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
@@ -76,6 +78,8 @@ export function Sidebar({
   const [chatToDelete, setChatToDelete] = React.useState<string | null>(null);
   const [editingChatId, setEditingChatId] = React.useState<string | null>(null);
   const [editingTitle, setEditingTitle] = React.useState('');
+  const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
+  const [isSavingProvider, setIsSavingProvider] = React.useState(false);
 
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
 
@@ -276,6 +280,49 @@ export function Sidebar({
     }
   };
 
+  // Fetch LLM provider setting on component mount
+  React.useEffect(() => {
+    const fetchLlmProvider = async () => {
+      try {
+        const response = await api.call<{
+          success: boolean;
+          settings: {
+            llmProvider?: 'anthropic' | 'openai';
+          };
+        }>({
+          method: 'GET',
+          path: '/system/user-settings',
+        });
+
+        if (response.success && response.settings.llmProvider) {
+          setLlmProvider(response.settings.llmProvider);
+        }
+      } catch (error) {
+        console.error('Failed to fetch LLM provider:', error);
+      }
+    };
+
+    fetchLlmProvider();
+  }, []); // Empty dependency array - fetch once on mount
+
+  const handleLlmProviderChange = async (provider: 'anthropic' | 'openai') => {
+    setIsSavingProvider(true);
+    try {
+      await api.call({
+        method: 'PUT',
+        path: '/system/user-settings',
+        body: { llmProvider: provider },
+      });
+
+      setLlmProvider(provider);
+      console.log(`✅ LLM provider updated to: ${provider}`);
+    } catch (error) {
+      console.error('❌ Failed to update LLM provider:', error);
+    } finally {
+      setIsSavingProvider(false);
+    }
+  };
+
   const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[140px]';
 
   const navButtonClass = (view: View) =>
@@ -464,8 +511,92 @@ export function Sidebar({
 
         <div className="space-y-6 max-h-[60vh] overflow-y-auto">
 
-          {/* Appearance Section */}
+          {/* Subscription Section - MOVED TO TOP */}
+          {user && (
+            <section>
+              <div className="flex items-center gap-2 mb-3">
+                <Crown size={16} className="text-blue-300" />
+                <h4 className="text-md font-medium text-blue-100">
+                  Subscription
+                </h4>
+              </div>
+              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-blue-100">
+                      {subscription.plan === 'Free' ? 'Free Plan' :
+                       subscription.plan === 'Pro' ? 'Pro Plan' :
+                       subscription.plan === 'Business' ? 'Business Plan' :
+                       subscription.plan === 'Enterprise' ? 'Enterprise Plan' : 'Current Plan'}
+                    </p>
+                    <p className="text-xs text-blue-100/60">
+                      {subscription.plan === 'Free'
+                        ? 'Upgrade to unlock premium features and agent publishing'
+                        : 'Access to premium features and agent publishing'
+                      }
+                    </p>
+                  </div>
+                  {subscription.plan !== 'Enterprise' && (
+                    <UpgradePlanDialog
+                      currentTier={subscription.plan === 'Free' ? 'free' : subscription.plan === 'Pro' ? 'pro' : subscription.plan === 'Business' ? 'business' : 'enterprise'}
+                      currentPlan={subscription.plan}
+                      size="sm"
+                      variant="primary-light"
+                      className="shine-button"
+                    >
+                      {subscription.plan === 'Free' ? 'Upgrade' : 'Update Plan'}
+                    </UpgradePlanDialog>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* LLM Provider Section - NEW */}
           <section>
+            <div className="flex items-center gap-2 mb-3">
+              <Cpu size={16} className="text-blue-300" />
+              <h4 className="text-md font-medium text-blue-100">
+                AI Provider
+              </h4>
+            </div>
+            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
+              <p className="text-xs text-blue-100/60 mb-3">
+                Select which AI provider you have a subscription with
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleLlmProviderChange('anthropic')}
+                  disabled={isSavingProvider}
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
+                    llmProvider === 'anthropic'
+                      ? 'border-cyan-400 bg-cyan-400/10'
+                      : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
+                  } disabled:opacity-50`}
+                >
+                  <img src="/anthropic.png" alt="Anthropic" className="w-4 h-4 object-contain" />
+                  <span className="text-sm font-medium text-blue-100">Anthropic</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLlmProviderChange('openai')}
+                  disabled={isSavingProvider}
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
+                    llmProvider === 'openai'
+                      ? 'border-cyan-400 bg-cyan-400/10'
+                      : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
+                  } disabled:opacity-50`}
+                >
+                  <img src="/chat-gpt.png" alt="OpenAI" className="w-4 h-4 object-contain" />
+                  <span className="text-sm font-medium text-blue-100">OpenAI</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Appearance Section - COMMENTED OUT */}
+          {/* <section>
             <div className="flex items-center gap-2 mb-3">
               <Settings size={16} className="text-blue-300" />
               <h4 className="text-md font-medium text-blue-100">
@@ -506,10 +637,10 @@ export function Sidebar({
                 </button>
               </div>
             </div>
-          </section>
+          </section> */}
 
-          {/* Notifications Section */}
-          <section>
+          {/* Notifications Section - COMMENTED OUT */}
+          {/* <section>
             <div className="flex items-center gap-2 mb-3">
               <Bell size={16} className="text-blue-300" />
               <h4 className="text-md font-medium text-blue-100">
@@ -538,8 +669,7 @@ export function Sidebar({
                 />
               </label>
             </div>
-          </section>
-
+          </section> */}
 
           {/* Updates Section */}
           {isElectron && (
@@ -599,47 +729,6 @@ export function Sidebar({
                   <p className="text-xs text-blue-100/60">
                     Automatically check for and download updates in the background
                   </p>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* Subscription Section */}
-          {user && (
-            <section>
-              <div className="flex items-center gap-2 mb-3">
-                <Crown size={16} className="text-blue-300" />
-                <h4 className="text-md font-medium text-blue-100">
-                  Subscription
-                </h4>
-              </div>
-              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-blue-100">
-                      {subscription.plan === 'Free' ? 'Free Plan' :
-                       subscription.plan === 'Pro' ? 'Pro Plan' :
-                       subscription.plan === 'Business' ? 'Business Plan' :
-                       subscription.plan === 'Enterprise' ? 'Enterprise Plan' : 'Current Plan'}
-                    </p>
-                    <p className="text-xs text-blue-100/60">
-                      {subscription.plan === 'Free'
-                        ? 'Upgrade to unlock premium features and agent publishing'
-                        : 'Access to premium features and agent publishing'
-                      }
-                    </p>
-                  </div>
-                  {subscription.plan !== 'Enterprise' && (
-                    <UpgradePlanDialog
-                      currentTier={subscription.plan === 'Free' ? 'free' : subscription.plan === 'Pro' ? 'pro' : subscription.plan === 'Business' ? 'business' : 'enterprise'}
-                      currentPlan={subscription.plan}
-                      size="sm"
-                      variant="primary-light"
-                      className="shine-button"
-                    >
-                      {subscription.plan === 'Free' ? 'Upgrade' : 'Update Plan'}
-                    </UpgradePlanDialog>
-                  )}
                 </div>
               </div>
             </section>

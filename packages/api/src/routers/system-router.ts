@@ -1,10 +1,11 @@
-import { PathManager } from '@aglit-ai/types';
+import { PathManager, StorageInterface } from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
 import { Router, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
 import { BrowserProvider } from '../tools/providers/browser/browser-provider';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { UserInformationService } from '../services/user/user-information-service';
 
 export interface SystemRouterDependencies {
   // Future system dependencies can be added here
@@ -80,6 +81,135 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/health',
     method: 'GET',
     handler: healthHandler
+  });
+
+  // User settings endpoints
+  const getUserSettingsHandler = async (req: Request, res: Response) => {
+    try {
+      const userInformationService = container.resolve(UserInformationService);
+      const userId = 'default-user';
+
+      // Get user and return their LLM provider setting
+      try {
+        const { user } = await userInformationService.getUser(userId);
+        res.json({
+          success: true,
+          settings: {
+            userId: user.id,
+            llmProvider: user.llmProvider,
+            createdAt: user.createdAt,
+            updatedAt: user.updatedAt
+          }
+        });
+      } catch (error) {
+        // User doesn't exist yet, return empty settings
+        res.json({
+          success: true,
+          settings: {}
+        });
+      }
+    } catch (error) {
+      console.error('Get user settings error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user settings'
+      });
+    }
+  };
+
+  const updateUserSettingsHandler = async (req: Request, res: Response) => {
+    try {
+      const { llmProvider } = req.body;
+
+      if (llmProvider && !['anthropic', 'openai'].includes(llmProvider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid llmProvider. Must be "anthropic" or "openai"'
+        });
+      }
+
+      const storage = container.resolve<StorageInterface>('StorageInterface');
+      const userId = 'default-user';
+
+      // Get or create user directly in storage with fixed ID
+      let user = await storage.get<any>('users', userId);
+
+      if (!user) {
+        // Create user with fixed ID
+        const now = new Date().toISOString();
+        user = {
+          id: userId,
+          email: 'default@aglit.ai',
+          firstName: 'Default',
+          lastName: 'User',
+          createdAt: now,
+          updatedAt: now,
+          plan: 'Pro',
+          isAutomaticRenewalDisabled: false
+        };
+        await storage.put('users', userId, user);
+        await storage.put('user-emails', user.email, userId);
+        console.log('✅ [System] Created default user with fixed ID');
+      }
+
+      // Update llmProvider
+      user.llmProvider = llmProvider;
+      user.updatedAt = new Date().toISOString();
+      await storage.put('users', userId, user);
+
+      console.log(`✅ [System] Updated user ${userId} with llmProvider: ${llmProvider}`);
+
+      res.json({
+        success: true,
+        settings: {
+          userId: userId,
+          llmProvider,
+          updatedAt: user.updatedAt
+        }
+      });
+    } catch (error) {
+      console.error('❌ [System] Update user settings error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to update user settings'
+      });
+    }
+  };
+
+  const hasCompletedSetupHandler = async (req: Request, res: Response) => {
+    try {
+      const userInformationService = container.resolve(UserInformationService);
+      const hasCompleted = await userInformationService.hasCompletedSetup();
+
+      res.json({
+        success: true,
+        hasCompletedSetup: hasCompleted
+      });
+    } catch (error) {
+      console.error('Check setup status error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to check setup status'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/user-settings',
+    method: 'GET',
+    handler: getUserSettingsHandler
+  });
+
+  baseRouter.registerRoute({
+    path: '/user-settings',
+    method: 'PUT',
+    handler: updateUserSettingsHandler
+  });
+
+  baseRouter.registerRoute({
+    path: '/user-settings/setup-status',
+    method: 'GET',
+    handler: hasCompletedSetupHandler
   });
 
   // Global cleanup endpoint for background processes and browser sessions - converted to BaseRouter

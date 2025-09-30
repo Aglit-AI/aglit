@@ -3,13 +3,17 @@ import * as os from 'os';
 import * as path from 'path';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
+import { UserInformationService } from '../../../../services/user/user-information-service';
 import { FileAndFolderAnalysisLLMActionTool, FileAndFolderAnalysisOptions } from '../../../file-and-folder-analysis-llm-action-tool';
 
 export class TerminalFileAndFolderAnalysisTool {
   private baseAnalysisTool: FileAndFolderAnalysisLLMActionTool;
 
-  constructor(private terminalService: TerminalService) {
-    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService);
+  constructor(
+    private terminalService: TerminalService,
+    private userInformationService: UserInformationService
+  ) {
+    this.baseAnalysisTool = new FileAndFolderAnalysisLLMActionTool(terminalService, userInformationService);
   }
 
   get name(): string {
@@ -112,7 +116,7 @@ ${accessValidation.reason}
       }
 
       // Get terminal profile settings
-      let provider: LLMProvider = 'claude';
+      let provider: LLMProvider = 'default';
       let securityOptions: TerminalSecurityOptions = {
         allowedDirectories: [folderPath],
         allowedCommands: ['aglit', 'node', 'bash', 'sh'], // Required for aglit execution

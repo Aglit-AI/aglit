@@ -70,41 +70,39 @@ export class SendEmailTool extends BaseAppleTool {
         return this.formatErrorResult('To, subject, and body are required');
       }
 
-      const script = `
-        tell application "Mail"
-          set newMessage to make new outgoing message with properties {
-            subject:"${this.escapeAppleScriptString(subject)}",
-            content:"${this.escapeAppleScriptString(body)}",
-            visible:true
+      let script = `
+tell application "Mail"
+  set newMessage to make new outgoing message with properties {subject:"${this.escapeAppleScriptString(subject)}", content:"${this.escapeAppleScriptString(body)}", visible:true}
+
+  tell newMessage
+    make new to recipient with properties {address:"${this.escapeAppleScriptString(to)}"}`;
+
+      if (cc) {
+        const ccEmails = cc.split(',').map((e: string) => e.trim());
+        for (const ccEmail of ccEmails) {
+          if (ccEmail) {
+            script += `
+    make new cc recipient with properties {address:"${this.escapeAppleScriptString(ccEmail)}"}`;
           }
+        }
+      }
 
-          tell newMessage
-            make new to recipient with properties {address:"${this.escapeAppleScriptString(to)}"}
+      if (bcc) {
+        const bccEmails = bcc.split(',').map((e: string) => e.trim());
+        for (const bccEmail of bccEmails) {
+          if (bccEmail) {
+            script += `
+    make new bcc recipient with properties {address:"${this.escapeAppleScriptString(bccEmail)}"}`;
+          }
+        }
+      }
 
-            ${cc ? `
-            set ccAddresses to "${this.escapeAppleScriptString(cc)}"
-            repeat with ccAddr in paragraphs of ccAddresses
-              if ccAddr is not "" then
-                make new cc recipient with properties {address:ccAddr}
-              end if
-            end repeat
-            ` : ''}
+      script += `
+  end tell
 
-            ${bcc ? `
-            set bccAddresses to "${this.escapeAppleScriptString(bcc)}"
-            repeat with bccAddr in paragraphs of bccAddresses
-              if bccAddr is not "" then
-                make new bcc recipient with properties {address:bccAddr}
-              end if
-            end repeat
-            ` : ''}
-          end tell
-
-          send newMessage
-
-          return "Email sent to: ${this.escapeAppleScriptString(to)}"
-        end tell
-      `;
+  send newMessage
+end tell
+`;
 
       const context: AppleScriptContext = {
         script,
@@ -118,7 +116,7 @@ export class SendEmailTool extends BaseAppleTool {
         return this.formatErrorResult(result.error || 'Failed to send email');
       }
 
-      return this.formatSuccessResult(`📧 **Email Sent**\n\n${result.output}`);
+      return this.formatSuccessResult(`📧 **Email Sent Successfully**\n\nTo: ${to}\nSubject: ${subject}${cc ? `\nCC: ${cc}` : ''}${bcc ? `\nBCC: ${bcc}` : ''}`);
     } catch (error: any) {
       console.error(`❌ [SendEmailTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to send email');

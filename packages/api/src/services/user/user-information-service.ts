@@ -224,4 +224,58 @@ export class UserInformationService {
       isAutomaticRenewalDisabled
     });
   }
+
+  /**
+   * Get the default LLM provider based on user settings
+   * Falls back to 'claude' if not set for backward compatibility
+   */
+  async getDefaultProvider(userId: string = 'default-user'): Promise<'claude' | 'codex'> {
+    try {
+      const user = await this.storage.get<User>('users', userId);
+
+      if (!user || !user.llmProvider) {
+        console.log('ℹ️ [UserInformationService] No LLM provider set, defaulting to claude');
+        return 'claude';
+      }
+
+      // Map user preference to actual provider
+      const providerMap: Record<'anthropic' | 'openai', 'claude' | 'codex'> = {
+        'anthropic': 'claude',
+        'openai': 'codex'
+      };
+
+      const resolvedProvider = providerMap[user.llmProvider];
+      console.log(`✅ [UserInformationService] Resolved provider: ${user.llmProvider} → ${resolvedProvider}`);
+
+      return resolvedProvider;
+    } catch (error) {
+      console.error('❌ [UserInformationService] Failed to get default provider:', error);
+      return 'claude'; // Safe fallback
+    }
+  }
+
+  /**
+   * Check if user has completed initial LLM provider setup
+   */
+  async hasCompletedSetup(userId: string = 'default-user'): Promise<boolean> {
+    try {
+      const user = await this.storage.get<User>('users', userId);
+      return user !== null && user.llmProvider !== undefined;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Update user LLM provider preference
+   * Convenience method for LLM provider settings
+   */
+  async updateLLMProvider(
+    userId: string,
+    llmProvider: 'anthropic' | 'openai'
+  ): Promise<UpdateUserResponse> {
+    return this.updateUser(userId, {
+      llmProvider
+    });
+  }
 }
