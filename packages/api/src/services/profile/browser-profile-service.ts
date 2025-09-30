@@ -1,6 +1,4 @@
 import { randomUUID } from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -38,75 +36,62 @@ export interface UpdateProfileRequest {
 
 @injectable()
 export class BrowserProfileService {
-  private dataDir: string;
-  private profilesDir: string;
-  private metadataFile: string;
+  private readonly databaseKey = 'browser-profiles';
+  private readonly metadataKey = '__metadata__';
   private profiles: Map<string, BrowserProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
+  private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    // Create browser-profiles directory structure
-    this.dataDir = path.join(this.storageManager.userDataPath, 'browser-profiles');
-    this.profilesDir = path.join(this.dataDir, 'profiles');
-    this.metadataFile = path.join(this.dataDir, 'metadata.json');
-
-    // Ensure directories exist
-    this.ensureDirectories();
-
-    // Load existing profiles
-    this.loadProfiles();
-
-    // Create default profiles if none exist
-    this.createDefaultProfilesIfNeeded();
-  }
-
-  private ensureDirectories(): void {
-    try {
-      if (!fs.existsSync(this.dataDir)) {
-        fs.mkdirSync(this.dataDir, { recursive: true });
-      }
-      if (!fs.existsSync(this.profilesDir)) {
-        fs.mkdirSync(this.profilesDir, { recursive: true });
-      }
-    } catch (error) {
-      console.error('Failed to create browser profile directories:', error);
-    }
+    // Kick off async initialization without blocking constructor
+    void this.ensureInitialized();
   }
 
   private getProfileDataPath(profileId: string): string {
-    return path.join(this.profilesDir, profileId);
+    return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId], { ensureDirectory: true });
   }
 
   private getProfileMetadataPath(profileId: string): string {
-    return path.join(this.getProfileDataPath(profileId), 'profile.json');
+    return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId, 'profile.json'], { ensureParent: true });
   }
 
-  private loadProfiles(): void {
+  private async ensureInitialized(): Promise<void> {
+    if (!this.initializationPromise) {
+      this.initializationPromise = this.initialize();
+    }
+    return this.initializationPromise;
+  }
+
+  private async initialize(): Promise<void> {
+    await this.loadProfiles();
+    await this.createDefaultProfilesIfNeeded();
+  }
+
+  private async loadProfiles(): Promise<void> {
     try {
-      if (fs.existsSync(this.metadataFile)) {
-        const data = fs.readFileSync(this.metadataFile, 'utf8');
-        const metadata = JSON.parse(data);
+      const profileIds = await this.storageManager.list(this.databaseKey);
 
-        // Load each profile
-        for (const profileId of metadata.profiles || []) {
-          try {
-            const profilePath = this.getProfileMetadataPath(profileId);
-            if (fs.existsSync(profilePath)) {
-              const profileData = fs.readFileSync(profilePath, 'utf8');
-              const profile: BrowserProfile = JSON.parse(profileData);
+      for (const profileId of profileIds) {
+        if (profileId === this.metadataKey) {
+          continue;
+        }
 
-              // Convert date strings back to Date objects
-              profile.createdAt = new Date(profile.createdAt);
-              profile.updatedAt = new Date(profile.updatedAt);
-              if (profile.lastUsed) {
-                profile.lastUsed = new Date(profile.lastUsed);
-              }
-
-              this.profiles.set(profileId, profile);
-            }
-          } catch (error) {
-            console.error(`Failed to load profile ${profileId}:`, error);
+        try {
+          const storedProfile = await this.storageManager.get<any>(this.databaseKey, profileId);
+          if (!storedProfile) {
+            continue;
           }
+
+          const profile: BrowserProfile = {
+            ...storedProfile,
+            createdAt: new Date(storedProfile.createdAt),
+            updatedAt: new Date(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
+          };
+
+          this.profiles.set(profileId, profile);
+        } catch (error) {
+          console.error(`Failed to load profile ${profileId}:`, error);
         }
       }
 
@@ -116,40 +101,37 @@ export class BrowserProfileService {
     }
   }
 
-  private saveMetadata(): void {
+  private async saveMetadata(): Promise<void> {
     try {
       const metadata = {
         profiles: Array.from(this.profiles.keys()),
         lastUpdated: new Date().toISOString()
       };
 
-      fs.writeFileSync(this.metadataFile, JSON.stringify(metadata, null, 2));
+      await this.storageManager.put(this.databaseKey, this.metadataKey, metadata);
     } catch (error) {
       console.error('Failed to save browser profiles metadata:', error);
       throw error;
     }
   }
 
-  private saveProfile(profile: BrowserProfile): void {
+  private async saveProfile(profile: BrowserProfile): Promise<void> {
     try {
-      const profileDir = this.getProfileDataPath(profile.id);
+      const serializedProfile = {
+        ...profile,
+        createdAt: profile.createdAt.toISOString(),
+        updatedAt: profile.updatedAt.toISOString(),
+        lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined
+      };
 
-      // Ensure profile directory exists
-      if (!fs.existsSync(profileDir)) {
-        fs.mkdirSync(profileDir, { recursive: true });
-      }
+      await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
 
-      // Save profile metadata
-      const profilePath = this.getProfileMetadataPath(profile.id);
-      fs.writeFileSync(profilePath, JSON.stringify(profile, null, 2));
+      // Ensure a dedicated directory exists for external integrations (e.g., Playwright)
+      this.getProfileDataPath(profile.id);
 
-      // Update in-memory store
       this.profiles.set(profile.id, profile);
+      await this.saveMetadata();
 
-      // Save metadata index
-      this.saveMetadata();
-
-      // Notify listeners
       this.notifyListeners({
         type: 'profile_updated',
         profileId: profile.id,
@@ -183,6 +165,8 @@ export class BrowserProfileService {
   }
 
   public async createProfile(request: CreateProfileRequest): Promise<BrowserProfile> {
+    await this.ensureInitialized();
+
     const profileId = randomUUID();
     const now = new Date();
 
@@ -196,7 +180,7 @@ export class BrowserProfileService {
       settings: request.settings || {}
     };
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
     console.log(`✅ [BrowserProfileService] Created profile: ${profile.name} (${profileId})`);
 
@@ -210,16 +194,19 @@ export class BrowserProfileService {
   }
 
   public async getProfile(profileId: string): Promise<BrowserProfile | null> {
+    await this.ensureInitialized();
     return this.profiles.get(profileId) || null;
   }
 
   public async listProfiles(): Promise<BrowserProfile[]> {
+    await this.ensureInitialized();
     return Array.from(this.profiles.values()).sort((a, b) =>
       b.updatedAt.getTime() - a.updatedAt.getTime()
     );
   }
 
   public async updateProfile(profileId: string, request: UpdateProfileRequest): Promise<BrowserProfile> {
+    await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
       throw new Error(`Profile not found: ${profileId}`);
@@ -234,7 +221,7 @@ export class BrowserProfileService {
 
     profile.updatedAt = new Date();
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
     console.log(`✅ [BrowserProfileService] Updated profile: ${profile.name} (${profileId})`);
 
@@ -242,24 +229,19 @@ export class BrowserProfileService {
   }
 
   public async deleteProfile(profileId: string): Promise<void> {
+    await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
       throw new Error(`Profile not found: ${profileId}`);
     }
 
     try {
-      // Remove profile directory and all its contents
-      const profileDir = this.getProfileDataPath(profileId);
-      if (fs.existsSync(profileDir)) {
-        fs.rmSync(profileDir, { recursive: true, force: true });
-      }
-
-      // Remove from in-memory store
+      // Delete from database
       this.profiles.delete(profileId);
+      await this.storageManager.delete(this.databaseKey, profileId);
+      await this.saveMetadata();
 
-      // Update metadata
-      this.saveMetadata();
-
+      // Note: Profile directory cleanup is handled by Playwright automatically when sessions close
       console.log(`✅ [BrowserProfileService] Deleted profile: ${profile.name} (${profileId})`);
 
       this.notifyListeners({
@@ -274,6 +256,7 @@ export class BrowserProfileService {
   }
 
   public async markProfileAsUsed(profileId: string): Promise<void> {
+    await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
       throw new Error(`Profile not found: ${profileId}`);
@@ -285,13 +268,14 @@ export class BrowserProfileService {
     profile.lastUsed = new Date();
     profile.updatedAt = new Date();
 
-    this.saveProfile(profile);
+    await this.saveProfile(profile);
 
     console.log(`✅ [BrowserProfileService] Marked profile as used: ${profile.name} (${profileId})`);
   }
 
 
   public getProfileDataDirectory(profileId: string): string {
+    void this.ensureInitialized();
     return this.getProfileDataPath(profileId);
   }
 
@@ -319,6 +303,10 @@ export class BrowserProfileService {
 
   private async createDefaultProfilesIfNeeded(): Promise<void> {
     if (this.profiles.size > 0) {
+      return;
+    }
+
+    if (this.profiles.size > 0) {
       return; // Profiles already exist
     }
 
@@ -326,9 +314,15 @@ export class BrowserProfileService {
 
     try {
       // Create Local Browser Profile (localhost only)
-      await this.createProfile({
+      const now = new Date();
+
+      const localProfile: BrowserProfile = {
+        id: randomUUID(),
         name: 'Local Browser Profile',
         description: 'Restricted to localhost endpoints only',
+        createdAt: now,
+        updatedAt: now,
+        isActive: false,
         settings: {
           securitySettings: {
             allowedOrigins: [
@@ -341,17 +335,26 @@ export class BrowserProfileService {
             ]
           }
         }
-      });
+      };
 
-      // Create Global Browser Profile (no restrictions)
-      await this.createProfile({
+      const globalProfile: BrowserProfile = {
+        id: randomUUID(),
         name: 'Global Browser Profile',
         description: 'Full internet access with no restrictions',
+        createdAt: now,
+        updatedAt: now,
+        isActive: false,
         settings: {
-          securitySettings: {
-            // No restrictions - empty allowedOrigins means allow all
-          }
+          securitySettings: {}
         }
+      };
+
+      await this.saveProfile(localProfile);
+      await this.saveProfile(globalProfile);
+
+      console.log('✅ [BrowserProfileService] Default browser profiles created:', {
+        localProfileId: localProfile.id,
+        globalProfileId: globalProfile.id
       });
 
       console.log('✅ [BrowserProfileService] Default browser profiles created successfully');

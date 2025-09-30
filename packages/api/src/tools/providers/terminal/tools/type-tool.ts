@@ -117,7 +117,14 @@ Use \`open_terminal\` to create a new session.`
 
 Session: \`${sessionId}\`
 Input: \`${text}\`
-Duration: ${result.duration}ms`;
+Duration: ${result.duration}ms
+
+**Terminal State Captured**:
+- Command/input logged to session history
+- Output captured and saved
+- Terminal buffer updated
+
+Terminal history is automatically saved to disk for session analysis and replay.`;
 
       if (result.output && result.output.trim()) {
         resultText += `
@@ -129,11 +136,11 @@ ${result.output}
       } else if (hasNewline) {
         resultText += `
 
-**Note:** Command executed but no output captured. Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
+**Note:** Command executed but no output captured yet. Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
       } else {
         resultText += `
 
-**Tip:** Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
+**Tip:** Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state or \`snapshot\` to capture complete terminal state.`;
       }
 
       return {

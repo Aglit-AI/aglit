@@ -1,17 +1,13 @@
-import { StorageInterface } from '@aglit-ai/types';
+import { PathManager, StorageInterface } from '@aglit-ai/types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { injectable } from 'tsyringe';
 
-export interface StoragePaths {
-  userData: string;
-}
-
 @injectable()
 export class FileStorageManager implements StorageInterface {
-  private paths: StoragePaths;
+  private userDataRoot: string;
   private isElectronContext: boolean;
   private isDevelopment: boolean;
 
@@ -20,16 +16,14 @@ export class FileStorageManager implements StorageInterface {
     this.isElectronContext = this.detectElectronContext();
     this.isDevelopment = process.env.NODE_ENV !== 'production';
 
-    // Initialize storage paths
-    this.paths = this.initializePaths();
-
-    // Ensure all directories exist
-    this.ensureDirectories();
+    // Initialize storage root path
+    this.userDataRoot = this.initializeUserDataPath();
+    this.ensureDirectory(this.userDataRoot);
 
     console.log('🗄️ [FileStorageManager] Initialized with paths:', {
       isElectronContext: this.isElectronContext,
       isDevelopment: this.isDevelopment,
-      userData: this.paths.userData
+      userData: this.userDataRoot
     });
   }
 
@@ -44,54 +38,33 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
-  private initializePaths(): StoragePaths {
-    let baseUserDataPath: string;
-
-    if (this.isElectronContext && !this.isDevelopment) {
-      // Production Electron: Use proper app data directory
-      try {
-        const { app } = require('electron');
-        baseUserDataPath = app.getPath('userData');
-      } catch (error) {
-        console.warn('🗄️ [StorageManager] Failed to get app userData path, falling back to manual:', error);
-        baseUserDataPath = this.getFallbackUserDataPath();
-      }
-    } else {
-      // Development or standalone: Use manual home directory
-      baseUserDataPath = path.join(os.homedir(), '.aglit-ai');
-    }
-
-    const paths: StoragePaths = {
-      userData: baseUserDataPath
-    };
-
-    return paths;
-  }
-
-  private getFallbackUserDataPath(): string {
-    const platform = os.platform();
-    const homedir = os.homedir();
-
-    switch (platform) {
-      case 'darwin':
-        return path.join(homedir, 'Library', 'Application Support', 'EnterpriseDesktop');
-      case 'win32':
-        return path.join(process.env.APPDATA || homedir, 'EnterpriseDesktop');
-      case 'linux':
-        return path.join(process.env.XDG_CONFIG_HOME || path.join(homedir, '.config'), 'EnterpriseDesktop');
-      default:
-        return path.join(homedir, '.aglit-ai');
-    }
-  }
-
-  private ensureDirectories(): void {
+  private initializeUserDataPath(): string {
     try {
-      if (!fs.existsSync(this.paths.userData)) {
-        fs.mkdirSync(this.paths.userData, { recursive: true });
-        console.log(`🗄️ [FileStorageManager] Created directory: ${this.paths.userData}`);
+      return PathManager.getUserDataPath();
+    } catch (error) {
+      console.warn('⚠️ [StorageManager] PathManager.getUserDataPath() failed, falling back:', error);
+
+      if (this.isElectronContext && !this.isDevelopment) {
+        try {
+          const { app } = require('electron');
+          return app.getPath('userData');
+        } catch (electronError) {
+          console.warn('🗄️ [StorageManager] Failed to get Electron userData path:', electronError);
+        }
+      }
+
+      return path.join(os.homedir(), '.aglit-ai');
+    }
+  }
+
+  private ensureDirectory(targetPath: string): void {
+    try {
+      if (!fs.existsSync(targetPath)) {
+        fs.mkdirSync(targetPath, { recursive: true });
+        console.log(`🗄️ [FileStorageManager] Created directory: ${targetPath}`);
       }
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to create directory ${this.paths.userData}:`, error);
+      console.error(`🗄️ [FileStorageManager] Failed to create directory ${targetPath}:`, error);
     }
   }
 
@@ -101,7 +74,7 @@ export class FileStorageManager implements StorageInterface {
    * Get the base userData directory for file operations that need direct filesystem access
    */
   get userDataPath(): string {
-    return this.paths.userData;
+    return this.userDataRoot;
   }
 
 
@@ -117,7 +90,7 @@ export class FileStorageManager implements StorageInterface {
    */
   async get<T>(database: string, key: string): Promise<T | null> {
     try {
-      const dbPath = path.join(this.paths.userData, `${database}.json`);
+      const dbPath = path.join(this.userDataRoot, `${database}.json`);
 
       // Return null if database file doesn't exist
       if (!await this.fileExists(dbPath)) {
@@ -145,7 +118,7 @@ export class FileStorageManager implements StorageInterface {
    */
   async put<T>(database: string, key: string, value: T): Promise<void> {
     try {
-      const dbPath = path.join(this.paths.userData, `${database}.json`);
+      const dbPath = path.join(this.userDataRoot, `${database}.json`);
       console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
       console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
 
@@ -186,7 +159,7 @@ export class FileStorageManager implements StorageInterface {
    */
   async delete(database: string, key: string): Promise<void> {
     try {
-      const dbPath = path.join(this.paths.userData, `${database}.json`);
+      const dbPath = path.join(this.userDataRoot, `${database}.json`);
 
       // Read existing database content
       if (!(await this.fileExists(dbPath))) {
@@ -225,7 +198,7 @@ export class FileStorageManager implements StorageInterface {
    */
   async list(database: string, prefix?: string): Promise<string[]> {
     try {
-      const dbPath = path.join(this.paths.userData, `${database}.json`);
+      const dbPath = path.join(this.userDataRoot, `${database}.json`);
 
       // Return empty array if database file doesn't exist
       if (!await this.fileExists(dbPath)) {
@@ -268,10 +241,27 @@ export class FileStorageManager implements StorageInterface {
    */
   async health(): Promise<boolean> {
     try {
-      return this.fileExists(this.paths.userData);
+      return this.fileExists(this.userDataRoot);
     } catch (error) {
       console.error('🗄️ [FileStorageManager] Health check failed:', error);
       return false;
     }
+  }
+
+  /**
+   * Resolve a full path inside the user data directory and optionally ensure it exists.
+   * Intended for components like Playwright that require filesystem access.
+   */
+  getFullFilePath(pathSegments: string[], options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}): string {
+    const sanitizedSegments = pathSegments.filter(segment => segment && segment.trim().length > 0);
+    const fullPath = path.join(this.userDataRoot, ...sanitizedSegments);
+
+    if (options.ensureDirectory) {
+      this.ensureDirectory(fullPath);
+    } else if (sanitizedSegments.length > 0 && options.ensureParent !== false) {
+      this.ensureDirectory(path.dirname(fullPath));
+    }
+
+    return fullPath;
   }
 }

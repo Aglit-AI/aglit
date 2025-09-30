@@ -33,7 +33,7 @@ export function CategoryFilter({
               onClick={() => onCategoryBadgeClick(badge.id)}
               className={`flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-200 ${
                 isActive
-                  ? 'bg-neutral-700 text-white shadow-sm'
+                  ? 'bg-blue-500 dark:bg-blue-600 text-white shadow-sm'
                   : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
               }`}
             >

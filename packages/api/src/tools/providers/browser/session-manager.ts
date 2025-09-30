@@ -1,11 +1,9 @@
 import { exec } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
-import { BrowserProfile, BrowserProfileService } from '../../../services/profile/browser-profile-service';
 import { FileStorageManager } from '../../../services/core/file-storage-manager';
+import { BrowserProfile, BrowserProfileService } from '../../../services/profile/browser-profile-service';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
 
 const execAsync = promisify(exec);
@@ -105,64 +103,6 @@ export class BrowserSessionManager {
     }
   }
 
-  private getChromeProfilePath(): string {
-    try {
-      // Read Chrome's Local State to find the active profile
-      const chromeDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
-      const localStatePath = path.join(chromeDir, 'Local State');
-
-      if (fs.existsSync(localStatePath)) {
-        const localStateContent = fs.readFileSync(localStatePath, 'utf8');
-        const localState = JSON.parse(localStateContent);
-
-        // Get the last used profile from Chrome's Local State
-        const lastUsedProfile = localState?.profile?.last_used;
-        if (lastUsedProfile) {
-          const activeProfilePath = path.join(chromeDir, lastUsedProfile);
-
-          // Validate that the active profile has session data
-          const cookiesPath = path.join(activeProfilePath, 'Cookies');
-          if (fs.existsSync(activeProfilePath) && fs.existsSync(cookiesPath)) {
-            console.log(`🎯 [BrowserSessionManager] Using active Chrome profile: ${lastUsedProfile}`);
-            return activeProfilePath;
-          } else {
-            console.warn(`⚠️ [BrowserSessionManager] Active profile ${lastUsedProfile} exists but lacks session data`);
-          }
-        }
-      }
-
-      // Fallback: search for profiles with actual data
-      const profileCandidates = ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5', 'Profile 6', 'Profile 7', 'Profile 8', 'Profile 9'];
-
-      for (const profileName of profileCandidates) {
-        const profilePath = path.join(chromeDir, profileName);
-        const cookiesPath = path.join(profilePath, 'Cookies');
-
-        if (fs.existsSync(profilePath) && fs.existsSync(cookiesPath)) {
-          const stats = fs.statSync(cookiesPath);
-          // If cookies file has substantial size, likely contains session data
-          if (stats.size > 1024) { // More than 1KB suggests real data
-            console.log(`🔍 [BrowserSessionManager] Found profile with session data: ${profileName} (${Math.round(stats.size/1024)}KB cookies)`);
-            return profilePath;
-          }
-        }
-      }
-
-      // Final fallback to Default if nothing else works
-      console.warn(`⚠️ [BrowserSessionManager] No profiles found with session data, falling back to Default`);
-      return path.join(chromeDir, 'Default');
-
-    } catch (error) {
-      console.error(`❌ [BrowserSessionManager] Error detecting Chrome profile, using Default: ${error}`);
-      return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Default');
-    }
-  }
-
-  private getAutomationProfilePath(): string {
-    // Dedicated automation profile path
-    return path.join(os.homedir(), 'Library', 'Application Support', 'PlaywrightAutomation');
-  }
-
   private getChromePath(): string {
     // Standard Chrome installation path on macOS
     const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -174,15 +114,6 @@ export class BrowserSessionManager {
     return chromePath;
   }
 
-  private async createAutomationProfile(): Promise<string> {
-    const automationPath = this.getAutomationProfilePath();
-    if (!fs.existsSync(automationPath)) {
-      fs.mkdirSync(automationPath, { recursive: true });
-      console.log(`🔧 [BrowserSessionManager] Created automation profile: ${automationPath}`);
-    }
-    return automationPath;
-  }
-
   generateUniqueSessionId(): string {
     return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
@@ -191,20 +122,8 @@ export class BrowserSessionManager {
    * Get the session folder path for browser captures with agent isolation
    */
   private getSessionFolderPath(sessionId: string, agentId?: string): string {
-    const userData = this.storageManager.userDataPath;
-    const baseDir = agentId
-      ? path.join(userData, 'browser-sessions', agentId, sessionId)
-      : path.join(userData, 'browser-sessions', 'default', sessionId);
-    return baseDir;
-  }
-
-  private async isChromeRunning(): Promise<boolean> {
-    try {
-      const { stdout } = await execAsync('pgrep -f "Google Chrome"');
-      return stdout.trim().length > 0;
-    } catch (error) {
-      return false; // pgrep returns non-zero exit code when no processes found
-    }
+    const resolvedAgent = agentId || 'default';
+    return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser'], { ensureDirectory: true });
   }
 
   // Port management for concurrent browser instances
@@ -218,32 +137,23 @@ export class BrowserSessionManager {
   }
 
   private getSessionProfilePath(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): string {
-    const baseDir = agentId
-      ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
-      : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
-
+    // All browser session artifacts live under agentId/sessions/<sessionId>/browser
+    const resolvedAgent = agentId || 'default';
+    const basePath = this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles'], { ensureDirectory: true });
     switch (profileMode) {
       case 'existing':
-        // Full copy of user Chrome profile to session-specific directory
-        return path.join(baseDir, 'chrome-profile-full');
+        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'chrome'], { ensureDirectory: true });
       case 'dedicated':
-        // Create dedicated automation profile for this session
-        return path.join(baseDir, 'automation-profile');
+        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'automation'], { ensureDirectory: true });
       case 'isolated':
-        // Temporary profile specific to this session
-        return path.join(baseDir, 'isolated-profile');
+        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'isolated'], { ensureDirectory: true });
       default:
-        return path.join(baseDir, 'default-profile');
+        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'default'], { ensureDirectory: true });
     }
   }
 
   private async prepareSessionProfile(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): Promise<string> {
-    const sessionProfilePath = this.getSessionProfilePath(sessionId, profileMode, agentId);
-
-    // Ensure session profile directory exists - Playwright will manage all profile data internally
-    await fs.promises.mkdir(sessionProfilePath, { recursive: true });
-
-    return sessionProfilePath;
+    return this.getSessionProfilePath(sessionId, profileMode, agentId);
   }
 
 
@@ -652,14 +562,12 @@ export class BrowserSessionManager {
         this.sessionPorts.delete(sessionId);
 
         // Clean up session profile directory using agentId from session
-        const agentId = session.agentId;
-        const sessionDir = agentId
-          ? path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId)
-          : path.join(os.tmpdir(), 'browser-sessions', 'default', sessionId);
-        if (fs.existsSync(sessionDir)) {
+        const agentId = session.agentId || 'default';
+        const profileDir = this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser', 'profiles'], { ensureParent: false });
+        if (fs.existsSync(profileDir)) {
           try {
-            await fs.promises.rm(sessionDir, { recursive: true, force: true });
-            console.log(`🗑️ [BrowserSessionManager] Cleaned up session profile: ${sessionDir}`);
+            await fs.promises.rm(profileDir, { recursive: true, force: true });
+            console.log(`🗑️ [BrowserSessionManager] Cleaned up session profile: ${profileDir}`);
           } catch (error) {
             console.warn(`⚠️ [BrowserSessionManager] Failed to clean up session profile: ${error}`);
           }

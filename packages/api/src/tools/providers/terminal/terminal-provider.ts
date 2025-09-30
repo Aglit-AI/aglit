@@ -10,11 +10,11 @@ import { BackgroundExecutionManager } from '../../../services/core/background-ex
 import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TypeTool } from './tools/type-tool';
-import { AnalyzeTerminalHistoryTool } from './tools/analyze-terminal-history';
 import { TerminalFileAndFolderAnalysisTool } from './tools/terminal-file-and-folder-analysis-tool';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { ViewTerminalTool } from './tools/view-terminal';
 import { CodeImplementationTool } from './tools/code-feature-tool';
+import { TerminalSnapshotTool } from './tools/snapshot';
 import { TerminalService } from '../../../services/core/terminal-service';
 
 @injectable()
@@ -41,11 +41,12 @@ export class TerminalProvider implements ToolProvider {
     this.registerTools([
       OpenTerminalTool,
       { class: TypeTool, params: [] },
-      { class: AnalyzeTerminalHistoryTool, params: [this.terminalService] },
       { class: TerminalFileAndFolderAnalysisTool, params: [this.terminalService] },
       { class: CodeImplementationTool, params: [this.terminalService] },
       CloseTerminalTool,
-      { class: ViewTerminalTool, params: [] }
+      { class: ViewTerminalTool, params: [] },
+      // Snapshot tool for session state recreation
+      { class: TerminalSnapshotTool, params: [] }
     ]);
 
     console.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);

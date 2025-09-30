@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 

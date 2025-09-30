@@ -123,9 +123,7 @@ export class BrowserService {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    const userData = this.storageManager.userDataPath;
-    const baseDir = path.join(userData, 'browser-sessions', agentId, sessionId);
-    return baseDir;
+    return this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser'], { ensureDirectory: true });
   }
 
   /**
@@ -1439,10 +1437,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     // Fallback to temporary session-specific profile (no persistence)
-    const baseDir = path.join(os.tmpdir(), 'browser-sessions', agentId, sessionId);
-    const sessionProfilePath = path.join(baseDir, 'profile');
-    await fs.promises.mkdir(sessionProfilePath, { recursive: true });
-    console.log(`🔄 [BrowserService] Using temporary profile directory: ${sessionProfilePath}`);
+    const sessionProfilePath = this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser', 'profile'], { ensureDirectory: true });
+    console.log(`🔄 [BrowserService] Using session directory for profile data: ${sessionProfilePath}`);
     return sessionProfilePath;
   }
 

@@ -1,68 +1,5 @@
 // Strongly typed tool names - add new tools here as they're registered
-export type ToolName =
-  // Google Workspace tools
-  | 'google_calendar_list'
-  | 'google_drive_list'
-  | 'google_drive_read_file'
-  | 'google_drive_write_file'
-  | 'gmail_list_messages'
-  | 'gmail_send_message'
-  | 'google_gmail_list'
-  | 'google_gmail_send'
-  | 'google_find_contact'
-  // System tools
-  | 'get_system_prompt'
-  | 'conversation_complete'
-  | 'cite_document'
-  // Agent Builder tools
-  | 'list_tool_names'
-  | 'get_tool_details'
-  | 'execute_tool'
-  | 'create_agent'
-  | 'update_agent'
-  | 'list_agents'
-  | 'get_agent'
-  | 'create_tool'
-  | 'search_conversation'
-  | 'delegate'
-  // Browser control tools (legacy)
-  | 'navigate_to_url'
-  | 'click_element'
-  | 'fill_input'
-  | 'get_text_content'
-  | 'get_page_title'
-  | 'get_page_url'
-  | 'take_screenshot'
-  | 'close_browser_session'
-  | 'close_all_browser_sessions'
-  // BrowserMCP tools
-  | 'browse_website'
-  | 'close_browser_mcp'
-  // Enhanced Browser tools
-  | 'find_element_by_description'
-  | 'click_element'
-  | 'type_text'
-  | 'wait_for_element'
-  | 'screenshot'
-  | 'execute_javascript'
-  | 'get_console_logs'
-  | 'search_network_logs'
-  | 'get_network_log_details'
-  | 'get_accessibility_tree'
-  // New Comprehensive Browser tools
-  | 'get_page_elements'
-  | 'input_text'
-  | 'scroll_page'
-  | 'extract_page_content'
-  | 'start_record'
-  | 'end_record'
-  // Anthropic tools
-  | 'claude_code'
-  // Terminal tools
-  | 'execute_command'
-  // GitHub tools
-  | 'github_operations'
-  | 'github_create_pr_with_media';
+export type ToolName = string
 
 import { ExtendedJSONSchema } from './api';
 
@@ -202,7 +139,7 @@ export interface AgentToolsResponse {
   }>;
 
   // Consolidated tool context structure
-  toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 
   total: number;
   agentId: string;
@@ -210,7 +147,7 @@ export interface AgentToolsResponse {
 
 export interface AgentContextsResponse {
   // Consolidated tool context structure
-  toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>>;
 }
 
 export interface UserToolsResponse {

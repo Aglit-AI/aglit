@@ -37,7 +37,7 @@ export function AgentToolSelection({
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [showOnlySelected, setShowOnlySelected] = useState(true);
+  const [showOnlySelected, setShowOnlySelected] = useState(true); // Default to true to show selected tools
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 6;
 
@@ -128,7 +128,8 @@ export function AgentToolSelection({
 
     // Special counts
     categoryCounts['all'] = visibleTools.length;
-    categoryCounts['selected'] = Object.values(selectedTools).filter(Boolean).length;
+    // Only count selected tools that actually exist in the tools array
+    categoryCounts['selected'] = visibleTools.filter(tool => selectedTools[tool.id]).length;
 
     // Separate priority and remaining categories
     const priorityCategories = PRIORITY_CATEGORIES.filter(
@@ -282,6 +283,18 @@ export function AgentToolSelection({
           </div>
         ) : (
           <>
+            {/* Tool count indicator */}
+            <div className="flex items-center justify-between mb-2 text-xs text-neutral-600 dark:text-neutral-400">
+              <span>
+                Showing {Math.min(filteredTools.length, (currentPage - 1) * itemsPerPage + 1)}-
+                {Math.min(filteredTools.length, currentPage * itemsPerPage)} of {filteredTools.length} tools
+              </span>
+              {totalPages > 1 && (
+                <span>
+                  Page {currentPage} of {totalPages}
+                </span>
+              )}
+            </div>
             <div className="flex-1 overflow-auto">
               <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {paginatedTools.map(tool => (

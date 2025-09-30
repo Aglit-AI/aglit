@@ -24,6 +24,10 @@ export declare class PathManager {
      */
     static getNodeExecutablePath(): string;
     /**
+     * Get the user data directory for agent storage (~/.aglit-ai by default)
+     */
+    static getUserDataPath(): string;
+    /**
      * Create environment variables with the resolved app path
      * Used for MCP server configurations
      */

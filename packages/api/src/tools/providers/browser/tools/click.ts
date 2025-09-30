@@ -98,18 +98,24 @@ export class ClickTool {
         args.y
       );
 
-      // Only wait if specified (default to 100ms for fast clicks)
-      const waitTime = args.waitAfter || 100;
+      // Only wait if specified (default to 1000ms to allow page changes)
+      const waitTime = args.waitAfter || 1000;
       await session.page.waitForTimeout(waitTime);
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
 
-      // Fast mode - no screenshot capture, no heavy operations:
-      // - Screenshots handled by analyze tool only
-      // - No page overview extraction (expensive DOM parsing)
-      // - No full page capture (saves tons of data)
-      // - No session log saving (not needed for every click)
-      // - No trace snapshot (can be done manually if needed)
+      // Auto-capture after click to record state changes
+      console.log(`📸 [Click] Capturing page state after click`);
+
+      // Capture screenshot and page data
+      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
+      const screenshotPath = `${capturePath}/screenshot.png`;
+
+      // Take trace snapshot
+      await this.browserService.takeTraceSnapshot(args.sessionId);
+
+      // Get session stats
+      const sessionStats = this.browserService.getSessionStats(args.sessionId);
 
       // Get basic page info for response
       const currentUrl = session.page.url();
@@ -125,14 +131,25 @@ export class ClickTool {
 **Current URL**: ${currentUrl}
 **Page Title**: ${title}
 
-Use \`browser_analyze\` if you need detailed page analysis.`
+**Page State Captured**:
+- Screenshot saved
+- Network requests logged (${sessionStats.networkRequests} total)
+- Console logs recorded (${sessionStats.consoleLogs} total)
+- Trace snapshot taken
+
+**Capture Location**: \`${capturePath}\`
+
+Use \`snapshot\` to capture a complete snapshot for recreating user flows.`
         }],
         isError: false,
         _meta: {
           sessionId: args.sessionId,
           clickCoordinates: { x: args.x, y: args.y },
           currentUrl,
-          title
+          title,
+          capturePath,
+          screenshotPath,
+          sessionStats
         }
       };
 

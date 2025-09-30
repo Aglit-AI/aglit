@@ -1,7 +1,7 @@
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { Sparkles, Upload, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -23,6 +23,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [showBuildAgentDialog, setShowBuildAgentDialog] = useState(false);
   const [toolDescription, setToolDescription] = useState('');
   const [agentDescription, setAgentDescription] = useState('');
+  const [showOneShotDialog, setShowOneShotDialog] = useState(false);
+  const [oneShotAgentId, setOneShotAgentId] = useState('');
+  const [oneShotQuery, setOneShotQuery] = useState('');
+  const [oneShotResponse, setOneShotResponse] = useState('');
+  const [oneShotLoading, setOneShotLoading] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -129,6 +134,68 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setCurrentAgent(agentId);
     setPendingAction(agentId, action);
     onNavigateToAgents?.();
+  };
+
+  const handleLaunchAgent = async (agentId: string) => {
+    try {
+      // Track launch event
+      analyticsService.trackEvent('agent_launched', {
+        agent_id: agentId,
+        source: 'home_page',
+        timestamp: Date.now()
+      });
+
+      console.log('🚀 [HomePage] Launching agent:', agentId);
+
+      // Get user's LLM provider preference
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
+        throw new Error('LLM provider not configured. Please complete setup in Settings.');
+      }
+
+      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
+
+      // Get available terminal profiles
+      const profilesResponse = await api.call<{ profiles: any[] }>({
+        method: 'GET',
+        path: '/terminals/profiles'
+      });
+
+      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
+
+      const profileId = profilesResponse.profiles?.[0]?.id;
+      if (!profileId) {
+        throw new Error('No terminal profiles available');
+      }
+
+      // Build the launch command
+      const command = `aglit -p ${provider} -a ${agentId}`;
+
+      console.log('🔧 [HomePage] Launching terminal with command:', command);
+
+      // Launch terminal with aglit CLI command
+      const result = await api.call({
+        method: 'POST',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
+        body: {
+          executionMode: 'unrestricted',
+          autoRunCommand: command
+        }
+      });
+
+      console.log('✅ [HomePage] Agent launched successfully:', result);
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to launch agent:', error);
+    }
   };
 
   const handleBuildAgent = async () => {
@@ -268,6 +335,64 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
   };
 
+  const handleLaunchOneShot = async () => {
+    if (!oneShotQuery.trim()) return;
+
+    try {
+      setOneShotLoading(true);
+      setOneShotResponse('');
+
+      // Track one-shot launch event
+      analyticsService.trackEvent('agent_one_shot_launched', {
+        agent_id: oneShotAgentId,
+        source: 'home_page',
+        timestamp: Date.now()
+      });
+
+      console.log('🚀 [HomePage] Starting one-shot execution for agent:', oneShotAgentId);
+
+      // Get user's LLM provider preference
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
+        throw new Error('LLM provider not configured. Please complete setup in Settings.');
+      }
+
+      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
+
+      // Execute one-shot command
+      const result = await api.call<{ output: string; success: boolean; error?: string }>({
+        method: 'POST',
+        path: '/agents/:agentId/execute-one-shot',
+        params: { agentId: oneShotAgentId },
+        body: {
+          provider,
+          query: oneShotQuery
+        }
+      });
+
+      if (result.success) {
+        setOneShotResponse(result.output);
+      } else {
+        setOneShotResponse(`Error: ${result.error || 'Unknown error occurred'}`);
+      }
+
+      console.log('✅ [HomePage] One-shot execution completed');
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to execute one-shot:', error);
+      setOneShotResponse(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
+    } finally {
+      setOneShotLoading(false);
+    }
+  };
+
   const heroStats = [
     { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
     { label: '# Convos', value: '128', hint: 'ready-to-run templates' },
@@ -316,9 +441,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full">
         {/* Hero Section */}
         <div className="mx-auto flex flex-col items-center justify-center gap-4 p-4 sm:px-8 lg:px-12 py-8">
-          <div className="text-center space-y-4 animate-fade-in-up max-w-5xl">
+          <div className="text-center space-y-4 max-w-5xl">
             {/* Epic Badge */}
-            <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
+            <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
               <img src="/logo.png" alt="Aglit AI" className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
               <span className="text-xs font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
                 Aglit AI
@@ -327,29 +452,29 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
             {/* Compact Headline */}
             <div className="space-y-2">
-              <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black leading-[1.1] tracking-tighter">
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.1s' }}>
+              <h1 className="flex text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black leading-[1.1] tracking-tighter">
+                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
-                <span className="block relative animate-fade-in-up my-1" style={{ animationDelay: '0.3s' }}>
+                <span className="block relative opacity-0 animate-fade-in-up px-4" style={{ animationDelay: '0.3s' }}>
                   {/* Triple layer glow effect */}
                   <span className="absolute inset-0 blur-[80px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-90 scale-110 animate-pulse"></span>
                   <span className="absolute inset-0 blur-[50px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-80"></span>
                   <span className="absolute inset-0 blur-[25px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-70 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
                   {/* Main text with animated gradient */}
-                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300 inline-block pb-2">minutes</span>
+                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300">minutes</span>
                 </span>
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.5s' }}>
+                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.5s' }}>
                   not months
                 </span>
               </h1>
 
-              <p className="text-sm md:text-base text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
+              <p className="text-sm md:text-base text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">Production-ready AI agents.</span>
               </p>
 
               {/* CTA Buttons */}
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-3 animate-fade-in-up" style={{ animationDelay: '0.9s' }}>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-3 opacity-0 animate-fade-in-up" style={{ animationDelay: '0.9s' }}>
                 <button
                   type="button"
                   onClick={() => setShowBuildAgentDialog(true)}
@@ -380,9 +505,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </h2>
         </section>
 
-        <section className="flex-1 overflow-hidden pb-3">
+        <section className="flex-1 pb-3">
           <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
-            <div className="flex gap-3 overflow-x-auto px-6 pb-3 sm:px-10 lg:px-16" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
+            <div className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
               {featuredAgents.length === 0 ? (
                 <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
                   <div className="space-y-2 max-w-md">
@@ -419,36 +544,24 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   return (
                     <article
                       key={agent.id}
-                      className="group relative flex min-w-[360px] sm:min-w-[400px] max-w-[450px] flex-1 basis-[360px] snap-start overflow-hidden rounded-3xl p-[1px] transition duration-300 hover:-translate-y-1 hover:shadow-[0_35px_60px_-30px_rgba(56,189,248,0.6)]"
+                      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[200px]"
                     >
                       <span
                         className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-500/30 via-slate-700/30 to-cyan-500/30"
                         aria-hidden
                       />
-                      <span
-                        className="pointer-events-none absolute -top-24 right-0 h-40 w-40 translate-x-1/3 rounded-full bg-cyan-400/40 opacity-0 blur-3xl transition duration-500 group-hover:opacity-70"
-                        aria-hidden
-                      />
-                      <div className="relative flex h-full w-full flex-col gap-4 rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
-                        {/* Enable button in top right */}
-                        <button
-                          type="button"
-                          onClick={() => handleAgentAction(agent.id, 'enableRemotely')}
-                          className="absolute top-4 right-4 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2.5 text-xs font-bold text-white shadow-[0_0_30px_rgba(59,130,246,0.4)] hover:shadow-[0_0_50px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
-                        >
-                          <Upload size={14} />
-                          <span>Enable</span>
-                        </button>
-
-                        <div className="flex items-center gap-3 pr-24">
+                      {/* Radial glow effect around entire card */}
+                      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-3 shadow-sm">
+                        <div className="flex items-center gap-2">
                           {agent.picture ? (
                             <img
                               src={agent.picture}
                               alt={agent.name}
-                              className="h-10 w-10 flex-shrink-0 rounded-xl object-cover shadow-sm"
+                              className="w-5 h-5 rounded object-cover bg-transparent"
+                              style={{ backgroundColor: 'transparent' }}
                             />
                           ) : (
-                            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-cyan-500/20 text-xs font-semibold text-cyan-300 border border-cyan-400/30">
+                            <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded bg-gradient-to-br from-cyan-400 to-blue-500 text-[10px] font-bold text-white">
                               {initials}
                             </div>
                           )}
@@ -471,9 +584,34 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                           </div>
                         </div>
 
-                        <p className="text-sm leading-relaxed text-blue-100/80">
+                        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-2">
                           {displayDescription}
                         </p>
+
+                        {/* Launch buttons footer */}
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchAgent(agent.id)}
+                            className="flex-1 group inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2 text-xs font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
+                          >
+                            <Sparkles size={12} />
+                            <span>Interactive</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOneShotAgentId(agent.id);
+                              setOneShotQuery('');
+                              setOneShotResponse('');
+                              setShowOneShotDialog(true);
+                            }}
+                            className="flex-1 group inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2 text-xs font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
+                          >
+                            <Sparkles size={12} />
+                            <span>One-shot</span>
+                          </button>
+                        </div>
                       </div>
                     </article>
                   );
@@ -618,6 +756,82 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
                   <span>Build Tool</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* One-shot Dialog */}
+      {showOneShotDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowOneShotDialog(false)}>
+          <div className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-6 w-6 text-cyan-300" />
+                <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Launch One-shot</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOneShotDialog(false)}
+                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+              >
+                <X className="h-6 w-6 text-blue-300" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="px-8 py-6 space-y-6">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-semibold text-blue-200 mb-2">
+                    What do you want the agent to do?
+                  </label>
+                  <textarea
+                    value={oneShotQuery}
+                    onChange={(e) => setOneShotQuery(e.target.value)}
+                    className="w-full h-32 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                    placeholder="Example: Analyze the current page and tell me the top 3 headlines..."
+                    disabled={oneShotLoading}
+                  />
+                </div>
+
+                {/* Response area */}
+                {oneShotResponse && (
+                  <div className="bg-slate-800/50 border border-blue-400/20 rounded-lg p-4 max-h-96 overflow-y-auto">
+                    <p className="text-sm font-semibold text-blue-200 mb-2">Response:</p>
+                    <pre className="text-sm text-blue-100/80 whitespace-pre-wrap font-mono">{oneShotResponse}</pre>
+                  </div>
+                )}
+
+                {oneShotLoading && (
+                  <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4 flex items-center gap-3">
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-300"></div>
+                    <p className="text-sm text-blue-100/80">Executing...</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
+                <button
+                  type="button"
+                  onClick={() => setShowOneShotDialog(false)}
+                  className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+                  disabled={oneShotLoading}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLaunchOneShot}
+                  disabled={!oneShotQuery.trim() || oneShotLoading}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>Execute</span>
                 </button>
               </div>
             </div>

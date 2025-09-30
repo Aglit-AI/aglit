@@ -1,6 +1,8 @@
 // Path utilities for dynamic path detection and MCP server configuration
 import { execPath } from 'process';
 import * as path from 'path';
+import * as os from 'os';
+import * as fs from 'fs';
 
 export class PathManager {
   /**
@@ -78,6 +80,29 @@ export class PathManager {
     // Fallback to current working directory
     console.log('🔍 [Path Detection] Using current working directory as fallback');
     return process.cwd();
+  }
+
+  /**
+   * Get the user data directory that all agents should use for storage.
+   * Always resolves to the ~/.aglit-ai folder regardless of execution context.
+   * Ensures the directory exists to avoid race conditions for first-run setups.
+   */
+  static getUserDataPath(): string {
+    const override = process.env.AGLIT_USER_DATA_PATH;
+
+    const homeDir = override ? '' : os.homedir();
+    const basePath = override ? override : path.join(homeDir, '.aglit-ai');
+
+    try {
+      if (!fs.existsSync(basePath)) {
+        fs.mkdirSync(basePath, { recursive: true });
+        console.log(`🗄️ [PathManager] Created user data directory: ${basePath}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure user data directory ${basePath}:`, error);
+    }
+
+    return basePath;
   }
 
   /**
