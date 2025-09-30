@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 
@@ -444,8 +445,12 @@ export class UserToolsService {
   }
 
   async saveCustomTool(userId: string, payload: any): Promise<CustomToolApiModel> {
+    console.log(`💾 [USER-TOOLS] saveCustomTool called with payload:`, JSON.stringify(payload, null, 2));
+
     const record = this.createRecord(userId, payload, undefined, undefined, 0);
     const toolId = record.id;
+
+    console.log(`💾 [USER-TOOLS] Created record with ID: ${toolId}`);
 
     // Create metadata for new tool
     const metadata: VersionedToolMetadata = {
@@ -460,11 +465,18 @@ export class UserToolsService {
     };
 
     // Save the tool version and metadata
+    console.log(`💾 [USER-TOOLS] Saving to: tools/${userId}/${toolId}/0.json`);
     await this.saveToolVersion(userId, toolId, 0, record);
+
+    console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}/${toolId}/metadata.json`);
     await this.saveToolMetadata(userId, toolId, metadata);
 
-    console.log(`💾 [USER-TOOLS] Saved custom tool: ${record.tool.name} (${record.id}) version 0`);
-    return this.toApiModel(record);
+    console.log(`✅ [USER-TOOLS] Successfully saved custom tool: ${record.tool.name} (${record.id}) version 0`);
+
+    const apiModel = this.toApiModel(record);
+    console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
+
+    return apiModel;
   }
 
   async updateCustomTool(userId: string, toolId: string, payload: any): Promise<CustomToolApiModel> {
@@ -506,17 +518,27 @@ export class UserToolsService {
   }
 
   async getCustomTools(userId: string): Promise<CustomToolApiModel[]> {
-    // Get all tool IDs for this user
-    const toolIds = await this.storageManager.list(`tools/${userId}`);
+    // Use storage manager to list all tool databases for this user
+    console.log(`🔍 [USER-TOOLS] getCustomTools() called for user: ${userId}`);
+
+    // Get all database keys that start with "tools/{userId}/"
+    // This is a prefix match to find all tool IDs
+    const toolIds = await this.storageManager.list(`tools/${userId}`, '');
+    console.log(`🔍 [USER-TOOLS] Found ${toolIds.length} tool IDs:`, toolIds);
 
     const tools: CustomToolApiModel[] = [];
     for (const toolId of toolIds) {
+      console.log(`🔍 [USER-TOOLS] Loading tool: ${toolId}`);
       const record = await this.getLatestToolVersion(userId, toolId);
       if (record) {
+        console.log(`✅ [USER-TOOLS] Loaded tool: ${record.tool.name} (${toolId})`);
         tools.push(this.toApiModel(record));
+      } else {
+        console.log(`⚠️ [USER-TOOLS] Failed to load tool: ${toolId}`);
       }
     }
 
+    console.log(`🔍 [USER-TOOLS] Returning ${tools.length} custom tools`);
     return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 

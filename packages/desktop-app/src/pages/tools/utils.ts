@@ -27,15 +27,15 @@ export const sortTools = (a: ToolListItem, b: ToolListItem) => {
 
 export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState => ({
   id: null,
-  name: '',
+  name: 'New Tool',
   description: '',
   category: 'custom',
   type,
-  language: type === 'code' ? 'typescript' : '',
+  language: type === 'code' ? 'bash' : '',
   setup: '',
-  code: '',
+  code: type === 'code' ? '#!/bin/bash\n# Your shell command here\necho "Hello World"' : '',
   browserStartUrl: '',
-  browserWorkflow: '',
+  browserWorkflow: type === 'browser' ? '// Browser workflow goes here' : '',
   maxTimeout: '',
   inputSchemaText: '',
   outputSchemaText: '',
@@ -57,7 +57,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     createdAt,
     updatedAt: createdAt,
     type,
-    language: type === 'code' ? 'typescript' : undefined,
+    language: type === 'code' ? 'bash' : undefined,
     setup: '',
   };
 
@@ -74,7 +74,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     isCustom: true,
     isDraft: true,
     body: type === 'code'
-      ? { kind: 'code', filePath: '', code: '', language: 'typescript' }
+      ? { kind: 'code', filePath: '', code: '', language: 'bash' }
       : { kind: 'browser', workflow: '', documentation: '' },
   };
 
