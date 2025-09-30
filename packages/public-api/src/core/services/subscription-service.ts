@@ -31,6 +31,11 @@ export class SubscriptionService implements ISubscriptionService {
   constructor(subscriptionKv: KVNamespace, stripeSecretKey: string, env?: any, userKv?: KVNamespace) {
     this.subscriptionKv = subscriptionKv;
     this.env = env;
+
+    if (!stripeSecretKey) {
+      throw new Error('Stripe secret key is required but not provided');
+    }
+
     this.stripe = new Stripe(stripeSecretKey, {
       apiVersion: '2025-02-24.acacia',
       typescript: true,

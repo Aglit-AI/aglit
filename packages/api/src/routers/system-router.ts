@@ -691,6 +691,81 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: restoreBackupHandler
   });
 
+  // Restore from file content (user-selected backup file)
+  const restoreFromContentHandler = async (req: Request, res: Response) => {
+    try {
+      const { provider } = req.params;
+      const { backupConfig, filename } = req.body;
+
+      if (!['claude-desktop', 'claude-cli'].includes(provider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid provider. Must be "claude-desktop" or "claude-cli"'
+        });
+      }
+
+      if (!backupConfig || typeof backupConfig !== 'object') {
+        return res.status(400).json({
+          success: false,
+          error: 'backupConfig is required and must be an object'
+        });
+      }
+
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      // Determine target config path based on provider
+      let configPath: string;
+      if (provider === 'claude-desktop') {
+        configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+      } else {
+        configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+      }
+
+      // Create backup of current config before restoring
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+      if (!fs.existsSync(backupDir)) {
+        fs.mkdirSync(backupDir, { recursive: true });
+      }
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+      if (fs.existsSync(configPath)) {
+        fs.copyFileSync(configPath, preRestoreBackupPath);
+        console.log(`📦 [System] Created pre-restore backup at: ${preRestoreBackupPath}`);
+      }
+
+      // Write the backup config to the target path
+      const configDir = path.dirname(configPath);
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true });
+      }
+
+      fs.writeFileSync(configPath, JSON.stringify(backupConfig, null, 2), 'utf-8');
+      console.log(`✅ [System] Restored backup from ${filename || 'file'} to ${configPath}`);
+
+      res.json({
+        success: true,
+        message: `Configuration restored successfully from ${filename || 'backup file'}`,
+        configPath
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to restore backup from content:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to restore backup'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/backups/:provider/restore-from-content',
+    method: 'POST',
+    handler: restoreFromContentHandler
+  });
+
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 

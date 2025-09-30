@@ -16,6 +16,7 @@ export interface HandlerOptions {
   additionalArgs?: string[];
   autoStart?: boolean;
   oneShot?: boolean | string;
+  initial?: string;
 }
 
 export abstract class BaseCommandHandler {
@@ -25,6 +26,7 @@ export abstract class BaseCommandHandler {
   protected additionalArgs: string[];
   protected autoStart: boolean;
   protected oneShot: boolean | string;
+  protected initial: string | undefined;
   private commandEnv: NodeJS.ProcessEnv | undefined;
 
   constructor(options: HandlerOptions) {
@@ -34,6 +36,7 @@ export abstract class BaseCommandHandler {
     this.additionalArgs = options.additionalArgs || [];
     this.autoStart = options.autoStart !== false; // Default to true unless explicitly false
     this.oneShot = options.oneShot || false;
+    this.initial = options.initial;
   }
 
   abstract execute(agentId: string): Promise<void>;

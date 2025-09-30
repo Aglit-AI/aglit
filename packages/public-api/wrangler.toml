@@ -19,9 +19,9 @@ routes = [
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
-STRIPE_PRO_PRICE_ID = "price_1SCPsiEwtBHbiQViKPvondU6"
-STRIPE_BUSINESS_PRICE_ID = "price_1SCPsjEwtBHbiQVi4CwzGOYf"
-STRIPE_ENTERPRISE_PRICE_ID = "price_1SCPsjEwtBHbiQViwsmjCY21"
+STRIPE_PRO_PRICE_ID = "price_1SD5voEwtBHbiQViWSWznlYr"
+STRIPE_BUSINESS_PRICE_ID = "price_1SD5x9EwtBHbiQVixmPepVhD"
+STRIPE_ENTERPRISE_PRICE_ID = "price_1SD5ytEwtBHbiQVilp3VA37Y"
 DOMAIN_NAME = "aglit.ai"
 
 # KV namespaces for main API worker

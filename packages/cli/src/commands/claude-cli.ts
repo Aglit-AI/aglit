@@ -166,6 +166,12 @@ done`;
       console.log('Starting Claude CLI…');
     }
 
+    if (this.initial) {
+      console.log('\n⚡ Interactive mode with initial message...');
+      await this.executeOneShot(command, this.initial);
+      return;
+    }
+
     if (this.dryRun) {
       console.log('\n🔍 [Dry Run] Would start Claude CLI with the above configuration');
       console.log('💡 To actually start Claude CLI, run without --dry-run flag');
@@ -222,7 +228,11 @@ done`;
     // Step 1: Check if Claude CLI is available
     await this.checkClaudeCli();
 
-    if (typeof this.oneShot === 'string') {
+    if (this.initial) {
+      // Execute with initial message
+      console.log('\n⚡ Interactive mode with initial message...');
+      await this.executeOneShot(this.getClaudeCliPath(), this.initial);
+    } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Claude CLI...');
       await this.executeOneShot(this.getClaudeCliPath(), this.oneShot);
@@ -238,17 +248,18 @@ done`;
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
-      console.log('\n🔍 [Dry Run] Would execute: claude -p "${userCommand}"');
+      console.log(`\n🔍 [Dry Run] Would execute: claude "${userCommand}"`);
       return;
     }
 
     console.log('\n🚀 Starting Claude CLI...');
 
     // Use spawn with stdio inherit for interactive Claude CLI
+    // Pass prompt as positional argument (not -p flag which is for non-interactive mode)
     const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, '-p', userCommand], {
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });

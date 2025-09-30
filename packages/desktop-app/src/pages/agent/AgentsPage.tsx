@@ -1,31 +1,29 @@
 /* eslint-disable max-lines */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Clock, Copy, Globe, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
+import { Clock, Copy, Plus, Search, Settings, Shield, Sparkles, Terminal, Trash2, Upload, Users, Wrench } from 'lucide-react';
 
 import { AgentSecurityConfig, AgentToolContext, ToolName } from '../../../shared/types/agent-types';
-import { AgentPublishModal } from '../../components/agents/AgentPublishModal';
+import { EnableAgentModal } from '../../components/agents/EnableAgentModal';
 import { AgentStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
-import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
+import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FilterPills, FooterAction, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { EnhanceModal } from '../../components/universal/EnhanceModal';
+import { GradientButton } from '../../components/universal/GradientButton';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
-import { useToast } from '../../hooks/useToast';
 import { useClaudeDesktop } from '../../hooks/useClaudeDesktop';
 import { useGemini } from '../../hooks/useGemini';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
+import { useToast } from '../../hooks/useToast';
 import {
-  hasFullOrgAccess,
-  hasFullPersonalAccess,
-  hasFullTeamAccess,
   useAllTools,
   useGetUserTools,
   useUserContext
 } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
-import { useAgentStore } from '../../stores/agentStore';
 import type { Agent } from '../../stores/agentStore';
+import { useAgentStore } from '../../stores/agentStore';
 import { useAgentUiStore } from '../../stores/agentUiStore';
 import { MCPTool } from '../../types/toolTypes';
 import { ApiKeysTab } from './components/tabs/ApiKeysTab';
@@ -34,7 +32,7 @@ import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
 
-type AgentScopeTab = 'all' | 'local' | 'personal' | 'team' | 'organization';
+type AgentCategoryTab = 'all' | 'Default' | 'Development' | 'Research' | 'Productivity' | 'System' | 'Uncategorized';
 
 // Extend Agent to match BaseListItem interface for the list sidebar
 interface AgentListItem extends Agent, Omit<BaseListItem, 'id' | 'name'> {
@@ -275,8 +273,8 @@ export function AgentsPage() {
   // User context for tier-based features
   const { subscription } = useUserContext();
 
-  // Agent scope tab state
-  const [activeAgentTab, setActiveAgentTab] = useState<AgentScopeTab>('all');
+  // Agent category tab state
+  const [activeCategory, setActiveCategory] = useState<AgentCategoryTab>('all');
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -308,32 +306,42 @@ export function AgentsPage() {
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
 
-  // Count agents by scope
-  const agentCounts = useMemo(() => {
-    const counts = {
-      local: 0,
-      personal: 0,
-      team: 0,
-      organization: 0,
-    };
+  // Count agents by category
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
 
     const agentsToCount = backendAgents || [];
     agentsToCount.forEach(agent => {
-      const scope = agent.scope || 'local';
-      counts[scope]++;
+      const category = agent.categories?.[0] || 'Uncategorized';
+      counts[category] = (counts[category] || 0) + 1;
     });
 
     return counts;
   }, [backendAgents]);
 
-  // Define agent scope filters with counts (FilterPill format)
-  const agentScopeFilters: FilterPill[] = [
-    { id: 'all', label: 'All', count: agentCounts.local + agentCounts.personal + agentCounts.team + agentCounts.organization },
-    { id: 'local', label: 'Local', count: agentCounts.local },
-    { id: 'personal', label: 'Personal', count: agentCounts.personal },
-    { id: 'team', label: 'Team', count: agentCounts.team },
-    { id: 'organization', label: 'Org', count: agentCounts.organization },
-  ];
+  // Define agent category filters with counts (FilterPill format)
+  const categoryFilters: FilterPill[] = useMemo(() => {
+    const allCount = (backendAgents || []).length;
+    const categories = Object.keys(categoryCounts).sort((a, b) => {
+      // Sort: Default first, then alphabetical
+      const order = ['Default'];
+      const aIndex = order.indexOf(a);
+      const bIndex = order.indexOf(b);
+      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+      if (aIndex !== -1) return -1;
+      if (bIndex !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    return [
+      { id: 'all', label: 'All', count: allCount },
+      ...categories.map(category => ({
+        id: category,
+        label: category,
+        count: categoryCounts[category]
+      }))
+    ];
+  }, [backendAgents, categoryCounts]);
 
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
@@ -342,22 +350,53 @@ export function AgentsPage() {
       description: agent.shortDescription || agent.systemPrompt || 'No description available',
       createdAt: agent.createdAt || new Date().toISOString(),
       isActive: agent.remoteAccessEnabled || false,
-      tags: (agent.categories || []).map(category => ({
-        id: category,
-        name: category,
-        color: undefined
-      }))
+      tags: (agent.categories || [])
+        .filter(category => category !== 'Default') // Don't show Default as a badge
+        .map(category => ({
+          id: category,
+          name: category,
+          color: undefined
+        }))
     }));
   }, [backendAgents]);
 
-  // Filter agents based on active tab, user permissions, and search query
+  // Group agents by category
+  const groupedAgents = useMemo(() => {
+    const groups: Record<string, AgentListItem[]> = {};
+
+    transformedAgents.forEach(agent => {
+      const category = agent.categories?.[0] || 'Uncategorized';
+      if (!groups[category]) {
+        groups[category] = [];
+      }
+      groups[category].push(agent);
+    });
+
+    // Sort categories: prioritize Default first, then alphabetical
+    const categoryOrder = ['Default'];
+    const sortedCategories = Object.keys(groups).sort((a, b) => {
+      const aIndex = categoryOrder.indexOf(a);
+      const bIndex = categoryOrder.indexOf(b);
+      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+      if (aIndex !== -1) return -1;
+      if (bIndex !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    return { groups, sortedCategories };
+  }, [transformedAgents]);
+
+  // Filter agents based on active category and search query
   const filteredAgents = useMemo((): AgentListItem[] => {
     const agentsToFilter = transformedAgents;
 
-    // For "all" tab, include all agents, otherwise filter by scope
-    let filtered = activeAgentTab === 'all'
+    // For "all" category, include all agents, otherwise filter by category
+    let filtered = activeCategory === 'all'
       ? agentsToFilter
-      : agentsToFilter.filter(agent => (agent.scope || 'local') === activeAgentTab);
+      : agentsToFilter.filter(agent => {
+          const agentCategory = agent.categories?.[0] || 'Uncategorized';
+          return agentCategory === activeCategory;
+        });
 
     // Apply search filter
     if (searchQuery.trim()) {
@@ -377,17 +416,36 @@ export function AgentsPage() {
     }
 
     return filtered;
-  }, [transformedAgents, activeAgentTab, searchQuery]);
+  }, [transformedAgents, activeCategory, searchQuery]);
 
-  // Check if user has full access to current tab (not just promotional access)
-  const hasFullTabAccess = useMemo(() => {
-    if (activeAgentTab === 'all') return true;
-    if (activeAgentTab === 'local') return true;
-    if (activeAgentTab === 'personal') return hasFullPersonalAccess(subscription);
-    if (activeAgentTab === 'team') return hasFullTeamAccess(subscription);
-    if (activeAgentTab === 'organization') return hasFullOrgAccess(subscription);
-    return false;
-  }, [activeAgentTab, subscription]);
+  // Create filtered grouped agents for display
+  const filteredGroupedAgents = useMemo(() => {
+    const groups: Record<string, AgentListItem[]> = {};
+
+    filteredAgents.forEach(agent => {
+      const category = agent.categories?.[0] || 'Uncategorized';
+      if (!groups[category]) {
+        groups[category] = [];
+      }
+      groups[category].push(agent);
+    });
+
+    // Sort categories: prioritize Default first, then alphabetical
+    const categoryOrder = ['Default'];
+    const sortedCategories = Object.keys(groups).sort((a, b) => {
+      const aIndex = categoryOrder.indexOf(a);
+      const bIndex = categoryOrder.indexOf(b);
+      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+      if (aIndex !== -1) return -1;
+      if (bIndex !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    return { groups, sortedCategories };
+  }, [filteredAgents]);
+
+  // All categories are accessible (no permission restrictions for categories)
+  const hasFullTabAccess = true;
 
   // Infinite scroll for agents list
   const { visibleItems: visibleAgents, hasMoreItems, containerRef } = useInfiniteScroll(filteredAgents, {
@@ -1345,33 +1403,6 @@ export function AgentsPage() {
           >
             {agent.description}
           </div>
-          {agent.tags && agent.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {agent.tags.slice(0, 2).map(tag => (
-                <span
-                  key={tag.id}
-                  className={`text-xs px-2 py-0.5 rounded-full ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  {tag.name}
-                </span>
-              ))}
-              {agent.tags.length > 2 && (
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  +{agent.tags.length - 2}
-                </span>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -1380,37 +1411,104 @@ export function AgentsPage() {
   return (
     <div className="h-full">
       <TwoPaneLayout>
-        <ListSidebar
-          title="Agents"
-          description="Create and manage AI agents with custom tools and configurations"
-          items={filteredAgents}
-          selectedId={currentAgentId}
-          onSelect={setCurrentAgent}
-          loading={agentsLoading}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Search agents..."
-          filters={agentScopeFilters}
-          activeFilter={activeAgentTab}
-          onFilterChange={(filterId) => setActiveAgentTab(filterId as AgentScopeTab)}
-          onCreateAction={() => {
-            createAgentMutation.mutate({
-              name: 'New Agent',
-              systemPrompt: 'You are a helpful AI assistant.',
-              toolIds: [],
-            }, {
-              onSuccess: (newAgent) => {
-                setCurrentAgent(newAgent.id);
-              }
-            });
-          }}
-          createButtonText="Create"
-          renderItem={renderAgentItem}
-          emptyStateTitle="No agents yet"
-          emptyStateDescription="Create your first agent to get started"
-          error={agentsError}
-          onRetry={() => window.location.reload()}
-        />
+        {/* Custom Grouped Agents Sidebar */}
+        <div className="flex flex-col h-full w-[320px] flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
+          {/* Header */}
+          <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
+                Agents
+              </div>
+              <GradientButton
+                onClick={() => {
+                  createAgentMutation.mutate({
+                    name: 'New Agent',
+                    systemPrompt: 'You are a helpful AI assistant.',
+                    toolIds: [],
+                  }, {
+                    onSuccess: (newAgent) => {
+                      setCurrentAgent(newAgent.id);
+                    }
+                  });
+                }}
+                variant="primary-light"
+              >
+                <Plus size={16} /> Create
+              </GradientButton>
+            </div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              Create and manage AI agents with custom tools and configurations
+            </div>
+          </div>
+
+          {/* Search */}
+          <div className="px-4 pt-3 pb-2">
+            <div className="relative">
+              <Search
+                size={16}
+                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
+              />
+              <input
+                type="text"
+                placeholder="Search agents..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+              />
+            </div>
+          </div>
+
+          {/* Filters */}
+          {categoryFilters.length > 0 && (
+            <div className="px-4 pb-4">
+              <FilterPills
+                filters={categoryFilters}
+                activeFilter={activeCategory}
+                onFilterChange={(filterId) => setActiveCategory(filterId as AgentCategoryTab)}
+              />
+            </div>
+          )}
+
+          {/* Grouped Agent List */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-6">
+            {agentsLoading ? (
+              <div className="flex items-center justify-center h-full text-sm text-neutral-500 dark:text-neutral-400">
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                Loading...
+              </div>
+            ) : filteredAgents.length === 0 ? (
+              <div className="flex items-center justify-center text-center h-full">
+                <div>
+                  <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
+                    {searchQuery.trim() ? 'No agents match your search' : 'No agents yet'}
+                  </div>
+                  <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
+                    {searchQuery.trim() ? 'Try adjusting your search or filters' : 'Create your first agent to get started'}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredGroupedAgents.sortedCategories.map(category => (
+                  <div key={category}>
+                    {/* Category Header */}
+                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
+                      {category}
+                    </div>
+                    {/* Agents in Category */}
+                    <div className="space-y-2">
+                      {filteredGroupedAgents.groups[category].map(agent => (
+                        <div key={agent.id}>
+                          {renderAgentItem(agent, currentAgentId === agent.id, () => setCurrentAgent(agent.id))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Detail panel with footer */}
         <div className="flex-1 flex flex-col min-h-0">
@@ -1448,7 +1546,7 @@ export function AgentsPage() {
 
       {/* Agent Publish Modal (Test & Publish) */}
       {current && (
-        <AgentPublishModal
+        <EnableAgentModal
           isOpen={showPublishModal}
           onClose={() => setShowPublishModal(false)}
           agent={current}

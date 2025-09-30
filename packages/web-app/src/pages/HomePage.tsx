@@ -77,7 +77,6 @@ export function HomePage() {
               <span className="text-sm font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
                 Aglit AI
               </span>
-              <Sparkles className="h-5 w-5 text-cyan-300 group-hover:rotate-[360deg] group-hover:scale-125 transition-all duration-700" />
             </div>
 
             {/* Massive Headline with 3D effect */}

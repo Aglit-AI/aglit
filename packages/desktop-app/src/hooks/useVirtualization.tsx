@@ -4,6 +4,7 @@ interface UseVirtualizationOptions {
   itemHeight: number;
   overscan?: number;
   enabled?: boolean;
+  itemGap?: number;
 }
 
 interface VirtualItem {
@@ -16,10 +17,13 @@ export function useVirtualization<T>(
   items: T[],
   options: UseVirtualizationOptions
 ) {
-  const { itemHeight, overscan = 5, enabled = true } = options;
+  const { itemHeight, overscan = 5, enabled = true, itemGap = 0 } = options;
   const [scrollTop, setScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const scrollFrameRef = useRef<number | null>(null);
+
+  const itemStride = itemHeight + itemGap;
 
   // Calculate which items should be visible
   const visibleRange = useMemo(() => {
@@ -32,19 +36,19 @@ export function useVirtualization<T>(
       };
     }
 
-    const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - overscan);
+    const startIndex = Math.max(0, Math.floor(scrollTop / itemStride) - overscan);
     const endIndex = Math.min(
       items.length - 1,
-      Math.ceil((scrollTop + containerHeight) / itemHeight) + overscan
+      Math.ceil((scrollTop + containerHeight) / itemStride) + overscan
     );
 
     return {
-      start: startIndex * itemHeight,
-      end: endIndex * itemHeight + itemHeight,
+      start: startIndex * itemStride,
+      end: endIndex * itemStride + itemHeight,
       startIndex,
       endIndex
     };
-  }, [scrollTop, containerHeight, itemHeight, items.length, overscan, enabled]);
+  }, [scrollTop, containerHeight, itemStride, itemHeight, items.length, overscan, enabled]);
 
   // Create virtual items for rendering
   const virtualItems = useMemo((): VirtualItem[] => {
@@ -61,13 +65,13 @@ export function useVirtualization<T>(
       if (i < items.length) {
         result.push({
           index: i,
-          start: i * itemHeight,
+          start: i * itemStride,
           size: itemHeight
         });
       }
     }
     return result;
-  }, [visibleRange, itemHeight, items.length, enabled]);
+  }, [visibleRange, itemStride, itemHeight, items.length, enabled]);
 
   // Get visible items data
   const visibleItems = useMemo(() => {
@@ -76,15 +80,21 @@ export function useVirtualization<T>(
   }, [virtualItems, items, enabled]);
 
   // Total height for scrollbar
-  const totalHeight = items.length * itemHeight;
+  const totalHeight = items.length === 0
+    ? 0
+    : items.length * itemHeight + (items.length - 1) * itemGap;
 
   // Handle scroll events with throttling for better performance
   const handleScroll = useCallback((e: Event) => {
     const target = e.target as HTMLDivElement;
 
     // Use requestAnimationFrame for smooth scrolling
-    requestAnimationFrame(() => {
+    if (scrollFrameRef.current !== null) {
+      cancelAnimationFrame(scrollFrameRef.current);
+    }
+    scrollFrameRef.current = requestAnimationFrame(() => {
       setScrollTop(target.scrollTop);
+      scrollFrameRef.current = null;
     });
   }, []);
 
@@ -103,6 +113,14 @@ export function useVirtualization<T>(
     container.addEventListener('scroll', handleScroll, { passive: true });
     return () => container.removeEventListener('scroll', handleScroll);
   }, [handleScroll, enabled]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        cancelAnimationFrame(scrollFrameRef.current);
+      }
+    };
+  }, []);
 
   // Set up resize observer
   useEffect(() => {
@@ -123,33 +141,39 @@ export function useVirtualization<T>(
     virtualItems,
     visibleItems,
     totalHeight,
-    offsetY: enabled ? visibleRange.start : 0,
+    beforeHeight: enabled ? Math.max(0, Math.round(visibleRange.start)) : 0,
+    afterHeight:
+      enabled && virtualItems.length > 0
+        ? Math.max(
+            0,
+            Math.round(
+              totalHeight -
+                (virtualItems[virtualItems.length - 1].start +
+                  virtualItems[virtualItems.length - 1].size)
+            )
+          )
+        : 0,
     isVirtualized: enabled
   };
 }
 
 // Helper component for virtualized container
 export interface VirtualizedContainerProps {
-  totalHeight: number;
-  offsetY: number;
+  beforeHeight: number;
+  afterHeight: number;
   children: React.ReactNode;
 }
 
-export function VirtualizedContainer({ totalHeight, offsetY, children }: VirtualizedContainerProps) {
+export function VirtualizedContainer({ beforeHeight, afterHeight, children }: VirtualizedContainerProps) {
   return (
-    <div style={{ height: totalHeight, position: 'relative' }}>
-      <div
-        style={{
-          transform: `translateY(${offsetY}px)`,
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          willChange: 'transform' // Optimize for GPU acceleration
-        }}
-      >
-        {children}
-      </div>
+    <div
+      style={{
+        paddingTop: beforeHeight,
+        paddingBottom: afterHeight,
+        boxSizing: 'border-box'
+      }}
+    >
+      {children}
     </div>
   );
 }

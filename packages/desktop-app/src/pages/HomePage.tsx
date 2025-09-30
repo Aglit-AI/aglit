@@ -1,8 +1,7 @@
-import { GradientButton } from '@/components/universal/GradientButton';
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { Settings, Upload, Sparkles, X } from 'lucide-react';
+import { Sparkles, Upload, X } from 'lucide-react';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -21,6 +20,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const [showBuildToolDialog, setShowBuildToolDialog] = useState(false);
+  const [showBuildAgentDialog, setShowBuildAgentDialog] = useState(false);
+  const [toolDescription, setToolDescription] = useState('');
+  const [agentDescription, setAgentDescription] = useState('');
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -129,6 +131,111 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     onNavigateToAgents?.();
   };
 
+  const handleBuildAgent = async () => {
+    if (!agentDescription.trim()) return;
+
+    try {
+      // Track build agent event
+      analyticsService.trackEvent('build_agent_started', {
+        source: 'home_page',
+        timestamp: Date.now()
+      });
+
+      console.log('🚀 [HomePage] Starting build agent flow...');
+
+      // Get available terminal profiles
+      const profilesResponse = await api.call<{ profiles: any[] }>({
+        method: 'GET',
+        path: '/terminals/profiles'
+      });
+
+      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
+
+      const profileId = profilesResponse.profiles?.[0]?.id;
+      if (!profileId) {
+        throw new Error('No terminal profiles available');
+      }
+
+      // Build the command with the user's description
+      const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
+      // Escape the query for shell: replace double quotes and escape single quotes
+      const escapedQuery = query.replace(/'/g, "'\\''");
+      const command = `aglit -p claude -a agent-builder -i '${escapedQuery}'`;
+
+      console.log('🔧 [HomePage] Launching terminal with command:', command);
+
+      // Launch terminal with aglit CLI command for agent-builder
+      const result = await api.call({
+        method: 'POST',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
+        body: {
+          executionMode: 'unrestricted',
+          autoRunCommand: command
+        }
+      });
+
+      console.log('✅ [HomePage] Terminal launched successfully:', result);
+
+      setShowBuildAgentDialog(false);
+      setAgentDescription('');
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to build agent:', error);
+    }
+  };
+
+  const handleBuildTool = async () => {
+    if (!toolDescription.trim()) return;
+
+    try {
+      // Track build tool event
+      analyticsService.trackEvent('build_tool_started', {
+        source: 'home_page',
+        timestamp: Date.now()
+      });
+
+      console.log('🚀 [HomePage] Starting build tool flow...');
+
+      // Get available terminal profiles
+      const profilesResponse = await api.call<{ profiles: any[] }>({
+        method: 'GET',
+        path: '/terminals/profiles'
+      });
+
+      console.log('📋 [HomePage] Terminal profiles:', profilesResponse);
+
+      const profileId = profilesResponse.profiles?.[0]?.id;
+      if (!profileId) {
+        throw new Error('No terminal profiles available');
+      }
+
+      // Build the command with the user's description
+      const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
+      const escapedQuery = query.replace(/'/g, "'\\''");
+      const command = `aglit -p claude -a tool-builder -i '${escapedQuery}'`;
+
+      console.log('🔧 [HomePage] Launching terminal with command:', command);
+
+      // Launch terminal with aglit CLI command for tool-builder
+      const result = await api.call({
+        method: 'POST',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
+        body: {
+          executionMode: 'unrestricted',
+          autoRunCommand: command
+        }
+      });
+
+      console.log('✅ [HomePage] Terminal launched successfully:', result);
+
+      setShowBuildToolDialog(false);
+      setToolDescription('');
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to build tool:', error);
+    }
+  };
+
   const heroStats = [
     { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
     { label: '# Convos', value: '128', hint: 'ready-to-run templates' },
@@ -184,7 +291,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <span className="text-xs font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
                 Aglit AI
               </span>
-              <Sparkles className="h-4 w-4 text-cyan-300 group-hover:rotate-[360deg] group-hover:scale-125 transition-all duration-700" />
             </div>
 
             {/* Compact Headline */}
@@ -214,7 +320,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="flex flex-wrap items-center justify-center gap-3 pt-3 animate-fade-in-up" style={{ animationDelay: '0.9s' }}>
                 <button
                   type="button"
-                  onClick={onNavigateToAgents}
+                  onClick={() => setShowBuildAgentDialog(true)}
                   className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500 border-2 border-cyan-400/60 hover:border-cyan-300"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -347,6 +453,76 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </div>
       </div>
 
+      {/* Build Agent Dialog */}
+      {showBuildAgentDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowBuildAgentDialog(false)}>
+          <div className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-6 w-6 text-cyan-300" />
+                <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Build a Custom Agent</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBuildAgentDialog(false)}
+                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+              >
+                <X className="h-6 w-6 text-blue-300" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="px-8 py-6 space-y-6">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-semibold text-blue-200 mb-2">
+                    Describe what your agent should do
+                  </label>
+                  <textarea
+                    value={agentDescription}
+                    onChange={(e) => setAgentDescription(e.target.value)}
+                    className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+                    placeholder="Example: I want an agent that can monitor my GitHub repositories and automatically create pull requests to fix common code quality issues like unused imports, missing type hints, and formatting problems."
+                  />
+                </div>
+
+                <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
+                  <p className="text-sm text-blue-100/80 leading-relaxed">
+                    <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
+                  </p>
+                  <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
+                    <li>What tasks the agent should automate</li>
+                    <li>What services or APIs it needs to integrate with</li>
+                    <li>How it should make decisions or respond to events</li>
+                  </ul>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
+                <button
+                  type="button"
+                  onClick={() => setShowBuildAgentDialog(false)}
+                  className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBuildAgent}
+                  disabled={!agentDescription.trim()}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>Build Agent</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Build Tool Dialog */}
       {showBuildToolDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowBuildToolDialog(false)}>
@@ -374,9 +550,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     Describe what you want to build
                   </label>
                   <textarea
+                    value={toolDescription}
+                    onChange={(e) => setToolDescription(e.target.value)}
                     className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    placeholder="Example: I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum. Make a tool with &quot;Tool Builder&quot; to solve this with public APIs"
-                    defaultValue="I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum. Make a tool with &quot;Tool Builder&quot; to solve this with public APIs"
+                    placeholder="Example: I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum."
                   />
                 </div>
 
@@ -403,11 +580,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowBuildToolDialog(false);
-                    onNavigateToAgents?.();
-                  }}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
+                  onClick={handleBuildTool}
+                  disabled={!toolDescription.trim()}
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
                   <span>Build Tool</span>

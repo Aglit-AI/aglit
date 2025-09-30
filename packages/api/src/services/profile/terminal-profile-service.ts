@@ -5,7 +5,7 @@ import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
-export type LLMProvider = 'claude' | 'codex' | 'gemini' | 'grok';
+export type LLMProvider = 'claude' | 'codex' | 'default';
 
 export interface TerminalSecuritySettings {
   shell?: string; // Shell to use (bash, zsh, etc.)

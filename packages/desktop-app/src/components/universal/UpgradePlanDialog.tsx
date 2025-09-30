@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import ReactDOM from 'react-dom';
 
-import { Building, Check, Crown, LogIn, Settings, Star, Users, X } from 'lucide-react';
+import { Building, Check, Crown, LogIn, Settings, Star, Users } from 'lucide-react';
 import api from '../../hooks/api';
 import { useAuth } from '../../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../../hooks/useUser';
 import { GradientButton } from './GradientButton';
+import { Dialog } from './Dialog';
 
 // Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
@@ -37,11 +37,12 @@ const planOptions: PlanOption[] = [
     name: 'Free Plan',
     tier: 'free',
     price: '$0/month',
-    description: 'Get started with basic features',
+    description: 'Basic features for quick trials',
     features: [
-      'Basic agent functionality',
-      'Local development tools',
-      'Community support'
+      'Tool creation',
+      'Agent creation',
+      'Tool management',
+      'No commercial or business use allowed'
     ],
     icon: <Star className="h-6 w-6" />,
     gradient: 'from-gray-400 to-gray-500'
@@ -51,11 +52,11 @@ const planOptions: PlanOption[] = [
     name: 'Pro Plan',
     tier: 'pro',
     price: '$10/month',
-    description: 'Perfect for individual creators and power users',
+    description: 'For individual creators and power users',
     features: [
-      'Create permenant MCP URLs',
-      'Store your agent configuration in the Cloud',
-      'Cross-device agent synchronization',
+      'Access your agents anywhere',
+      'Coming Soon: Cloud storage',
+      'Coming Soon: Cross-device sync',
     ],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500',
@@ -66,10 +67,11 @@ const planOptions: PlanOption[] = [
     name: 'Business Plan',
     tier: 'business',
     price: '$20/month',
-    description: 'Ideal for teams and growing organizations. Everything in Pro, plus:',
+    description: 'For teams applying agents in their business',
     features: [
       'Agent and tool shared across members',
-      'Secure team management'
+      'Secure team management',
+      'License to commercialize agents'
     ],
     icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500'
@@ -79,10 +81,12 @@ const planOptions: PlanOption[] = [
     name: 'Enterprise Plan',
     tier: 'enterprise',
     price: 'Inquire',
-    description: 'Comprehensive solution for large organizations. Everything in Business, plus:',
+    description: 'Comprehensive solution for large organizations.',
     features: [
       'Self hosting and on premise management',
-      'Secure org management'
+      'Secure org management',
+      'Feature prioritization',
+      'Custom agents and integrations'
     ],
     icon: <Building className="h-6 w-6" />,
     gradient: 'from-amber-400 to-orange-500'
@@ -175,116 +179,105 @@ export function UpgradePlanDialog({
     return currentPlan === plan.id;
   };
 
-  return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-6xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
-          <div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-              {isAuthenticated ? 'Update Your Plan' : 'Sign In to Upgrade'}
-            </h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              {isAuthenticated ? 'Choose the plan that best fits your needs' : 'Sign in to access premium plans and features'}
-            </p>
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={closeDialog}
+      title={isAuthenticated ? 'Update Your Plan' : 'Sign In to Upgrade'}
+      maxWidth="7xl"
+    >
+      <div className="mb-4">
+        <p className="text-sm text-blue-100/70">
+          {isAuthenticated ? 'Choose the plan that best fits your needs' : 'Sign in to access premium plans and features'}
+        </p>
+      </div>
+      {!isAuthenticated ? (
+        // Sign-in prompt
+        <div className="text-center py-12">
+          <div className="inline-flex p-4 rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 text-white mb-6">
+            <LogIn className="h-8 w-8" />
           </div>
-          <button
-            onClick={closeDialog}
-            className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+          <h3 className="text-xl font-bold text-blue-100 mb-4">
+            Sign In Required
+          </h3>
+          <p className="text-blue-100/70 mb-8 max-w-md mx-auto">
+            To upgrade your plan and access premium features, please sign in to your account first.
+          </p>
+          <GradientButton
+            variant="primary"
+            size="lg"
+            onClick={signIn}
+            disabled={isSigningIn}
+            className="min-w-32"
           >
-            <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
-          </button>
+            <LogIn className="h-4 w-4" />
+            {isSigningIn ? 'Signing In...' : 'Sign In with Google'}
+          </GradientButton>
         </div>
+      ) : (
+        // Plan Grid (only show when authenticated)
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {availablePlans.map((plan) => {
+            const canUpgrade = canUpgradeTo(plan);
+            const canDowngrade = canDowngradeTo(plan);
+            const isCurrent = isCurrentPlan(plan);
 
-        {/* Content */}
-        <div className="p-6">
-          {!isAuthenticated ? (
-            // Sign-in prompt
-            <div className="text-center py-12">
-              <div className="inline-flex p-4 rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 text-white mb-6">
-                <LogIn className="h-8 w-8" />
-              </div>
-              <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-                Sign In Required
-              </h3>
-              <p className="text-gray-600 dark:text-gray-400 mb-8 max-w-md mx-auto">
-                To upgrade your plan and access premium features, please sign in to your account first.
-              </p>
-              <GradientButton
-                variant="primary"
-                size="lg"
-                onClick={signIn}
-                disabled={isSigningIn}
-                className="min-w-32"
+            return (
+              <div
+                key={plan.id}
+                className={`relative flex flex-col h-full rounded-xl border-2 transition-all duration-200 hover:border-blue-400/50 border-blue-400/30 bg-slate-900/30 ${
+                  !canUpgrade && !canDowngrade && !isCurrent ? 'opacity-50' : ''
+                }`}
               >
-                <LogIn className="h-4 w-4" />
-                {isSigningIn ? 'Signing In...' : 'Sign In with Google'}
-              </GradientButton>
-            </div>
-          ) : (
-            // Plan Grid (only show when authenticated)
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {availablePlans.map((plan) => {
-              const canUpgrade = canUpgradeTo(plan);
-              const canDowngrade = canDowngradeTo(plan);
-              const isCurrent = isCurrentPlan(plan);
-
-              return (
-                <div
-                  key={plan.id}
-                  className={`relative flex flex-col h-full rounded-xl border-2 transition-all duration-200 hover:border-gray-300 dark:hover:border-gray-600 border-gray-200 dark:border-gray-700 ${
-                    !canUpgrade && !canDowngrade && !isCurrent ? 'opacity-50' : ''
-                  }`}
-                >
-                  {/* Popular Badge */}
-                  {plan.isPopular && (
-                    <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
-                      <div className="bg-gradient-to-r from-purple-500 to-pink-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1">
-                        <Star className="h-3 w-3" />
-                        Most Popular
-                      </div>
+                {/* Popular Badge */}
+                {plan.isPopular && (
+                  <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
+                    <div className="bg-gradient-to-r from-purple-500 to-pink-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1">
+                      <Star className="h-3 w-3" />
+                      Most Popular
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  <div className="p-6 flex-1 flex flex-col">
-                    {/* Plan Header */}
-                    <div className="text-center mb-6">
-                      <div className={`inline-flex p-3 rounded-xl bg-gradient-to-r ${plan.gradient} text-white mb-4`}>
-                        {plan.icon}
-                      </div>
-                      <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-                        {plan.name}
-                      </h3>
-                      <div className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-                        {plan.price}
-                      </div>
-                      <p className="text-sm text-gray-600 dark:text-gray-400">
-                        {plan.description}
-                      </p>
+                <div className="p-6 flex-1 flex flex-col">
+                  {/* Plan Header */}
+                  <div className="text-center mb-6">
+                    <div className={`inline-flex p-3 rounded-xl bg-gradient-to-r ${plan.gradient} text-white mb-4`}>
+                      {plan.icon}
                     </div>
+                    <h3 className="text-xl font-bold text-blue-100 mb-2">
+                      {plan.name}
+                    </h3>
+                    <div className="text-3xl font-bold text-blue-100 mb-2">
+                      {plan.price}
+                    </div>
+                    <p className="text-sm text-blue-100/70">
+                      {plan.description}
+                    </p>
+                  </div>
 
-                    {/* Features List */}
-                    <ul className="space-y-3 mb-6 flex-1">
-                      {plan.features.map((feature, index) => (
-                        <li key={index} className="flex items-start gap-3 text-sm">
-                          <Check className="h-4 w-4 text-green-500 mt-0.5 flex-shrink-0" />
-                          <span className="text-gray-700 dark:text-gray-300">{feature}</span>
-                        </li>
-                      ))}
-                    </ul>
+                  {/* Features List */}
+                  <ul className="space-y-3 mb-6 flex-1">
+                    {plan.features.map((feature, index) => (
+                      <li key={index} className="flex items-start gap-3 text-sm">
+                        <Check className="h-4 w-4 text-green-400 mt-0.5 flex-shrink-0" />
+                        <span className="text-blue-100/80">{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
 
-                    {/* Action Button */}
-                    {isCurrent ? (
-                      plan.id === 'Free' ? (
-                        <button
-                          className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
-                          disabled
-                        >
-                          Current Plan
-                        </button>
-                      ) : (
-                        <button
-                          className="w-full mt-auto px-6 py-3 bg-white text-black border-2 border-black rounded-lg font-medium hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+                  {/* Action Button */}
+                  {isCurrent ? (
+                    plan.id === 'Free' ? (
+                      <button
+                        className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100 border-2 border-blue-400/30 rounded-lg font-medium cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                        disabled
+                      >
+                        Current Plan
+                      </button>
+                    ) : (
+                      <button
+                        className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100 border-2 border-blue-400/30 rounded-lg font-medium hover:bg-slate-800/70 transition-colors flex items-center justify-center gap-2"
                           onClick={async () => {
                             try {
                               // Get current subscription status and receipts
@@ -310,162 +303,149 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               console.error('Failed to get subscription info:', error);
                               alert('Unable to load subscription information. Please try again or contact support@aglit.ai');
                             }
-                          }}
-                        >
-                          <Settings className="h-4 w-4" />
-                          Manage
-                        </button>
-                      )
-                    ) : canUpgrade && plan.id !== 'Free' ? (
-                      <GradientButton
-                        variant="primary"
-                        size="lg"
-                        className="w-full mt-auto flex items-center justify-center gap-2"
-                        onClick={async () => {
-                          try {
-                            console.log(`🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`);
-
-                            // Always use checkout flow for both new subscriptions and upgrades
-                            const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
-                              method: 'POST',
-                              path: '/subscriptions/checkout',
-                              body: { plan: plan.id }
-                            });
-
-                            if (response.url) {
-                              // Open Stripe checkout in new window
-                              window.open(response.url, '_blank');
-                              closeDialog();
-                            } else if (response.errorCode === 'INVALID_UPGRADE') {
-                              alert(`You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`);
-                            } else {
-                              console.error('No checkout URL returned:', response);
-                              alert('Failed to create checkout session. Please try again.');
-                            }
-                          } catch (error: any) {
-                            console.error('Failed to create checkout:', error);
-
-                            // Check if the error indicates expired authentication
-                            // Handle both structured error objects and Error messages from IPC
-                            const isAuthExpired =
-                              error?.error === 'ACCESS_TOKEN_EXPIRED' ||
-                              error?.error === 'NO_ACCESS_TOKEN' ||
-                              error?.requiresReauth ||
-                              (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
-                            if (isAuthExpired) {
-                              console.log('🔒 Authentication expired, triggering sign-in');
-                              // Clear any cached auth state and trigger re-authentication
-                              try {
-                                await signIn();
-                                // Dialog will remain open, user can retry after signing in
-                              } catch (signInError) {
-                                console.error('Sign-in failed:', signInError);
-                              }
-                            } else {
-                              // Handle other errors
-                              alert(error?.message || 'Failed to create checkout. Please try again.');
-                            }
-                          }
                         }}
                       >
-                        <Crown className="h-4 w-4" />
-                        Upgrade
-                      </GradientButton>
-                    ) : canDowngrade ? (
-                      <GradientButton
-                        variant="secondary"
-                        size="lg"
-                        className="w-full mt-auto flex items-center justify-center gap-2"
-                        onClick={async () => {
-                          try {
-                            console.log(`🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`);
-
-                            // Use checkout flow for downgrades too
-                            const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
-                              method: 'POST',
-                              path: '/subscriptions/checkout',
-                              body: { plan: plan.id }
-                            });
-
-                            if (response.url) {
-                              // Open Stripe checkout in new window
-                              window.open(response.url, '_blank');
-                              closeDialog();
-                            } else if (response.errorCode === 'INVALID_UPGRADE') {
-                              alert(`You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`);
-                            } else {
-                              console.error('No checkout URL returned:', response);
-                              alert('Failed to create checkout session. Please try again.');
-                            }
-                          } catch (error: any) {
-                            console.error('Failed to create checkout:', error);
-
-                            // Check if the error indicates expired authentication
-                            const isAuthExpired =
-                              error?.error === 'ACCESS_TOKEN_EXPIRED' ||
-                              error?.error === 'NO_ACCESS_TOKEN' ||
-                              error?.requiresReauth ||
-                              (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
-                            if (isAuthExpired) {
-                              console.log('🔒 Authentication expired, triggering sign-in');
-                              try {
-                                await signIn();
-                              } catch (signInError) {
-                                console.error('Sign-in failed:', signInError);
-                              }
-                            } else {
-                              alert(error?.message || 'Failed to create checkout. Please try again.');
-                            }
-                          }
-                        }}
-                      >
-                        {plan.id === 'Free' ? (
-                          <>
-                            <Star className="h-4 w-4" />
-                            Cancel Subscription
-                          </>
-                        ) : (
-                          <>
-                            <Crown className="h-4 w-4" />
-                            Downgrade
-                          </>
-                        )}
-                      </GradientButton>
-                    ) : (
-                      <button
-                        className="w-full mt-auto px-6 py-3 bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 border-2 border-gray-300 dark:border-gray-600 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
-                        disabled
-                      >
-                        {plan.id === 'Free' ? 'Free Plan' : 'Not Available'}
+                        <Settings className="h-4 w-4" />
+                        Manage
                       </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            </div>
-          )}
-        </div>
+                    )
+                  ) : canUpgrade && plan.id !== 'Free' ? (
+                    <GradientButton
+                      variant="primary"
+                      size="lg"
+                      className="w-full mt-auto flex items-center justify-center gap-2"
+                      onClick={async () => {
+                        try {
+                          console.log(`🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`);
 
-        {/* Footer */}
-        <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-xs text-gray-500 dark:text-gray-400">
-              Questions? Contact support@aglit.ai
-            </div>
-            <button
-              onClick={closeDialog}
-              className="text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
-            >
-              Cancel
-            </button>
+                          // Always use checkout flow for both new subscriptions and upgrades
+                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                            method: 'POST',
+                            path: '/subscriptions/checkout',
+                            body: { plan: plan.id }
+                          });
+
+                          if (response.url) {
+                            // Open Stripe checkout in new window
+                            window.open(response.url, '_blank');
+                            closeDialog();
+                          } else if (response.errorCode === 'INVALID_UPGRADE') {
+                            alert(`You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`);
+                          } else {
+                            console.error('No checkout URL returned:', response);
+                            alert('Failed to create checkout session. Please try again.');
+                          }
+                        } catch (error: any) {
+                          console.error('Failed to create checkout:', error);
+
+                          // Check if the error indicates expired authentication
+                          // Handle both structured error objects and Error messages from IPC
+                          const isAuthExpired =
+                            error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+                            error?.error === 'NO_ACCESS_TOKEN' ||
+                            error?.requiresReauth ||
+                            (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+                          if (isAuthExpired) {
+                            console.log('🔒 Authentication expired, triggering sign-in');
+                            // Clear any cached auth state and trigger re-authentication
+                            try {
+                              await signIn();
+                              // Dialog will remain open, user can retry after signing in
+                            } catch (signInError) {
+                              console.error('Sign-in failed:', signInError);
+                            }
+                          } else {
+                            // Handle other errors
+                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                          }
+                        }
+                      }}
+                    >
+                      <Crown className="h-4 w-4" />
+                      Upgrade
+                    </GradientButton>
+                  ) : canDowngrade ? (
+                    <GradientButton
+                      variant="secondary"
+                      size="lg"
+                      className="w-full mt-auto flex items-center justify-center gap-2"
+                      onClick={async () => {
+                        try {
+                          console.log(`🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`);
+
+                          // Use checkout flow for downgrades too
+                          const response = await api.call<{ url?: string; errorCode?: string; error?: string; requiresReauth?: boolean; message?: string }>({
+                            method: 'POST',
+                            path: '/subscriptions/checkout',
+                            body: { plan: plan.id }
+                          });
+
+                          if (response.url) {
+                            // Open Stripe checkout in new window
+                            window.open(response.url, '_blank');
+                            closeDialog();
+                          } else if (response.errorCode === 'INVALID_UPGRADE') {
+                            alert(`You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`);
+                          } else {
+                            console.error('No checkout URL returned:', response);
+                            alert('Failed to create checkout session. Please try again.');
+                          }
+                        } catch (error: any) {
+                          console.error('Failed to create checkout:', error);
+
+                          // Check if the error indicates expired authentication
+                          const isAuthExpired =
+                            error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+                            error?.error === 'NO_ACCESS_TOKEN' ||
+                            error?.requiresReauth ||
+                            (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+                          if (isAuthExpired) {
+                            console.log('🔒 Authentication expired, triggering sign-in');
+                            try {
+                              await signIn();
+                            } catch (signInError) {
+                              console.error('Sign-in failed:', signInError);
+                            }
+                          } else {
+                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                          }
+                        }
+                      }}
+                    >
+                      Downgrade
+                    </GradientButton>
+                  ) : (
+                    <button
+                      className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100/50 border-2 border-blue-400/20 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
+                      disabled
+                    >
+                      {plan.id === 'Free' ? 'Free Plan' : 'Not Available'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Footer */}
+      <div className="mt-6 pt-4 border-t border-blue-400/20">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="text-xs text-blue-100/60">
+            Questions? Contact support@aglit.ai
           </div>
+          <button
+            onClick={closeDialog}
+            className="text-sm text-blue-100/70 hover:text-blue-100 transition-colors"
+          >
+            Cancel
+          </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </Dialog>
   );
 }
 
