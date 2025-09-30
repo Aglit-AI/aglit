@@ -19,6 +19,7 @@ import {
 } from '../../components/tools/types';
 import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
 import {
   CustomToolApiModel,
   createDraftTool,
@@ -257,6 +258,7 @@ const buildSavePayload = (
 };
 
 export function ToolsPage() {
+  const toast = useToast();
   const [tools, setTools] = useState<ExtendedToolListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -612,6 +614,7 @@ export function ToolsPage() {
       setValidationErrors({});
       setSaveStatus('saved');
       setSaveError(null);
+      toast.success('Tool saved successfully');
     } catch (saveErr) {
       console.error('Failed to save tool:', saveErr);
       setSaveStatus('error');

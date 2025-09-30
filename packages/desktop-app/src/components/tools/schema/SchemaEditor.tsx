@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Plus, Code, Eye, AlertCircle } from 'lucide-react';
 
 import { SchemaFieldEditor, SchemaField } from './SchemaFieldEditor';
@@ -32,6 +32,7 @@ export function SchemaEditor({
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const [jsonInput, setJsonInput] = useState(value);
   const [validationError, setValidationError] = useState<string>('');
+  const isInternalUpdate = useRef(false);
 
   // Convert JSON schema to internal field format
   const jsonSchemaToFields = useCallback((schema: any): Record<string, SchemaField> => {
@@ -140,6 +141,12 @@ export function SchemaEditor({
 
   // Initialize fields from JSON value
   useEffect(() => {
+    // Skip if this change came from our own onChange call
+    if (isInternalUpdate.current) {
+      isInternalUpdate.current = false;
+      return;
+    }
+
     if (value && value.trim()) {
       try {
         const parsedSchema = JSON.parse(value);
@@ -163,11 +170,13 @@ export function SchemaEditor({
   // Update JSON when fields change (visual mode)
   const updateJsonFromFields = useCallback(() => {
     if (Object.keys(fields).length === 0) {
+      isInternalUpdate.current = true;
       onChange('');
       setJsonInput('');
     } else {
       const schema = fieldsToJsonSchema(fields);
       const jsonString = JSON.stringify(schema, null, 2);
+      isInternalUpdate.current = true;
       onChange(jsonString);
       setJsonInput(jsonString);
     }
@@ -181,6 +190,7 @@ export function SchemaEditor({
       setFields({});
       setRequiredFields([]);
       setValidationError('');
+      isInternalUpdate.current = true;
       onChange('');
       return;
     }
@@ -191,6 +201,7 @@ export function SchemaEditor({
       setFields(newFields);
       setRequiredFields(parsedSchema.required || []);
       setValidationError('');
+      isInternalUpdate.current = true;
       onChange(newJsonInput);
     } catch (error) {
       setValidationError(`Invalid JSON: ${error.message}`);

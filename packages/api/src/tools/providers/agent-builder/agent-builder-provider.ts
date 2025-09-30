@@ -89,8 +89,8 @@ export class AgentBuilderProvider implements ToolProvider {
 
   getTools(): Tool[] {
     return Array.from(this.tools.values()).map(tool => ({
-      id: tool.name,
-      name: tool.name.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
+      id: tool.id || tool.name,
+      name: tool.name || (tool.id || '').split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
       description: tool.description,
       shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
       categories: ['agent-builder'],

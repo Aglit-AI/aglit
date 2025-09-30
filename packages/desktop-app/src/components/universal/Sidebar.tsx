@@ -26,6 +26,7 @@ import { View, useChatStateStore } from '../../stores/chatStateStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { ConfirmDialog } from './Dialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
+import { useThemeStore } from '../../stores/themeStore';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -73,6 +74,7 @@ export function Sidebar({
     }
   }, [agents]);
   const [showUserModal, setShowUserModal] = React.useState(false);
+  const { theme, setTheme } = useThemeStore();
   const [chatToDelete, setChatToDelete] = React.useState<string | null>(null);
   const [editingChatId, setEditingChatId] = React.useState<string | null>(null);
   const [editingTitle, setEditingTitle] = React.useState('');
@@ -276,6 +278,17 @@ export function Sidebar({
     }
   };
 
+  const sidebarWidthClass = collapsed ? 'w-[48px]' : 'w-[140px]';
+
+  const navButtonClass = (view: View) =>
+    [
+      'group relative w-full flex items-center rounded-2xl text-sm font-semibold tracking-tight transition-all duration-300',
+      collapsed ? 'justify-center px-2 py-2.5' : 'gap-2 px-1.5 py-2.5',
+      isActiveView(view)
+        ? 'bg-slate-950/90 text-white shadow-[0_18px_55px_rgba(2,6,23,0.5)] border border-transparent'
+        : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent'
+    ].join(' ');
+
   // Check if user is already logged in on component mount
   React.useEffect(() => {
     const checkAuthStatus = async () => {
@@ -299,263 +312,100 @@ export function Sidebar({
     checkAuthStatus();
   }, []);
 
+
   return (
     <>
       <aside
-        className={`h-full ${collapsed ? 'w-14' : 'w-48'} px-3 pt-6 pb-3 flex-shrink-0 flex flex-col transition-all duration-300 sidebar-surface ${className}`}
+        className={`relative flex h-full flex-shrink-0 flex-col transition-all duration-300 ${sidebarWidthClass} ${className}`}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        {/* Collapse Toggle Button */}
-        {onToggleCollapse && (
-          <button
-            onClick={onToggleCollapse}
-            className={`${collapsed ? 'mx-auto p-1.5' : 'self-end p-1.5'} rounded-md hover:bg-white/10 text-white/60 hover:text-white transition-colors`}
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={16} />}
-          </button>
-        )}
-
-        {/* Navigation - including New Agent */}
-        <nav
-          className={`${collapsed ? 'space-y-2' : 'space-y-1'} pt-4`}
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          <button
-            onClick={() => onNavigate?.('home')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('home') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Home' : undefined}
-          >
-            <Home size={14} />
-            {!collapsed && 'Home'}
-          </button>
-          <button
-            onClick={() => onNavigate?.('agents')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('agents') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Agents' : undefined}
-          >
-            <div className="relative">
-              <Bot size={14} />
-              {hasPublishedAgents && (
-                <div className="absolute -top-1 -right-1">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <div className="absolute inset-0 w-2 h-2 bg-green-500 rounded-full animate-ping opacity-75"></div>
-                  <div className="absolute inset-0 w-2 h-2 bg-green-400 rounded-full animate-pulse opacity-40"></div>
-                </div>
-              )}
-            </div>
-            {!collapsed && 'Agents'}
-          </button>
-          <button
-            onClick={() => onNavigate?.('tools')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('tools') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Tools' : undefined}
-          >
-            <Wrench size={14} />
-            {!collapsed && 'Tools'}
-          </button>
-          <button
-            onClick={() => onNavigate?.('browser')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('browser') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Browsers' : undefined}
-          >
-            <Globe size={14} />
-            {!collapsed && 'Browsers'}
-          </button>
-          {/* Temporarily hidden - Terminal Page
-          <button
-            onClick={() => onNavigate?.('terminal')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('terminal') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Terminals' : undefined}
-          >
-            <Terminal size={14} />
-            {!collapsed && 'Terminals'}
-          </button>
-          */}
-          {/*
-          <button
-            onClick={() => onNavigate?.('virtual-machine')}
-            className={`w-full flex items-center ${collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'} py-2 rounded-md text-sm font-medium transition-all duration-300 transform hover:scale-105 ${isActiveView('virtual-machine') ? 'sidebar-selected text-white shadow-md' : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-sm'}`}
-            title={collapsed ? 'Virtual Machines' : undefined}
-          >
-            <Building size={14} />
-            {!collapsed && 'Virtual Machines'}
-          </button>
-          */}
-        </nav>
-
-        {/*
-        {!collapsed && (
-          <div
-            className="mt-6 flex-1 flex flex-col min-h-0"
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
-            <div className="flex items-center justify-between px-2 mb-2">
-              <div className="text-xs font-medium uppercase tracking-wider text-white/70">
-                Conversations
-              </div>
-              <button
-                onClick={async () => {
-                  const chatId = await createChat();
-                  setActiveChat(chatId, 'chat');
-                }}
-                className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
-                title="New conversation"
-              >
-                <Plus size={16} />
-              </button>
-              <button
-                onClick={async () => {
-                  await listChats();
-                }}
-                className="p-1.5 hover:bg-white/10 rounded-md transition-colors text-white/60 hover:text-white"
-                title="Refresh conversations"
-              >
-                <RefreshCw size={16} />
-              </button>
-            </div>
-            <div className="space-y-0.5 overflow-auto flex-1 min-h-0">
-              {deduplicatedChats.length === 0 ? (
-                <div className="text-sm text-white/70 px-3 py-2">No conversations yet</div>
-              ) : (
-                deduplicatedChats.map(c => {
-                  const updatedAt =
-                    (c as any).updatedAt || (c as any).lastUpdated || (c as any).createdAt;
-                  const messageCount = (c as any).messageCount ?? (c as any).messages?.length ?? 0;
-                  const isSelected = currentChatId === c.id && currentView === 'chat';
-                  return (
-                    <div
-                      key={c.id}
-                      className={`w-full flex items-start gap-2 px-2 py-1.5 rounded-lg text-sm transition-all duration-300 text-left group relative ${
-                        isSelected
-                          ? 'sidebar-selected text-white shadow-lg'
-                          : 'hover:bg-white/10 text-white/90 hover:text-white hover:shadow-md'
-                      }`}
-                    >
-                      <button
-                        onClick={() => {
-                          console.log('🔄 [SIDEBAR] Clicking chat:', c.id, c.title);
-                          try {
-                            setActiveChat(c.id, 'chat');
-                          } catch (error) {
-                            console.error('🔄 [SIDEBAR] CRASH in chat selection:', error);
-                          }
-                        }}
-                        className="flex-1 flex items-start gap-2 min-w-0"
-                        title={c.title}
-                        disabled={editingChatId === c.id}
-                      >
-                        <div className="relative">
-                          {isStreaming(c.id) ? (
-                            <span
-                              className={`mt-0.5 flex-shrink-0 text-sm animate-pulse ${isSelected ? 'text-white/70' : 'text-neutral-400 dark:text-neutral-500'}`}
-                            >
-                              •••
-                            </span>
-                          ) : (
-                            <MessageSquare
-                              size={16}
-                              className={`mt-0.5 flex-shrink-0 ${isSelected ? 'text-white/80' : 'text-white/60'}`}
-                            />
-                          )}
-                          {c.hasNewMessages && !isSelected && c.needsUserInput && (
-                            <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full"></div>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          {editingChatId === c.id ? (
-                            <input
-                              type="text"
-                              value={editingTitle}
-                              onChange={e => setEditingTitle(e.target.value)}
-                              onKeyDown={handleTitleKeyDown}
-                              onBlur={handleTitleSave}
-                              className="w-full bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 rounded-md px-2 py-1 text-sm font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-primary-500"
-                              autoFocus
-                            />
-                          ) : (
-                            <div
-                              className={`truncate font-medium leading-tight text-left ${isSelected ? '' : ''}`}
-                            >
-                              {c.title}
-                            </div>
-                          )}
-                          <div
-                            className={`flex items-center gap-1 mt-0.5 text-[11px] whitespace-nowrap overflow-hidden ${isSelected ? 'text-white/70' : 'text-white/50'}`}
-                          >
-                            <Clock size={12} className="flex-shrink-0" />
-                            <span className="flex-shrink-0">{formatRelativeTime(updatedAt)}</span>
-                            {messageCount > 0 && (
-                              <>
-                                <span className="flex-shrink-0">•</span>
-                                <Mail size={10} className="flex-shrink-0" />
-                                <span className="flex-shrink-0">{messageCount}</span>
-                                <span className="flex-shrink-0">•</span>
-                                <Building size={10} className="flex-shrink-0" />
-                                <span className="flex-shrink-0">agency</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-
-                      <div className="absolute top-0 right-0 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
-                        <button
-                          onClick={e => handleEditClick(e, c.id, c.title)}
-                          className={`p-1.5 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-white/20 text-white/60 hover:text-white'}`}
-                          title="Rename conversation"
-                        >
-                          <Edit2 size={12} />
-                        </button>
-                        <button
-                          onClick={e => handleDeleteClick(e, c.id)}
-                          className={`p-1.5 rounded transition-all duration-200 ${isSelected ? 'hover:bg-white/20 text-white/70 hover:text-white' : 'hover:bg-red-500/20 text-white/60 hover:text-red-300'}`}
-                          title="Delete conversation"
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        )}
-        */}
-
-        {/* User Profile - At Bottom */}
         <div
-          className="flex-shrink-0 mt-auto"
+          className="relative flex h-full flex-col rounded-[18px] bg-slate-950/78 text-slate-100 shadow-none backdrop-blur-[24px]"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <button
-            onClick={() => setShowUserModal(true)}
-            className={`w-full flex items-center ${collapsed ? 'justify-center p-1.5' : 'gap-2 p-2'} rounded-lg hover:bg-white/10 text-white/60 hover:text-white transition-colors max-w-full overflow-hidden`}
-            title={collapsed ? 'Settings' : undefined}
-          >
-            <User
-              size={collapsed ? 12 : 16}
-              className="text-white/60 hover:text-white transition-colors"
-            />
-            {!collapsed && (
-              <>
-                <div className="flex-1 text-left min-w-0">
-                  <div className="text-xs font-medium text-white truncate">
+          {onToggleCollapse && (
+            <button
+              onClick={onToggleCollapse}
+              className={`${collapsed ? 'mx-auto mt-3 p-1.5' : 'ml-auto mr-2 mt-3 p-1.5'} rounded-[14px] border border-white/10 bg-slate-900/65 text-slate-200 transition-all duration-200 hover:bg-slate-800/80 hover:text-white`}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={16} />}
+            </button>
+          )}
+
+          <nav className={`${collapsed ? 'space-y-1.5' : 'space-y-1'} px-1 pt-4`}>
+            <button
+              onClick={() => onNavigate?.('home')}
+              className={`${navButtonClass('home')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Home' : undefined}
+            >
+              <Home size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              {!collapsed && 'Home'}
+            </button>
+            <button
+              onClick={() => onNavigate?.('agents')}
+              className={`${navButtonClass('agents')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Agents' : undefined}
+            >
+              <div className="relative">
+                <Bot size={16} className="transition-transform duration-300 group-hover:scale-110" />
+                {hasPublishedAgents && (
+                  <div className="absolute -top-1 -right-1">
+                    <div className="h-2 w-2 rounded-full bg-green-400"></div>
+                    <div className="absolute inset-0 h-2 w-2 rounded-full bg-green-400 opacity-60 animate-ping"></div>
+                  </div>
+                )}
+              </div>
+              {!collapsed && 'Agents'}
+            </button>
+            <button
+              onClick={() => onNavigate?.('tools')}
+              className={`${navButtonClass('tools')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Tools' : undefined}
+            >
+              <Wrench size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              {!collapsed && 'Tools'}
+            </button>
+            <button
+              onClick={() => onNavigate?.('browser')}
+              className={`${navButtonClass('browser')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Browsers' : undefined}
+            >
+              <Globe size={16} className="transition-transform duration-300 group-hover:scale-110" />
+              {!collapsed && 'Browsers'}
+            </button>
+          </nav>
+
+          <div className="mt-auto px-1 pb-4">
+            <button
+              onClick={() => setShowUserModal(true)}
+              className={`w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-950/70 text-slate-200 transition-all duration-200 hover:bg-slate-900/70 hover:text-white ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'}`}
+              title={collapsed ? 'Settings' : undefined}
+            >
+              <User size={collapsed ? 14 : 16} className="text-current" />
+              {!collapsed && (
+                <>
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
                     {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
                   </div>
-                  <div className="text-xs text-white/60 truncate">
-                    {subscription.plan === 'Free' ? 'Free plan' :
-                     subscription.plan === 'Pro' ? 'Pro plan' :
-                     subscription.plan === 'Business' ? 'Business plan' :
-                     subscription.plan === 'Enterprise' ? 'Enterprise plan' : 'Free plan'}
+                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
+                    {subscription.plan === 'Free'
+                      ? 'Free plan'
+                      : subscription.plan === 'Pro'
+                          ? 'Pro plan'
+                          : subscription.plan === 'Business'
+                            ? 'Business plan'
+                            : subscription.plan === 'Enterprise'
+                              ? 'Enterprise plan'
+                              : 'Free plan'}
+                    </div>
                   </div>
-                </div>
-                <Settings size={12} className="text-white/60" />
-              </>
-            )}
-          </button>
+                <Settings size={12} className="text-slate-500 dark:text-slate-300" />
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -642,6 +492,50 @@ export function Sidebar({
 
 
               <div className="p-6 max-h-[60vh] overflow-y-auto space-y-6">
+
+                {/* Appearance Section */}
+                <section>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Settings size={16} className="text-neutral-700 dark:text-neutral-300" />
+                    <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100">
+                      Appearance
+                    </h3>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg border border-neutral-200 dark:border-neutral-600 bg-neutral-50/70 dark:bg-neutral-800/60 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                        Theme preference
+                      </p>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Switch between light and dark mode for the desktop app
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-full bg-neutral-200/60 dark:bg-neutral-700/40 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setTheme('light')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-full transition ${
+                          theme === 'light'
+                            ? 'bg-white text-neutral-900 shadow-sm'
+                            : 'text-neutral-600 hover:text-neutral-900'
+                        }`}
+                      >
+                        Light
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTheme('dark')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-full transition ${
+                          theme === 'dark'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-neutral-300 hover:text-white'
+                        }`}
+                      >
+                        Dark
+                      </button>
+                    </div>
+                  </div>
+                </section>
 
                 {/* Notifications Section */}
                 <section>

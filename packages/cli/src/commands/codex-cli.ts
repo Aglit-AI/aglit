@@ -2,151 +2,323 @@ import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
   async execute(agentId: string): Promise<void> {
-    this.log(`Configuring OpenAI CLI (Codex) for agent: ${agentId}`);
+    this.log(`Configuring Codex CLI for agent: ${agentId}`);
 
-    // Step 1: Check if OpenAI CLI is available
-    await this.checkOpenAiCli();
+    // Step 1: Check if Codex CLI is available
+    await this.checkCodexCli();
 
-    // Step 2: Check API key
-    await this.checkApiKey();
+    // Step 2: Remove all existing MCP servers (more robust than just aglit- prefixed)
+    await this.removeExistingServers();
 
-    // Step 3: Generate and execute OpenAI CLI command
-    await this.executeOpenAiCommand(agentId);
+    // Step 3: Add this agent with bundled Node.js
+    await this.addAgentServer(agentId);
+
+    // Step 4: Verify configuration
+    await this.verifyConfiguration(agentId);
+
+    // Step 5: Start Codex CLI with the configured agent (if auto-start is enabled)
+    if (this.autoStart) {
+      await this.startCodexCli(agentId);
+    } else {
+      console.log('\n💡 Codex CLI configured but not started (--no-start flag used)');
+      console.log(`   To start Codex CLI manually, run: codex`);
+      console.log(`   Your agent "${this.generateServerName(agentId)}" will be available automatically`);
+    }
   }
 
-  private async checkOpenAiCli(): Promise<void> {
+  private async checkCodexCli(): Promise<void> {
     try {
-      await this.runCommand('openai --version', 'Checking OpenAI CLI availability');
-      this.log('OpenAI CLI is available');
-    } catch (error) {
+      const version = await this.runCommand('codex --version', 'Checking Codex CLI availability', { ignoreDryRun: true });
+      this.log(`Codex CLI is available${version ? ` (version ${version})` : ''}`);
+    } catch (error: any) {
+      const details = error?.message || error?.stderr?.toString?.() || 'Unknown error';
       throw new Error(
-        'OpenAI CLI not found. Please install with: pip install openai-cli'
+        `Codex CLI not found. Please install it first. ${details}`
       );
     }
   }
 
-  private async checkApiKey(): Promise<void> {
-    const apiKey = process.env.OPENAI_API_KEY;
+  private async removeExistingServers(): Promise<void> {
+    this.log('Backing up and removing all existing MCP servers for clean setup');
 
-    if (!apiKey) {
-      throw new Error(
-        'OPENAI_API_KEY environment variable not set. Please set your OpenAI API key.'
-      );
-    }
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
 
-    this.log('OpenAI API key found');
-  }
+      // Backup the current config to ~/.aglit/backups/codex-cli
+      const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'codex-cli');
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = path.join(backupDir, `config.backup.${timestamp}.json`);
 
-  private async executeOpenAiCommand(agentId: string): Promise<void> {
-    const serverName = this.generateServerName(agentId);
-    const localMcpUrl = `http://localhost:8081/${agentId}/mcp`;
+      if (fs.existsSync(configPath)) {
+        // Ensure backup directory exists
+        fs.mkdirSync(backupDir, { recursive: true });
 
-    // Determine the input command
-    let inputCommand = "List the tools you can call.";
-    if (typeof this.oneShot === 'string') {
-      inputCommand = this.oneShot;
-    }
-
-    // Build the OpenAI CLI command with MCP tools
-    const toolsJson = JSON.stringify([{
-      type: "mcp",
-      name: serverName,
-      server: {
-        url: localMcpUrl,
-        transport: "http"
+        // Copy config to backup location
+        fs.copyFileSync(configPath, backupPath);
+        this.log(`✅ Backed up config to: ${backupPath}`);
+      } else {
+        this.log('No existing Codex CLI config found to backup');
       }
-    }]);
 
-    const baseCommand = `openai responses create --model gpt-4o-mini --input "${inputCommand}" --tools '${toolsJson}'`;
-    const command = this.appendAdditionalArgs(baseCommand);
+      // Get list of ALL MCP servers and remove them
+      const listCommand = `codex mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
+  codex mcp remove "$server"
+done`;
 
-    console.log('\n🚀 Executing OpenAI CLI with MCP tool integration...');
-    console.log(`📡 MCP Server: ${serverName}`);
-    console.log(`🔗 MCP URL: ${localMcpUrl}`);
-    console.log(`📝 Input: "${inputCommand}"`);
+      await this.runCommand(listCommand, 'Removing all existing MCP servers');
+      this.log('Successfully removed all existing MCP servers');
+    } catch (error) {
+      this.warn('Failed to remove existing servers (this may be normal if no servers exist)');
+    }
+  }
+
+  private async addAgentServer(agentId: string): Promise<void> {
+    const serverName = this.generateServerName(agentId);
+    const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
+    const mcpServerPath = this.installationInfo.mcpStandalonePath ||
+      this.installationInfo.mcpStandaloneRelativePath ||
+      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
+
+    this.log(`Adding agent server: ${serverName}`);
+    this.log(`Using Node.js: ${nodeExecutable}`);
+    this.log(`Using MCP server: ${mcpServerPath}`);
 
     if (this.additionalArgs.length > 0) {
-      console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
+      this.log(`Additional Codex CLI arguments: ${this.additionalArgs.join(' ')}`);
+    }
+
+    const baseCommand = `codex mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
+    const addCommand = this.appendAdditionalArgs(baseCommand);
+
+    await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
+    this.log(`Successfully added agent server: ${serverName}`);
+  }
+
+  private async verifyConfiguration(agentId: string): Promise<void> {
+    const serverName = this.generateServerName(agentId);
+
+    try {
+      const listOutput = await this.runCommand('codex mcp list', 'Verifying configuration');
+
+      if (listOutput.includes(serverName)) {
+        if (/✓\s+Connected/.test(listOutput)) {
+          this.log(`✅ Agent ${agentId} successfully configured as ${serverName}`);
+        } else if (/✗/.test(listOutput)) {
+          this.warn(`Agent ${agentId} reported a connection issue. Run 'codex mcp list' for details.`);
+        } else {
+          this.log(`Agent ${agentId} registered as ${serverName}`);
+        }
+      } else {
+        this.warn(`Agent ${agentId} may not be properly configured. Check 'codex mcp list' output.`);
+      }
+    } catch (error) {
+      this.warn('Could not verify configuration (Codex CLI may still be working)');
+    }
+
+    // Provide usage instructions
+    if (this.verbose) {
+      console.log('\n📋 Usage Instructions:');
+      console.log('  1. Make sure Codex CLI MCP beta is enabled in OpenAI settings');
+      console.log('  2. Run commands from the project directory for proper path resolution');
+      console.log(`  3. The agent is now available as "${serverName}" in Codex CLI`);
+      console.log('  4. Test with: codex mcp list');
+    }
+  }
+
+  private async startCodexCli(agentId: string): Promise<void> {
+    const serverName = this.generateServerName(agentId);
+
+    // Build the Codex CLI command - since we configured the MCP server with 'codex mcp add',
+    // Codex CLI will automatically use it. We can optionally restrict to specific tools.
+    const baseCommand = 'codex';
+    const command = this.appendAdditionalArgs(baseCommand);
+
+    if (this.verbose) {
+      console.log('\n🚀 Starting Codex CLI with configured agent...');
+      console.log(`📡 MCP Server: ${serverName}`);
+      console.log(`🎯 Agent: ${agentId}`);
+      if (this.additionalArgs.length > 0) {
+        console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
+      }
+      console.log('🔍 Command to execute:');
+      console.log(`   ${command}`);
+    } else {
+      console.log('Starting Codex CLI…');
+    }
+
+    if (this.dryRun) {
+      console.log('\n🔍 [Dry Run] Would start Codex CLI with the above configuration');
+      console.log('💡 To actually start Codex CLI, run without --dry-run flag');
+      return;
+    }
+
+    if (this.oneShot) {
+      if (typeof this.oneShot === 'string') {
+        console.log('\n⚡ One-shot mode: Executing command with configured agent...');
+        await this.executeOneShot(command, this.oneShot);
+        return;
+      } else {
+        console.log('\n⚡ One-shot mode: Codex CLI configured but not started interactively');
+        console.log('💡 To start Codex CLI manually when ready, run:');
+        console.log(`   ${command}`);
+        console.log(`🎯 Your agent "${serverName}" is ready and configured`);
+        return;
+      }
     }
 
     if (this.verbose) {
-      console.log('\n🔍 Full command:');
-      console.log(command);
+      console.log('\n📋 Starting Codex CLI:');
+      console.log('  • Codex CLI will start with your configured agent');
+      console.log('  • You can ask "what tools do you have access to" to test the integration');
+      console.log('  • Use Ctrl+C to exit Codex CLI when done');
+      console.log('  • Your agent tools will be available during the session');
     }
 
-    try {
-      const result = await this.runCommand(
-        command,
-        'Executing OpenAI CLI with MCP tools'
-      );
+    // Use spawn with stdio inherit for proper interactive mode
+    const { spawn } = require('child_process');
 
-      console.log('\n✅ OpenAI CLI Response:');
-      console.log(result);
+    const codexProcess = spawn('codex', this.additionalArgs, {
+      stdio: 'inherit',
+      cwd: this.installationInfo.appInstallationPath
+    });
 
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('localhost:8081')) {
-        throw new Error(
-          'Failed to connect to local MCP server. Please ensure:\n' +
-          '  1. The Aglit AI desktop app is running\n' +
-          '  2. The agent is properly configured\n' +
-          '  3. The MCP server is accessible at http://localhost:8081'
-        );
+    codexProcess.on('close', (code: number) => {
+      if (code === 0) {
+        if (this.verbose) {
+          console.log('\n✅ Codex CLI session ended successfully');
+        }
+      } else if (code !== null) {
+        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
       }
-      throw error;
-    }
-
-    if (typeof this.oneShot !== 'string') {
-      console.log('\n📋 Usage Instructions:');
-      console.log('  1. The command above demonstrates MCP tool integration');
-      console.log('  2. You can modify the --input parameter for different prompts');
-      console.log('  3. The MCP tools from your agent are now available to OpenAI');
-      console.log(`  4. Make sure the agent server is running at ${localMcpUrl}`);
-    }
+      process.exit(code || 0);
+    });
   }
 
   async executeDirectly(): Promise<void> {
-    this.log('Executing OpenAI CLI (Codex) directly without agent configuration');
+    this.log('Executing Codex CLI directly without agent configuration');
 
-    // Step 1: Check if OpenAI CLI is available
-    await this.checkOpenAiCli();
+    // Step 1: Check if Codex CLI is available
+    await this.checkCodexCli();
 
-    // Step 2: Check API key
-    await this.checkApiKey();
-
-    // Step 3: Execute command directly
     if (typeof this.oneShot === 'string') {
-      console.log('\n⚡ One-shot mode: Executing command with OpenAI CLI...');
-      await this.executeDirectCommand(this.oneShot);
+      // Execute one-shot command directly
+      console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
+      await this.executeOneShot('codex', this.oneShot);
+    } else if (this.autoStart && !this.oneShot) {
+      // Start Codex CLI interactively
+      await this.startCodexDirectly();
     } else {
-      console.log('\n💡 OpenAI CLI is available for direct use');
-      console.log('   Use --one-shot "your command" to execute a specific command');
-      console.log('   Example: aglit -p codex --one-shot "Explain how to use React hooks"');
+      console.log('\n💡 Codex CLI is available. To start manually, run: codex');
     }
   }
 
-  private async executeDirectCommand(userCommand: string): Promise<void> {
-    const baseCommand = `openai responses create --model gpt-4o-mini --input "${userCommand}"`;
-    const command = this.appendAdditionalArgs(baseCommand);
-
+  private async executeOneShot(baseCommand: string, userCommand: string): Promise<void> {
     console.log(`📝 User command: "${userCommand}"`);
 
-    if (this.verbose) {
-      console.log('\n🔍 Full command:');
-      console.log(command);
+    if (this.dryRun) {
+      console.log('\n🔍 [Dry Run] Would execute: codex -p "${userCommand}"');
+      return;
     }
 
+    console.log('\n🚀 Starting Codex CLI...');
+
+    // Use spawn with stdio inherit for interactive Codex CLI
+    const { spawn } = require('child_process');
+    const codexProcess = spawn('codex', ['-p', userCommand], {
+      stdio: 'inherit',
+      cwd: this.installationInfo.appInstallationPath
+    });
+
+    codexProcess.on('close', (code: number) => {
+      if (code === 0) {
+        console.log('\n✅ Codex CLI session ended successfully');
+      } else {
+        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
+      }
+    });
+  }
+
+  private async startCodexDirectly(): Promise<void> {
+    const baseCommand = 'codex';
+    const command = this.appendAdditionalArgs(baseCommand);
+
+    console.log('\n🚀 Starting Codex CLI directly...');
+    console.log('🔍 Command to execute:');
+    console.log(`   ${command}`);
+
+    // Use spawn with stdio inherit for proper interactive mode
+    const { spawn } = require('child_process');
+    const codexProcess = spawn('codex', this.additionalArgs, {
+      stdio: 'inherit',
+      cwd: this.installationInfo.appInstallationPath
+    });
+
+    codexProcess.on('close', (code: number) => {
+      if (code === 0) {
+        console.log('\n✅ Codex CLI session ended successfully');
+      } else {
+        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
+      }
+    });
+  }
+
+  static async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {
     try {
-      const result = await this.runCommand(
-        command,
-        'Executing OpenAI CLI command'
-      );
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
 
-      console.log('\n✅ OpenAI CLI Response:');
-      console.log(result);
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'codex-cli');
+      const backupPath = path.join(backupDir, backupFilename);
+      const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
 
+      // Security check
+      if (backupFilename.includes('..') || backupFilename.includes('/')) {
+        return {
+          success: false,
+          message: 'Invalid backup filename',
+          error: 'Security: path traversal detected'
+        };
+      }
+
+      // Check if backup exists
+      if (!fs.existsSync(backupPath)) {
+        return {
+          success: false,
+          message: 'Backup file not found',
+          error: `Backup ${backupFilename} does not exist`
+        };
+      }
+
+      // Create pre-restore backup
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+      if (fs.existsSync(configPath)) {
+        fs.copyFileSync(configPath, preRestoreBackupPath);
+        console.log(`📦 [Codex CLI] Created pre-restore backup at: ${preRestoreBackupPath}`);
+      } else {
+        console.log('ℹ️ [Codex CLI] No existing config to backup before restore');
+      }
+
+      // Restore the backup
+      fs.copyFileSync(backupPath, configPath);
+      console.log(`✅ [Codex CLI] Restored backup ${backupFilename}`);
+
+      return {
+        success: true,
+        message: `Backup restored successfully from ${backupFilename}`
+      };
     } catch (error) {
-      console.error('\n❌ Failed to execute OpenAI CLI command:', error instanceof Error ? error.message : error);
-      throw error;
+      console.error('❌ [Codex CLI] Failed to restore backup:', error);
+      return {
+        success: false,
+        message: 'Failed to restore backup',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
     }
   }
 }

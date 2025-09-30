@@ -139,17 +139,17 @@ html {
   --accent-electric: #2563eb;
   --accent-electric-soft: rgba(37, 99, 235, 0.12);
   --accent-electric-glow: rgba(56, 189, 248, 0.16);
-  --sidebar-gradient-start: #0b172a;
-  --sidebar-gradient-mid: #101f38;
-  --sidebar-gradient-end: #0a1629;
-  --sidebar-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
-  --tab-strip-bg: #ffffff;
-  --tab-strip-border: rgba(148, 163, 184, 0.25);
-  --tab-inactive-text: #475569;
-  --tab-hover-text: #0f172a;
-  --tab-hover-border: rgba(125, 211, 252, 0.7);
-  --tab-active-text: #0ea5e9;
-  --tab-active-border: #38bdf8;
+  --sidebar-gradient-start: #030712;
+  --sidebar-gradient-mid: #091321;
+  --sidebar-gradient-end: #040915;
+  --sidebar-shadow: 0 28px 80px rgba(2, 6, 23, 0.65);
+  --tab-strip-bg: rgba(9, 19, 33, 0.85);
+  --tab-strip-border: rgba(148, 163, 184, 0.18);
+  --tab-inactive-text: rgba(203, 213, 225, 0.7);
+  --tab-hover-text: #f8fafc;
+  --tab-hover-border: rgba(125, 211, 252, 0.55);
+  --tab-active-text: #38bdf8;
+  --tab-active-border: rgba(59, 130, 246, 0.8);
   --accent-primary: #38bdf8;
   --accent-primary-strong: #2563eb;
   --accent-primary-soft: rgba(56, 189, 248, 0.18);
@@ -195,7 +195,15 @@ body {
 }
 
 /* Ensure all text elements inherit proper colors */
-p, span, div, label, button, input, textarea, select, option {
+p,
+span,
+div,
+label,
+button,
+input,
+textarea,
+select,
+option {
   color: inherit;
 }
 
@@ -204,7 +212,9 @@ button {
   color: inherit;
 }
 
-input, textarea, select {
+input,
+textarea,
+select {
   color: inherit;
 }
 
@@ -397,25 +407,34 @@ h6 {
 
 /* High-contrast app background with subtle blue undertones */
 .app-background {
-  background: linear-gradient(
-    135deg,
-    var(--sidebar-gradient-start) 0%,
-    var(--sidebar-gradient-mid) 50%,
-    var(--sidebar-gradient-end) 100%
-  );
+  background:
+    radial-gradient(circle at 20% 20%, rgba(30, 64, 175, 0.28), transparent 55%),
+    radial-gradient(circle at 80% 15%, rgba(14, 165, 233, 0.2), transparent 60%),
+    linear-gradient(140deg, #020510 0%, #050b16 55%, #091123 100%);
 }
 
 .app-background.dark {
-  background: linear-gradient(135deg, var(--sidebar-gradient-start) 0%, #0e1b33 55%, #081223 100%);
+  background:
+    radial-gradient(circle at 25% 20%, rgba(30, 64, 175, 0.32), transparent 60%),
+    radial-gradient(circle at 80% 18%, rgba(12, 74, 110, 0.28), transparent 65%),
+    linear-gradient(140deg, #01030a 0%, #040b18 50%, #03060f 100%);
 }
 
 /* Sidebar selected item - lighter gradient */
 .sidebar-selected {
-  background: linear-gradient(90deg, #1d4ed8 0%, /* blue-600 */ #38bdf8 100% /* sky-400 */);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.92), rgba(14, 165, 233, 0.88));
+  color: #ffffff;
+  box-shadow:
+    0 12px 32px rgba(37, 99, 235, 0.32),
+    0 1px 0 rgba(255, 255, 255, 0.18) inset;
 }
 
 .sidebar-selected.dark {
-  background: linear-gradient(90deg, #2563eb 0%, /* blue-600 */ #60a5fa 100% /* blue-400 */);
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.85), rgba(14, 165, 233, 0.78));
+  color: #ffffff;
+  box-shadow:
+    0 14px 36px rgba(37, 99, 235, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.12) inset;
 }
 
 /* Sidebar selected text color for tabs */

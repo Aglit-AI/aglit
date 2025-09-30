@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OnlineStatusIndicator } from '../../components/agents/OnlineStatusIndicator';
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, ListSidebar, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import api from '../../hooks/api';
+import { useToast } from '../../hooks/useToast';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -38,6 +39,7 @@ const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
 
 
 export function BrowserPage() {
+  const toast = useToast();
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -220,6 +222,7 @@ export function BrowserPage() {
         setEditProfileDescription('');
         setEditProfileCategory('');
 
+        toast.success('Browser profile saved successfully');
         console.log('✅ Browser profile updated successfully:', response.profile.name);
       }
     } catch (error) {
@@ -265,6 +268,7 @@ export function BrowserPage() {
         setNewProfileDescription('');
         setNewProfileCategory('');
 
+        toast.success('Browser profile created successfully');
         console.log('✅ Browser profile created successfully:', response.profile.name);
       }
     } catch (error) {
