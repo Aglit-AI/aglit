@@ -44,7 +44,7 @@ export interface TerminalProfile {
       initCommands?: string[]; // Commands to run on session start
     };
     llmProvider?: {
-      provider: 'claude' | 'codex'; // LLM provider for file analysis and coding
+      provider: 'claude' | 'codex' | 'default'; // LLM provider for file analysis and coding
       model?: string; // Model name (e.g., 'claude-3-sonnet', 'gpt-4')
       temperature?: number; // Temperature for analysis tasks
       maxTokens?: number; // Max tokens for responses

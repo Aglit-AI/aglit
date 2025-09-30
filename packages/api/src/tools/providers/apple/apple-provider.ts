@@ -4,7 +4,7 @@ import { SetupConfig, SetupStatus, SetupResult, SetupContext, ManualSetupConfig 
 import { injectable } from 'tsyringe';
 import { AppleTool } from './types';
 import { SendMessageTool } from './tools/send-message';
-import { MakeCallTool } from './tools/make-call';
+// import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
 import { ExecuteAppleScriptTool } from './tools/execute-applescript';
 import { MailTool } from './tools/mail';
 import { CalendarTool } from './tools/calendar';
@@ -62,7 +62,7 @@ export class AppleProvider implements ToolProvider {
     // Register all Apple Script tools dynamically
     this.registerTools([
       SendMessageTool,
-      MakeCallTool,
+      // MakeCallTool, // HIDDEN FOR NOW
       ExecuteAppleScriptTool,
       PhotosTool,
       // Modular Maps Tools - HIDDEN FOR NOW

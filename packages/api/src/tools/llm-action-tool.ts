@@ -3,6 +3,8 @@ import * as path from 'path';
 import { CallToolResult, PathManager } from '@aglit-ai/types';
 import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import { LLMProvider } from '../services/profile/terminal-profile-service';
+import { UserSettingsService } from '../services/user/user-settings-service';
+import { resolveProvider } from '../utils/provider-resolver';
 
 /**
  * Active PTY session for interactive Claude CLI communication
@@ -37,10 +39,12 @@ export interface LLMActionOptions {
  */
 export class LLMActionTool {
   protected terminalService: TerminalService;
+  protected userSettingsService: UserSettingsService;
   private activePtySession: ActivePtySession | null = null;
 
-  constructor(terminalService: TerminalService) {
+  constructor(terminalService: TerminalService, userSettingsService: UserSettingsService) {
     this.terminalService = terminalService;
+    this.userSettingsService = userSettingsService;
   }
 
   /**
@@ -73,20 +77,23 @@ export class LLMActionTool {
   async executeLLMAction(options: LLMActionOptions): Promise<CallToolResult> {
     const {
       prompt,
-      provider = 'claude',
+      provider = 'default',
       securityOptions = {},
       workingDirectory = process.cwd(),
       headless = false
     } = options;
 
-    console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${provider}, workingDirectory=${workingDirectory}`);
+    // Resolve provider (handles 'default' -> user setting)
+    const resolvedProvider = await resolveProvider(provider, this.userSettingsService);
+
+    console.log(`🚀 [LLMActionTool] METHOD CALLED! headless=${headless}, provider=${resolvedProvider} (requested: ${provider}), workingDirectory=${workingDirectory}`);
 
     try {
       // Validate inputs
       this.validatePrompt(prompt);
 
       // Create the aglit command
-      const aglitCommand = this.createAglitCommand(prompt, provider);
+      const aglitCommand = this.createAglitCommand(prompt, resolvedProvider);
 
       // Set up security options for sandboxed execution
       const executionOptions: TerminalSecurityOptions = {
@@ -97,7 +104,7 @@ export class LLMActionTool {
         ...securityOptions // Allow override of security options
       };
 
-      console.log(`🤖 [BaseLLMActionTool] Running ${provider} analysis in: ${workingDirectory}`);
+      console.log(`🤖 [BaseLLMActionTool] Running ${resolvedProvider} analysis in: ${workingDirectory}`);
       console.log(`🔍 [BaseLLMActionTool] Prompt length: ${prompt.length} characters`);
       console.log(`🔒 [BaseLLMActionTool] Security: ${JSON.stringify(executionOptions)}`);
       console.log(`🖥️ [BaseLLMActionTool] Headless mode: ${headless}`);
@@ -139,7 +146,7 @@ export class LLMActionTool {
           // Get aglit CLI paths
           const aglitCliPath = PathManager.getAglitCliPath();
           const nodeExecutable = PathManager.getNodeExecutablePath();
-          const aglitCommand = `"${nodeExecutable}" "${aglitCliPath}" -p ${provider} --one-shot "${prompt.replace(/"/g, '\\"')}" --verbose`;
+          const aglitCommand = `"${nodeExecutable}" "${aglitCliPath}" -p ${resolvedProvider} --one-shot "${prompt.replace(/"/g, '\\"')}" --verbose`;
 
           console.log(`📝 [LLMActionTool] Writing command to temp script: ${tempScriptPath}`);
           console.log(`📝 [LLMActionTool] Command: ${aglitCommand}`);

@@ -17,20 +17,35 @@ export interface TerminalProfileRouterDependencies {
 
 /**
  * Open a terminal window with the specified working directory and optional initial command
+ * Uses temp script files to avoid escaping issues with user input
  */
-async function openTerminalWindow(workingDirectory: string, initialCommand?: string): Promise<void> {
+async function openTerminalWindow(
+  workingDirectory: string,
+  initialCommand?: string
+): Promise<void> {
   // Expand tilde before quoting to ensure shell expansion works
   const homeDir = os.homedir();
   const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
 
   if (process.platform === 'darwin') {
-    // macOS: Use Terminal.app with AppleScript - MAKE IT NON-BLOCKING
+    // macOS: Use Terminal.app with AppleScript via temp script file
+    // This avoids ALL escaping issues with user input (newlines, quotes, etc.)
     const cdCommand = `cd "${expandedWorkingDir}"`;
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
 
-    // Escape quotes for AppleScript
-    const escapedCommand = fullCommand.replace(/"/g, '\\"');
-    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${escapedCommand}"' -e 'tell application "Terminal" to activate'`;
+    // Create temp directory for script files in ~/.aglit-ai/temp
+    const tempDir = path.join(homeDir, '.aglit-ai', 'temp');
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir, { recursive: true });
+    }
+
+    // Write command to temp script file
+    const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
+    const scriptPath = path.join(tempDir, scriptId);
+    fs.writeFileSync(scriptPath, `#!/bin/bash\n${fullCommand}\n`, { mode: 0o755 });
+
+    // osascript just runs the script file - ZERO ESCAPING NEEDED
+    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
 
     // Execute asynchronously without waiting - this makes it FAST
     exec(terminalCommand, (error) => {
@@ -39,6 +54,15 @@ async function openTerminalWindow(workingDirectory: string, initialCommand?: str
       } else {
         console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
       }
+
+      // Cleanup temp script after 5 seconds
+      setTimeout(() => {
+        try {
+          fs.unlinkSync(scriptPath);
+        } catch (cleanupError) {
+          // Ignore cleanup errors
+        }
+      }, 5000);
     });
 
     // Return immediately without waiting for terminal to open

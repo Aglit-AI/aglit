@@ -16,7 +16,6 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
-import { TerminalPage } from './pages/terminal/TerminalPage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
 import { View, useChatStateStore } from './stores/chatStateStore';
@@ -205,7 +204,7 @@ export default function App() {
         <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
       </div>
 
-      <div className="relative z-10 flex h-full w-full gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8">
+      <div className={`relative z-10 flex h-full w-full py-6 lg:py-8 ${sidebarCollapsed ? 'gap-1.5 pl-1.5 pr-2 sm:pr-3 lg:pr-4' : 'gap-4 px-2 sm:px-3 lg:px-4'}`}>
         <Sidebar
           onNavigate={handleSidebarClick}
           currentView={currentView}

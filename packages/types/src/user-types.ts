@@ -15,6 +15,8 @@ export interface User {
   subscriptionID?: string;
   planExpirationDate?: number; // Epoch timestamp in milliseconds
   isAutomaticRenewalDisabled?: boolean;
+  // LLM provider preference
+  llmProvider?: 'anthropic' | 'openai';
 }
 
 // Request/Response types for user operations
@@ -33,6 +35,8 @@ export interface UpdateUserRequest {
   subscriptionID?: string;
   planExpirationDate?: number;
   isAutomaticRenewalDisabled?: boolean;
+  // LLM provider preference
+  llmProvider?: 'anthropic' | 'openai';
 }
 
 export interface GetUserResponse {

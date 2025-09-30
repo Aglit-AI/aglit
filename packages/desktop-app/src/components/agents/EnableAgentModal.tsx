@@ -29,13 +29,13 @@ type AnthropicProvider = 'claude-web' | 'claude-desktop' | 'claude-code';
 type OpenAIProvider = 'chatgpt' | 'codex';
 type ImplementationType = 'website' | 'sdk';
 
-export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPublishModalProps) {
+export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPublishModalProps) {
   // Company tab state
   const [activeCompanyTab, setActiveCompanyTab] = useState<CompanyTab>('anthropic');
 
   // Provider states
-  const [activeAnthropicProvider, setActiveAnthropicProvider] = useState<AnthropicProvider>('claude-web');
-  const [activeOpenAIProvider, setActiveOpenAIProvider] = useState<OpenAIProvider>('chatgpt');
+  const [activeAnthropicProvider, setActiveAnthropicProvider] = useState<AnthropicProvider>('claude-code');
+  const [activeOpenAIProvider, setActiveOpenAIProvider] = useState<OpenAIProvider>('codex');
   const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
   const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<'idle' | 'configuring' | 'success' | 'error'>('idle');
@@ -442,7 +442,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
             <div className="flex items-center gap-3 mb-2">
               <Sparkles className="h-6 w-6 text-cyan-300" />
               <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-                Publish Agent
+                Enable Agent
               </h2>
             </div>
             <p className="text-sm text-blue-100/70">
@@ -871,8 +871,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         {activeCompanyTab === 'openai' && activeOpenAIProvider === 'codex' && (
           <div className="flex-shrink-0">
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-between min-h-[40px] items-center">
-                <BackupRestoreButton provider="codex" />
+              <div className="flex justify-end min-h-[40px] items-center">
                 <GradientButton
                   onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
                   disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}

@@ -132,18 +132,75 @@ export function ListSidebar<T extends BaseListItem>({
 }: ListSidebarProps<T>) {
 
   // Virtualization for large item lists - improves scroll performance
+  const ITEM_HEIGHT = 92;
+  const ITEM_GAP = 8; // matches space-y-2 spacing
+
+  const [itemMetrics, setItemMetrics] = React.useState({
+    height: ITEM_HEIGHT,
+    gap: ITEM_GAP
+  });
+  const [hasMeasurements, setHasMeasurements] = React.useState(false); // prevents virtualization until row metrics are known
+
+  const itemHeight = itemMetrics.height || ITEM_HEIGHT;
+  const itemGap = itemMetrics.gap ?? ITEM_GAP;
+  const shouldVirtualize = items.length > 15;
+  const virtualizationEnabled = shouldVirtualize && hasMeasurements;
+
   const {
     containerRef,
     virtualItems,
     visibleItems,
-    totalHeight,
-    offsetY,
+    beforeHeight,
+    afterHeight,
     isVirtualized
   } = useVirtualization(items, {
-    itemHeight: 92, // Height includes padding and margin: 56px content + 16px padding + 8px margin + 12px spacing
+    itemHeight,
+    itemGap,
     overscan: 3, // Render 3 extra items above/below visible area for smoother scrolling
-    enabled: items.length > 15 // Enable virtualization for lists with 15+ items to improve performance
+    enabled: virtualizationEnabled // Enable virtualization once item metrics are measured for consistency
   });
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const nodes = container.querySelectorAll<HTMLDivElement>('[data-virtualized-item]');
+    if (nodes.length === 0) return;
+
+    const firstWrapper = nodes[0];
+    const firstChild = firstWrapper.firstElementChild as HTMLElement | null;
+    const childRect = firstChild?.getBoundingClientRect();
+    if (!childRect || childRect.height === 0) return;
+
+    const wrapperRect = firstWrapper.getBoundingClientRect();
+    let computedGap = itemGap;
+    if (nodes.length > 1) {
+      const secondWrapperRect = nodes[1].getBoundingClientRect();
+      const gap = secondWrapperRect.top - wrapperRect.bottom;
+      if (!Number.isNaN(gap) && gap >= 0) {
+        computedGap = gap;
+      }
+    }
+
+    const measuredHeight = Math.max(1, Math.round(childRect.height));
+    const measuredGap = Math.max(0, Math.round(computedGap));
+
+    setItemMetrics(prev => {
+      const heightChanged = Math.abs(prev.height - measuredHeight) > 0.5;
+      const gapChanged = Math.abs(prev.gap - measuredGap) > 0.5;
+      if (!heightChanged && !gapChanged) {
+        return prev;
+      }
+      return {
+        height: measuredHeight,
+        gap: measuredGap
+      };
+    });
+
+    if (!hasMeasurements && shouldVirtualize) {
+      setHasMeasurements(true);
+    }
+  }, [virtualItems, shouldVirtualize, hasMeasurements, itemGap]);
 
   const defaultRenderItem = React.useCallback((item: T, isSelected: boolean, onClick: () => void) => (
     <DefaultListItem
@@ -253,7 +310,7 @@ export function ListSidebar<T extends BaseListItem>({
         ) : (
           <div ref={containerRef} className="overflow-y-auto flex-1 min-h-0 px-4 pb-6">
             {isVirtualized ? (
-              <VirtualizedContainer totalHeight={totalHeight} offsetY={offsetY}>
+              <VirtualizedContainer beforeHeight={beforeHeight} afterHeight={afterHeight}>
                 <div className="space-y-2">
                   {virtualItems.map(virtualItem => {
                     const item = items[virtualItem.index];
@@ -261,6 +318,7 @@ export function ListSidebar<T extends BaseListItem>({
                     return (
                       <div
                         key={item.id}
+                        data-virtualized-item
                         style={{
                           height: `${virtualItem.size}px`,
                           display: 'flex',
@@ -277,7 +335,11 @@ export function ListSidebar<T extends BaseListItem>({
               <div className="space-y-2">
                 {visibleItems.map(item => {
                   const isSelected = selectedId === item.id;
-                  return itemRenderer(item, isSelected, clickHandlers.get(item.id)!);
+                  return (
+                    <div key={item.id} data-virtualized-item>
+                      {itemRenderer(item, isSelected, clickHandlers.get(item.id)!)}
+                    </div>
+                  );
                 })}
               </div>
             )}

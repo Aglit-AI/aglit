@@ -46,6 +46,7 @@ const AGENT_BUILDER: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
+  categories: ['Default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -77,6 +78,7 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
+  categories: ['Default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -135,6 +137,7 @@ const BROWSER_EXPLORER: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
+  categories: ['Default'],
   toolIds: [
     // Core system tools (automatically injected)
     'get_system_prompt',
@@ -196,6 +199,7 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
+  categories: ['Default'],
   toolIds: [
     'google_drive_list',
     'google_drive_read_file',
@@ -231,6 +235,7 @@ const TOOL_BUILDER: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
+  categories: ['Default'],
   toolIds: [
     // Core system tools
     'get_system_prompt',
@@ -268,6 +273,7 @@ const ROOT_AGENT: AgentConfig = {
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default', 'system'],
+  categories: ['Default'],
   toolIds: [], // Will be populated dynamically from ToolRegistry
   toolIdToAgentSpecificToolContext: {
     browse_website: {
