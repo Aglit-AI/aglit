@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark';
 
 interface ThemeState {
   theme: Theme;
@@ -9,35 +9,41 @@ interface ThemeState {
   toggleTheme: () => void;
 }
 
+const applyTheme = (theme: Theme) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const root = document.documentElement;
+  if (theme === 'dark') {
+    root.classList.add('dark');
+  } else {
+    root.classList.remove('dark');
+  }
+};
+
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set, get) => ({
-      theme: 'light',
-      setTheme: (theme: Theme) => {
+      theme: 'dark',
+      setTheme: theme => {
+        applyTheme(theme);
         set({ theme });
-        // Update document class for Tailwind dark mode
-        if (theme === 'dark') {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
       },
       toggleTheme: () => {
-        const currentTheme = get().theme;
-        const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-        get().setTheme(newTheme);
+        const nextTheme: Theme = get().theme === 'dark' ? 'light' : 'dark';
+        applyTheme(nextTheme);
+        set({ theme: nextTheme });
       },
     }),
     {
-      name: 'theme-storage',
-      onRehydrateStorage: () => (state) => {
-        // Apply theme on app start
-        if (state?.theme === 'dark') {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
+      name: 'aglit-theme-preference',
+      onRehydrateStorage: () => state => {
+        if (state) {
+          applyTheme(state.theme);
         }
       },
     }
   )
 );
+
+applyTheme(useThemeStore.getState().theme);

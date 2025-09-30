@@ -11,6 +11,7 @@ import { EnhanceModal } from '../../components/universal/EnhanceModal';
 import { API_CONFIG } from '../../config/api';
 import api from '../../hooks/api';
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgentTool, useGetAgent, useUpdateAgent, useUpdateAgentTools } from '../../hooks/useAgents';
+import { useToast } from '../../hooks/useToast';
 import { useClaudeDesktop } from '../../hooks/useClaudeDesktop';
 import { useGemini } from '../../hooks/useGemini';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
@@ -257,6 +258,7 @@ const COMPANY_CONFIGS = {
 } as const;
 
 export function AgentsPage() {
+  const toast = useToast();
   const {
     agents,
     currentAgentId,
@@ -943,6 +945,7 @@ export function AgentsPage() {
       const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       setSaveStatus('saved');
+      toast.success('Agent saved successfully');
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {
       void e;

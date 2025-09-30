@@ -193,88 +193,103 @@ export default function App() {
 
   return (
     <div
-      className="relative h-screen app-background text-white"
+      className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      {/* Sidebar */}
-      <div className="relative z-10 float-left h-full">
+      {/* Ambient background layers */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
+        <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.18),transparent_60%)]"></div>
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
+      </div>
+
+      <div className="relative z-10 flex h-full w-full gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8">
         <Sidebar
           onNavigate={handleSidebarClick}
           currentView={currentView}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
         />
-      </div>
 
-      {/* Main Content Area with Arc-style card layout */}
-      <main
-        className={`relative z-10 ${sidebarCollapsed ? 'ml-14' : 'ml-48'} p-4 pl-0 h-full transition-all duration-300`}
-      >
-        {/* Content card container */}
-        <div className="h-full flex flex-col bg-neutral-50/95 dark:bg-[#101f38]/90 rounded-xl shadow-xl relative overflow-hidden backdrop-blur-lg">
-          {/* macOS traffic light safe area with hover zone */}
-          <div ref={trafficLightRef} className="h-8 w-16 absolute top-0 left-0 z-20 group">
-            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/5 rounded-br-lg"></div>
-          </div>
+        <main className="relative flex-1">
+          <div className="relative flex h-full w-full">
+            {/* Outer glow */}
+            <div className="pointer-events-none absolute -inset-8 rounded-[44px] bg-[radial-gradient(circle_at_top,rgba(118,169,250,0.35),transparent_54%)] opacity-85 blur-[95px] dark:bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.24),transparent_55%)]"></div>
 
-          {/* Draggable zones for window movement */}
-          <div
-            className="absolute top-0 left-20 right-0 h-6 z-10"
-            style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-          />
+            {/* Glass shell */}
+            <div className="relative h-full w-full">
+              <div className="absolute inset-0 rounded-[32px] bg-gradient-to-br from-sky-200/55 via-blue-100/38 to-sky-100/45 opacity-95 blur-xl dark:from-slate-950/82 dark:via-blue-900/60 dark:to-slate-950/78"></div>
+              <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[28px] border border-white/30 bg-white/95 text-slate-900 shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80 dark:text-slate-100">
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(147,197,253,0.24),transparent_65%)] opacity-75 dark:bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.18),transparent_65%)]"></div>
 
-          {/* Page content with transitions */}
-          <div
-            className="h-full w-full relative"
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
-            {currentView === 'home' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <HomePage onNavigateToAgents={() => handleSidebarClick('agents')} />
-              </div>
-            )}
-            {currentView === 'agents' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <AgentsPage />
-              </div>
-            )}
-            {currentView === 'tools' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <ToolsPage />
-              </div>
-            )}
-            {currentView === 'browser' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <BrowserPage />
-              </div>
-            )}
-            {/* Temporarily hidden - Terminal page
-            {currentView === 'terminal' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <TerminalPage />
-              </div>
-            )}
-            */}
-            {currentView === 'virtual-machine' && (
-              <div className="absolute inset-0 animate-page-transition">
-                <VMPage />
-              </div>
-            )}
-            {currentView === 'chat' && currentChat && (
-              <div className="absolute inset-0 animate-page-transition">
-                <ChatPage
-                  chat={currentChat}
-                  onBack={() => setActiveChat(null, 'home')}
-                  provider="ollama"
-                  onProviderChange={provider => {
-                    console.log('Changing provider to:', provider);
-                  }}
+                {/* macOS traffic light safe area with hover zone */}
+                <div ref={trafficLightRef} className="absolute top-0 left-0 z-20 h-8 w-16 group">
+                  <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
+                </div>
+
+                {/* Draggable zones for window movement */}
+                <div
+                  className="absolute top-0 left-20 right-0 z-10 h-6"
+                  style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
                 />
+
+                {/* Page content with transitions */}
+                <div
+                  className="relative z-10 h-full w-full"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                >
+                  {currentView === 'home' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <HomePage onNavigateToAgents={() => handleSidebarClick('agents')} />
+                    </div>
+                  )}
+                  {currentView === 'agents' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <AgentsPage />
+                    </div>
+                  )}
+                  {currentView === 'tools' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <ToolsPage />
+                    </div>
+                  )}
+                  {currentView === 'browser' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <BrowserPage />
+                    </div>
+                  )}
+                  {/* Temporarily hidden - Terminal page
+                  {currentView === 'terminal' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <TerminalPage />
+                    </div>
+                  )}
+                  */}
+                  {currentView === 'virtual-machine' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <VMPage />
+                    </div>
+                  )}
+                  {currentView === 'chat' && currentChat && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <ChatPage
+                        chat={currentChat}
+                        onBack={() => setActiveChat(null, 'home')}
+                        provider="ollama"
+                        onProviderChange={provider => {
+                          console.log('Changing provider to:', provider);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
 
       {/* Background Task Status Bar */}
       {currentChat && (

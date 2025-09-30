@@ -6,6 +6,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
 import App from './App';
 import './index.css';
+import { useThemeStore } from './stores/themeStore';
 
 // Create a client
 const queryClient = new QueryClient({
@@ -21,8 +22,8 @@ const queryClient = new QueryClient({
 // Make queryClient available globally for stores that can't use hooks
 (window as any).__reactQueryClient = queryClient;
 
-// Light mode by default - remove dark class if it exists
-document.documentElement.classList.remove('dark');
+// Ensure theme preference applied on startup
+useThemeStore.getState();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
