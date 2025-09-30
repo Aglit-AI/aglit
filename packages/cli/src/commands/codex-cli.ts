@@ -235,20 +235,38 @@ done`;
 
     console.log('\n🚀 Starting Codex CLI...');
 
-    // Use spawn with stdio inherit for interactive Codex CLI
-    // Pass prompt as positional argument (same as Claude CLI)
-    const { spawn } = require('child_process');
-    const codexProcess = spawn('codex', [userCommand], {
-      stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
-    });
+    // Wrap spawn in Promise to wait for completion
+    return new Promise<void>((resolve) => {
+      const { spawn } = require('child_process');
+      const codexProcess = spawn('codex', [userCommand], {
+        stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
+        cwd: this.installationInfo.appInstallationPath
+      });
 
-    codexProcess.on('close', (code: number) => {
-      if (code === 0) {
-        console.log('\n✅ Codex CLI session ended successfully');
-      } else {
-        console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
-      }
+      // Forward stdout and stderr to both console and parent process
+      codexProcess.stdout.on('data', (data: Buffer) => {
+        const output = data.toString();
+        process.stdout.write(output);
+      });
+
+      codexProcess.stderr.on('data', (data: Buffer) => {
+        const output = data.toString();
+        process.stderr.write(output);
+      });
+
+      codexProcess.on('close', (code: number) => {
+        if (code === 0) {
+          console.log('\n✅ Codex CLI session ended successfully');
+        } else {
+          console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
+        }
+        resolve(); // Resolve Promise when process completes
+      });
+
+      codexProcess.on('error', (error: Error) => {
+        console.error('\n❌ Codex CLI error:', error);
+        resolve(); // Resolve even on error
+      });
     });
   }
 

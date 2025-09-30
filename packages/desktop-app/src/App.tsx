@@ -333,6 +333,9 @@ export default function App() {
                     </div>
                   )}
                 </div>
+
+                {/* Toast Notification Container - positioned within main content */}
+                <ToastContainer toasts={toasts} onRemoveToast={removeToast} />
               </div>
             </div>
           </div>
@@ -346,9 +349,6 @@ export default function App() {
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
-
-      {/* Toast Notification Container */}
-      <ToastContainer toasts={toasts} onRemoveToast={removeToast} />
 
       {/* Update Notification Container */}
       <UpdateNotificationContainer

@@ -493,8 +493,6 @@ export class UserOAuthRouter {
         // Clean up OAuth session
         UserOAuthRouter.sessions.delete(state as string);
 
-        console.log('✅ [UserOAuth] Session created for user:', user.email);
-        console.log('🔍 [UserOAuth] Session has refresh token:', !!userSession.tokens.refreshToken);
 
       } catch (error) {
         console.error('❌ [UserOAuth] OAuth callback error:', error);
@@ -530,18 +528,11 @@ export class UserOAuthRouter {
       if (sessionId && this.unifiedStorage) {
         // REST call with cookie - look up specific session
         userSession = this.unifiedStorage.userSessions[sessionId] || null;
-        console.log('🔐 [UserOAuth] Checking auth via cookie session:', {
-          sessionId: sessionId.substring(0, 5) + '...',
-          found: !!userSession
-        });
       }
 
       if (!userSession && this.unifiedStorage) {
         // IPC call without cookie - return the most recent user (assumes single-user desktop app)
         userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
-        if (userSession) {
-          console.log('🔐 [UserOAuth] Using most recent authenticated user for IPC call:', userSession.user.email);
-        }
       }
 
       if (!userSession) {
@@ -551,20 +542,8 @@ export class UserOAuthRouter {
       // Only check if session is explicitly marked as inactive (from failed refresh token validation)
       // Don't remove sessions based on time alone - let refresh token validation decide
       if (!userSession.session.isActive) {
-        console.log('🔐 [UserOAuth] Session marked as inactive (refresh token was invalid)');
         return res.status(401).json({ error: 'Session expired' });
       }
-
-      // Log session status for debugging
-      const now = new Date();
-      const sessionExpiry = new Date(userSession.session.expiresAt);
-      const tokenExpiry = new Date(userSession.tokens.expiresAt);
-      console.log('🔐 [UserOAuth] Session status check:', {
-        userEmail: userSession.user.email,
-        sessionExpiresIn: Math.round((sessionExpiry.getTime() - now.getTime()) / (1000 * 60 * 60)) + ' hours',
-        tokenExpiresIn: Math.round((tokenExpiry.getTime() - now.getTime()) / (1000 * 60)) + ' minutes',
-        hasRefreshToken: !!userSession.tokens.refreshToken
-      });
 
       // Check if session needs refresh and attempt it
       try {
@@ -657,21 +636,17 @@ export class UserOAuthRouter {
       );
 
       if (!unifiedStorage || !unifiedStorage.userSessions || Object.keys(unifiedStorage.userSessions).length === 0) {
-        console.log('ℹ️ [UserOAuth] No valid OAuth sessions found in unified storage');
         return null;
       }
 
       // Get the most recent session
       const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
       if (mostRecentSession && mostRecentSession.tokens.accessToken) {
-        console.log('✅ [UserOAuth] Using access token from unified storage for user:', mostRecentSession.user.email);
         return mostRecentSession.tokens.accessToken;
       }
 
-      console.log('ℹ️ [UserOAuth] No valid sessions with access tokens found in unified storage');
       return null;
     } catch (error) {
-      console.log('ℹ️ [UserOAuth] Error accessing unified OAuth storage:', (error as Error).message);
       return null;
     }
   }
@@ -687,28 +662,22 @@ export class UserOAuthRouter {
       const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(storageManager);
 
       if (!accessToken) {
-        console.log('ℹ️ [UserOAuth] No access token found, authentication required');
         return null;
       }
 
       // Test if the token is valid by making a quick API call to Google
-      console.log('🔍 [UserOAuth] Testing access token validity...');
       const testResponse = await fetch('https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken);
 
       if (testResponse.ok) {
-        console.log('✅ [UserOAuth] Access token is valid');
         return accessToken;
       } else if (testResponse.status === 400 || testResponse.status === 401) {
-        console.log('🔄 [UserOAuth] Access token is invalid/expired, attempting refresh...');
-
         // Token is invalid, try to refresh it
         const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
 
         if (refreshedToken) {
-          console.log('✅ [UserOAuth] Successfully refreshed access token');
           return refreshedToken;
         } else {
-          console.log('❌ [UserOAuth] Failed to refresh access token, re-authentication required');
+          console.error('❌ [UserOAuth] Failed to refresh access token, re-authentication required');
           return null;
         }
       } else {
@@ -773,8 +742,6 @@ export class UserOAuthRouter {
             return null;
           }
 
-          console.log('✅ [UserOAuth] Successfully refreshed access token via public API');
-
           // Update the session in unified storage
           const updatedSession: UserOAuthSession = {
             ...sessionToRefresh,
@@ -793,8 +760,6 @@ export class UserOAuthRouter {
           // Update unified storage
           const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
           await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
-
-          console.log('✅ [UserOAuth] Successfully persisted refreshed access token for:', sessionToRefresh.user.email);
 
           return newAccessToken;
         } else {

@@ -34,28 +34,19 @@ export function createSubscriptionRouter(
       const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
 
       if (!accessToken) {
-        console.log('🔑 [SubscriptionRouter] No access token found in unified storage');
         return null;
       }
-
-      console.log('🔑 [SubscriptionRouter] Found access token, testing validity...');
 
       // Test the token validity by calling Google's tokeninfo endpoint
       const tokenInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`);
 
       if (!tokenInfoResponse.ok) {
-        console.log('🔑 [SubscriptionRouter] Access token is invalid or expired');
-
         // Try to refresh the token using the OAuth router's refresh method
-        console.log('🔄 [SubscriptionRouter] Attempting to refresh access token...');
         const refreshedToken = await UserOAuthRouter.refreshAccessToken(deps.storageManager);
 
         if (!refreshedToken) {
-          console.log('❌ [SubscriptionRouter] Token refresh failed, re-authentication required');
           return null;
         }
-
-        console.log('✅ [SubscriptionRouter] Token refreshed successfully');
 
         // Use the refreshed token
         const refreshedTokenInfo = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`);
@@ -115,27 +106,15 @@ export function createSubscriptionRouter(
         });
       }
 
-      // First, ensure user exists in public API KV database by attempting to sync/create
-      console.log('🔄 [SubscriptionRouter] Ensuring user exists in public API...');
-
       // Get a valid access token (automatically refreshes if expired using public API)
       const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
 
-      // Log detailed request information
       const requestPayload = {
         plan: plan,
         googleAccessToken: accessToken
       };
 
-      console.log('🔄 [SubscriptionRouter] Proxying to public API');
-      console.log('   Plan:', plan);
-      console.log('   Has access token:', !!accessToken);
-      console.log('   Full current user object:', JSON.stringify(currentUser, null, 2));
-      console.log('   Request payload:', JSON.stringify(requestPayload, null, 2));
-      console.log('   Request payload size:', JSON.stringify(requestPayload).length, 'bytes');
-
       if (!accessToken) {
-        console.log('❌ [SubscriptionRouter] No valid access token available, re-authentication required');
         return res.status(401).json({
           success: false,
           error: 'ACCESS_TOKEN_EXPIRED',
@@ -146,7 +125,6 @@ export function createSubscriptionRouter(
 
       // Attempt user sync with the valid access token
       try {
-        console.log('✅ [SubscriptionRouter] Using valid access token for user sync');
         const syncResponse = await fetch('https://aglit.ai/api/users/create-with-oauth', {
           method: 'POST',
           headers: {
@@ -159,7 +137,6 @@ export function createSubscriptionRouter(
 
         if (!syncResponse.ok) {
           const syncErrorResult = await syncResponse.json();
-          console.error('❌ [SubscriptionRouter] User sync failed:', syncErrorResult);
           return res.status(syncResponse.status).json({
             success: false,
             error: 'USER_SYNC_FAILED',
@@ -168,8 +145,7 @@ export function createSubscriptionRouter(
           });
         }
 
-        const syncResult = await syncResponse.json();
-        console.log('📡 [SubscriptionRouter] User sync successful:', syncResult);
+        await syncResponse.json();
       } catch (syncError) {
         console.warn('⚠️ [SubscriptionRouter] User sync failed:', syncError);
         return res.status(500).json({
@@ -189,23 +165,16 @@ export function createSubscriptionRouter(
         body: JSON.stringify(requestPayload)
       });
 
-      console.log('📡 [SubscriptionRouter] Public API response status:', publicApiResponse.status);
-      console.log('📡 [SubscriptionRouter] Public API response headers:', Object.fromEntries(publicApiResponse.headers.entries()));
-
       const result = await publicApiResponse.json();
 
-      console.log('📡 [SubscriptionRouter] Public API response body:', JSON.stringify(result, null, 2));
-
       if (!publicApiResponse.ok) {
-        console.error('❌ [SubscriptionRouter] Public API error - Status:', publicApiResponse.status);
-        console.error('❌ [SubscriptionRouter] Public API error - Body:', result);
+        console.error('❌ [SubscriptionRouter] Checkout failed:', publicApiResponse.status, result.error);
         return res.status(publicApiResponse.status).json({
           success: false,
           error: result.error || 'Subscription service error'
         });
       }
 
-      console.log('✅ [SubscriptionRouter] Public API success:', result);
       res.json({
         success: true,
         url: result.url
@@ -329,12 +298,9 @@ export function createSubscriptionRouter(
       }
 
       // Get a valid access token (automatically refreshes if expired using public API)
-      console.log('🔑 [SubscriptionRouter] Getting access token...');
       const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
-      console.log('🔑 [SubscriptionRouter] Access token result:', !!accessToken ? 'obtained' : 'null');
 
       if (!accessToken) {
-        console.log('❌ [SubscriptionRouter] No valid access token available for status check');
         return res.status(401).json({
           success: false,
           error: 'ACCESS_TOKEN_EXPIRED',
@@ -344,7 +310,6 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API with authorization header
-      console.log('📡 [SubscriptionRouter] Calling public API for subscription status...');
       const publicApiResponse = await fetch('https://aglit.ai/api/subscriptions/status', {
         method: 'GET',
         headers: {
@@ -353,25 +318,22 @@ export function createSubscriptionRouter(
         }
       });
 
-      console.log('📡 [SubscriptionRouter] Public API response status:', publicApiResponse.status);
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
-        console.error('❌ [SubscriptionRouter] Public API status error:', result);
+        console.error('❌ [SubscriptionRouter] Status check failed:', publicApiResponse.status, result.error);
         return res.status(publicApiResponse.status).json({
           success: false,
           error: result.error || 'Failed to get subscription status'
         });
       }
 
-      console.log('✅ [SubscriptionRouter] Subscription status retrieved:', result);
       res.json({
         success: true,
         subscription: result.subscription
       });
     } catch (error) {
       console.error('❌ [SubscriptionRouter] Get subscription status error:', error);
-      console.error('❌ [SubscriptionRouter] Error stack:', error instanceof Error ? error.stack : 'No stack');
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Internal server error'

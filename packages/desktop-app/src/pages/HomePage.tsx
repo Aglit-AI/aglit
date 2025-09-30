@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import api from '@/hooks/api';
+import { useToast } from '@/hooks/useToast';
+import { OneShotDialog } from '@/components/universal/OneShotDialog';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -25,9 +27,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [agentDescription, setAgentDescription] = useState('');
   const [showOneShotDialog, setShowOneShotDialog] = useState(false);
   const [oneShotAgentId, setOneShotAgentId] = useState('');
-  const [oneShotQuery, setOneShotQuery] = useState('');
-  const [oneShotResponse, setOneShotResponse] = useState('');
-  const [oneShotLoading, setOneShotLoading] = useState(false);
+  const [oneShotProvider, setOneShotProvider] = useState<'claude' | 'codex'>('claude');
+
+  // Toast notifications
+  const { info } = useToast();
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -138,6 +141,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const handleLaunchAgent = async (agentId: string) => {
     try {
+      // Get agent name for toast
+      const agent = agents.find(a => a.id === agentId);
+      const agentName = agent?.name || agentId;
+
+      // Show toast notification
+      info(`Starting interactive agent with ${agentName}...`, 3000);
+
       // Track launch event
       analyticsService.trackEvent('agent_launched', {
         agent_id: agentId,
@@ -335,63 +345,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
   };
 
-  const handleLaunchOneShot = async () => {
-    if (!oneShotQuery.trim()) return;
-
-    try {
-      setOneShotLoading(true);
-      setOneShotResponse('');
-
-      // Track one-shot launch event
-      analyticsService.trackEvent('agent_one_shot_launched', {
-        agent_id: oneShotAgentId,
-        source: 'home_page',
-        timestamp: Date.now()
-      });
-
-      console.log('🚀 [HomePage] Starting one-shot execution for agent:', oneShotAgentId);
-
-      // Get user's LLM provider preference
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
-
-      if (!settingsResponse.success || !settingsResponse.settings.llmProvider) {
-        throw new Error('LLM provider not configured. Please complete setup in Settings.');
-      }
-
-      const provider = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-      console.log(`✅ [HomePage] Using provider: ${provider} (from ${settingsResponse.settings.llmProvider})`);
-
-      // Execute one-shot command
-      const result = await api.call<{ output: string; success: boolean; error?: string }>({
-        method: 'POST',
-        path: '/agents/:agentId/execute-one-shot',
-        params: { agentId: oneShotAgentId },
-        body: {
-          provider,
-          query: oneShotQuery
-        }
-      });
-
-      if (result.success) {
-        setOneShotResponse(result.output);
-      } else {
-        setOneShotResponse(`Error: ${result.error || 'Unknown error occurred'}`);
-      }
-
-      console.log('✅ [HomePage] One-shot execution completed');
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to execute one-shot:', error);
-      setOneShotResponse(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
-    } finally {
-      setOneShotLoading(false);
-    }
-  };
 
   const heroStats = [
     { label: '# Agents', value: '5', hint: 'from launch to first prompt' },
@@ -499,13 +452,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
         {/* Featured Agents Section */}
         <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16 pb-6">
-        <section className="px-6 pt-2 pb-3">
+        <section className="px-6 pt-2">
           <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
             <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">Featured Agents</span>
           </h2>
         </section>
 
-        <section className="flex-1 pb-3">
+        <section className="px-6 flex-1 pb-3">
           <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
             <div className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
               {featuredAgents.length === 0 ? (
@@ -552,21 +505,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       />
                       {/* Radial glow effect around entire card */}
                       <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-3 shadow-sm">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-3">
                           {agent.picture ? (
                             <img
                               src={agent.picture}
                               alt={agent.name}
-                              className="w-5 h-5 rounded object-cover bg-transparent"
-                              style={{ backgroundColor: 'transparent' }}
+                              className="w-11 h-11 rounded-lg object-cover shadow-sm"
                             />
                           ) : (
-                            <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded bg-gradient-to-br from-cyan-400 to-blue-500 text-[10px] font-bold text-white">
+                            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-base font-semibold text-cyan-300 border border-cyan-400/30">
                               {initials}
                             </div>
                           )}
                           <div className="flex flex-1 flex-col">
-                            <h3 className="text-base font-semibold text-white">
+                            <h3 className="text-lg font-semibold text-white">
                               {agent.name}
                             </h3>
                             {tags.length > 0 && (
@@ -593,22 +545,37 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                           <button
                             type="button"
                             onClick={() => handleLaunchAgent(agent.id)}
-                            className="flex-1 group inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2 text-xs font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
+                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
                           >
-                            <Sparkles size={12} />
+                            <Sparkles size={14} />
                             <span>Interactive</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
+                              // Get user's LLM provider preference
+                              try {
+                                const settingsResponse = await api.call<{
+                                  success: boolean;
+                                  settings: { llmProvider?: 'anthropic' | 'openai' };
+                                }>({
+                                  method: 'GET',
+                                  path: '/system/user-settings',
+                                });
+
+                                const provider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+                                setOneShotProvider(provider);
+                              } catch (error) {
+                                console.error('Failed to get provider preference:', error);
+                                setOneShotProvider('claude'); // fallback
+                              }
+
                               setOneShotAgentId(agent.id);
-                              setOneShotQuery('');
-                              setOneShotResponse('');
                               setShowOneShotDialog(true);
                             }}
-                            className="flex-1 group inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2 text-xs font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
+                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
                           >
-                            <Sparkles size={12} />
+                            <Sparkles size={14} />
                             <span>One-shot</span>
                           </button>
                         </div>
@@ -764,80 +731,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       )}
 
       {/* One-shot Dialog */}
-      {showOneShotDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowOneShotDialog(false)}>
-          <div className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            {/* Header */}
-            <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <div className="flex items-center gap-3">
-                <Sparkles className="h-6 w-6 text-cyan-300" />
-                <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Launch One-shot</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowOneShotDialog(false)}
-                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              >
-                <X className="h-6 w-6 text-blue-300" />
-              </button>
-            </div>
-
-            {/* Content */}
-            <div className="px-8 py-6 space-y-6">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-blue-200 mb-2">
-                    What do you want the agent to do?
-                  </label>
-                  <textarea
-                    value={oneShotQuery}
-                    onChange={(e) => setOneShotQuery(e.target.value)}
-                    className="w-full h-32 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    placeholder="Example: Analyze the current page and tell me the top 3 headlines..."
-                    disabled={oneShotLoading}
-                  />
-                </div>
-
-                {/* Response area */}
-                {oneShotResponse && (
-                  <div className="bg-slate-800/50 border border-blue-400/20 rounded-lg p-4 max-h-96 overflow-y-auto">
-                    <p className="text-sm font-semibold text-blue-200 mb-2">Response:</p>
-                    <pre className="text-sm text-blue-100/80 whitespace-pre-wrap font-mono">{oneShotResponse}</pre>
-                  </div>
-                )}
-
-                {oneShotLoading && (
-                  <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4 flex items-center gap-3">
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-300"></div>
-                    <p className="text-sm text-blue-100/80">Executing...</p>
-                  </div>
-                )}
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
-                <button
-                  type="button"
-                  onClick={() => setShowOneShotDialog(false)}
-                  className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-                  disabled={oneShotLoading}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLaunchOneShot}
-                  disabled={!oneShotQuery.trim() || oneShotLoading}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                  <span>Execute</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <OneShotDialog
+        isOpen={showOneShotDialog}
+        onClose={() => setShowOneShotDialog(false)}
+        agentId={oneShotAgentId}
+        provider={oneShotProvider}
+      />
     </div>
   );
 }

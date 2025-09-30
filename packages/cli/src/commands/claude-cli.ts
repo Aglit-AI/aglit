@@ -254,22 +254,40 @@ done`;
 
     console.log('\n🚀 Starting Claude CLI...');
 
-    // Use spawn with stdio inherit for interactive Claude CLI
-    // Pass prompt as positional argument (not -p flag which is for non-interactive mode)
-    const { spawn } = require('child_process');
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-    const claudeCliPath = PathManager.getClaudeCliPath();
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
-      stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
-    });
+    // Wrap spawn in Promise to wait for completion
+    return new Promise<void>((resolve) => {
+      const { spawn } = require('child_process');
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const claudeCliPath = PathManager.getClaudeCliPath();
+      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
+        stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
+        cwd: this.installationInfo.appInstallationPath
+      });
 
-    claudeProcess.on('close', (code: number) => {
-      if (code === 0) {
-        console.log('\n✅ Claude CLI session ended successfully');
-      } else {
-        console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
-      }
+      // Forward stdout and stderr to both console and parent process
+      claudeProcess.stdout.on('data', (data: Buffer) => {
+        const output = data.toString();
+        process.stdout.write(output);
+      });
+
+      claudeProcess.stderr.on('data', (data: Buffer) => {
+        const output = data.toString();
+        process.stderr.write(output);
+      });
+
+      claudeProcess.on('close', (code: number) => {
+        if (code === 0) {
+          console.log('\n✅ Claude CLI session ended successfully');
+        } else {
+          console.log(`\n⚠️  Claude CLI session ended with code ${code}`);
+        }
+        resolve(); // Resolve Promise when process completes
+      });
+
+      claudeProcess.on('error', (error: Error) => {
+        console.error('\n❌ Claude CLI error:', error);
+        resolve(); // Resolve even on error
+      });
     });
   }
 

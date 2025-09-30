@@ -211,15 +211,9 @@ export class BaseRouter {
    * Get the Express router instance
    */
   getRouter(): Router {
-    // Add 404 handler for debugging missing routes
+    // Add 404 handler for missing routes
     this.router.use('*', (req: Request, res: Response) => {
-      console.log(`❌ [BaseRouter 404] Route not found - Prefix: ${this.prefix}, Method: ${req.method}, Path: ${req.path}, URL: ${req.url}`);
-      // Headers logging temporarily disabled
-      // console.log(`❌ [BaseRouter 404] Headers:`, {
-      //   host: req.get('host'),
-      //   'user-agent': req.get('user-agent'),
-      //   authorization: req.get('authorization') ? 'Bearer ***' : 'none'
-      // });
+      console.log(`❌ [404] ${req.method} ${req.path}`);
 
       res.status(404).json({
         error: 'not_found',
@@ -249,8 +243,6 @@ export class BaseRouter {
    */
   static registerGlobalIPCHandler() {
     const registry = RouteRegistry.getInstance();
-    console.log(`🔍 [DEBUG] Attempting to register global IPC handler. Route count: ${registry.getRouteCount()}`);
-    console.log(`🔍 [DEBUG] Available routes: ${registry.listRouteKeys().join(', ')}`);
 
     // Only register if we have routes (indicating IPC mode is being used)
     if (registry.getRouteCount() > 0) {
@@ -282,6 +274,7 @@ export class BaseRouter {
           const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
 
           if (!routeMatch) {
+            console.error(`❌ [IPC] No route found for ${request.method} ${request.path}. Available routes:`, registry.listRouteKeys());
             throw new Error(`No route found for ${request.method} ${request.path}`);
           }
 
@@ -297,18 +290,14 @@ export class BaseRouter {
           if (route.streaming) {
             return { success: true, streaming: true };
           } else {
-            return (mockRes as any).getResult();
+            const result = (mockRes as any).getResult();
+            return result;
           }
         } catch (error) {
-          console.error(`Global IPC handler failed for ${request.method} ${request.path}:`, error);
+          console.error(`❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`, error);
           throw error;
         }
       });
-
-      console.log(`✅ Registered global IPC handler: 'api' with access to ${registry.getRouteCount()} routes`);
-      console.log(`✅ Available routes: ${registry.listRouteKeys().join(', ')}`);
-    } else {
-      console.log(`⚠️ No routes registered in RouteRegistry - skipping IPC handler registration`);
     }
   }
 

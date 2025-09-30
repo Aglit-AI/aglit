@@ -105,29 +105,7 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
   // Add request/response logging middleware
   router.use((req: any, res: any, next: any) => {
     const startTime = Date.now();
-    const agentId = req.agentId || 'unknown';
     const requestId = Math.random().toString(36).substr(2, 9);
-
-    console.log(`📥 [MCP Request] [${requestId}] ${req.method} ${req.path} - Agent: ${agentId}`);
-    console.log(`📥 [MCP Request] [${requestId}] Query:`, req.query);
-    // Log all request headers, but mask authorization
-    const allHeaders = { ...req.headers };
-    if (allHeaders.authorization) {
-      allHeaders.authorization = `Bearer ${allHeaders.authorization.slice(7, 20)}...`;
-    }
-    console.log(`📥 [MCP Request] [${requestId}] All Headers:`, allHeaders);
-
-    if (req.body && Object.keys(req.body).length > 0) {
-      // For MCP protocol requests, log the method being called
-      if (req.body.method) {
-        console.log(`📥 [MCP Request] [${requestId}] MCP Method: ${req.body.method}, ID: ${req.body.id}`);
-        if (req.body.params) {
-          console.log(`📥 [MCP Request] [${requestId}] MCP Params:`, req.body.params);
-        }
-      } else {
-        console.log(`📥 [MCP Request] [${requestId}] Body:`, req.body);
-      }
-    }
 
     // Store request ID for response logging
     req.requestId = requestId;
@@ -137,7 +115,6 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     const originalStatus = res.status;
     const originalSend = res.send;
     let statusCode = 200;
-    let responseData: any = null;
 
     res.status = function(code: number) {
       statusCode = code;
@@ -145,42 +122,24 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
     };
 
     res.json = function(data: any) {
-      responseData = data;
       const duration = Date.now() - startTime;
-      console.log(`📤 [MCP Response] [${requestId}] ${req.method} ${req.path} - Status: ${statusCode}, Duration: ${duration}ms`);
-      console.log(`📤 [MCP Response] [${requestId}] All Response Headers:`, this.getHeaders());
 
-      // For MCP protocol responses, log the result/error
-      if (data && (data.result !== undefined || data.error !== undefined)) {
-        console.log(`📤 [MCP Response] [${requestId}] MCP Result:`, data.result ? 'Success' : `Error: ${data.error?.message}`);
-        if (data.error) {
-          console.log(`📤 [MCP Response] [${requestId}] MCP Error Details:`, data.error);
-        }
-        if (data.result) {
-          console.log(`📤 [MCP Response] [${requestId}] MCP Success Data:`, data.result);
-        }
-      } else {
-        console.log(`📤 [MCP Response] [${requestId}] Response Data:`, data);
+      // Only log errors
+      if (statusCode >= 400 && data && data.error) {
+        console.error(`❌ [MCP] ${req.method} ${req.path} - ${statusCode}: ${data.error.message || data.error}`);
       }
-
-      // Log full response body for correlation
-      console.log(`📤 [MCP Response] [${requestId}] Full Response Body:`, JSON.stringify(data, null, 2));
 
       return originalJson.call(this, data);
     };
 
     res.send = function(data: any) {
       const duration = Date.now() - startTime;
-      console.log(`📤 [MCP Response] [${requestId}] ${req.method} ${req.path} - Status: ${statusCode}, Duration: ${duration}ms`);
-      console.log(`📤 [MCP Response] [${requestId}] All Response Headers:`, this.getHeaders());
 
-      if (typeof data === 'string') {
-        console.log(`📤 [MCP Response] [${requestId}] Full String Response:`, data);
-      } else {
-        console.log(`📤 [MCP Response] [${requestId}] Full Response Data:`, data);
+      // Only log errors
+      if (statusCode >= 400) {
+        console.error(`❌ [MCP] ${req.method} ${req.path} - ${statusCode}`);
       }
 
-      console.log(`📤 [MCP Response] [${requestId}] Full Response Body:`, JSON.stringify(data, null, 2));
       return originalSend.call(this, data);
     };
 
