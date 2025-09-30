@@ -17,7 +17,12 @@ export default defineConfig(({ mode }) => ({
     ] : []),
   ],
   esbuild: {
-    sourcemap: mode === 'development', // Enable sourcemaps in development
+    sourcemap: mode === 'development', // Enable sourcemaps in development only
+    minifyIdentifiers: mode === 'production',
+    minifySyntax: mode === 'production',
+    minifyWhitespace: mode === 'production',
+    legalComments: 'none', // Remove comments in production
+    treeShaking: true,
   },
   server: {
     port: parseInt(process.env.VITE_DESKTOP_APP_PORT || '5174'),
@@ -61,7 +66,26 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: 'dist',
-    sourcemap: mode === 'development', // Enable sourcemaps in development
+    sourcemap: mode === 'development', // Enable sourcemaps in development only
+    minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
+    target: 'esnext',
+    rollupOptions: {
+      output: {
+        // Obfuscate chunk names in production
+        manualChunks: mode === 'production' ? undefined : (id) => {
+          if (id.includes('node_modules')) {
+            return 'vendor';
+          }
+        },
+        // Obfuscate output file names
+        chunkFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',
+        entryFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',
+        assetFileNames: mode === 'production' ? 'assets/[hash].[ext]' : 'assets/[name]-[hash].[ext]',
+      },
+    },
+    // Enable additional compression
+    reportCompressedSize: true,
+    chunkSizeWarningLimit: 1000,
   },
   base: './', // Use relative paths for Electron
   resolve: {

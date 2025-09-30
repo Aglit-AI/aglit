@@ -118,21 +118,6 @@ export class NavigateTool {
       // Take trace snapshot after navigation
       await this.browserService.takeTraceSnapshot(sessionId);
 
-      // Format page overview for display
-      const overviewText = pageOverview ? `
-**Page Overview**:
-- **Headings**: ${pageOverview.structure.headings.length} found (${pageOverview.structure.headings.slice(0, 3).map((h: any) => `${h.tag}: "${h.text}"`).join(', ')})
-- **Links**: ${pageOverview.structure.links.length} found (${pageOverview.structure.links.slice(0, 2).map((l: any) => `"${l.text}"`).join(', ')})
-- **Forms**: ${pageOverview.structure.forms.length} found
-- **Buttons**: ${pageOverview.structure.buttons.length} found (${pageOverview.structure.buttons.slice(0, 3).map((b: any) => `"${b.text}"`).join(', ')})
-- **Images**: ${pageOverview.structure.images.length} found
-- **Body Text Preview**: "${pageOverview.structure.bodyText.substring(0, 200)}..."
-
-**Recent Activity**:
-- Network requests: ${pageOverview.activity.networkRequests.length} recent
-- Console logs: ${pageOverview.activity.consoleLogs.length} recent` : '';
-
-
       return {
         content: [{
           type: 'text',
@@ -140,20 +125,8 @@ export class NavigateTool {
 
 **Page**: ${title}
 **URL**: ${currentUrl}
-${overviewText}
 
-**Page Data Captured**:
-- HTML content saved
-- Inline styles and scripts extracted
-- External asset references catalogued
-- Screenshot captured
-- Network requests logged
-- Console logs recorded
-
-**Capture Location**: \`${capturePath}\`
-**Session Stats**: ${sessionStats.networkRequests} network requests, ${sessionStats.consoleLogs} console logs
-
-The page is now loaded and ready for interaction. Use \`click\` with x,y coordinates (from page overview) or \`type\` tools to interact. Use \`snapshot\` to capture a complete snapshot for recreating user flows.`
+${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
         }],
         isError: false,
         _meta: {

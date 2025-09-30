@@ -76,10 +76,8 @@ export default function App() {
         });
 
         if (response.success && !response.hasCompletedSetup) {
-          console.log('ℹ️ [App] LLM provider setup required');
           setShowProviderSetup(true);
         } else {
-          console.log('✅ [App] LLM provider already configured');
         }
       } catch (error) {
         console.error('❌ [App] Failed to check setup status:', error);
@@ -102,7 +100,6 @@ export default function App() {
         body: { llmProvider: provider }
       });
 
-      console.log(`✅ [App] LLM provider set to: ${provider}`);
       setShowProviderSetup(false);
     } catch (error) {
       console.error('❌ [App] Failed to save provider selection:', error);
@@ -132,7 +129,6 @@ export default function App() {
         setTimeout(async () => {
           try {
             await syncNow();
-            console.log('✅ [App] Subscription status synced on startup');
           } catch (error) {
             console.warn('⚠️ [App] Failed to sync subscription status:', error);
           }

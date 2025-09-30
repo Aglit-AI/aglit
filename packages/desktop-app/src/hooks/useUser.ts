@@ -227,7 +227,6 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         lastSyncAt: Date.now(),
       });
 
-      console.log('✅ [Subscription Sync] Updated subscription to:', response.subscription.plan, `(tier: ${tier})`);
     } catch (error: any) {
       // Check if it's an authentication error
       const isAuthError =
@@ -236,7 +235,6 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         error?.message?.includes('Unauthorized');
 
       if (isAuthError) {
-        console.log('ℹ️ [Subscription Sync] Authentication required for subscription sync');
       } else {
         console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
       }

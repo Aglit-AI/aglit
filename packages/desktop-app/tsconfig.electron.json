@@ -8,7 +8,7 @@
     "jsx": "react",
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
     "types": ["node", "react", "react-dom"],
-    "sourceMap": true,
+    "sourceMap": false,
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/api": ["../api/src"],

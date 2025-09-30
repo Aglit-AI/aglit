@@ -124,22 +124,12 @@ export class ClickTool {
       return {
         content: [{
           type: 'text',
-          text: `🎯 Click completed successfully!
+          text: `🎯 Click completed at (${args.x}, ${args.y})
 
-**Clicked at**: (${args.x}, ${args.y})
-**Session**: ${args.sessionId}
-**Current URL**: ${currentUrl}
-**Page Title**: ${title}
+**Page**: ${title}
+**URL**: ${currentUrl}
 
-**Page State Captured**:
-- Screenshot saved
-- Network requests logged (${sessionStats.networkRequests} total)
-- Console logs recorded (${sessionStats.consoleLogs} total)
-- Trace snapshot taken
-
-**Capture Location**: \`${capturePath}\`
-
-Use \`snapshot\` to capture a complete snapshot for recreating user flows.`
+${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
         }],
         isError: false,
         _meta: {

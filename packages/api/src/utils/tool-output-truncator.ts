@@ -82,29 +82,27 @@ export async function truncateToolOutput(
   // Get the full storage path for user hints
   const fullPath = storageManager.getFullFilePath([storagePath], { ensureDirectory: false });
 
-  // Create truncated result with helpful hints
-  const truncatedContent = `[Output truncated - exceeded ${MAX_CHARACTERS} character limit (actual: ${characterCount.toLocaleString()} chars)]
+  // Extract text content and truncate at the end
+  const textContent = result.content
+    .filter((c: any) => c.type === 'text')
+    .map((c: any) => c.text)
+    .join('\n\n');
 
-📁 Full output stored at:
-   ${fullPath}/response.json
+  // Keep first ~3900 chars, leave room for truncation notice
+  const truncatedText = textContent.substring(0, 3900);
 
-🔍 View full output:
-   cat "${fullPath}/response.json" | jq .
+  const truncationNotice = `
 
-🔎 Search in output:
-   grep -r "search-term" "${fullPath}/"
+... [Output truncated - ${characterCount.toLocaleString()} total chars, showing first 3900]
 
-📋 View request details:
-   cat "${fullPath}/request.json" | jq .
-
-💡 The complete tool execution data is preserved for your analysis.`;
+📁 Full output: ${fullPath}/response.json`;
 
   // Return truncated result
   return {
     content: [
       {
         type: 'text',
-        text: truncatedContent
+        text: truncatedText + truncationNotice
       }
     ],
     isError: result.isError,
@@ -112,7 +110,7 @@ export async function truncateToolOutput(
       ...result._meta,
       truncated: true,
       originalSize: characterCount,
-      truncatedSize: truncatedContent.length,
+      truncatedSize: truncatedText.length + truncationNotice.length,
       storagePath: fullPath,
       executionId
     }

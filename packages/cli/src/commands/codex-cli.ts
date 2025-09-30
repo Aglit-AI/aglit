@@ -1,6 +1,15 @@
 import { BaseCommandHandler } from './base-handler';
+import { PathManager } from '@aglit-ai/types';
 
 export class CodexCliHandler extends BaseCommandHandler {
+  private getCodexCliPath(): string {
+    // Use bundled Codex CLI with node executable
+    const codexCliPath = PathManager.getCodexCliPath();
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+
+    // Return full command with node executable
+    return `"${nodeExecutable}" "${codexCliPath}"`;
+  }
   async execute(agentId: string): Promise<void> {
     this.log(`Configuring Codex CLI for agent: ${agentId}`);
 
@@ -28,12 +37,14 @@ export class CodexCliHandler extends BaseCommandHandler {
 
   private async checkCodexCli(): Promise<void> {
     try {
-      const version = await this.runCommand('codex --version', 'Checking Codex CLI availability', { ignoreDryRun: true });
-      this.log(`Codex CLI is available${version ? ` (version ${version})` : ''}`);
+      // Use bundled Codex CLI instead of system codex
+      const codexCommand = `${this.getCodexCliPath()} --version`;
+      const version = await this.runCommand(codexCommand, 'Checking Codex CLI availability', { ignoreDryRun: true });
+      this.log(`Codex CLI (bundled) is available${version ? ` (version ${version})` : ''}`);
     } catch (error: any) {
       const details = error?.message || error?.stderr?.toString?.() || 'Unknown error';
       throw new Error(
-        `Codex CLI not found. Please install it first. ${details}`
+        `Bundled Codex CLI failed to start. ${details}`
       );
     }
   }
@@ -64,8 +75,9 @@ export class CodexCliHandler extends BaseCommandHandler {
       }
 
       // Get list of ALL MCP servers and remove them
-      const listCommand = `codex mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
-  codex mcp remove "$server"
+      const codexCommand = this.getCodexCliPath();
+      const listCommand = `${codexCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
+  ${codexCommand} mcp remove "$server"
 done`;
 
       await this.runCommand(listCommand, 'Removing all existing MCP servers');
@@ -90,7 +102,8 @@ done`;
       this.log(`Additional Codex CLI arguments: ${this.additionalArgs.join(' ')}`);
     }
 
-    const baseCommand = `codex mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
+    const codexCommand = this.getCodexCliPath();
+    const baseCommand = `${codexCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
     const addCommand = this.appendAdditionalArgs(baseCommand);
 
     await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
@@ -101,7 +114,8 @@ done`;
     const serverName = this.generateServerName(agentId);
 
     try {
-      const listOutput = await this.runCommand('codex mcp list', 'Verifying configuration');
+      const codexCommand = this.getCodexCliPath();
+      const listOutput = await this.runCommand(`${codexCommand} mcp list`, 'Verifying configuration');
 
       if (listOutput.includes(serverName)) {
         if (/✓\s+Connected/.test(listOutput)) {
@@ -133,7 +147,8 @@ done`;
 
     // Build the Codex CLI command - since we configured the MCP server with 'codex mcp add',
     // Codex CLI will automatically use it. We can optionally restrict to specific tools.
-    const baseCommand = 'codex';
+    const codexCommand = this.getCodexCliPath();
+    const baseCommand = codexCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
     if (this.verbose) {
@@ -185,8 +200,10 @@ done`;
 
     // Use spawn with stdio inherit for proper interactive mode
     const { spawn } = require('child_process');
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const codexCliPath = PathManager.getCodexCliPath();
 
-    const codexProcess = spawn('codex', this.additionalArgs, {
+    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.additionalArgs], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });
@@ -212,11 +229,11 @@ done`;
     if (this.initial) {
       // Execute with initial message
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot('codex', this.initial);
+      await this.executeOneShot(this.getCodexCliPath(), this.initial);
     } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
-      await this.executeOneShot('codex', this.oneShot);
+      await this.executeOneShot(this.getCodexCliPath(), this.oneShot);
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
       await this.startCodexDirectly();
@@ -229,7 +246,7 @@ done`;
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
-      console.log('\n🔍 [Dry Run] Would execute: codex "${userCommand}"');
+      console.log(`\n🔍 [Dry Run] Would execute: codex "${userCommand}"`);
       return;
     }
 
@@ -238,7 +255,9 @@ done`;
     // Wrap spawn in Promise to wait for completion
     return new Promise<void>((resolve) => {
       const { spawn } = require('child_process');
-      const codexProcess = spawn('codex', [userCommand], {
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const codexCliPath = PathManager.getCodexCliPath();
+      const codexProcess = spawn(nodeExecutable, [codexCliPath, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
         cwd: this.installationInfo.appInstallationPath
       });
@@ -271,7 +290,8 @@ done`;
   }
 
   private async startCodexDirectly(): Promise<void> {
-    const baseCommand = 'codex';
+    const codexCommand = this.getCodexCliPath();
+    const baseCommand = codexCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
     console.log('\n🚀 Starting Codex CLI directly...');
@@ -280,7 +300,9 @@ done`;
 
     // Use spawn with stdio inherit for proper interactive mode
     const { spawn } = require('child_process');
-    const codexProcess = spawn('codex', this.additionalArgs, {
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const codexCliPath = PathManager.getCodexCliPath();
+    const codexProcess = spawn(nodeExecutable, [codexCliPath], {
       stdio: 'inherit',
       cwd: this.installationInfo.appInstallationPath
     });

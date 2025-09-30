@@ -98,7 +98,7 @@ export class OpenBrowserTool {
       );
 
       // Navigate to URL if provided (async, don't wait)
-      let navigationText = 'The browser window is now open and ready for navigation. Use the `navigate` tool to go to a website.';
+      let navigationText = '';
       if (args.url) {
         try {
           console.log(`🌐 [OpenBrowser] Starting navigation to: ${args.url}`);
@@ -112,32 +112,23 @@ export class OpenBrowserTool {
             console.error(`❌ [OpenBrowser] Navigation error: ${navError}`);
           });
 
-          navigationText = `Navigation started to **${args.url}**\n\n**Next Steps**:\n- Use \`navigate\` tool for full page capture and analysis\n- Use \`browser_analyze\` tool to analyze page content\n- Page will continue loading in the background`;
+          navigationText = `\n\nNavigating to: ${args.url}`;
         } catch (navError) {
           console.error(`❌ [OpenBrowser] Navigation start error: ${navError}`);
-          navigationText = `⚠️ Failed to start navigation to ${args.url}: ${navError instanceof Error ? navError.message : navError}\n\nThe browser window is open but navigation failed to start. Use the \`navigate\` tool to try again.`;
+          navigationText = `\n\n⚠️ Failed to navigate to ${args.url}: ${navError instanceof Error ? navError.message : navError}`;
         }
       }
-
-      const sessionStats = this.browserService.getSessionStats(sessionId);
-
-      const sessionCleanupText = existingSession ? '\n**Session Data**: Previous session data cleared for fresh start' : '';
 
       return {
         content: [{
           type: 'text',
           text: `🎯 Browser session opened successfully!
 
-**Session ID**: ${sessionId}
-**Mode**: Headed (visible browser)
-**Agent**: ${session.agentId}${sessionCleanupText}
-
-${navigationText}`
+**Session ID**: ${sessionId}${navigationText}`
         }],
         isError: false,
         _meta: {
           sessionId,
-          sessionStats,
           agentId: session.agentId,
           wasExistingSession: !!existingSession
         }

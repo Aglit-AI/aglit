@@ -523,16 +523,14 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         logCheckpoint('terminal-window-opened');
 
         // Send welcome message via PTY showing the actual execution mode
+        // OPTIMIZATION: Fire-and-forget to avoid blocking response
         const executionModeInfo = isContainerMode ? 'Container isolation enabled' : 'Unrestricted access';
         const welcomePtyCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${terminalWorkingDir}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
 
-        try {
-          await deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options);
-          console.log(`📝 [TerminalProfileRouter] Welcome message sent via PTY`);
-          logCheckpoint('welcome-message-sent');
-        } catch (ptyError) {
-          console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message via PTY: ${ptyError}`);
-        }
+        // Non-blocking welcome message - don't wait for it to complete
+        deps.terminalService.executeCommandInSession(sessionId, welcomePtyCommand, options)
+          .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent via PTY`))
+          .catch((ptyError) => console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message via PTY: ${ptyError}`));
       } catch (terminalError) {
         const errorMessage = terminalError instanceof Error ? terminalError.message : String(terminalError);
 

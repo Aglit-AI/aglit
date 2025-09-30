@@ -121,7 +121,6 @@ class AnalyticsService {
       ...data
     };
 
-    console.log('📊 Analytics Event:', event);
 
     // Let Cloudflare's script handle events automatically
     // Just dispatch a custom event for any listeners
