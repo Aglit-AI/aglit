@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -9,6 +9,7 @@ import { useUserContext } from '../../hooks/useUser';
 import { MCPEndpointSection } from '../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { useThemeStore } from '../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
@@ -50,6 +51,9 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
 
   // Get user subscription info
   const { subscription, isLoading: isLoadingSubscription, syncSubscriptionStatus } = useUserContext();
+
+  // Get theme
+  const { theme } = useThemeStore();
 
   // Get agent status from store
   const agentStatus = useAgentStatusStore(state =>
@@ -170,18 +174,30 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
   const handleEnableForCodex = useCallback(async () => {
     setCodexConfigStatus('configuring');
     try {
-      const response = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/agents/${agent.id}/configure-chatgpt`, // Using same endpoint as ChatGPT for now
+      // Get available terminal profiles
+      const profilesResponse = await api.call<{ profiles: any[] }>({
+        method: 'GET',
+        path: '/terminals/profiles'
       });
 
-      if (response.success) {
-        setCodexConfigStatus('success');
-      } else {
-        setCodexConfigStatus('error');
+      const profileId = profilesResponse.profiles?.[0]?.id;
+      if (!profileId) {
+        throw new Error('No terminal profiles available');
       }
+
+      // Launch terminal so user can run aglit CLI manually
+      await api.call({
+        method: 'POST',
+        path: '/terminals/profiles/:profileId/launch',
+        params: { profileId },
+        body: {
+          executionMode: 'unrestricted',
+          autoRunCommand: `aglit -p codex -a ${agent.id}`
+        }
+      });
+      setCodexConfigStatus('success');
     } catch (error) {
-      console.error('Failed to configure Codex:', error);
+      console.error('Failed to open terminal for Codex configuration:', error);
       setCodexConfigStatus('error');
     }
   }, [agent.id]);
@@ -413,27 +429,33 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
 
   return ReactDOM.createPortal(
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
       onClick={handleClose}
     >
       <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[720px] max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col"
+        className="relative w-[720px] max-w-[95vw] max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="relative pt-6 pl-6 pr-6 dark:border-neutral-700">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Publish Agent
-          </h2>
-          <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-            Configure your agent for different platforms and providers.
-          </p>
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+          <div className="flex-1">
+            <div className="flex items-center gap-3 mb-2">
+              <Sparkles className="h-6 w-6 text-cyan-300" />
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+                Publish Agent
+              </h2>
+            </div>
+            <p className="text-sm text-blue-100/70">
+              Configure your agent for different platforms and providers.
+            </p>
+          </div>
           <button
+            type="button"
             onClick={handleClose}
-            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
             aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X className="h-6 w-6 text-blue-300" />
           </button>
         </div>
 
@@ -463,7 +485,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
             <div className="space-y-4">
               {/* Anthropic Provider Pills */}
               <div className="flex flex-wrap gap-2">
-                {(['claude-web', 'claude-desktop', 'claude-code'] as AnthropicProvider[]).map((provider) => (
+                {(['claude-code', 'claude-desktop', 'claude-web'] as AnthropicProvider[]).map((provider) => (
                   <button
                     key={provider}
                     onClick={() => setActiveAnthropicProvider(provider)}
@@ -527,7 +549,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                         </div>
                         <div className="mt-4">
                           <img
-                            src="/anthropic-remote-guide.png"
+                            src={`/anthropic-remote-guide-${theme}.png`}
                             alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
                             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
                           />
@@ -581,7 +603,7 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                     </p>
                     <div className="mt-4">
                       <img
-                        src="/anthropic-local-guide.png"
+                        src={`/anthropic-local-guide-${theme}.png`}
                         alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
                         className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
                       />
@@ -700,24 +722,38 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
 
                 {activeOpenAIProvider === 'codex' && (
                   <div>
-                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                      Codex
-                    </h3>
-                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                      Configure this agent for OpenAI Codex integration.
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                      <p className="mb-2 font-medium">Setup Instructions:</p>
+                      <ol className="list-decimal list-inside space-y-1 ml-2">
+                        <li>Click the Launch button below to open a terminal and run the command automatically</li>
+                        <li>Alternatively, copy the command and run it in an existing terminal</li>
+                        <li>Follow the CLI prompts to configure this agent for Codex</li>
+                        <li>The aglit CLI will guide you through the setup process</li>
+                      </ol>
+                    </div>
+
+                    {/* Command snippet */}
+                    <div className="mt-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+                      <div className="flex items-center justify-between">
+                        <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
+                          aglit -p codex -a {agent.id}
+                        </code>
+                        <button
+                          onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`, 'Command copied to clipboard!')}
+                          className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          title="Copy command"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-3">
+                      The Launch button opens a terminal, sets the working directory, and runs the command above for you.
+                      Copying the command is handy if you prefer to use an existing terminal.
                     </p>
-                    <GradientButton
-                      variant="primary-light"
-                      className="w-full shine-button"
-                      size="md"
-                      onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
-                      disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
-                    >
-                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Configuring...'}
-                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Configured for Codex'}
-                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && '❌ Configuration Failed - Try Again'}
-                      {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Configure for Codex'}
-                    </GradientButton>
                   </div>
                 )}
               </div>
@@ -835,7 +871,8 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
         {activeCompanyTab === 'openai' && activeOpenAIProvider === 'codex' && (
           <div className="flex-shrink-0">
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-              <div className="flex justify-end min-h-[40px] items-center">
+              <div className="flex justify-between min-h-[40px] items-center">
+                <BackupRestoreButton provider="codex" />
                 <GradientButton
                   onClick={getOpenAIProviderHandler(activeOpenAIProvider)}
                   disabled={getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring'}
@@ -843,10 +880,10 @@ export function AgentPublishModal({ agent, isOpen, onClose, onSuccess }: AgentPu
                   className="shine-button"
                   size="md"
                 >
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Configuring...'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Configured'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'configuring' && 'Launching...'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'success' && '✅ Launched'}
                   {getOpenAIProviderStatus(activeOpenAIProvider) === 'error' && 'Try Again'}
-                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Configure'}
+                  {getOpenAIProviderStatus(activeOpenAIProvider) === 'idle' && 'Launch'}
                 </GradientButton>
               </div>
             </div>

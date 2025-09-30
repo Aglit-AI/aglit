@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import ReactDOM from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 
 import remarkGfm from 'remark-gfm';
-import { Code, Play, X, Terminal, Globe, FileText, Eye } from 'lucide-react';
+import { Code, Play, X, Terminal, Globe, FileText, Eye, Sparkles } from 'lucide-react';
 
 import { useVariableSubstitution } from '../../hooks/useVariableSubstitution';
 import { useChatStateStore } from '../../stores/chatStateStore';
@@ -263,17 +264,24 @@ export function ToolTestModal({
     return current ?? '';
   };
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg max-w-5xl w-full h-[90vh] overflow-hidden flex flex-col">
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={onClose}>
+      <div className="relative max-w-5xl w-full h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
-          <div>
-            <h2 className="text-xl font-semibold">{tool.name}</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">{tool.description}</p>
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+          <div className="flex-1 pr-8">
+            <div className="flex items-center gap-3 mb-2">
+              <Sparkles className="h-6 w-6 text-cyan-300" />
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">{tool.name}</h2>
+            </div>
+            <p className="text-sm text-blue-100/70 line-clamp-2">{tool.description}</p>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors">
-            <X size={20} />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
+          >
+            <X className="h-6 w-6 text-blue-300" />
           </button>
         </div>
 
@@ -562,35 +570,22 @@ export function ToolTestModal({
         </TabContent>
 
         {/* Footer with Test button */}
-        <div className="border-t border-gray-200 dark:border-gray-700 p-6 bg-white dark:bg-gray-900">
+        <div className="border-t border-blue-400/20 px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl">
           <div className="flex justify-end">
             <button
+              type="button"
               onClick={handleExecute}
               disabled={isExecuting}
-              className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-sm font-semibold transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-[1.02] active:scale-[0.98]"
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isExecuting ? (
                 <>
-                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    ></circle>
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
-                    ></path>
-                  </svg>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   Executing...
                 </>
               ) : (
                 <>
-                  <Play size={16} />
+                  <Play size={16} className="group-hover:rotate-[360deg] transition-all duration-500" />
                   Execute Tool
                 </>
               )}
@@ -598,6 +593,7 @@ export function ToolTestModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -97,7 +97,6 @@ export function AgentToolSelection({
     // System tools
     get_system_prompt: 'Get System Prompt',
     conversation_complete: 'Mark Complete',
-    prompt_user: 'Prompt User',
     delegate: 'Delegate Task',
     cite_document: 'Cite Document',
   };

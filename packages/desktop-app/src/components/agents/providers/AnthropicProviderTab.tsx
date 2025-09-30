@@ -5,6 +5,7 @@ import { useDomainSetup, type RemoteAccessResult } from '../../../hooks/useDomai
 import { useUserContext } from '../../../hooks/useUser';
 import { MCPEndpointSection } from '../../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../../stores/agentStatusStore';
+import { useThemeStore } from '../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../utils/urlUtils';
 import { GradientButton } from '../../universal/GradientButton';
 
@@ -38,6 +39,7 @@ export function AnthropicProviderTab({
   onClose,
 }: AnthropicProviderTabProps) {
   const { subscription, isLoading: isLoadingSubscription } = useUserContext();
+  const { theme } = useThemeStore();
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
@@ -217,7 +219,7 @@ export function AnthropicProviderTab({
                   </div>
                   <div className="mt-4">
                     <img
-                      src="/anthropic-remote-guide.png"
+                      src={`/anthropic-remote-guide-${theme}.png`}
                       alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
                       className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
                     />
@@ -268,7 +270,7 @@ export function AnthropicProviderTab({
               </p>
               <div className="mt-4">
                 <img
-                  src="/anthropic-local-guide.png"
+                  src={`/anthropic-local-guide-${theme}.png`}
                   alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
                   className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
                 />

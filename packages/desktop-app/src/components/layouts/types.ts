@@ -1,5 +1,14 @@
 import React from 'react';
 
+// Quick action for detail header
+export interface QuickAction {
+  id: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  title?: string;
+  disabled?: boolean;
+}
+
 // Base interfaces for list items
 export interface BaseListItem {
   id: string;
@@ -91,6 +100,7 @@ export interface DetailPanelProps<T> {
   // Header customization
   title?: string;
   subtitle?: string;
+  quickActions?: QuickAction[];
   renderHeader?: (item: T) => React.ReactNode;
 
   // Empty state

@@ -50,7 +50,6 @@ const AGENT_BUILDER: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    'prompt_user',
     // Agent Builder specific tools
     'list_tool_names',
     'get_tool_details',
@@ -61,7 +60,6 @@ const AGENT_BUILDER: AgentConfig = {
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for agent analysis' },
     conversation_complete: { autoExecute: true, customDescription: 'Mark conversations as complete' },
-    prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
     list_tool_names: { autoExecute: true, customDescription: 'Discover available tools for agent building' },
     get_tool_details: { autoExecute: true, customDescription: 'Get detailed specifications of tools' },
     execute_tool: { autoExecute: true, customDescription: 'Test tool execution to verify functionality' },
@@ -75,7 +73,7 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   name: 'Web Developer',
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   systemPrompt:
-    'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use execute_command for all terminal operations and file system exploration. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters. Use tool_output to monitor background executions.',
+'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use execute_command for all terminal operations and file system exploration. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -98,10 +96,6 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
     'switch_tab',
     'start_recording',
     'stop_recording',
-    // Background monitoring tools for terminal command management
-    'tool_output',
-    'kill_tool_execution',
-    'list_active_tools',
   ],
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for development context' },
@@ -154,10 +148,6 @@ const BROWSER_EXPLORER: AgentConfig = {
     'execute_javascript',
     'browser_analyze',
     'tab_action',
-    // Background monitoring tools
-    'tool_output',
-    'kill_tool_execution',
-    'list_active_tools',
   ],
   toolIdToAgentSpecificToolContext: {
     get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for browser context' },
@@ -237,7 +227,7 @@ const TOOL_BUILDER: AgentConfig = {
   id: 'tool-builder',
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
-  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. You have full access to the browser and terminal. You can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
+  systemPrompt: 'You are a tool building agent for building reusable tools used by other agents. You should prioritize using the code_feature tool for implementing code. Only in the cases where the user describes a legacy browser flow or some API they do not have access to, should try to create browser based scripts which run in the browser in that specified domain. For those situations, you can hint the user to perform actions on the browsers and enable you to record a tool based on what you want',
   model: 'qwen3:4b-instruct',
   isDefault: true,
   tags: ['default'],
@@ -245,11 +235,6 @@ const TOOL_BUILDER: AgentConfig = {
     // Core system tools
     'get_system_prompt',
     'conversation_complete',
-    'prompt_user',
-    // Background monitoring tools
-    'tool_output',
-    'kill_tool_execution',
-    'list_active_tools',
     // User tools service integration
     'list_user_tools',
     'get_user_tool',
@@ -270,38 +255,9 @@ const TOOL_BUILDER: AgentConfig = {
     'stop_recording',
     // Terminal tools for development and testing
     'execute_command',
+    'code_feature'
   ],
-  toolIdToAgentSpecificToolContext: {
-    get_system_prompt: { autoExecute: true, customDescription: 'Get system prompts for tool building context' },
-    conversation_complete: { autoExecute: true, customDescription: 'Mark tool building sessions as complete' },
-    prompt_user: { autoExecute: true, customDescription: 'Prompt users for input and clarification' },
-    list_user_tools: { autoExecute: true, customDescription: 'List all available user tools for analysis and building' },
-    get_user_tool: { autoExecute: true, customDescription: 'Get detailed information about specific tools' },
-    update_user_tool: { autoExecute: true, customDescription: 'Update and modify existing user tools' },
-    open_browser: { autoExecute: true, customDescription: 'Open browser sessions for workflow recording and testing' },
-    navigate: { autoExecute: true, customDescription: 'Navigate to websites for workflow recording' },
-    click: { autoExecute: true, customDescription: 'Click elements during workflow recording' },
-    type: { autoExecute: true, customDescription: 'Input text during workflow recording' },
-    close_browser: { autoExecute: true, customDescription: 'Close browser sessions after recording' },
-    execute_javascript: { autoExecute: true, customDescription: 'Execute JavaScript for advanced tool development' },
-    browser_analyze: { autoExecute: true, customDescription: 'Analyze browser sessions for tool development insights' },
-    list_tabs: { autoExecute: true, customDescription: 'Manage browser tabs during recording' },
-    open_tab: { autoExecute: true, customDescription: 'Open new browser tabs' },
-    close_tab: { autoExecute: true, customDescription: 'Close browser tabs' },
-    switch_tab: { autoExecute: true, customDescription: 'Switch between browser tabs' },
-    start_recording: { autoExecute: true, customDescription: 'Start recording browser interactions for tool creation' },
-    stop_recording: { autoExecute: true, customDescription: 'Stop recording and save browser interactions' },
-    execute_command: {
-      autoExecute: false,
-      customDescription: 'Execute terminal commands for tool development and testing. IMPORTANT: Always use run_in_background=true for long-running commands.',
-      securitySettings: {
-        timeout: 120000,
-        allowedDirectories: [process.cwd(), process.env.HOME || '~'],
-        preventSystemPackageManagers: true,
-        maxTimeout: 300
-      }
-    },
-  },
+  toolIdToAgentSpecificToolContext: {}
 }
 
 const ROOT_AGENT: AgentConfig = {

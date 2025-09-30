@@ -379,7 +379,7 @@ export function Sidebar({
           <div className="mt-auto px-1 pb-4">
             <button
               onClick={() => setShowUserModal(true)}
-              className={`w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-950/70 text-slate-200 transition-all duration-200 hover:bg-slate-900/70 hover:text-white ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'}`}
+              className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
               title={collapsed ? 'Settings' : undefined}
             >
               <User size={collapsed ? 14 : 16} className="text-current" />
@@ -401,7 +401,7 @@ export function Sidebar({
                               : 'Free plan'}
                     </div>
                   </div>
-                <Settings size={12} className="text-slate-500 dark:text-slate-300" />
+                <Settings size={12} className="text-slate-400 dark:text-slate-300" />
                 </>
               )}
             </button>

@@ -204,11 +204,11 @@ export class MessageStreamHandler {
         if (!agent) return;
 
         for (const action of actions) {
-          // Always auto-run prompt_user to surface questions; otherwise use agent auto-exec flag
+          // Use agent auto-exec flag to determine if tool should run automatically
           const toolContext = agent.toolIdToAgentSpecificToolContext?.[action.tool as ToolName] as
             | AgentToolContext
             | undefined;
-          const shouldAuto = action.tool === 'prompt_user' || toolContext?.autoExecute === true;
+          const shouldAuto = toolContext?.autoExecute === true;
           if (!shouldAuto) continue;
 
           // Dedupe: skip if an identical hidden tool result already exists
@@ -280,28 +280,6 @@ export class MessageStreamHandler {
               content: hiddenEnvelope,
             });
 
-            // If this was a prompt_user, surface a visible question to the user
-            if (action.tool === 'prompt_user') {
-              try {
-                const res = mcpResult?.result ? mcpResult.result : mcpResult;
-                const question = res?.question || '';
-                const context = res?.context ? `\n\nContext: ${res.context}` : '';
-                const reason = res?.reason ? `\n\nReason: ${res.reason}` : '';
-                const message = question || 'Assistant needs clarification to proceed.';
-                await useMessageStore.getState().sendMessage({
-                  chatId: targetChatId,
-                  from: { name: 'Assistant', id: 'assistant' },
-                  to: { name: 'User', id: 'user' },
-                  type: 'response',
-                  isHiddenFromUser: false,
-                  content: `${message}${context}${reason}`.trim(),
-                });
-              } catch (e) {
-                console.warn('Failed to surface prompt_user question:', e);
-              }
-              useMessageStore.getState().removeInFlightTool(targetChatId, toolKey);
-              // Do not auto-continue after prompt_user
-              continue;
             }
 
             // Do not auto-continue after delegate; it manages child flow

@@ -119,13 +119,26 @@ function setupMCPHandlers(server: Server) {
       const toolIds = agentResponse.toolIds || [];
       const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
 
-      // Convert tool IDs to MCP tool format
+      // Fetch full tool metadata from the tools registry
+      const toolsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/user/tools`;
+      const allToolsResponse = await makeHttpRequest(toolsUrl);
+      const allTools = allToolsResponse.tools || [];
+
+      // Create a map of tool metadata by ID for quick lookup
+      const toolMetadataMap = new Map();
+      for (const tool of allTools) {
+        toolMetadataMap.set(tool.id, tool);
+      }
+
+      // Convert tool IDs to MCP tool format with full metadata
       const tools = toolIds.map((toolId: string) => {
         const context = toolContexts[toolId] || {};
+        const toolMetadata = toolMetadataMap.get(toolId);
+
         return {
           name: toolId,
-          description: context.customDescription || `Tool: ${toolId}`,
-          inputSchema: {
+          description: context.customDescription || toolMetadata?.description || `Tool: ${toolId}`,
+          inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
             properties: {},
             required: []

@@ -363,6 +363,14 @@ async function initializeServices() {
       // Set the ToolRegistry reference in AgentManagementService after ToolRegistry is created
       (agentManagementService as any).toolRegistry = toolRegistry;
 
+      // Initialize UserToolsService BEFORE ToolRegistry.initialize() since UserToolsProvider needs it
+      // Create a temporary instance with null ToolRegistry reference (will be set later)
+      console.log('🔧 Pre-initializing UserToolsService for UserToolsProvider...');
+      const { UserToolsService } = await import('@aglit-ai/api');
+      const userToolsServiceTemp = new (UserToolsService as any)(oauthManager, toolRegistry, storageManager, null);
+      container.registerInstance('UserToolsService', userToolsServiceTemp);
+      console.log('✅ UserToolsService pre-registered for provider initialization');
+
       // Explicitly initialize providers and wait for completion
       await toolRegistry.initialize();
 
@@ -418,10 +426,11 @@ async function initializeServices() {
       container.registerInstance('UserInformationService', userInformationService);
       console.log('✅ User information service initialized');
 
-      // Initialize UserToolsService (depends on ToolRegistry and ToolsProviderService)
-      const userToolsService = container.resolve(UserToolsService);
-      container.registerInstance('UserToolsService', userToolsService);
-      console.log('✅ User tools service initialized');
+      // UserToolsService already initialized before ToolRegistry.initialize() above
+
+      // Now update UserToolsService with ToolsProviderService reference
+      (userToolsServiceTemp as any).toolsProviderService = toolsProviderService;
+      console.log('✅ User tools service fully initialized with ToolsProviderService');
 
       // Initialize SubscriptionProxyService
       const { SubscriptionService } = await import('@aglit-ai/api');
@@ -476,77 +485,92 @@ async function initializeServices() {
 
       expressApp = express();
 
+      // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
+      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
+
       // Add comprehensive request/response logging middleware FIRST
-      expressApp.use((req: any, res: any, next: any) => {
-        const startTime = Date.now();
+      if (DEBUG_LOGS) {
+        expressApp.use((req: any, res: any, next: any) => {
+          const startTime = Date.now();
 
-        // Capture the full path immediately before any other middleware can modify it
-        const originalPath = req.originalUrl || req.url || req.path;
-        const hostHeader = req.get('Host') || '';
+          // Capture the full path immediately before any other middleware can modify it
+          const originalPath = req.originalUrl || req.url || req.path;
+          const hostHeader = req.get('Host') || '';
 
-        // Capture response data
-        const originalSend = res.send;
-        const originalJson = res.json;
-        const originalEnd = res.end;
-        let responseBody = '';
+          // Capture response data
+          const originalSend = res.send;
+          const originalJson = res.json;
+          const originalEnd = res.end;
+          let responseBody = '';
 
-        res.send = function(body: any) {
-          responseBody = typeof body === 'string' ? body : JSON.stringify(body);
-          return originalSend.call(this, body);
-        };
+          res.send = function(body: any) {
+            responseBody = typeof body === 'string' ? body : JSON.stringify(body);
+            return originalSend.call(this, body);
+          };
 
-        res.json = function(obj: any) {
-          responseBody = JSON.stringify(obj);
-          return originalJson.call(this, obj);
-        };
+          res.json = function(obj: any) {
+            responseBody = JSON.stringify(obj);
+            return originalJson.call(this, obj);
+          };
 
-        res.end = function(chunk?: any, encoding?: any) {
-          if (chunk && !responseBody) {
-            responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
-          }
-          return originalEnd.call(this, chunk, encoding);
-        };
+          res.end = function(chunk?: any, encoding?: any) {
+            if (chunk && !responseBody) {
+              responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
+            }
+            return originalEnd.call(this, chunk, encoding);
+          };
 
-        // Log everything in one line when response finishes
-        res.on('finish', async () => {
-          const duration = Date.now() - startTime;
-          const reqBody = req.body ? JSON.stringify(req.body) : '';
-          const agentId = req.resolvedAgent?.agentId;
+          // Log everything in one line when response finishes
+          res.on('finish', async () => {
+            const duration = Date.now() - startTime;
+            const reqBody = req.body ? JSON.stringify(req.body) : '';
+            const agentId = req.resolvedAgent?.agentId;
 
-          // Build full URL - prefer stable subdomain URL over tunnel URL
-          let fullUrl = originalPath;
+            // Build full URL - prefer stable subdomain URL over tunnel URL
+            let fullUrl = originalPath;
 
-          if (agentId && remoteAccessSvc) {
-            try {
-              // Get the agent's mapping to find the stable subdomain hash
-              const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-              if (mapping?.subdomainHash) {
-                // Use the stable aglit.ai subdomain instead of tunnel URL
-                fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
-              } else {
-                // Fallback to host header
+            if (agentId && remoteAccessSvc) {
+              try {
+                // Get the agent's mapping to find the stable subdomain hash
+                const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+                if (mapping?.subdomainHash) {
+                  // Use the stable aglit.ai subdomain instead of tunnel URL
+                  fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
+                } else {
+                  // Fallback to host header
+                  const protocol = req.protocol || 'http';
+                  fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
+                }
+              } catch (error) {
+                // Fallback to host header on error
                 const protocol = req.protocol || 'http';
                 fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
               }
-            } catch (error) {
-              // Fallback to host header on error
+            } else {
+              // No agent, use host header
               const protocol = req.protocol || 'http';
               fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
             }
-          } else {
-            // No agent, use host header
-            const protocol = req.protocol || 'http';
-            fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
-          }
 
-          // Add agent context if available
-          const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
+            // Add agent context if available
+            const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
 
-          console.log(`📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
+            console.log(`📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`);
+          });
+
+          next();
         });
-
-        next();
-      });
+      } else {
+        // Minimal logging - just method, path, and status code
+        expressApp.use((req: any, res: any, next: any) => {
+          const startTime = Date.now();
+          res.on('finish', () => {
+            const duration = Date.now() - startTime;
+            console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+          });
+          next();
+        });
+      }
 
       // Set the Express app in RemoteAccessService for router mounting
       const remoteAccessSvc = container.resolve('RemoteAccessService') as RemoteAccessService;
@@ -556,7 +580,9 @@ async function initializeServices() {
       expressApp.use((req: any, res: any, next: any) => {
         const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
-        console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
+        if (DEBUG_LOGS) {
+          console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
+        }
         next();
       });
 
@@ -580,13 +606,15 @@ async function initializeServices() {
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-      // Log request bodies for POST/PUT requests (after body parsing)
-      expressApp.use((req: any, res: any, next: any) => {
-        if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
-          console.log(`📥 [REQUEST BODY] ${req.method} ${req.url}:`, JSON.stringify(req.body, null, 2));
-        }
-        next();
-      });
+      // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode
+      if (DEBUG_LOGS) {
+        expressApp.use((req: any, res: any, next: any) => {
+          if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
+            console.log(`📥 [REQUEST BODY] ${req.method} ${req.url}:`, JSON.stringify(req.body, null, 2));
+          }
+          next();
+        });
+      }
 
       // Setup CSRF middleware for external routers that need REST access
       setupCSRFMiddleware(expressApp);
