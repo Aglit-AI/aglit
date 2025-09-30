@@ -13,12 +13,7 @@ export type ToolName =
   // System tools
   | 'get_system_prompt'
   | 'conversation_complete'
-  | 'prompt_user'
   | 'cite_document'
-  // Background monitoring tools
-  | 'tool_output'
-  | 'kill_tool_execution'
-  | 'list_active_tools'
   // Agent Builder tools
   | 'list_tool_names'
   | 'get_tool_details'

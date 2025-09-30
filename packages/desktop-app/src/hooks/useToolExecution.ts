@@ -537,8 +537,10 @@ export function useBackgroundToolMonitoring() {
         // Start monitoring loop
         const pollInterval = setInterval(async () => {
           try {
+            // Background monitoring tools have been removed - skip monitoring
+            return;
             const result = await api.executeAgentTool(agentId, {
-              toolName: 'tool_output',
+              toolName: 'tool_output', // DISABLED - tool no longer exists
               arguments: { tool_execution_id: executionId },
               userId: 'default-user',
             });
@@ -597,8 +599,11 @@ export function useBackgroundToolMonitoring() {
 
   const cancelBackgroundExecution = useCallback(async (executionId: string, agentId: string) => {
     try {
+      // Background monitoring tools have been removed - skip cancellation
+      console.warn('Background execution cancellation disabled - monitoring tools removed');
+      return;
       await api.executeAgentTool(agentId, {
-        toolName: 'kill_tool_execution',
+        toolName: 'kill_tool_execution', // DISABLED - tool no longer exists
         arguments: { tool_execution_id: executionId },
         userId: 'default-user',
       });

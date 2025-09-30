@@ -1,12 +1,13 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
+import { Sparkles, X } from 'lucide-react';
 
 interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   children: React.ReactNode;
-  maxWidth?: 'sm' | 'md' | 'lg' | 'xl';
+  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
   showCloseButton?: boolean;
 }
 
@@ -42,14 +43,16 @@ export function Dialog({
     sm: 'max-w-sm',
     md: 'max-w-md',
     lg: 'max-w-lg',
-    xl: 'max-w-xl'
+    xl: 'max-w-xl',
+    '2xl': 'max-w-2xl',
+    '3xl': 'max-w-3xl'
   }[maxWidth];
 
   if (!isOpen) return null;
 
   const dialogContent = (
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
       onClick={(e) => {
         // Close on backdrop click
         if (e.target === e.currentTarget) {
@@ -57,27 +60,29 @@ export function Dialog({
         }
       }}
     >
-      <div className={`bg-white dark:bg-dark-surface-200 rounded-lg shadow-xl ${maxWidthClass} w-full`}>
+      <div className={`relative w-full bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden ${maxWidthClass}`} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-warm-200 dark:border-dark-surface-400">
-          <h2 className="text-base font-semibold text-warm-900 dark:text-dark-bg-800">
-            {title}
-          </h2>
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+          <div className="flex items-center gap-3">
+            <Sparkles className="h-6 w-6 text-cyan-300" />
+            <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+              {title}
+            </h2>
+          </div>
           {showCloseButton && (
             <button
+              type="button"
               onClick={onClose}
-              className="p-1 text-warm-500 hover:text-warm-700 dark:text-dark-surface-500 dark:hover:text-dark-surface-300 transition-colors"
+              className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
               aria-label="Close dialog"
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <X className="h-6 w-6 text-blue-300" />
             </button>
           )}
         </div>
 
         {/* Content */}
-        <div className="px-6 py-4">
+        <div className="px-8 py-6">
           {children}
         </div>
       </div>
@@ -116,20 +121,29 @@ export function ConfirmDialog({
   };
 
   const confirmButtonClass = variant === 'danger'
-    ? 'px-4 py-2 text-sm bg-red-600 hover:bg-red-700 text-white rounded-md transition'
-    : 'px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md transition';
+    ? 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-red-600 via-red-500 to-rose-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(220,38,38,0.4)] hover:shadow-[0_0_60px_rgba(220,38,38,0.8)] hover:scale-105 transition-all duration-300 border border-red-400/40'
+    : 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40';
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={title} showCloseButton={true}>
-      <p className="text-sm text-warm-700 dark:text-dark-surface-300 mb-4 leading-relaxed">
+      <p className="text-sm text-blue-100/80 mb-6 leading-relaxed">
         {message}
       </p>
-      <div className="flex gap-3 justify-end">
+      <div className="flex gap-3 justify-end pt-4 border-t border-blue-400/20">
         <button
+          type="button"
+          onClick={onClose}
+          className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+        >
+          {cancelText}
+        </button>
+        <button
+          type="button"
           onClick={handleConfirm}
           className={confirmButtonClass}
         >
-          {confirmText}
+          {variant === 'danger' && <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />}
+          <span>{confirmText}</span>
         </button>
       </div>
     </Dialog>

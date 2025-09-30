@@ -1,11 +1,12 @@
 import React from 'react';
 import { GradientButton } from '../universal/GradientButton';
-import { ActionConfig } from './types';
+import { ActionConfig, QuickAction } from './types';
 
 interface DetailHeaderProps {
   title: string;
   subtitle?: string;
   actions?: ActionConfig[];
+  quickActions?: QuickAction[];
   children?: React.ReactNode;
 }
 
@@ -16,6 +17,7 @@ export function DetailHeader({
   title,
   subtitle,
   actions = [],
+  quickActions = [],
   children
 }: DetailHeaderProps) {
   return (
@@ -23,9 +25,27 @@ export function DetailHeader({
       <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Header content - flexible, allows content to expand naturally */}
         <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2 truncate">
-            {title}
-          </h1>
+          <div className="flex items-center gap-2 mb-2">
+            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+              {title}
+            </h1>
+            {/* Quick actions next to title */}
+            {quickActions.length > 0 && (
+              <div className="flex items-center gap-1">
+                {quickActions.map(action => (
+                  <button
+                    key={action.id}
+                    onClick={action.onClick}
+                    disabled={action.disabled}
+                    title={action.title}
+                    className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {action.icon}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {subtitle && (
             <p className="text-neutral-600 dark:text-neutral-400 text-sm">
               {subtitle}

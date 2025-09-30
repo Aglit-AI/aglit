@@ -53,6 +53,7 @@ export function DetailPanel<T>({
   loading = false,
   title,
   subtitle,
+  quickActions = [],
   renderHeader,
   emptyStateTitle = 'Select an item to view details',
   emptyStateDescription = 'Choose an item from the list to see more information',
@@ -102,6 +103,7 @@ export function DetailPanel<T>({
           title={title || 'Details'}
           subtitle={subtitle}
           actions={actions}
+          quickActions={quickActions}
         />
       )}
 

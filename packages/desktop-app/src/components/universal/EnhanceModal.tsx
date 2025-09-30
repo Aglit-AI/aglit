@@ -68,41 +68,42 @@ export function EnhanceModal({ isOpen, onClose, itemType, itemId, itemName }: En
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-neutral-800 rounded-lg p-6 max-w-2xl w-full mx-4">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-gradient-to-r from-purple-500 to-pink-500 rounded-lg">
-              <Sparkles className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up">
+      <div className="relative w-full max-w-2xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden">
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+          <div className="flex-1">
+            <div className="flex items-center gap-3 mb-2">
+              <Sparkles className="h-6 w-6 text-cyan-300" />
+              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
                 Enhance {itemType === 'agent' ? 'Agent' : 'Tool'}
-              </h3>
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                {itemName}
-              </p>
+              </h2>
             </div>
+            <p className="text-sm text-blue-100/70">
+              {itemName}
+            </p>
           </div>
           <button
+            type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 transition-colors disabled:opacity-50"
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300 disabled:opacity-50"
           >
-            <X size={20} />
+            <X className="h-6 w-6 text-blue-300" />
           </button>
         </div>
 
+        <div className="px-8 py-6">
+
         <form onSubmit={handleSubmit} className="space-y-6">
           <div>
-            <label htmlFor="enhancement-query" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+            <label htmlFor="enhancement-query" className="block text-sm font-semibold text-blue-200 mb-2">
               What would you like to enhance?
             </label>
             <textarea
               id="enhancement-query"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-700 resize-none"
+              className="w-full px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
               rows={4}
               placeholder={`Describe what you'd like to improve about this ${itemType}...`}
               disabled={isSubmitting}
@@ -117,29 +118,29 @@ export function EnhanceModal({ isOpen, onClose, itemType, itemId, itemName }: En
               checked={isOneShot}
               onChange={(e) => setIsOneShot(e.target.checked)}
               disabled={isSubmitting}
-              className="w-4 h-4 text-purple-600 bg-gray-100 border-gray-300 rounded focus:ring-purple-500 dark:focus:ring-purple-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+              className="w-4 h-4 text-blue-600 bg-slate-800/50 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
             />
-            <label htmlFor="one-shot" className="text-sm text-neutral-700 dark:text-neutral-300">
+            <label htmlFor="one-shot" className="text-sm text-blue-100/80">
               <span className="font-medium">One-shot enhancement</span>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+              <p className="text-xs text-blue-100/60 mt-1">
                 Complete the enhancement in a single session without back-and-forth interaction
               </p>
             </label>
           </div>
 
-          <div className="flex gap-3 justify-end">
+          <div className="flex gap-3 justify-end pt-4 border-t border-blue-400/20">
             <button
               type="button"
               onClick={handleClose}
               disabled={isSubmitting}
-              className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors disabled:opacity-50"
+              className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300 disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!query.trim() || isSubmitting}
-              className="px-6 py-2 text-sm font-medium text-white bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>
@@ -155,6 +156,7 @@ export function EnhanceModal({ isOpen, onClose, itemType, itemId, itemName }: En
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
+import { Sparkles, X } from 'lucide-react';
 
 import { GradientButton } from '../universal/GradientButton';
 
@@ -38,47 +39,37 @@ export function AgentCreateModal({
 
   return ReactDOM.createPortal(
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
       onClick={handleClose}
     >
       <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[480px] max-w-[95vw] overflow-hidden"
+        className="relative w-[480px] max-w-[95vw] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            Create New Agent
-          </h2>
+        <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
+          <div className="flex items-center gap-3">
+            <Sparkles className="h-6 w-6 text-cyan-300" />
+            <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+              Create New Agent
+            </h2>
+          </div>
           <button
+            type="button"
             onClick={handleClose}
-            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
             aria-label="Close"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M12 4L4 12M4 4L12 12"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <X className="h-6 w-6 text-blue-300" />
           </button>
         </div>
 
         {/* Modal Content */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="px-8 py-6 space-y-6">
           <div>
             <label
               htmlFor="agent-name"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2"
+              className="block text-sm font-semibold text-blue-200 mb-2"
             >
               Agent Name
             </label>
@@ -88,7 +79,7 @@ export function AgentCreateModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Enter agent name..."
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-md bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 placeholder-neutral-500 dark:placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20"
               autoFocus
             />
           </div>
@@ -96,7 +87,7 @@ export function AgentCreateModal({
           <div>
             <label
               htmlFor="agent-description"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2"
+              className="block text-sm font-semibold text-blue-200 mb-2"
             >
               Description
             </label>
@@ -106,16 +97,16 @@ export function AgentCreateModal({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Describe what this agent does..."
               rows={3}
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-md bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 placeholder-neutral-500 dark:placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent resize-none"
+              className="w-full px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
             />
           </div>
 
           {/* Modal Footer */}
-          <div className="flex justify-end gap-3 pt-4">
+          <div className="flex justify-end gap-3 pt-4 border-t border-blue-400/20">
             <button
               type="button"
               onClick={handleClose}
-              className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-white dark:bg-neutral-700 border border-neutral-300 dark:border-neutral-600 rounded-md hover:bg-neutral-50 dark:hover:bg-neutral-600 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
               disabled={isCreating}
             >
               Cancel

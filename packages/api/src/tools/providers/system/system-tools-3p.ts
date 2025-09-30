@@ -3,10 +3,10 @@
  * Provides core system functionality for agent operations
  */
 
-import { ToolProvider, Tool, ToolExecutionContext } from '../../tool-registry';
 import { CallToolResult } from '@aglit-ai/types';
+import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../services/agent/agent-management-service';
-import { injectable, inject } from 'tsyringe';
+import { Tool, ToolExecutionContext, ToolProvider } from '../../tool-registry';
 
 @injectable()
 export class SystemToolsProvider3P implements ToolProvider {
@@ -23,7 +23,7 @@ export class SystemToolsProvider3P implements ToolProvider {
       {
         id: 'get_system_prompt',
         name: 'get_system_prompt',
-        description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform.',
+        description: 'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST!!! IMPORTANT!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System', 'Utilities', 'Core'],
         providerId: 'system',
@@ -101,8 +101,6 @@ export class SystemToolsProvider3P implements ToolProvider {
       case 'conversation_complete':
         return this.conversationComplete(args, context);
 
-      case 'prompt_user':
-        return this.promptUser(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -114,7 +112,7 @@ export class SystemToolsProvider3P implements ToolProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      // IMPLEMENTATION NOTE: This method should return the actual system prompt/description 
+      // IMPLEMENTATION NOTE: This method should return the actual system prompt/description
       // that defines the agent's role, capabilities, and behavioral guidelines.
       // The system prompt is the core instruction that tells the agent how to behave,
       // what its purpose is, and how it should interact with users.
@@ -219,48 +217,6 @@ export class SystemToolsProvider3P implements ToolProvider {
   }
 
 
-  private async promptUser(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      const { question, context: questionContext } = args;
-
-      console.log('❓ [SYSTEM] Prompting user for input:', {
-        sessionId: context?.sessionId,
-        question,
-        hasContext: !!questionContext
-      });
-
-      let message = `❓ ${question}`;
-      if (questionContext) {
-        message += `\n\nContext: ${questionContext}`;
-      }
-
-      return {
-        content: [{
-          type: 'text',
-          text: message
-        }],
-        isError: false,
-        _meta: {
-          toolName: 'prompt_user',
-          userPrompt: {
-            question,
-            context: questionContext
-          }
-        }
-      };
-    } catch (error) {
-      return {
-        content: [{
-          type: 'text',
-          text: `Failed to prompt user: ${error}`
-        }],
-        isError: true
-      };
-    }
-  }
 
 
   // System tools don't need setup - no setup methods implemented

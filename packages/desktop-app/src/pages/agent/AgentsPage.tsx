@@ -1170,10 +1170,10 @@ export function AgentsPage() {
   const actions: ActionConfig[] = current ? [
     {
       id: 'test-publish',
-      label: remoteAccessEnabled ? 'Published' : 'Publish',
-      variant: remoteAccessEnabled ? 'primary-light' : 'primary',
+      label: 'Enable',
+      variant: 'primary',
       size: 'md',
-      icon: remoteAccessEnabled ? <Globe size={16} /> : <Upload size={16} />,
+      icon: <Upload size={16} />,
       onClick: () => setShowPublishModal(true)
     },
     {
@@ -1419,21 +1419,16 @@ export function AgentsPage() {
               tabs={tabs}
               actions={actions}
               loading={agentLoading}
-              title={current ? (
-                <div className="flex items-center gap-2">
-                  <span>{current.name || 'Agent'}</span>
-                  {!current.isDefault && (
-                    <button
-                      onClick={() => setShowCloneModal(true)}
-                      className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                      title="Clone agent"
-                    >
-                      <Copy size={14} />
-                    </button>
-                  )}
-                </div>
-              ) : 'Agent'}
+              title={current?.name || 'Agent'}
               subtitle={current?.shortDescription || 'AI Agent Configuration'}
+              quickActions={current ? [
+                {
+                  id: 'clone',
+                  icon: <Copy size={14} />,
+                  onClick: () => setShowCloneModal(true),
+                  title: 'Clone agent'
+                }
+              ] : []}
               emptyStateTitle="Select an agent"
               emptyStateDescription="Choose an agent from the list to view its details and configuration"
             />

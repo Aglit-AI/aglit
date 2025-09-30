@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { Flag, Settings as SettingsIcon, Shield, User, Lock } from 'lucide-react';
+import { Flag, Settings as SettingsIcon, Shield, User, Lock, Tag, X } from 'lucide-react';
 
 import { AgentToolContext } from '../../../shared/types/agent-types';
 import { MCPTool } from '../../types/toolTypes';
@@ -32,11 +32,16 @@ export function ToolConfigureDialog({
   // Initialize local state when tool changes
   useEffect(() => {
     if (tool) {
+      // Use provider name as default category for 3P MCP tools
+      const defaultCategory = tool.providerId || tool.category || '';
+
       setLocalToolContext({
         customDescription: toolContext.customDescription || '',
         autoExecute: toolContext.autoExecute ?? false,
         toolMetadata: toolContext.toolMetadata,
         fixedInputs: toolContext.fixedInputs || {},
+        tags: toolContext.tags || [],
+        category: toolContext.category || defaultCategory,
       });
     }
   }, [tool, toolContext]);
@@ -47,11 +52,15 @@ export function ToolConfigureDialog({
   };
 
   const handleReset = () => {
+    const defaultCategory = tool?.providerId || tool?.category || '';
+
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
       autoExecute: toolContext.autoExecute ?? false,
       toolMetadata: toolContext.toolMetadata,
       fixedInputs: toolContext.fixedInputs || {},
+      tags: toolContext.tags || [],
+      category: toolContext.category || defaultCategory,
     });
   };
 
@@ -314,7 +323,7 @@ export function ToolConfigureDialog({
           {/* Tab Content */}
           <div className="max-h-[400px] overflow-y-auto mb-6">
             {activeTab === 'context' && (
-              <div className="space-y-4">
+              <div className="space-y-6">
                 <div>
                   <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
                     Tool Context
@@ -331,8 +340,87 @@ export function ToolConfigureDialog({
                         customDescription: e.target.value,
                       }))
                     }
-                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg min-h-[200px] resize-y focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg min-h-[120px] resize-y focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
                     placeholder="Enter context or instructions for this tool..."
+                  />
+                </div>
+
+                {/* Category */}
+                <div>
+                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                    Category
+                  </label>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                    Categorize this tool for organization. Defaults to the provider name for 3P MCP tools.
+                  </p>
+                  <input
+                    type="text"
+                    value={localToolContext.category || ''}
+                    onChange={e =>
+                      setLocalToolContext(prev => ({
+                        ...prev,
+                        category: e.target.value,
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    placeholder={tool?.providerId || 'Enter category...'}
+                  />
+                </div>
+
+                {/* Tags */}
+                <div>
+                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2 flex items-center gap-2">
+                    <Tag size={14} />
+                    Tags
+                  </label>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                    Add tags to organize and filter tools. Press Enter to add a tag.
+                  </p>
+
+                  {/* Tag display */}
+                  {localToolContext.tags && localToolContext.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-3">
+                      {localToolContext.tags.map((tag, index) => (
+                        <span
+                          key={index}
+                          className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 rounded text-xs"
+                        >
+                          {tag}
+                          <button
+                            onClick={() => {
+                              setLocalToolContext(prev => ({
+                                ...prev,
+                                tags: prev.tags?.filter((_, i) => i !== index) || [],
+                              }));
+                            }}
+                            className="hover:bg-emerald-200 dark:hover:bg-emerald-800 rounded-full p-0.5"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Tag input */}
+                  <input
+                    type="text"
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const input = e.currentTarget;
+                        const newTag = input.value.trim();
+                        if (newTag && !localToolContext.tags?.includes(newTag)) {
+                          setLocalToolContext(prev => ({
+                            ...prev,
+                            tags: [...(prev.tags || []), newTag],
+                          }));
+                          input.value = '';
+                        }
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    placeholder="Type a tag and press Enter..."
                   />
                 </div>
               </div>

@@ -17,7 +17,7 @@ export class CodeImplementationTool {
   }
 
   get id(): string {
-    return 'code_implementation';
+    return 'code_feature';
   }
 
   get description(): string {

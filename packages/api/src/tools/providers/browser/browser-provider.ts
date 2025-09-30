@@ -178,7 +178,7 @@ export class BrowserProvider implements ToolProvider {
         return {
           content: [{
             type: 'text',
-            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}\nUse tool_output to monitor progress.`
+            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}`
           }],
           isError: false,
           _meta: {

@@ -28,6 +28,12 @@ export interface AgentToolContext {
 
   // Fixed input values that are pre-configured for this agent
   fixedInputs?: Record<string, any>;
+
+  // Tags for organizing and filtering tools
+  tags?: string[];
+
+  // Category for the tool (defaults to provider name for 3P MCP tools)
+  category?: string;
 }
 
 // Legacy security configuration for agents (deprecated - use AgentSecurityConfig from vm-types)

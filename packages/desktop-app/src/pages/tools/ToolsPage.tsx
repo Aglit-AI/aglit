@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Code, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
+import { Code, Copy, FileText, Globe, History, Play, Settings, Shield, SlidersHorizontal, Sparkles, Terminal, Trash2, Zap } from 'lucide-react';
 
 import { ActionConfig, BaseListItem, DetailPanel, FilterPill, FooterAction, ListSidebar, PageFooter, TabConfig, TwoPaneLayout } from '../../components/layouts';
 import { ImplementationTab } from '../../components/tools/tabs/ImplementationTab';
@@ -546,6 +546,65 @@ export function ToolsPage() {
     }
   };
 
+  const handleCloneTool = async () => {
+    if (!selectedTool || !formState) return;
+
+    // Clone the current form state with a new name
+    const clonedForm = {
+      ...formState,
+      id: null, // Clear ID to create new tool
+      name: `${formState.name} (Copy)`
+    };
+
+    // Validate and get schemas
+    const { inputSchema, outputSchema, testCases, maxTimeout } = validateFormState(clonedForm);
+
+    const payload = buildSavePayload(
+      clonedForm,
+      inputSchema,
+      outputSchema,
+      testCases,
+      maxTimeout,
+      null // No existing ID
+    );
+
+    try {
+      const data: any = await api.call({
+        method: 'POST',
+        path: '/user/tools',
+        body: payload,
+      });
+
+      const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const extendedSavedTool: ExtendedToolListItem = {
+        ...savedTool,
+        createdAt: data.createdAt || new Date().toISOString(),
+        isActive: false,
+        isCustom: true,
+        isDefault: false,
+        tags: []
+      };
+
+      setTools(prev => [extendedSavedTool, ...prev].sort(sortTools));
+      setSelectedToolId(savedTool.id);
+
+      const { form: savedForm, meta } = toolToFormState(savedTool);
+      setFormState(savedForm);
+      setInitialFormState(savedForm);
+      setCurrentMeta(meta);
+      setValidationErrors({});
+      setSaveStatus('idle');
+      setSaveError(null);
+      setTestResult(null);
+      setIsTesting(false);
+
+      toast.success('Tool cloned successfully');
+    } catch (err) {
+      console.error('Failed to clone tool:', err);
+      toast.error('Failed to clone tool. Please try again.');
+    }
+  };
+
   const handleRevert = () => {
     if (!initialFormState) return;
     setFormState(initialFormState);
@@ -1039,6 +1098,14 @@ export function ToolsPage() {
             actions={actions}
             title={selectedTool?.name}
             subtitle={selectedTool?.shortDescription || selectedTool?.description || 'Tool information and testing'}
+            quickActions={selectedTool?.isCustom ? [
+              {
+                id: 'clone',
+                icon: <Copy size={14} />,
+                onClick: handleCloneTool,
+                title: 'Clone tool'
+              }
+            ] : []}
             emptyStateTitle="Select a tool to view details"
             emptyStateDescription="Choose a tool from the list to view details"
           />
