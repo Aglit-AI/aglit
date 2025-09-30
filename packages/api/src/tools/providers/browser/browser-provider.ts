@@ -414,7 +414,7 @@ export class BrowserProvider implements ToolProvider {
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.browserService.getOrCreateSession(testSessionId, { headless: true }, 'browser-provider-setup');
+        const testSession = await this.browserService.getOrCreateSession(testSessionId, { /* headless: true - always use headed mode */ }, 'browser-provider-setup');
 
         // Clean up test session
         await this.browserService.closeSession(testSessionId);

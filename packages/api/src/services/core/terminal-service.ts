@@ -6,6 +6,7 @@ import { inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { ContainerBackendManager, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
+import { SessionManager } from './session-manager';
 
 const execAsync = promisify(exec);
 
@@ -80,7 +81,10 @@ export class TerminalService {
     return `agents/${resolvedAgentId}/sessions/${sessionId}/terminal`;
   }
 
-  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') storageManager: FileStorageManager,
+    @inject('SessionManager') private sessionManager: SessionManager
+  ) {
     this.storageManager = storageManager;
     console.log('🔧 [TerminalService] Initialized with StorageManager integration and session support');
   }
@@ -386,6 +390,16 @@ export class TerminalService {
 
       // Store session
       this.sessions.set(sessionId, session);
+
+      // Initialize session folder with claude.md and agents.md
+      if (agentId) {
+        await this.sessionManager.initializeSession({
+          agentId,
+          sessionId,
+          agentName: agentId, // We don't have agent name here, use ID
+          tools: ['terminal']
+        });
+      }
 
       // Persist initial session metadata via StorageManager
       await this.saveSessionMetadata(session);
@@ -801,54 +815,174 @@ export class TerminalService {
   }
 
   /**
-   * Generate Claude analysis guide
+   * Generate Terminal README.md guide
    */
   private async generateClaudeAnalysisGuide(session: TerminalSession): Promise<void> {
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
-      const existingGuide = await this.storageManager.get<string>(baseKey, 'analysisGuide');
-      if (existingGuide) {
+      const sessionPath = this.sessionManager.getSessionPath(session.agentId || 'default', session.sessionId);
+      const terminalPath = path.join(sessionPath, 'terminal');
+      const readmePath = path.join(terminalPath, 'README.md');
+
+      // Only generate if it doesn't exist
+      if (await fs.access(readmePath).then(() => true).catch(() => false)) {
         return;
       }
 
+      // Ensure terminal directory exists
+      await fs.mkdir(terminalPath, { recursive: true });
+
       const namespace = `agents/${session.agentId || 'default'}/sessions/${session.sessionId}/terminal`;
-      const guideLines = [
-        '# Terminal Session Analysis Guide',
-        '',
-        'All terminal session artifacts are stored via StorageManager under the namespace:',
-        '',
-        `- \`${namespace}\``,
-        '',
-        '## Data Collections',
-        '',
-        `- **metadata**: Session metadata snapshot (\`${baseKey}/metadata\`)`,
-        `- **commandHistory**: Chronological list of commands (key \`commandHistory\` in \`${baseKey}.json\`)`,
-        `- **commands**: Individual command executions (\`${baseKey}/commands\`)`,
-        `- **terminalBuffer**: Interactive terminal inputs/outputs (\`${baseKey}/terminalBuffer\`)`,
-        `- **logs**: Continuous terminal log entries (\`${baseKey}/logs\`)`,
-        `- **snapshots**: Saved session snapshots (\`${baseKey}/snapshots\`)`,
-        '',
-        '## Recommended Workflow',
-        '',
-        `1. Use \`storageManager.list('${baseKey}/commands')\` to view command IDs`,
-        `2. Fetch individual command details with \`storageManager.get('${baseKey}/commands', '<commandId>')\``,
-        `3. Inspect the full command timeline via \`storageManager.get('${baseKey}', 'commandHistory')\``,
-        `4. Review session state changes in \`storageManager.get('${baseKey}', 'metadata')\``,
-        `5. Retrieve terminal buffer interactions with \`storageManager.list('${baseKey}/terminalBuffer')\``,
-        '',
-        '## Analysis Tips',
-        '',
-        '- Filter command history for failures or long durations',
-        '- Correlate terminal buffer entries with command executions',
-        '- Inspect logs to understand sequential terminal activity',
-        '- Compare snapshots to track changes over time',
-        '',
-        'This guide is stored with the session for reuse by future tools.'
-      ];
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
 
-      const guide = guideLines.join('\n');
+      const guide = `# Terminal Session Analysis Guide
 
-      await this.storageManager.put(baseKey, 'analysisGuide', guide);
+## Overview
+This folder contains complete terminal session data for session **${session.sessionId}**.
+
+All terminal commands, outputs, and interactions are preserved here with full context.
+
+## Data Collections
+
+### Session Metadata
+- **File**: \`metadata.json\`
+- **StorageManager**: \`storageManager.get('${baseKey}', 'metadata')\`
+- **Contains**: Session configuration, working directory, shell, creation time
+
+### Command History
+- **File**: \`commandHistory.json\`
+- **StorageManager**: \`storageManager.get('${baseKey}', 'commandHistory')\`
+- **Contains**: Complete chronological list of all commands executed
+
+### Individual Commands
+- **Folder**: \`commands/\`
+- **StorageManager**: \`storageManager.list('${baseKey}/commands')\`
+- **Contains**: Detailed execution data for each command (output, error, duration, exit code)
+
+### Terminal Buffer
+- **Folder**: \`terminalBuffer/\`
+- **StorageManager**: \`storageManager.list('${baseKey}/terminalBuffer')\`
+- **Contains**: Interactive terminal input/output (when using visible terminal)
+
+### Continuous Logs
+- **Folder**: \`logs/\`
+- **StorageManager**: \`storageManager.list('${baseKey}/logs')\`
+- **Contains**: Real-time log entries of terminal activity
+
+### Snapshots
+- **Folder**: \`snapshots/\`
+- **StorageManager**: \`storageManager.list('${baseKey}/snapshots')\`
+- **Contains**: Saved terminal state snapshots
+
+## Recommended Analysis Workflow
+
+### 1. Start with Command History
+\`\`\`bash
+# View all commands in chronological order
+cat commandHistory.json | jq '.'
+
+# Find commands that failed
+cat commandHistory.json | jq '.[] | select(.exitCode != 0)'
+
+# Find long-running commands
+cat commandHistory.json | jq '.[] | select(.duration > 5000)'
+\`\`\`
+
+### 2. Investigate Individual Commands
+\`\`\`bash
+# List all command execution files
+ls -la commands/
+
+# View specific command details
+cat commands/<command-id>.json | jq '.'
+\`\`\`
+
+### 3. Review Terminal Interactions
+\`\`\`bash
+# For visible terminal sessions, check terminal buffer
+ls -t terminalBuffer/ | head -10
+
+# View continuous log stream
+ls -t logs/ | head -20
+\`\`\`
+
+### 4. Cross-Reference with Browser Data
+If browser tools were also used:
+\`\`\`bash
+# Compare timestamps
+jq '.timestamp' commandHistory.json
+jq '.timestamp' ../browser/history/*/page-metadata.json
+\`\`\`
+
+## Common Analysis Tasks
+
+### Find Specific Commands
+\`\`\`bash
+# Search for git commands
+jq '.[] | select(.command | contains("git"))' commandHistory.json
+
+# Find npm install commands
+jq '.[] | select(.command | contains("npm install"))' commandHistory.json
+\`\`\`
+
+### Analyze Command Patterns
+\`\`\`bash
+# Count commands by exit code
+jq 'group_by(.exitCode) | .[] | {exitCode: .[0].exitCode, count: length}' commandHistory.json
+
+# Calculate average command duration
+jq '[.[] | .duration] | add / length' commandHistory.json
+\`\`\`
+
+### Debug Failed Operations
+\`\`\`bash
+# Show all errors from failed commands
+jq '.[] | select(.exitCode != 0) | {command, error, exitCode}' commandHistory.json
+
+# Find commands with specific errors
+grep -r "permission denied" commands/
+\`\`\`
+
+## StorageManager Access Patterns
+
+All data in this folder is accessible via the StorageManager service:
+
+\`\`\`typescript
+// Get session metadata
+const metadata = await storageManager.get('${baseKey}', 'metadata');
+
+// List all commands
+const commandIds = await storageManager.list('${baseKey}/commands');
+
+// Get specific command
+const cmd = await storageManager.get('${baseKey}/commands', '<commandId>');
+
+// Get full command history
+const history = await storageManager.get('${baseKey}', 'commandHistory');
+\`\`\`
+
+## Session Context
+
+- **Session ID**: ${session.sessionId}
+- **Agent ID**: ${session.agentId || 'default'}
+- **Working Directory**: ${session.workingDirectory}
+- **Shell**: ${session.shell}
+- **Execution Mode**: ${session.executionMode}
+- **Headless**: ${session.headless ? 'Yes' : 'No (visible terminal)'}
+
+## Tips for Claude Code
+
+When analyzing this terminal session:
+1. Use \`Read\` tool to examine JSON files
+2. Use \`Bash\` tool with \`jq\` for complex queries
+3. Use \`Grep\` tool to search across command outputs
+4. Check \`../claude.md\` for overall session structure
+5. Cross-reference with browser data if available
+
+This README is generated once per session and provides guidance for analyzing terminal activity.
+`;
+
+      await fs.writeFile(readmePath, guide, 'utf-8');
+      console.log(`📄 [TerminalService] Generated README.md at: ${readmePath}`);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to generate analysis guide:`, error);
     }

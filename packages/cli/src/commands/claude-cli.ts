@@ -147,6 +147,11 @@ done`;
   private async startClaudeCli(agentId: string): Promise<void> {
     const serverName = this.generateServerName(agentId);
 
+    // Generate session ID and initialize session folder
+    const sessionId = this.generateSessionId();
+    await this.initializeSessionFolder(agentId, sessionId);
+    const sessionPath = this.getSessionPath(agentId, sessionId);
+
     // Build the Claude CLI command - since we configured the MCP server with 'claude mcp add',
     // Claude CLI will automatically use it. We can optionally restrict to specific tools.
     const claudeCommand = this.getClaudeCliPath();
@@ -157,6 +162,7 @@ done`;
       console.log('\n🚀 Starting Claude CLI with configured agent...');
       console.log(`📡 MCP Server: ${serverName}`);
       console.log(`🎯 Agent: ${agentId}`);
+      console.log(`📁 Session: ${sessionPath}`);
       if (this.additionalArgs.length > 0) {
         console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
       }
@@ -168,7 +174,7 @@ done`;
 
     if (this.initial) {
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(command, this.initial);
+      await this.executeOneShot(command, this.initial, sessionPath);
       return;
     }
 
@@ -181,7 +187,7 @@ done`;
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
         console.log('\n⚡ One-shot mode: Executing command with configured agent...');
-        await this.executeOneShot(command, this.oneShot);
+        await this.executeOneShot(command, this.oneShot, sessionPath);
         return;
       } else {
         console.log('\n⚡ One-shot mode: Claude CLI configured but not started interactively');
@@ -207,7 +213,7 @@ done`;
 
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.additionalArgs], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
+      cwd: sessionPath  // Use session folder as working directory
     });
 
     claudeProcess.on('close', (code: number) => {
@@ -228,23 +234,28 @@ done`;
     // Step 1: Check if Claude CLI is available
     await this.checkClaudeCli();
 
+    // Generate session for direct execution too
+    const sessionId = this.generateSessionId();
+    await this.initializeSessionFolder('default', sessionId);
+    const sessionPath = this.getSessionPath('default', sessionId);
+
     if (this.initial) {
       // Execute with initial message
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(this.getClaudeCliPath(), this.initial);
+      await this.executeOneShot(this.getClaudeCliPath(), this.initial, sessionPath);
     } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Claude CLI...');
-      await this.executeOneShot(this.getClaudeCliPath(), this.oneShot);
+      await this.executeOneShot(this.getClaudeCliPath(), this.oneShot, sessionPath);
     } else if (this.autoStart && !this.oneShot) {
       // Start Claude CLI interactively
-      await this.startClaudeDirectly();
+      await this.startClaudeDirectly(sessionPath);
     } else {
       console.log('\n💡 Claude CLI is available. To start manually, run: claude');
     }
   }
 
-  private async executeOneShot(baseCommand: string, userCommand: string): Promise<void> {
+  private async executeOneShot(baseCommand: string, userCommand: string, sessionPath: string): Promise<void> {
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
@@ -261,7 +272,7 @@ done`;
       const claudeCliPath = PathManager.getClaudeCliPath();
       const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
-        cwd: this.installationInfo.appInstallationPath
+        cwd: sessionPath  // Use session folder as working directory
       });
 
       // Forward stdout and stderr to both console and parent process
@@ -291,12 +302,13 @@ done`;
     });
   }
 
-  private async startClaudeDirectly(): Promise<void> {
+  private async startClaudeDirectly(sessionPath: string): Promise<void> {
     const claudeCommand = this.getClaudeCliPath();
     const baseCommand = claudeCommand;
     const command = this.appendAdditionalArgs(baseCommand);
 
     console.log('\n🚀 Starting Claude CLI directly...');
+    console.log(`📁 Session: ${sessionPath}`);
     console.log('🔍 Command to execute:');
     console.log(`   ${command}`);
 
@@ -306,7 +318,7 @@ done`;
     const claudeCliPath = PathManager.getClaudeCliPath();
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath
+      cwd: sessionPath  // Use session folder as working directory
     });
 
     claudeProcess.on('close', (code: number) => {

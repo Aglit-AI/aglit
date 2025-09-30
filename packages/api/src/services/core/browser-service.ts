@@ -7,12 +7,13 @@ import { promisify } from 'util';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import { BrowserProfileService } from '../profile/browser-profile-service';
+import { SessionManager } from './session-manager';
 
 const execAsync = promisify(exec);
 
 export interface BrowserSecurityOptions {
   allowedOrigins?: string[];
-  headless?: boolean;
+  // headless?: boolean;  // Commented out - always run in headed mode
   timeoutMs?: number;
   browserProfileId?: string;
 }
@@ -94,7 +95,8 @@ export class BrowserService {
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
-    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService
+    @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
+    @inject('SessionManager') private sessionManager: SessionManager
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -123,7 +125,7 @@ export class BrowserService {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    return this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser'], { ensureDirectory: true });
+    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId, 'browser'], { ensureDirectory: true });
   }
 
   /**
@@ -200,7 +202,7 @@ export class BrowserService {
     console.log(`🚀 [BrowserService] Creating new browser session: ${sessionId} (agent: ${agentId})`);
 
     const {
-      headless = false,
+      // headless = false,  // Commented out - always run in headed mode
       browserProfileId,
       timeoutMs = 30000
     } = options;
@@ -248,7 +250,7 @@ export class BrowserService {
       // Always use persistent context for browser profiles (provides better session isolation)
       context = await chromium.launchPersistentContext(sessionProfilePath, {
         executablePath: chromePath,
-        headless: headless,
+        headless: false,  // Always run in headed (visible) mode
         args: commonArgs,
         viewport: { width: 1280, height: 720 },
         timeout: timeoutMs,
@@ -275,6 +277,14 @@ export class BrowserService {
 
       // Store session
       this.sessions.set(sessionId, session);
+
+      // Initialize session folder with claude.md and agents.md
+      await this.sessionManager.initializeSession({
+        agentId,
+        sessionId,
+        agentName: agentId, // We don't have agent name here, use ID
+        tools: ['browser']
+      });
 
       // Set up logging
       await this.setupConsoleLogging(session);
@@ -488,7 +498,6 @@ export class BrowserService {
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`
       });
 
-      console.log(`📸 [BrowserService] Trace snapshot taken and extracted: ${snapshotPath}`);
       return snapshotPath;
 
     } catch (error) {
@@ -512,12 +521,10 @@ export class BrowserService {
       const tempExtractDir = path.join(targetDir, `temp-${timestamp}`);
       zip.extractAllTo(tempExtractDir, true);
 
-      console.log(`📂 [BrowserService] Extracted trace to temp dir: ${tempExtractDir}`);
 
       // List what we extracted to debug
       try {
         const extractedFiles = await fs.promises.readdir(tempExtractDir);
-        console.log(`📂 [BrowserService] Extracted files:`, extractedFiles);
       } catch (error) {
         console.warn(`⚠️ [BrowserService] Could not list extracted files:`, error);
       }
@@ -528,7 +535,6 @@ export class BrowserService {
       // Clean up temporary directory
       await fs.promises.rm(tempExtractDir, { recursive: true, force: true });
 
-      console.log(`📂 [BrowserService] Trace data extracted and organized`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to extract trace zip:`, error);
     }
@@ -541,30 +547,24 @@ export class BrowserService {
     try {
       // First, let's see what files we have in the extracted directory
       const allFiles = await fs.promises.readdir(sourceDir);
-      console.log(`📂 [BrowserService] All extracted files:`, allFiles);
 
       // Look for trace.json or other common Playwright trace files
       const traceJsonPath = path.join(sourceDir, 'trace.json');
       const traceNetworkPath = path.join(sourceDir, 'trace.network');
 
       if (await this.fileExists(traceJsonPath)) {
-        console.log(`📂 [BrowserService] Found trace.json, parsing...`);
         const traceData = JSON.parse(await fs.promises.readFile(traceJsonPath, 'utf-8'));
-        console.log(`📂 [BrowserService] Trace data keys:`, Object.keys(traceData));
 
         // Extract actions from trace data
         if (traceData.actions) {
-          console.log(`📂 [BrowserService] Found ${traceData.actions.length} actions`);
           await this.extractActions(traceData.actions, targetDir, timestamp);
         }
 
         // Extract network data
         if (traceData.network) {
-          console.log(`📂 [BrowserService] Found ${traceData.network.length} network entries`);
           await this.extractNetworkData(traceData.network, targetDir, timestamp);
         }
       } else {
-        console.log(`📂 [BrowserService] No trace.json found, checking for other formats...`);
       }
 
       // Always try to copy screenshots and resources regardless of trace.json
@@ -625,14 +625,12 @@ export class BrowserService {
         file.includes('snapshot')
       );
 
-      console.log(`📸 [BrowserService] Found ${screenshots.length} screenshots:`, screenshots);
 
       for (let i = 0; i < screenshots.length; i++) {
         const screenshot = screenshots[i];
         const sourcePath = path.join(sourceDir, screenshot);
         const targetPath = path.join(screenshotsDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${screenshot}`);
         await fs.promises.copyFile(sourcePath, targetPath);
-        console.log(`📸 [BrowserService] Copied screenshot: ${screenshot} → ${path.basename(targetPath)}`);
       }
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to organize screenshots:`, error);
@@ -679,7 +677,6 @@ export class BrowserService {
         (file.includes('resource') && !file.endsWith('.zip'))
       );
 
-      console.log(`📦 [BrowserService] Found ${resources.length} resources:`, resources);
 
       for (let i = 0; i < resources.length; i++) {
         const resource = resources[i];
@@ -691,13 +688,9 @@ export class BrowserService {
           if (stat.isFile()) {
             const targetPath = path.join(resourcesDir, `${String(i + 1).padStart(3, '0')}-${timestamp}-${resource}`);
             await fs.promises.copyFile(sourcePath, targetPath);
-            console.log(`📦 [BrowserService] Copied resource: ${resource} → ${path.basename(targetPath)}`);
           } else if (stat.isSocket()) {
-            console.log(`📦 [BrowserService] Skipping socket file: ${resource}`);
           } else if (stat.isDirectory()) {
-            console.log(`📦 [BrowserService] Skipping directory: ${resource}`);
           } else {
-            console.log(`📦 [BrowserService] Skipping non-regular file: ${resource}`);
           }
         } catch (error) {
           console.warn(`⚠️ [BrowserService] Failed to copy resource ${resource}:`, error);
@@ -938,10 +931,33 @@ export class BrowserService {
     await fs.promises.mkdir(networkPath, { recursive: true });
 
     try {
-      // Extract network data from the most recent trace file
+      // Stop trace, dump it, extract network data, then restart
+      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
+      const traceDataPath = path.join(sessionPath, 'trace-data');
+      await fs.promises.mkdir(traceDataPath, { recursive: true });
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const tempTracePath = path.join(traceDataPath, `snapshot-${timestamp}.zip`);
+
+      console.log(`📄 [BrowserService] Stopping trace to capture network data...`);
+
+      // Stop trace and save to file
+      await session.context.tracing.stop({ path: tempTracePath });
+
+      // Extract network data from the trace file
       await this.extractNetworkFromTrace(session, networkPath);
+
+      // Restart tracing to continue recording
+      console.log(`🎬 [BrowserService] Restarting trace after network capture...`);
+      await session.context.tracing.start({
+        screenshots: true,
+        snapshots: true,
+        sources: true,
+        title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`
+      });
+
     } catch (error) {
-      console.warn(`⚠️ [BrowserService] Network extraction error:`, error);
+      console.warn(`⚠️ [BrowserService] Failed to capture network data from trace:`, error);
 
       // Fallback: create info file explaining the situation
       const infoContent = [
@@ -1437,7 +1453,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     // Fallback to temporary session-specific profile (no persistence)
-    const sessionProfilePath = this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser', 'profile'], { ensureDirectory: true });
+    const sessionProfilePath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId, 'browser', 'profile'], { ensureDirectory: true });
     console.log(`🔄 [BrowserService] Using session directory for profile data: ${sessionProfilePath}`);
     return sessionProfilePath;
   }
@@ -1595,7 +1611,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         type: 'png'
       });
 
-      console.log(`📸 [BrowserService] Periodic screenshot captured: ${screenshotName}`);
       return screenshotPath;
 
     } catch (error) {
@@ -2001,7 +2016,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         type: 'png'
       });
 
-      console.log(`📸 [BrowserService] Screenshot captured: ${screenshotName}`);
       return screenshotPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
@@ -2022,7 +2036,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         type: 'png'
       });
 
-      console.log(`📸 [BrowserService] Screenshot saved to capture folder: screenshot.png`);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save screenshot to capture: ${error}`);
     }

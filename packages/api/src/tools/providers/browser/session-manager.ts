@@ -169,10 +169,11 @@ export class BrowserSessionManager {
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headless: ${headless}) for agent: ${agentId || 'default'}`);
+    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headed mode - headless disabled) for agent: ${agentId || 'default'}`);
 
     // Always create a new independent browser instance for this session
-    return await this.createConcurrentBrowserSession(sessionId, profileMode, headless, browserProfileId, agentId);
+    // Headless parameter ignored - always run in headed mode
+    return await this.createConcurrentBrowserSession(sessionId, profileMode, false, browserProfileId, agentId);
   }
 
   /**
@@ -255,21 +256,21 @@ export class BrowserSessionManager {
 
         context = await chromium.launchPersistentContext(contextPath, {
           executablePath: chromePath,
-          headless: headless,
+          headless: false,  // Always run in headed (visible) mode
           args: commonArgs,
           viewport: { width: 1280, height: 720 }
         });
-        console.log(`🌐 [BrowserSessionManager] Launched persistent context in ${headless ? 'headless' : 'headed'} mode`);
+        console.log(`🌐 [BrowserSessionManager] Launched persistent context in headed (visible) mode`);
         page = context.pages()[0] || await context.newPage();
       } else {
         // Isolated mode - regular browser launch with temporary context
         console.log(`🔗 [BrowserSessionManager] Creating isolated browser for session: ${sessionId}`);
         browser = await chromium.launch({
           executablePath: chromePath,
-          headless: headless,
+          headless: false,  // Always run in headed (visible) mode
           args: commonArgs
         });
-        console.log(`🌐 [BrowserSessionManager] Launched isolated browser in ${headless ? 'headless' : 'headed'} mode`);
+        console.log(`🌐 [BrowserSessionManager] Launched isolated browser in headed (visible) mode`);
         context = await browser.newContext({
           viewport: { width: 1280, height: 720 }
         });

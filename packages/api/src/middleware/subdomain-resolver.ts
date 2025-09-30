@@ -40,36 +40,26 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   // Handle localhost development
   if (options.allowLocalhost && hostWithoutPort.endsWith('.localhost')) {
     const parts = hostWithoutPort.split('.');
-    const subdomain = parts.length >= 3 ? parts[0] : null;
-    console.log(`🔍 [Subdomain] Localhost subdomain: ${subdomain}`);
-    return subdomain;
+    return parts.length >= 3 ? parts[0] : null;
   }
 
   // Handle production domains (*.aglit.ai)
   if (hostWithoutPort.endsWith('.aglit.ai')) {
     const parts = hostWithoutPort.split('.');
-    const subdomain = parts.length >= 3 ? parts[0] : null;
-    console.log(`🔍 [Subdomain] Production aglit.ai subdomain: ${subdomain}`);
-    return subdomain;
+    return parts.length >= 3 ? parts[0] : null;
   }
 
   // Handle TryCloudflare tunnel URLs (*.trycloudflare.com)
   if (hostWithoutPort.endsWith('.trycloudflare.com')) {
-    console.log(`🔍 [Subdomain] TryCloudflare tunnel detected: ${hostWithoutPort}`);
     return hostWithoutPort; // Return full hostname for tunnel URL resolution
   }
 
   // Handle custom verified domains
   // For custom domains, the entire hostname becomes the "subdomain" identifier
   if (hostWithoutPort.includes('.') && !hostWithoutPort.startsWith('localhost')) {
-    console.log(`🔍 [Subdomain] Custom domain detected: ${hostWithoutPort}`);
     return hostWithoutPort;
   }
 
-  // Only log when it's not localhost (since localhost is expected to have no subdomain)
-  if (!hostWithoutPort.includes('localhost')) {
-    console.log(`🔍 [Subdomain] No subdomain pattern matched for: ${hostWithoutPort}`);
-  }
   return null;
 }
 
@@ -81,17 +71,13 @@ async function resolveAgentFromSubdomain(
   options: SubdomainResolutionOptions = {}
 ): Promise<{ agentId: string; subdomainHash: string; publicKey?: string; isVerified: boolean } | null> {
   try {
-    console.log(`🔍 [Subdomain] Attempting to resolve subdomain: ${subdomain}`);
-
     let remoteAccessService: RemoteAccessService;
     try {
       // Try to get the registered instance first, fallback to resolve if needed
       if (container.isRegistered('RemoteAccessService')) {
         remoteAccessService = container.resolve('RemoteAccessService') as RemoteAccessService;
-        console.log(`✅ [Subdomain] RemoteAccessService resolved from registered instance`);
       } else {
         remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        console.log(`✅ [Subdomain] RemoteAccessService resolved from class`);
       }
     } catch (error) {
       console.error(`❌ [Subdomain] Failed to resolve RemoteAccessService:`, error);
@@ -100,36 +86,27 @@ async function resolveAgentFromSubdomain(
 
     // Only support temporary Cloudflare URLs (*.trycloudflare.com)
     if (subdomain.includes('.')) {
-      // console.log(`🔍 [Subdomain] Attempting Cloudflare URL resolution for: ${subdomain}`);
-
       // Use the new cloudflareURLToAgent method for direct tunnel URL lookup
       const agent = await remoteAccessService.cloudflareURLToAgent(subdomain);
-      // console.log(`🔍 [Subdomain] Cloudflare URL service returned: ${agent ? agent.id : 'null'}`);
 
       if (agent) {
-        // console.log(`✅ [Subdomain] Found Cloudflare URL mapping: ${subdomain} -> ${agent.id}`);
-
         // Validate that the agent actually exists (hasn't been deleted)
         try {
           const agentManagementService = container.resolve('AgentManagementService') as any;
           const existingAgent = await agentManagementService.getAgent(agent.id);
           if (!existingAgent) {
-            console.log(`❌ [Subdomain] Agent ${agent.id} found in remote access mapping but agent was deleted`);
             return null; // Return null to indicate the agent no longer exists
           }
         } catch (agentError) {
-          console.log(`❌ [Subdomain] Agent ${agent.id} not found in agent management service (deleted):`, agentError);
           return null;
         }
 
         // Check if the agent is actually published for external access
         const isRemoteAccessEnabled = remoteAccessService.isRemoteAccessEnabled(agent.id);
         if (!isRemoteAccessEnabled) {
-          console.log(`❌ [Subdomain] Agent ${agent.id} found in mappings but not published for external access`);
           return null; // Return null to indicate no valid resolution
         }
 
-        // console.log(`✅ [Subdomain] Agent ${agent.id} is published and accessible via Cloudflare URL`);
         await remoteAccessService.updateLastUsed(agent.id);
 
         return {
@@ -138,14 +115,11 @@ async function resolveAgentFromSubdomain(
           publicKey: agent.publicKey,
           isVerified: true // Cloudflare URL resolution is verified through mapping service
         };
-      } else {
-        console.log(`⚠️ [Subdomain] No Cloudflare URL mapping found for: ${subdomain}`);
       }
     }
 
     // Case 3: Development fallback
     if (options.fallbackAgentId && options.allowLocalhost) {
-      console.log(`🔍 [Subdomain] Using fallback agent: ${options.fallbackAgentId} for subdomain: ${subdomain}`);
       return {
         agentId: options.fallbackAgentId,
         subdomainHash: subdomain,
@@ -205,9 +179,6 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 
       if (resolvedAgent) {
         req.resolvedAgent = resolvedAgent;
-        console.log(`✅ [Subdomain] Resolved ${subdomain} -> agent: ${resolvedAgent.agentId}`);
-      } else {
-        console.log(`⚠️ [Subdomain] Could not resolve agent for subdomain: ${subdomain}`);
       }
 
       next();
@@ -224,13 +195,11 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
   // First try to use already resolved agent
   if (req.resolvedAgent?.agentId) {
-    console.log(`✅ [getResolvedAgentId] Using pre-resolved agent: ${req.resolvedAgent.agentId}`);
     return req.resolvedAgent.agentId;
   }
 
   // If not resolved, try to resolve it now by looking up the domain/subdomain
   const host = req.get('Host');
-  console.log(`🔍 [getResolvedAgentId] No pre-resolved agent, attempting lookup for host: ${host}`);
 
   if (!host) {
     throw new Error('No Host header found in request');
@@ -242,22 +211,17 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
 
     // Only handle Cloudflare tunnel URLs (*.trycloudflare.com)
     if (!hostWithoutPort.endsWith('.trycloudflare.com')) {
-      console.log(`❌ [getResolvedAgentId] Host is not a Cloudflare URL: ${host}`);
       throw new Error('Only Cloudflare tunnel URLs are supported. Subdomain resolution is required for external requests.');
     }
-
-    console.log(`🔍 [getResolvedAgentId] Looking up Cloudflare URL: ${hostWithoutPort}`);
 
     // Look up agent in RemoteAccessService using Cloudflare URL method
     const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
     const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
-      console.log(`❌ [getResolvedAgentId] No agent mapping found for Cloudflare URL: ${hostWithoutPort}`);
       throw new Error('No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.');
     }
 
-    console.log(`✅ [getResolvedAgentId] Found agent mapping: ${hostWithoutPort} -> ${agent.id}`);
     return agent.id;
 
   } catch (error) {

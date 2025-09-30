@@ -63,20 +63,15 @@ export class UserToolsService {
   }
 
   async getUserTools(userId: string) {
-    console.log(`🔍 [DEBUG UserToolsService] Getting tools for user: ${userId}`);
 
     // Get tools from ToolRegistry (built-in tools)
     const allTools = this.toolRegistry.getAllTools();
-    console.log(`🔍 [DEBUG UserToolsService] ToolRegistry returned ${allTools.length} tools`);
-    console.log(`🔍 [DEBUG UserToolsService] ToolRegistry providers: ${this.toolRegistry.getProviders().length}`);
 
     // Get tools from MCP providers
     const mcpTools = await this.toolsProviderService.getAllProviderTools();
-    console.log(`🔍 [DEBUG UserToolsService] MCP providers returned ${mcpTools.length} tools`);
 
     // Combine all tools
     const combinedTools = [...allTools, ...mcpTools];
-    console.log(`🔍 [DEBUG UserToolsService] Total combined tools: ${combinedTools.length}`);
 
     const availableTools: any[] = [];
     const unavailableTools: Array<any & { reason: string }> = [];
@@ -408,7 +403,6 @@ export class UserToolsService {
     console.log(`💾 [USER-TOOLS] Saving metadata to: tools/${userId}.json with key: ${toolId}:metadata`);
     await this.saveToolMetadata(userId, toolId, metadata);
 
-    console.log(`✅ [USER-TOOLS] Successfully saved custom tool: ${record.tool.name} (${record.id}) version 0`);
 
     const apiModel = this.toApiModel(record);
     console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
@@ -455,29 +449,23 @@ export class UserToolsService {
   }
 
   async getCustomTools(userId: string): Promise<CustomToolApiModel[]> {
-    console.log(`🔍 [USER-TOOLS] getCustomTools() called for user: ${userId}`);
 
     // Get all keys from the single database file
     const allKeys = await this.storageManager.list(`tools/${userId}`, '');
-    console.log(`🔍 [USER-TOOLS] Found ${allKeys.length} keys in database:`, allKeys);
 
     // Extract unique tool IDs from keys (format: toolId:version or toolId:metadata)
     const toolIds = [...new Set(allKeys.map(key => key.split(':')[0]))];
-    console.log(`🔍 [USER-TOOLS] Extracted ${toolIds.length} unique tool IDs:`, toolIds);
 
     const tools: CustomToolApiModel[] = [];
     for (const toolId of toolIds) {
-      console.log(`🔍 [USER-TOOLS] Loading tool: ${toolId}`);
       const record = await this.getLatestToolVersion(userId, toolId);
       if (record) {
-        console.log(`✅ [USER-TOOLS] Loaded tool: ${record.tool.name} (${toolId})`);
         tools.push(this.toApiModel(record));
       } else {
         console.log(`⚠️ [USER-TOOLS] Failed to load tool: ${toolId}`);
       }
     }
 
-    console.log(`🔍 [USER-TOOLS] Returning ${tools.length} custom tools`);
     return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 

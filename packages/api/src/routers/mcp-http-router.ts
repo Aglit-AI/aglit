@@ -707,19 +707,11 @@ export async function createMCPHttpRouter(config: MCPRouterConfig = {}) {
 
   // Add simple 404 handler to match Notion's format
   router.use('*', (req: any, res: any) => {
-    const agentId = req.agentId || 'unknown';
-    const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
-
-    console.log(`❌ [MCP 404] [${requestId}] Route not found - Agent: ${agentId}`);
-    console.log(`❌ [MCP 404] [${requestId}] Method: ${req.method}, Path: ${req.originalUrl || req.path}`);
-
     // Set headers to match Notion's server exactly
     res.set({
       'Content-Type': 'text/plain; charset=UTF-8',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id'
     });
-
-    console.log(`❌ [MCP 404] [${requestId}] Sending simple 404 response`);
 
     res.status(404).send('404 Not Found');
   });

@@ -44,11 +44,11 @@ export class OpenBrowserTool {
           type: 'string',
           description: 'Optional session ID. If not provided, generates unique session ID.'
         },
-        headless: {
-          type: 'boolean',
-          description: 'Run browser in headless mode',
-          default: false
-        },
+        // headless: {  // Commented out - always run in headed mode
+        //   type: 'boolean',
+        //   description: 'Run browser in headless mode',
+        //   default: false
+        // },
         url: {
           type: 'string',
           description: 'Optional URL to navigate to immediately after opening browser'
@@ -67,7 +67,7 @@ export class OpenBrowserTool {
       const sessionId = args.sessionId || this.browserService.generateSessionId();
 
       const options: BrowserSecurityOptions = {
-        headless: args.headless ?? false,
+        // headless: args.headless ?? false,  // Commented out - always run in headed mode
         timeoutMs: 10000,
         browserProfileId: args.browserProfileId
       };
@@ -129,7 +129,7 @@ export class OpenBrowserTool {
           text: `🎯 Browser session opened successfully!
 
 **Session ID**: ${sessionId}
-**Headless**: ${options.headless ? 'Yes' : 'No'}
+**Mode**: Headed (visible browser)
 **Agent**: ${session.agentId}${sessionCleanupText}
 
 ${navigationText}`

@@ -67,6 +67,7 @@ import {
   PathManager,
   ProxyService,
   RemoteAccessService,
+  SessionManager,
   setupCSRFMiddleware,
   StorageManager,
   TerminalProfileService,
@@ -312,6 +313,11 @@ async function initializeServices() {
       // Also register as StorageInterface for services that expect the interface
       container.registerInstance('StorageInterface', storageManager);
       console.log('✅ StorageManager and StorageInterface registered');
+
+      // Initialize and register SessionManager (depends on StorageManager)
+      const sessionManager = container.resolve(SessionManager);
+      container.registerInstance('SessionManager', sessionManager);
+      console.log('✅ SessionManager initialized and registered');
 
       // Initialize and register BrowserProfileService (needed by BrowserService)
       const browserProfileService = container.resolve(BrowserProfileService);
@@ -664,14 +670,11 @@ async function initializeServices() {
           return next(); // Let other routes pass through to system routers
         }
 
-        console.log(`📨 [Dynamic MCP] Routing ${req.method} ${req.path} to agent: ${agentId}`);
         const handled = remoteAccessSvc.handleMCPRequest(agentId, req, res, next);
         if (handled) {
-          console.log(`✅ [Dynamic MCP] Request handled by MCP router for agent: ${agentId}`);
           return; // Request was handled by MCP router
         }
 
-        console.log(`❌ [Dynamic MCP] MCP router could not handle: ${req.method} ${req.path} for agent: ${agentId}`);
         res.status(404).json({ error: 'MCP endpoint not found' });
       });
 
@@ -926,27 +929,7 @@ Disallow: /
         console.warn('⚠️ System router does not support remote MCP callbacks');
       }
 
-      // Add comprehensive 404 logging for CloudFlare routers
-      expressApp.use((req: any, res: any, next: any) => {
-        const agentId = req.resolvedAgent?.agentId;
-        const host = req.get('Host') || '';
-        const fullUrl = `${req.protocol}://${host}${req.originalUrl}`;
-
-        console.log(`🔍 [404 CATCH-ALL] Unhandled request:`);
-        console.log(`   📍 URL: ${fullUrl}`);
-        console.log(`   🎯 Method: ${req.method}`);
-        console.log(`   🏠 Host: ${host}`);
-        console.log(`   📁 Path: ${req.path}`);
-        console.log(`   🤖 Resolved Agent: ${agentId || 'none'}`);
-        console.log(`   🔧 User-Agent: ${req.get('User-Agent') || 'none'}`);
-        console.log(`   📊 Headers: ${JSON.stringify(req.headers, null, 2)}`);
-
-        if (agentId) {
-          console.log(`🔥 [POTENTIAL MISS] Request for resolved agent that wasn't handled by dynamic routing!`);
-        }
-
-        next(); // Continue to let Express handle the 404 naturally
-      });
+      // 404 handler (removed verbose logging)
 
 
       // Add health check endpoint

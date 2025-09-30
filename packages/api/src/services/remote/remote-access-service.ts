@@ -1000,22 +1000,14 @@ export class RemoteAccessService extends EventEmitter {
         const stableUrlResult = await this.createStableUrlForAgent(agentId, mapping.tunnelUrl);
 
         if (stableUrlResult.success && stableUrlResult.domain) {
-          console.log(`✅ [URLUpgrade] Successfully upgraded ${agentId} from ${mapping.tunnelUrl} to ${stableUrlResult.domain}`);
-
           // Update the mapping with the new stable domain
           mapping.domain = stableUrlResult.domain;
           mapping.userTier = 'pro'; // Ensure tier is updated
           mapping.updatedAt = new Date().toISOString();
           await this.saveMapping(mapping);
-
-          console.log(`💾 [URLUpgrade] Updated mapping for agent ${agentId} with stable domain`);
         } else {
-          console.log(`⚠️ [URLUpgrade] Failed to create stable URL for agent ${agentId}: ${stableUrlResult.error}`);
+          console.warn(`⚠️ [URLUpgrade] Failed to create stable URL for agent ${agentId}: ${stableUrlResult.error}`);
         }
-      } else if (hasStableDomain) {
-        console.log(`✅ [URLUpgrade] Agent ${agentId} already has stable domain: ${mapping.domain}`);
-      } else {
-        console.log(`ℹ️ [URLUpgrade] Agent ${agentId} does not need URL upgrade (no temporary URL or is free user)`);
       }
     } catch (error) {
       console.error(`❌ [URLUpgrade] Error checking URL upgrade for agent ${agentId}:`, error);
@@ -1914,7 +1906,6 @@ export class RemoteAccessService extends EventEmitter {
 
         // If we get any response (even 4xx/5xx), the tunnel is reachable
         // NXDOMAIN would throw an error before we get here
-        console.log(`✅ [Reachability] Tunnel ${tunnelUrl} is reachable (status: ${response.status})`);
         return true;
       } catch (fetchError: any) {
         clearTimeout(timeoutId);

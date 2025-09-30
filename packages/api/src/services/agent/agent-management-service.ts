@@ -1078,7 +1078,6 @@ export class AgentManagementService {
         });
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
         // Send only the final result
         const event = JSON.stringify({ type: 'result', data: result, timestamp: Date.now() });
@@ -1272,7 +1271,6 @@ export class AgentManagementService {
         });
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-        console.log(`🔧 [TOOL RESULT] Tool ${toolName}: ${resultSizeKB}KB, isError: ${result?.isError}, hasContent: ${!!result?.content}`);
 
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;

@@ -1,0 +1,267 @@
+import { inject, injectable } from 'tsyringe';
+import { FileStorageManager } from './file-storage-manager';
+import * as fs from 'fs';
+import * as path from 'path';
+
+export interface SessionInitializationOptions {
+  agentId: string;
+  sessionId: string;
+  agentName?: string;
+  agentDescription?: string;
+  tools?: string[];
+}
+
+@injectable()
+export class SessionManager {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    console.log('🔧 [SessionManager] Initialized for managing agent session folders');
+  }
+
+  /**
+   * Get the full session path for a given agent and session ID
+   */
+  getSessionPath(agentId: string, sessionId: string): string {
+    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], { ensureDirectory: true });
+  }
+
+  /**
+   * Initialize a session folder with documentation files
+   * Creates the folder structure and claude.md/agents.md files
+   */
+  async initializeSession(options: SessionInitializationOptions): Promise<string> {
+    const { agentId, sessionId, agentName, agentDescription, tools } = options;
+
+    // Get session path
+    const sessionPath = this.getSessionPath(agentId, sessionId);
+
+    console.log(`📁 [SessionManager] Initializing session at: ${sessionPath}`);
+
+    // Ensure session directory exists
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+
+    // Generate claude.md if it doesn't exist
+    await this.generateClaudeMd(sessionPath, agentId, sessionId);
+
+    // Generate agents.md if it doesn't exist and we have agent info
+    if (agentName || agentDescription || tools) {
+      await this.generateAgentsMd(sessionPath, {
+        agentId,
+        agentName,
+        agentDescription,
+        tools
+      });
+    }
+
+    console.log(`✅ [SessionManager] Session initialized at: ${sessionPath}`);
+
+    return sessionPath;
+  }
+
+  /**
+   * Generate claude.md file with session analysis guide
+   */
+  private async generateClaudeMd(sessionPath: string, agentId: string, sessionId: string): Promise<void> {
+    const claudeMdPath = path.join(sessionPath, 'claude.md');
+
+    // Only generate if it doesn't exist
+    if (fs.existsSync(claudeMdPath)) {
+      console.log(`📄 [SessionManager] claude.md already exists at: ${claudeMdPath}`);
+      return;
+    }
+
+    const guide = `# Session Analysis Guide
+
+## Overview
+This folder contains a complete session for agent **${agentId}** with session ID **${sessionId}**.
+
+All browser and terminal interactions are captured in their respective subfolders with full context preservation.
+
+## Session Structure
+
+\`\`\`
+${sessionPath}/
+├── claude.md          # This file - Session overview and analysis guide
+├── agents.md          # Agent configuration and capabilities
+├── browser/           # Browser session data (if browser tools were used)
+│   ├── history/       # Page navigation history with full captures
+│   ├── network-requests/ # HTTP request/response logs
+│   ├── screenshots/   # Page screenshots
+│   ├── console-logs/  # Browser console output
+│   └── profiles/      # Browser profile data
+└── terminal/          # Terminal session data (if terminal tools were used)
+    ├── metadata.json  # Session metadata
+    ├── commandHistory.json # Complete command timeline
+    ├── commands/      # Individual command executions
+    ├── logs/          # Continuous terminal log
+    ├── terminalBuffer/ # Interactive input/output
+    └── README.md      # Terminal-specific analysis guide
+\`\`\`
+
+## Data Access via StorageManager
+
+All session data is stored using the StorageManager service with the following namespace:
+
+**Base Namespace**: \`agents/${agentId}/sessions/${sessionId}\`
+
+### Browser Data
+- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/browser\`
+- **Access**: Use \`storageManager.list('agents/${agentId}/sessions/${sessionId}/browser')\`
+
+### Terminal Data
+- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/terminal\`
+- **Access**: Use \`storageManager.get('agents/${agentId}/sessions/${sessionId}/terminal', 'metadata')\`
+
+## Common Analysis Tasks
+
+### 1. Browser Session Analysis
+\`\`\`bash
+# List all browser history captures
+ls -la browser/history/
+
+# Search network requests for specific API calls
+grep -r "api/endpoint" browser/history/*/network-requests/
+
+# Find console errors
+find browser/history -name "console-logs.json" -exec jq '.[] | select(.type == "error")' {} +
+\`\`\`
+
+### 2. Terminal Session Analysis
+\`\`\`bash
+# View all commands executed
+cat terminal/commandHistory.json | jq '.[] | {command, exitCode, duration}'
+
+# Find failed commands
+cat terminal/commandHistory.json | jq '.[] | select(.exitCode != 0)'
+
+# Review terminal logs chronologically
+ls -t terminal/logs/ | head -10
+\`\`\`
+
+### 3. Cross-Tool Correlation
+- Compare timestamps between browser and terminal activities
+- Trace command executions that triggered browser actions
+- Identify patterns in agent behavior across tools
+
+## Recommended Workflow
+
+1. **Start with \`agents.md\`** - Understand the agent's purpose and capabilities
+2. **Check \`terminal/README.md\`** - If terminal tools were used, get terminal-specific guidance
+3. **Review \`browser/claude.md\`** - If browser tools were used, understand browser session structure
+4. **Explore timestamped data** - Use chronological analysis to understand the session flow
+5. **Search across folders** - Use grep/find to locate specific interactions
+
+## Session Persistence
+
+- **Working Directory**: When using the aglit CLI in interactive or one-shot mode, this session folder is set as the working directory
+- **File Access**: All files written by tools during the session are stored here
+- **Context Preservation**: Complete session state is maintained until explicitly cleaned up
+
+## Tips for Claude Code
+
+When analyzing this session:
+- Use \`Read\` tool to examine individual files
+- Use \`Grep\` tool to search across all session data
+- Use \`Bash\` tool with \`jq\` to parse JSON logs
+- Check timestamps to understand sequence of events
+- Cross-reference browser and terminal data for complete context
+`;
+
+    await fs.promises.writeFile(claudeMdPath, guide, 'utf-8');
+    console.log(`📄 [SessionManager] Generated claude.md at: ${claudeMdPath}`);
+  }
+
+  /**
+   * Generate agents.md file with agent configuration
+   */
+  private async generateAgentsMd(
+    sessionPath: string,
+    options: {
+      agentId: string;
+      agentName?: string;
+      agentDescription?: string;
+      tools?: string[];
+    }
+  ): Promise<void> {
+    const agentsMdPath = path.join(sessionPath, 'agents.md');
+
+    // Only generate if it doesn't exist
+    if (fs.existsSync(agentsMdPath)) {
+      console.log(`📄 [SessionManager] agents.md already exists at: ${agentsMdPath}`);
+      return;
+    }
+
+    const { agentId, agentName, agentDescription, tools } = options;
+
+    const agentDoc = `# Agent Configuration
+
+## Agent Information
+
+- **Agent ID**: ${agentId}
+- **Agent Name**: ${agentName || 'N/A'}
+- **Description**: ${agentDescription || 'No description provided'}
+
+## Available Tools
+
+${tools && tools.length > 0 ? tools.map(tool => `- ${tool}`).join('\n') : 'No tools configured'}
+
+## Session Context
+
+This session was created by the agent **${agentId}** using the aglit CLI.
+
+All tools executed during this session have access to this working directory and can read/write files here.
+
+## Agent Capabilities
+
+Refer to the main agent configuration for detailed information about:
+- System prompts and behavior
+- Model configuration and parameters
+- Tool permissions and restrictions
+- Integration settings
+
+## Usage
+
+When working with this agent session:
+1. Check \`claude.md\` for overall session structure
+2. Review tool outputs in \`browser/\` and \`terminal/\` folders
+3. Use this folder as the working directory for file operations
+4. All relative paths in tool outputs are relative to this session folder
+`;
+
+    await fs.promises.writeFile(agentsMdPath, agentDoc, 'utf-8');
+    console.log(`📄 [SessionManager] Generated agents.md at: ${agentsMdPath}`);
+  }
+
+  /**
+   * Update agents.md with new information (e.g., when tools are added)
+   */
+  async updateAgentsMd(
+    agentId: string,
+    sessionId: string,
+    updates: {
+      agentName?: string;
+      agentDescription?: string;
+      tools?: string[];
+    }
+  ): Promise<void> {
+    const sessionPath = this.getSessionPath(agentId, sessionId);
+    const agentsMdPath = path.join(sessionPath, 'agents.md');
+
+    // If file doesn't exist, create it
+    if (!fs.existsSync(agentsMdPath)) {
+      await this.generateAgentsMd(sessionPath, {
+        agentId,
+        ...updates
+      });
+      return;
+    }
+
+    // For now, regenerate the file (can be enhanced to do partial updates)
+    await fs.promises.unlink(agentsMdPath);
+    await this.generateAgentsMd(sessionPath, {
+      agentId,
+      ...updates
+    });
+
+    console.log(`📄 [SessionManager] Updated agents.md at: ${agentsMdPath}`);
+  }
+}

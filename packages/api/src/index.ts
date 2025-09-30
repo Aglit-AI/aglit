@@ -31,6 +31,7 @@ export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
+export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
 export { AgentChatService } from './services/legacy/agent-chat-service';
 export { ChatService } from './services/legacy/chat-service';
