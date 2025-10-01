@@ -19,10 +19,12 @@ interface HomePageProps {
 function ExamplePhraseCarousel({
   phrases,
   agentId,
+  agentName,
   onPhraseClick
 }: {
   phrases?: string[];
   agentId: string;
+  agentName: string;
   onPhraseClick: (agentId: string, phrase: string) => void;
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -48,15 +50,17 @@ function ExamplePhraseCarousel({
 
   if (!phrases || phrases.length === 0) return null;
 
+  const prefixedPhrase = `Ask ${agentName}, ${phrases[currentIndex]}`;
+
   return (
     <div className="overflow-hidden w-full">
       <p
-        onClick={() => onPhraseClick(agentId, phrases[currentIndex])}
-        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 truncate w-full ${
+        onClick={() => onPhraseClick(agentId, prefixedPhrase)}
+        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 line-clamp-2 w-full ${
           isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
         }`}
       >
-        "{phrases[currentIndex]}"
+        "{prefixedPhrase}"
       </p>
     </div>
   );
@@ -520,7 +524,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
         <section className="px-6 flex-1 pb-3">
           <div className="relative -mx-6 sm:-mx-10 lg:-mx-16">
-            <div className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
+            <div className="flex gap-6 overflow-x-auto overflow-y-visible px-6 pb-12 pt-8 sm:px-10 lg:px-16 scrollbar-hide" style={{ willChange: 'scroll-position', transform: 'translateZ(0)' }}>
               {featuredAgents.length === 0 ? (
                 <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
                   <div className="space-y-2 max-w-md">
@@ -561,19 +565,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       />
                       {/* Radial glow effect around entire card */}
                       <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
-                        <div className="flex items-start gap-3">
+                        <div className="flex items-center gap-3">
                           {agent.picture ? (
                             <img
                               src={agent.picture}
                               alt={agent.name}
-                              className="w-11 h-11 rounded-lg object-cover shadow-sm"
+                              className="w-11 h-11 rounded-lg object-cover shadow-sm flex-shrink-0"
                             />
                           ) : (
                             <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-base font-semibold text-cyan-300 border border-cyan-400/30">
                               {initials}
                             </div>
                           )}
-                          <div className="flex flex-1 flex-col gap-0.5">
+                          <div className="flex flex-1 flex-col gap-0.5 min-w-0">
                             <h3 className="text-lg font-semibold text-white leading-tight">
                               {agent.name}
                             </h3>
@@ -581,6 +585,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                             <ExamplePhraseCarousel
                               phrases={agent.examplePhrases}
                               agentId={agent.id}
+                              agentName={agent.name}
                               onPhraseClick={handlePhraseClick}
                             />
                           </div>

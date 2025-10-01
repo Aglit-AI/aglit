@@ -55,42 +55,12 @@ export function SessionViewerDialog({
 
   if (session.messages) {
     session.messages.forEach(message => {
-      // Split assistant messages into multiple chunks for readability
-      if (message.role === 'assistant' && message.content) {
-        // Split by double newlines (paragraph breaks)
-        const paragraphs = message.content.split(/\n\n+/).filter(p => p.trim());
-
-        if (paragraphs.length > 1) {
-          // Create separate timeline items for each paragraph
-          paragraphs.forEach((paragraph, idx) => {
-            timelineItems.push({
-              type: 'message',
-              timestamp: new Date(message.timestamp),
-              data: {
-                ...message,
-                content: paragraph.trim(),
-                isChunk: true,
-                chunkIndex: idx,
-                totalChunks: paragraphs.length
-              }
-            });
-          });
-        } else {
-          // Single paragraph, don't split
-          timelineItems.push({
-            type: 'message',
-            timestamp: new Date(message.timestamp),
-            data: message
-          });
-        }
-      } else {
-        // Non-assistant messages or messages without content
-        timelineItems.push({
-          type: 'message',
-          timestamp: new Date(message.timestamp),
-          data: message
-        });
-      }
+      // Add messages without splitting - use truncation UI for long content
+      timelineItems.push({
+        type: 'message',
+        timestamp: new Date(message.timestamp),
+        data: message
+      });
     });
   }
 
@@ -105,16 +75,8 @@ export function SessionViewerDialog({
     });
   }
 
-  // Sort by timestamp, then by chunk index for split messages
-  timelineItems.sort((a, b) => {
-    const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
-    if (timeDiff !== 0) return timeDiff;
-
-    // If same timestamp, sort by chunk index
-    const aChunk = a.type === 'message' && a.data.isChunk ? a.data.chunkIndex : 0;
-    const bChunk = b.type === 'message' && b.data.isChunk ? b.data.chunkIndex : 0;
-    return aChunk - bChunk;
-  });
+  // Sort by timestamp
+  timelineItems.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
   console.log('[SessionViewerDialog] Timeline items:', timelineItems.length);
 
@@ -159,20 +121,8 @@ export function SessionViewerDialog({
           {timelineItems.length > 0 ? (
             <div className="space-y-4">
               {timelineItems.map((item, index) => {
-                const prevItem = index > 0 ? timelineItems[index - 1] : null;
-                const isConsecutiveChunk =
-                  prevItem &&
-                  item.type === 'message' &&
-                  prevItem.type === 'message' &&
-                  item.data.isChunk &&
-                  prevItem.data.isChunk &&
-                  item.data.role === 'assistant' &&
-                  prevItem.data.role === 'assistant' &&
-                  item.timestamp.getTime() === prevItem.timestamp.getTime();
-
                 if (item.type === 'message') {
                   const message = item.data;
-                  const showHeader = !isConsecutiveChunk;
                   const isExpanded = expandedMessages.has(index);
                   const isUserMessage = message.role === 'user';
                   const isAssistantMessage = message.role === 'assistant';
@@ -183,7 +133,7 @@ export function SessionViewerDialog({
                   return (
                     <div
                       key={`message-${index}`}
-                      className={`flex ${isUserMessage ? 'justify-end' : 'justify-start'} ${isConsecutiveChunk ? '-mt-2' : ''}`}
+                      className={`flex ${isUserMessage ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
                         className={`max-w-[80%] p-4 rounded-lg ${
@@ -194,25 +144,23 @@ export function SessionViewerDialog({
                             : 'bg-slate-800/30 border border-slate-700/30'
                         }`}
                       >
-                        {showHeader && (
-                          <div className="flex items-center gap-2 mb-2">
-                            <MessageCircle size={14} className={
-                              isUserMessage ? 'text-blue-400' :
-                              isAssistantMessage ? 'text-emerald-400' :
-                              'text-slate-400'
-                            } />
-                            <span className={`text-xs font-semibold uppercase ${
-                              isUserMessage ? 'text-blue-300' :
-                              isAssistantMessage ? 'text-emerald-300' :
-                              'text-slate-300'
-                            }`}>
-                              {message.role}
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              {formatTimestamp(message.timestamp)}
-                            </span>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-2 mb-2">
+                          <MessageCircle size={14} className={
+                            isUserMessage ? 'text-blue-400' :
+                            isAssistantMessage ? 'text-emerald-400' :
+                            'text-slate-400'
+                          } />
+                          <span className={`text-xs font-semibold uppercase ${
+                            isUserMessage ? 'text-blue-300' :
+                            isAssistantMessage ? 'text-emerald-300' :
+                            'text-slate-300'
+                          }`}>
+                            {message.role}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {formatTimestamp(message.timestamp)}
+                          </span>
+                        </div>
                         <div className={`text-sm text-slate-200 prose prose-invert prose-sm max-w-none ${
                           needsTruncation && !isExpanded ? 'line-clamp-3' : ''
                         }`}>
