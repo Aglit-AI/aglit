@@ -211,6 +211,18 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
     try {
       set({ isLoading: true });
 
+      // First check if user is authenticated before calling subscription API
+      try {
+        await api.call({
+          method: 'GET',
+          path: '/oauth/user',
+        });
+      } catch (authError: any) {
+        // Not authenticated, skip subscription check silently
+        console.log('ℹ️ [Subscription Sync] Skipping - user not authenticated');
+        return;
+      }
+
       // Call the subscription status API (backend handles token refresh automatically)
       const response = await api.call<SubscriptionStatusResponse>({
         method: 'GET',
@@ -235,6 +247,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         error?.message?.includes('Unauthorized');
 
       if (isAuthError) {
+        console.log('ℹ️ [Subscription Sync] Skipping - authentication required');
       } else {
         console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
       }

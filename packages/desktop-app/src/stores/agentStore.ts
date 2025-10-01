@@ -88,7 +88,8 @@ interface AgentState {
 }
 
 // Get default agent configuration by ID - fallback for offline mode
-const getDefaultAgentById = async (agentId: string = 'executive-assistant-default'): Promise<Agent | null> => {
+// Executive Assistant UUID: d0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f
+const getDefaultAgentById = async (agentId: string = 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f'): Promise<Agent | null> => {
   try {
     // Try to get from backend first
     const data = await api.call({ method: 'GET', path: `/agents/${agentId}` });
@@ -98,9 +99,9 @@ const getDefaultAgentById = async (agentId: string = 'executive-assistant-defaul
   }
 
   // Hardcoded fallback for offline mode - Executive Assistant only
-  if (agentId === 'executive-assistant-default') {
+  if (agentId === 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f') {
     return {
-      id: 'executive-assistant-default',
+      id: 'd0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f',
       name: 'Executive Assistant (Google)',
       description:
         'A professional assistant that helps manage your email, calendar, contacts, and documents with Google Workspace integration.',
@@ -176,7 +177,7 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     return unique;
   } catch (error) {
     console.warn('Backend not available, using default agent configuration:', error.message);
-    const defaultAgent = await getDefaultAgentById('executive-assistant-default');
+    const defaultAgent = await getDefaultAgentById('d0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f'); // Executive Assistant UUID
     return defaultAgent ? [defaultAgent] : [];
   }
 };

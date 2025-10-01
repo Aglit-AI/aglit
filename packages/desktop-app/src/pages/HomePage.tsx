@@ -49,10 +49,10 @@ function ExamplePhraseCarousel({
   if (!phrases || phrases.length === 0) return null;
 
   return (
-    <div className="overflow-hidden">
+    <div className="overflow-hidden w-full">
       <p
         onClick={() => onPhraseClick(agentId, phrases[currentIndex])}
-        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 truncate ${
+        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 truncate w-full ${
           isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
         }`}
       >
@@ -153,9 +153,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       agents.filter(agent => {
         if (!agent?.id) return false;
         // Exclude hidden agents and agent/tool builders (covered by hero CTAs)
+        // Agent Builder UUID: af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c
+        // Tool Builder UUID: e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a
         return !agent.id.startsWith('hidden-') &&
-               agent.id !== 'agent-builder' &&
-               agent.id !== 'tool-builder';
+               agent.id !== 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c' &&
+               agent.id !== 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a';
       }),
     [agents]
   );
@@ -308,7 +310,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const query = `I want to build an agent. Here's what it should do:\n\n${agentDescription}`;
       // Escape the query for shell: replace double quotes and escape single quotes
       const escapedQuery = query.replace(/'/g, "'\\''");
-      const command = `aglit -p ${provider} -a agent-builder -i '${escapedQuery}'`;
+      const agentBuilderId = 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c'; // Agent Builder UUID
+      const command = `aglit -p ${provider} -a ${agentBuilderId} -i '${escapedQuery}'`;
 
 
       // Launch terminal with aglit CLI command for agent-builder
@@ -319,7 +322,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         body: {
           executionMode: 'unrestricted',
           autoRunCommand: command,
-          agentId: 'agent-builder'
+          agentId: agentBuilderId
         }
       });
 
@@ -372,7 +375,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       // Build the command with the user's description and selected provider
       const query = `I want to build a tool. Here's what it should do:\n\n${toolDescription}`;
       const escapedQuery = query.replace(/'/g, "'\\''");
-      const command = `aglit -p ${provider} -a tool-builder -i '${escapedQuery}'`;
+      const toolBuilderId = 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a'; // Tool Builder UUID
+      const command = `aglit -p ${provider} -a ${toolBuilderId} -i '${escapedQuery}'`;
 
 
       // Launch terminal with aglit CLI command for tool-builder
@@ -383,7 +387,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         body: {
           executionMode: 'unrestricted',
           autoRunCommand: command,
-          agentId: 'tool-builder'
+          agentId: toolBuilderId
         }
       });
 

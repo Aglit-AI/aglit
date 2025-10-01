@@ -1,6 +1,9 @@
 import { SessionConversation } from '@aglit-ai/types';
-import { X, MessageCircle, Wrench } from 'lucide-react';
-import React from 'react';
+import { X, MessageCircle, Wrench, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
 
 interface SessionViewerDialogProps {
   isOpen: boolean;
@@ -13,14 +16,42 @@ export function SessionViewerDialog({
   onClose,
   session
 }: SessionViewerDialogProps) {
+  const [expandedMessages, setExpandedMessages] = useState<Set<number>>(new Set());
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll to bottom when messages update or dialog opens
+  useEffect(() => {
+    if (scrollContainerRef.current && isOpen && session) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
+  }, [session?.messages, session?.toolExecutions, isOpen]);
+
+  // Early return AFTER all hooks
   if (!isOpen || !session) return null;
 
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString();
   };
 
+  const toggleExpanded = (index: number) => {
+    setExpandedMessages(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
   // Combine messages and tool executions into a unified timeline
   const timelineItems: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
+
+  console.log('[SessionViewerDialog] Building timeline:', {
+    messageCount: session.messages?.length || 0,
+    toolExecutionCount: session.toolExecutions?.length || 0
+  });
 
   if (session.messages) {
     session.messages.forEach(message => {
@@ -64,6 +95,7 @@ export function SessionViewerDialog({
   }
 
   if (session.toolExecutions) {
+    console.log('[SessionViewerDialog] Adding tool executions:', session.toolExecutions);
     session.toolExecutions.forEach(execution => {
       timelineItems.push({
         type: 'tool',
@@ -83,6 +115,8 @@ export function SessionViewerDialog({
     const bChunk = b.type === 'message' && b.data.isChunk ? b.data.chunkIndex : 0;
     return aChunk - bChunk;
   });
+
+  console.log('[SessionViewerDialog] Timeline items:', timelineItems.length);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
@@ -121,7 +155,7 @@ export function SessionViewerDialog({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-6">
           {timelineItems.length > 0 ? (
             <div className="space-y-4">
               {timelineItems.map((item, index) => {
@@ -139,39 +173,71 @@ export function SessionViewerDialog({
                 if (item.type === 'message') {
                   const message = item.data;
                   const showHeader = !isConsecutiveChunk;
+                  const isExpanded = expandedMessages.has(index);
+                  const isUserMessage = message.role === 'user';
+                  const isAssistantMessage = message.role === 'assistant';
+
+                  // Check if assistant message needs truncation (rough estimate: > 200 chars or 3+ lines)
+                  const needsTruncation = isAssistantMessage && message.content.length > 200;
 
                   return (
                     <div
                       key={`message-${index}`}
-                      className={`p-4 rounded-lg ${
-                        message.role === 'user'
-                          ? 'bg-blue-500/10 border border-blue-500/20'
-                          : message.role === 'assistant'
-                          ? 'bg-emerald-500/10 border border-emerald-500/20'
-                          : 'bg-slate-800/30 border border-slate-700/30'
-                      } ${isConsecutiveChunk ? '-mt-2' : ''}`}
+                      className={`flex ${isUserMessage ? 'justify-end' : 'justify-start'} ${isConsecutiveChunk ? '-mt-2' : ''}`}
                     >
-                      {showHeader && (
-                        <div className="flex items-center gap-2 mb-2">
-                          <MessageCircle size={14} className={
-                            message.role === 'user' ? 'text-blue-400' :
-                            message.role === 'assistant' ? 'text-emerald-400' :
-                            'text-slate-400'
-                          } />
-                          <span className={`text-xs font-semibold uppercase ${
-                            message.role === 'user' ? 'text-blue-300' :
-                            message.role === 'assistant' ? 'text-emerald-300' :
-                            'text-slate-300'
-                          }`}>
-                            {message.role}
-                          </span>
-                          <span className="text-xs text-slate-500">
-                            {formatTimestamp(message.timestamp)}
-                          </span>
+                      <div
+                        className={`max-w-[80%] p-4 rounded-lg ${
+                          isUserMessage
+                            ? 'bg-blue-500/10 border border-blue-500/20'
+                            : isAssistantMessage
+                            ? 'bg-emerald-500/10 border border-emerald-500/20'
+                            : 'bg-slate-800/30 border border-slate-700/30'
+                        }`}
+                      >
+                        {showHeader && (
+                          <div className="flex items-center gap-2 mb-2">
+                            <MessageCircle size={14} className={
+                              isUserMessage ? 'text-blue-400' :
+                              isAssistantMessage ? 'text-emerald-400' :
+                              'text-slate-400'
+                            } />
+                            <span className={`text-xs font-semibold uppercase ${
+                              isUserMessage ? 'text-blue-300' :
+                              isAssistantMessage ? 'text-emerald-300' :
+                              'text-slate-300'
+                            }`}>
+                              {message.role}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              {formatTimestamp(message.timestamp)}
+                            </span>
+                          </div>
+                        )}
+                        <div className={`text-sm text-slate-200 prose prose-invert prose-sm max-w-none ${
+                          needsTruncation && !isExpanded ? 'line-clamp-3' : ''
+                        }`}>
+                          <ReactMarkdown remarkPlugins={[remarkBreaks, remarkGfm]}>
+                            {message.content}
+                          </ReactMarkdown>
                         </div>
-                      )}
-                      <div className="text-sm text-slate-200 whitespace-pre-wrap break-words">
-                        {message.content}
+                        {needsTruncation && (
+                          <button
+                            onClick={() => toggleExpanded(index)}
+                            className="flex items-center gap-1 mt-2 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp size={14} />
+                                Show less
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown size={14} />
+                                Show more
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

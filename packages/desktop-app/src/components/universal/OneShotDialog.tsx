@@ -23,6 +23,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
   const [showSessionViewer, setShowSessionViewer] = useState(false);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [streamingOutput, setStreamingOutput] = useState<string>('');
+  const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   // Toast notifications
   const { info } = useToast();
@@ -39,12 +40,28 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
     }
   }, [initialMessage]);
 
+  const handleCancel = () => {
+    if (abortController) {
+      console.log('🛑 [OneShotDialog] Cancelling one-shot execution');
+      abortController.abort();
+      setAbortController(null);
+      setLoading(false);
+      setShowSessionViewer(false);
+      setCurrentSession(null);
+      info('One-shot execution cancelled');
+    }
+  };
+
   const handleExecute = async () => {
     if (!query.trim()) return;
 
     try {
       setLoading(true);
       setStreamingOutput('');
+
+      // Create abort controller for cancellation
+      const controller = new AbortController();
+      setAbortController(controller);
 
       // Track one-shot launch event
       analyticsService.trackEvent('agent_one_shot_launched', {
@@ -56,8 +73,8 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
 
       console.log('🚀 [OneShotDialog] Starting one-shot execution');
 
-      // Create initial streaming session
-      const streamingSessionId = `streaming-${Date.now()}`;
+      // Create initial streaming session with UUID
+      const streamingSessionId = crypto.randomUUID();
       const agent = agents.find(a => a.id === agentId);
       const streamingSession: SessionConversation = {
         id: streamingSessionId,
@@ -91,7 +108,8 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         body: JSON.stringify({
           provider,
           query
-        })
+        }),
+        signal: controller.signal
       });
 
       if (!response.ok || !response.body) {
@@ -191,6 +209,12 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         console.warn('⚠️ [OneShotDialog] No completed session ID received, keeping streaming session');
       }
     } catch (error) {
+      // Handle abort separately - don't show error for user cancellation
+      if (error instanceof Error && error.name === 'AbortError') {
+        console.log('🛑 [OneShotDialog] Request aborted by user');
+        return;
+      }
+
       console.error('❌ [OneShotDialog] Failed to execute one-shot:', error);
       alert(`Error: ${error instanceof Error ? error.message : 'Unknown error occurred'}`);
       // Close the session viewer on error
@@ -198,6 +222,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
       setCurrentSession(null);
     } finally {
       setLoading(false);
+      setAbortController(null);
       setQuery(''); // Clear input after execution
     }
   };
@@ -323,11 +348,18 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
 
         {/* Loading indicator */}
         {loading && (
-          <div className="flex-1 flex items-center justify-center p-8">
+          <div className="flex-1 flex flex-col items-center justify-center p-8">
             <div className="text-center">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-400 mx-auto mb-4"></div>
               <p className="text-blue-300">Executing one-shot command...</p>
               <p className="text-blue-300/60 text-sm mt-2">This may take a moment</p>
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="mt-6 px-6 py-2 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 hover:border-red-500/50 transition-colors duration-200"
+              >
+                Cancel
+              </button>
             </div>
           </div>
         )}
