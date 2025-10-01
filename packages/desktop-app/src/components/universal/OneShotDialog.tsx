@@ -1,5 +1,6 @@
 import { Sparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import ReactDOM from 'react-dom';
 import api from '../../hooks/api';
 import analyticsService from '@/analytics';
 import { useToast } from '../../hooks/useToast';
@@ -16,6 +17,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
   const [query, setQuery] = useState('');
   const [response, setResponse] = useState('');
   const [loading, setLoading] = useState(false);
+  const responseContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Toast notifications
   const { info } = useToast();
@@ -78,18 +80,53 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
     }
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setQuery('');
     setResponse('');
     onClose();
-  };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleClose();
+      }
+    };
+
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', handleEscape);
+
+    return () => {
+      document.body.style.overflow = '';
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isOpen, handleClose]);
+
+  useEffect(() => {
+    if (!response) return;
+
+    const container = responseContainerRef.current;
+    if (!container) return;
+
+    // Ensure the newest output is visible without manual scrolling
+    requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+  }, [response]);
 
   if (!isOpen) return null;
 
-  return (
+  const dialogContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
-      onClick={handleClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          handleClose();
+        }
+      }}
     >
       <div
         className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
@@ -130,7 +167,10 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
 
             {/* Response area */}
             {response && (
-              <div className="bg-slate-800/50 border border-blue-400/20 rounded-lg p-4 max-h-96 overflow-y-auto">
+              <div
+                ref={responseContainerRef}
+                className="bg-slate-800/50 border border-blue-400/20 rounded-lg p-4 max-h-72 overflow-y-auto"
+              >
                 <p className="text-sm font-semibold text-blue-200 mb-2">Response:</p>
                 <pre className="text-sm text-blue-100/80 whitespace-pre-wrap font-mono">{response}</pre>
               </div>
@@ -168,4 +208,6 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
       </div>
     </div>
   );
+
+  return ReactDOM.createPortal(dialogContent, document.body);
 }

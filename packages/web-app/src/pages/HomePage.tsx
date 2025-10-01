@@ -33,7 +33,7 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
+    <div className="home-page relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-x-hidden overflow-y-auto">
       {/* Epic animated mesh background */}
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}
@@ -86,9 +86,9 @@ export function HomePage() {
         ))}
       </div>
 
-      <main id="home" className="relative z-10 flex-1 flex items-center justify-center px-6 py-4">
+      <main id="home" className="home-page__main relative z-10 flex-1 flex items-start justify-center px-6 py-10 md:py-16 lg:items-center lg:py-20">
         <div className="w-full max-w-7xl">
-          <div className="text-center space-y-6 animate-fade-in-up">
+          <div className="home-page__hero text-center space-y-5 md:space-y-6 animate-fade-in-up">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
               <img src="/logo.png" alt="Aglit AI" className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -99,7 +99,7 @@ export function HomePage() {
 
             {/* Massive Headline with 3D effect */}
             <div className="space-y-4 perspective-1000">
-              <h1 className="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-[1.1] tracking-tighter space-y-0">
+              <h1 className="home-page__headline text-5xl sm:text-6xl md:text-7xl lg:text-8xl xl:text-9xl font-black leading-[1.1] tracking-tighter space-y-0">
                 <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
@@ -116,12 +116,12 @@ export function HomePage() {
                 </span>
               </h1>
 
-              <p className="text-lg md:text-xl text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-2 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
+              <p className="home-page__tagline text-base sm:text-lg md:text-xl text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-2 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">Production-ready AI agents.</span>
               </p>
 
               {/* Epic CTA with explosion effect */}
-              <div className="pt-4 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
+              <div className="pt-3 sm:pt-4 animate-fade-in-up relative" style={{ animationDelay: '0.9s' }}>
                 {/* Explosion rings */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping" style={{ animationDuration: '3s' }}></div>
@@ -132,7 +132,7 @@ export function HomePage() {
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="group relative inline-flex items-center justify-center gap-4 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-10 py-5 text-lg font-black text-white shadow-[0_0_100px_rgba(59,130,246,0.8),0_0_50px_rgba(59,130,246,0.6),0_20px_60px_-15px_rgba(59,130,246,0.8)] hover:shadow-[0_0_160px_rgba(59,130,246,1),0_0_80px_rgba(56,189,248,1),0_30px_90px_-20px_rgba(59,130,246,1)] hover:scale-125 transition-all duration-700 shine-button overflow-hidden border-2 border-cyan-400/60 hover:border-cyan-300 hover:-translate-y-2"
+                  className="home-page__cta group relative inline-flex items-center justify-center gap-4 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-8 py-4 sm:px-9 sm:py-4 md:px-10 md:py-5 text-base sm:text-lg font-black text-white shadow-[0_0_100px_rgba(59,130,246,0.8),0_0_50px_rgba(59,130,246,0.6),0_20px_60px_-15px_rgba(59,130,246,0.8)] hover:shadow-[0_0_160px_rgba(59,130,246,1),0_0_80px_rgba(56,189,248,1),0_30px_90px_-20px_rgba(59,130,246,1)] hover:scale-110 md:hover:scale-125 transition-all duration-700 shine-button overflow-hidden border-2 border-cyan-400/60 hover:border-cyan-300 hover:-translate-y-2"
                 >
                   {/* Animated background layers */}
                   <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
@@ -189,7 +189,7 @@ export function HomePage() {
       {/* Footer */}
       <footer className="relative z-10 mt-auto border-t border-blue-400/10 py-6 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-6">
-          <div className="flex items-center justify-between">
+          <div className="home-page__footer flex flex-wrap items-center justify-between gap-4">
             <p className="text-sm text-blue-200/60 font-medium">
               © {new Date().getFullYear()} Aglit AI Inc. All rights reserved.
             </p>

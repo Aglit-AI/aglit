@@ -1,5 +1,5 @@
-import { BaseCommandHandler } from './base-handler';
 import { PathManager } from '@aglit-ai/types';
+import { BaseCommandHandler } from './base-handler';
 
 export class CodexCliHandler extends BaseCommandHandler {
   private getCodexCliPath(): string {
@@ -307,7 +307,7 @@ done`;
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
-      const args = ['exec', '--skip-git-repo-check', ...this.providerArgs];
+      const args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs];
 
       if (userCommand && userCommand.trim().length > 0) {
         args.push(userCommand);
