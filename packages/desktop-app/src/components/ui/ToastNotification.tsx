@@ -16,7 +16,7 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
     const timer = setTimeout(() => {
       setIsVisible(false);
       setTimeout(onClose, 300); // Allow fade out animation
-    }, toast.duration || 2000);
+    }, toast.duration || 8000);
 
     return () => clearTimeout(timer);
   }, [toast.duration, onClose]);

@@ -24,7 +24,11 @@ export function EnhanceModal({ isOpen, onClose, itemType, itemId, itemName }: En
     setIsSubmitting(true);
     try {
       // Determine which agent to use based on item type
-      const agentId = itemType === 'agent' ? 'agent-builder' : 'tool-builder';
+      // Agent Builder UUID: af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c
+      // Tool Builder UUID: e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a
+      const agentId = itemType === 'agent'
+        ? 'af7b3c4d-2e15-4a8f-9b1c-8d4e5f6a7b8c'
+        : 'e1b7c8d9-6059-7ec2-df50-2b8c9d0e1f2a';
 
       // Build the enhancement query
       const enhancementQuery = `Enhance the ${itemType} "${itemName}" (ID: ${itemId}): ${query}`;
