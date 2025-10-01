@@ -222,8 +222,26 @@ export abstract class BaseCommandHandler {
    */
   private generateClaudeMd(agentId: string, sessionId: string, sessionPath: string, systemPrompt?: string): string {
     const systemPromptSection = systemPrompt
-      ? `\n## Agent System Prompt\n\nUse this canonical prompt to prime the assistant so it relies on the configured MCP tools instead of local heuristics.\n\n\`\`\`text\n${systemPrompt}\n\`\`\`\n- Always prefer the agent's MCP tools for interacting with this workspace.\n- Fall back to direct responses only when tools are unavailable or fail.\n`
-      : `\n## Agent System Prompt\n\nThis agent exposes a \\`get_system_prompt\\` MCP tool. Invoke it at the start of a session to retrieve the latest instructions and remind the model to use the configured tools.\n`;
+      ? [
+          '',
+          '## Agent System Prompt',
+          '',
+          'Use this canonical prompt to prime the assistant so it relies on the configured MCP tools instead of local heuristics.',
+          '',
+          '```text',
+          systemPrompt,
+          '```',
+          "- Always prefer the agent's MCP tools for interacting with this workspace.",
+          '- Fall back to direct responses only when tools are unavailable or fail.',
+          ''
+        ].join('\n')
+      : [
+          '',
+          '## Agent System Prompt',
+          '',
+          "This agent exposes a `get_system_prompt` MCP tool. Invoke it at the start of a session to retrieve the latest instructions and remind the model to use the configured tools.",
+          ''
+        ].join('\n');
 
     return `# Session Analysis Guide
 
@@ -317,10 +335,28 @@ ${this.generateAgentSystemPromptSection(systemPrompt)}
 
   private generateAgentSystemPromptSection(systemPrompt?: string): string {
     if (systemPrompt) {
-      return `\n## System Prompt\n\nReference this canonical prompt when priming the assistant so it stays within the configured MCP tool surface.\n\n\`\`\`text\n${systemPrompt}\n\`\`\`\n- Lead with the system prompt before starting interactive work.\n- Encourage the model to call agent tools rather than improvising local actions.\n`;
+      return [
+        '',
+        '## System Prompt',
+        '',
+        'Reference this canonical prompt when priming the assistant so it stays within the configured MCP tool surface.',
+        '',
+        '```text',
+        systemPrompt,
+        '```',
+        '- Lead with the system prompt before starting interactive work.',
+        '- Encourage the model to call agent tools rather than improvising local actions.',
+        ''
+      ].join('\n');
     }
 
-    return `\n## System Prompt\n\nCall the agent's \\`get_system_prompt\\` MCP tool at the start of the session to retrieve the authoritative instructions and remind the model to favour the configured tools.\n`;
+    return [
+      '',
+      '## System Prompt',
+      '',
+      "Call the agent's `get_system_prompt` MCP tool at the start of the session to retrieve the authoritative instructions and remind the model to favour the configured tools.",
+      ''
+    ].join('\n');
   }
 
   /**

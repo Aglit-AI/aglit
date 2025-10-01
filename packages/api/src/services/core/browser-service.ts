@@ -5,10 +5,11 @@ import * as os from 'os';
 import * as http from 'http';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, container } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { SessionManager } from './session-manager';
+import { AgentManagementService } from '../agent/agent-management-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -147,6 +148,18 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+  }
+
+  private async resolveAgentName(agentId: string): Promise<string> {
+    try {
+      const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+      const agent = await agentManagementService.getAgent(agentId);
+      return agent?.name || agentId;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`⚠️ [BrowserService] Unable to resolve agent name for ${agentId}: ${message}`);
+      return agentId;
+    }
   }
 
   /**
@@ -367,10 +380,11 @@ export class BrowserService {
       this.sessions.set(sessionId, session);
 
       // Initialize session folder with claude.md and agents.md
+      const agentName = await this.resolveAgentName(agentId);
       await this.sessionManager.initializeSession({
         agentId,
         sessionId,
-        agentName: agentId, // We don't have agent name here, use ID
+        agentName,
         tools: ['browser']
       });
 

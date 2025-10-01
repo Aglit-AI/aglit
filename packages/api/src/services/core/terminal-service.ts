@@ -2,11 +2,12 @@ import { ChildProcess, exec } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, container } from 'tsyringe';
 import { promisify } from 'util';
 import { ContainerBackendManager, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
+import { AgentManagementService } from '../agent/agent-management-service';
 
 const execAsync = promisify(exec);
 
@@ -75,6 +76,18 @@ export class TerminalService {
     'ls', 'cat', 'grep', 'find', 'mkdir', 'cp', 'mv', 'echo', 'pwd',
     'head', 'tail', 'wc', 'sort', 'uniq', 'touch', 'file', 'du', 'df'
   ];
+
+  private async resolveAgentName(agentId: string): Promise<string> {
+    try {
+      const agentManagementService = container.resolve<AgentManagementService>('AgentManagementService');
+      const agent = await agentManagementService.getAgent(agentId);
+      return agent?.name || agentId;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`⚠️ [TerminalService] Unable to resolve agent name for ${agentId}: ${message}`);
+      return agentId;
+    }
+  }
 
   private getSessionStorageBase(agentId: string | undefined, sessionId: string): string {
     const resolvedAgentId = agentId || 'default';
@@ -432,11 +445,12 @@ export class TerminalService {
 
       // Initialize session folder with claude.md and agents.md (non-blocking)
       if (agentId) {
+        const agentName = await this.resolveAgentName(agentId);
         asyncOperations.push(
           this.sessionManager.initializeSession({
             agentId,
             sessionId,
-            agentName: agentId, // We don't have agent name here, use ID
+            agentName,
             tools: ['terminal']
           }).then(() => {}).catch(err => {
             console.warn(`⚠️ [TerminalService] Session folder initialization failed:`, err);
