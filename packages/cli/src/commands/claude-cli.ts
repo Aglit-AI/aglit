@@ -83,7 +83,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
         // Suppress one-shot mode banner - go straight to execution
-        await this.executeOneShot(command, this.oneShot, sessionPath);
+        await this.executeOneShot(command, this.oneShot, sessionPath, sessionId);
         return;
       } else {
         console.log('\n⚡ One-shot mode: Claude CLI configured but not started interactively');
@@ -116,10 +116,21 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
-    // Build args - include initial message if provided
+    // Build args - include session ID and initial message if provided
     const claudeArgs = [...this.providerArgs];
+
+    // Pass session ID to Claude CLI for conversation history
+    // Use --resume when continuing an existing session, --session-id when creating new
+    if (this.sessionId) {
+      claudeArgs.unshift('--resume', sessionId);
+    } else {
+      claudeArgs.unshift('--session-id', sessionId);
+    }
+
     if (this.initial) {
       claudeArgs.push(this.initial);
+      // Log the initial user message to conversation history
+      await this.logUserMessage(sessionPath, this.initial, agentId);
     }
 
     const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...claudeArgs], {
@@ -154,25 +165,28 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     if (this.initial) {
       // Execute with initial message
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(this.getClaudeCliPath(), this.initial, sessionPath);
+      await this.executeOneShot(this.getClaudeCliPath(), this.initial, sessionPath, sessionId);
     } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Claude CLI...');
-      await this.executeOneShot(this.getClaudeCliPath(), this.oneShot, sessionPath);
+      await this.executeOneShot(this.getClaudeCliPath(), this.oneShot, sessionPath, sessionId);
     } else if (this.autoStart && !this.oneShot) {
       // Start Claude CLI interactively
-      await this.startClaudeDirectly(sessionPath);
+      await this.startClaudeDirectly(sessionPath, sessionId);
     } else {
       console.log('\n💡 Claude CLI is available. To start manually, run: claude');
     }
   }
 
-  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string): Promise<void> {
+  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string, sessionId: string): Promise<void> {
     // Suppress all logging in one-shot mode for clean output
     if (this.dryRun) {
       console.log(`\n🔍 [Dry Run] Would execute: claude "${userCommand}"`);
       return;
     }
+
+    // Log the user command to conversation history BEFORE spawning process
+    await this.logUserMessage(sessionPath, userCommand);
 
     // Wrap spawn in Promise to wait for completion
     return new Promise<void>((resolve) => {
@@ -185,7 +199,9 @@ export class ClaudeCliHandler extends BaseCommandHandler {
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
-      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
+      // Use --resume when continuing an existing session, --session-id when creating new
+      const sessionFlag = this.sessionId ? '--resume' : '--session-id';
+      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, sessionFlag, sessionId, '--dangerously-skip-permissions', ...this.providerArgs, userCommand], {
         stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
         cwd: sessionPath,
         env
@@ -209,7 +225,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     });
   }
 
-  private async startClaudeDirectly(sessionPath: string): Promise<void> {
+  private async startClaudeDirectly(sessionPath: string, sessionId: string): Promise<void> {
     const claudeCommand = this.getClaudeCliPath();
     const baseCommand = claudeCommand;
     const command = this.appendAdditionalArgs(baseCommand);
@@ -229,7 +245,11 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs], {
+    // Pass session ID to Claude CLI
+    // Use --resume when continuing an existing session, --session-id when creating new
+    const sessionFlag = this.sessionId ? '--resume' : '--session-id';
+    const args = [sessionFlag, sessionId, ...this.providerArgs];
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...args], {
       stdio: 'inherit',
       cwd: sessionPath,
       env

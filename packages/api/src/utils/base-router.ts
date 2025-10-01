@@ -261,8 +261,23 @@ export class BaseRouter {
       }) => {
 
         try {
-          // Substitute parameters in path
+          // Parse query parameters from path
           let resolvedPath = request.path;
+          let queryParams: Record<string, any> = {};
+
+          if (resolvedPath.includes('?')) {
+            const [pathPart, queryString] = resolvedPath.split('?');
+            resolvedPath = pathPart;
+
+            // Parse query string
+            const queryPairs = queryString.split('&');
+            for (const pair of queryPairs) {
+              const [key, value] = pair.split('=');
+              queryParams[decodeURIComponent(key)] = decodeURIComponent(value);
+            }
+          }
+
+          // Substitute parameters in path
           if (request.params) {
             for (const [key, value] of Object.entries(request.params)) {
               resolvedPath = resolvedPath.replace(`:${key}`, value);
@@ -280,8 +295,8 @@ export class BaseRouter {
 
           const { route, params } = routeMatch;
 
-          // Create mock request/response with extracted parameters
-          const mockReq = BaseRouter.createStaticMockRequest({ ...request, params }, resolvedPath);
+          // Create mock request/response with extracted parameters and query params
+          const mockReq = BaseRouter.createStaticMockRequest({ ...request, params }, resolvedPath, queryParams);
           const mockRes = BaseRouter.createStaticMockResponse(event, route.streaming || false);
 
           // Execute handler
@@ -321,13 +336,13 @@ export class BaseRouter {
   /**
    * Static helper methods for global IPC handler
    */
-  static createStaticMockRequest(request: any, resolvedPath: string): Request {
+  static createStaticMockRequest(request: any, resolvedPath: string, queryParams: Record<string, any> = {}): Request {
     const params: Record<string, string> = request.params || {};
 
     return {
       params,
       body: request.body || {},
-      query: {},
+      query: queryParams,
       headers: {},
       method: request.method,
       path: resolvedPath,

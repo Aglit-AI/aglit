@@ -292,13 +292,7 @@ export function ChatInput({
 
       <div className="flex items-center justify-between mt-4 px-2">
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded-xl border border-neutral-300 dark:border-neutral-600 p-2 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700"
-            title="Attach Files"
-          >
-            <Paperclip size={16} />
-          </button>
+          {/* Attachment button hidden per user request */}
 
           {/* Agent Selector - only show if agents exist */}
           {agents.length > 0 && (
@@ -348,16 +342,6 @@ export function ChatInput({
               )}
             </div>
           )}
-
-          {/* Create Agent Button */}
-          <button
-            onClick={() => onNavigateToAgents?.()}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[13px] font-medium transition accent-pill"
-            title="Create new agency"
-          >
-            <Plus size={14} className="accent-plus-icon" />
-            New Agency
-          </button>
 
           {/* Delegate UI removed: delegation occurs through model/tool calls only */}
         </div>

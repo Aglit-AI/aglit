@@ -414,7 +414,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 <button
                   type="button"
                   onClick={() => setShowBuildAgentDialog(true)}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500 border-2 border-cyan-400/60 hover:border-cyan-300"
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide">Build an Agent</span>
@@ -423,7 +423,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 <button
                   type="button"
                   onClick={() => setShowBuildToolDialog(true)}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(100,116,139,0.4)] hover:shadow-[0_0_80px_rgba(100,116,139,0.8)] hover:scale-110 transition-all duration-500 border-2 border-slate-400/40 hover:border-slate-300"
+                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(100,116,139,0.4)] hover:shadow-[0_0_80px_rgba(100,116,139,0.8)] hover:scale-110 transition-all duration-500"
                 >
                   <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide">Build a Tool</span>
@@ -451,7 +451,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     <button
                       type="button"
                       onClick={onNavigateToAgents}
-                      className="inline-flex items-center gap-2 rounded-md border border-blue-400/40 bg-blue-600/20 px-4 py-2 text-sm font-medium text-blue-100 shadow-sm transition hover:border-blue-400/60 hover:bg-blue-600/30"
+                      className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-4 py-2 text-sm font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
                     >
                       Build your first agent
                       <span aria-hidden>→</span>
@@ -528,7 +528,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                           <button
                             type="button"
                             onClick={() => handleLaunchAgent(agent.id)}
-                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300 border border-cyan-400/40"
+                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
                           >
                             <Sparkles size={14} />
                             <span>Interactive</span>
@@ -556,7 +556,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                               setOneShotAgentId(agent.id);
                               setShowOneShotDialog(true);
                             }}
-                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300 border border-slate-400/40"
+                            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(100,116,139,0.2)] hover:shadow-[0_0_30px_rgba(100,116,139,0.5)] hover:scale-105 transition-all duration-300"
                           >
                             <Sparkles size={14} />
                             <span>One-shot</span>
@@ -610,7 +610,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           <button
             type="button"
             onClick={() => setShowBuildAgentDialog(false)}
-            className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+            className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
           >
             Cancel
           </button>
@@ -618,7 +618,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             type="button"
             onClick={handleBuildAgent}
             disabled={!agentDescription.trim()}
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
             <span>Build Agent</span>
@@ -663,7 +663,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           <button
             type="button"
             onClick={() => setShowBuildToolDialog(false)}
-            className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+            className="px-6 py-3 rounded-lg text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
           >
             Cancel
           </button>
@@ -671,7 +671,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             type="button"
             onClick={handleBuildTool}
             disabled={!toolDescription.trim()}
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
             <span>Build Tool</span>

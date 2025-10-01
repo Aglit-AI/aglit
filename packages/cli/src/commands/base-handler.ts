@@ -2,6 +2,7 @@ import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { randomUUID } from 'crypto';
 
 export interface InstallationInfo {
   appInstallationPath: string;
@@ -141,12 +142,13 @@ export abstract class BaseCommandHandler {
 
   /**
    * Generate a unique session ID for CLI execution, or return the provided session ID
+   * Uses UUID v4 format for compatibility with Claude CLI and Codex CLI
    */
   protected generateSessionId(): string {
     if (this.sessionId) {
       return this.sessionId;
     }
-    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return randomUUID();
   }
 
   /**
@@ -297,6 +299,70 @@ When working with this agent session:
 2. Review tool outputs in \`browser/\` and \`terminal/\` folders
 3. All relative paths in tool outputs are relative to this session folder
 `;
+  }
+
+  /**
+   * Log a conversation message to conversation.jsonl in the session directory
+   * This enables reconstruction of conversation history from filesystem
+   */
+  protected async logConversationMessage(
+    sessionPath: string,
+    role: 'user' | 'assistant' | 'system',
+    content: string,
+    metadata?: {
+      toolUse?: string;
+      agentId?: string;
+    }
+  ): Promise<void> {
+    if (!sessionPath || !content) {
+      return; // Skip empty messages
+    }
+
+    try {
+      const logPath = path.join(sessionPath, 'conversation.jsonl');
+      const entry = {
+        role,
+        content,
+        timestamp: new Date().toISOString(),
+        metadata: metadata || {}
+      };
+
+      // Append to conversation log (one JSON object per line)
+      fs.appendFileSync(logPath, JSON.stringify(entry) + '\n', 'utf-8');
+
+      if (this.verbose && this.debug) {
+        console.log(`📝 [Conversation Log] Logged ${role} message (${content.length} chars)`);
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  Failed to log conversation message: ${error}`);
+      }
+    }
+  }
+
+  /**
+   * Log a user message to the conversation log
+   * Convenience wrapper for logConversationMessage with role='user'
+   */
+  protected async logUserMessage(
+    sessionPath: string,
+    content: string,
+    agentId?: string
+  ): Promise<void> {
+    await this.logConversationMessage(sessionPath, 'user', content, { agentId });
+  }
+
+  /**
+   * Log an assistant message to the conversation log
+   * Convenience wrapper for logConversationMessage with role='assistant'
+   */
+  protected async logAssistantMessage(
+    sessionPath: string,
+    content: string,
+    toolUse?: string,
+    agentId?: string
+  ): Promise<void> {
+    await this.logConversationMessage(sessionPath, 'assistant', content, { toolUse, agentId });
   }
 
   /**

@@ -45,6 +45,7 @@ import {
   createModelRouter,
   createProxyRouter,
   createRemoteAccessRouter,
+  createSessionHistoryRouter,
   createSetupRouter,
   // Middleware
   createSubdomainResolver,
@@ -67,6 +68,7 @@ import {
   PathManager,
   ProxyService,
   RemoteAccessService,
+  SessionHistoryService,
   SessionManager,
   setupCSRFMiddleware,
   StorageManager,
@@ -318,6 +320,11 @@ async function initializeServices() {
       const sessionManager = container.resolve(SessionManager);
       container.registerInstance('SessionManager', sessionManager);
       console.log('✅ SessionManager initialized and registered');
+
+      // Initialize and register SessionHistoryService (depends on StorageManager)
+      const sessionHistoryService = container.resolve(SessionHistoryService);
+      container.registerInstance('SessionHistoryService', sessionHistoryService);
+      console.log('✅ SessionHistoryService initialized and registered');
 
       // Initialize and register BrowserProfileService (needed by BrowserService)
       const browserProfileService = container.resolve(BrowserProfileService);
@@ -795,6 +802,13 @@ Disallow: /
         terminalService
       });
 
+      // Create and mount the session history router
+      console.log('🔧 Creating session history router...');
+      const sessionHistoryRouter = createSessionHistoryRouter({
+        sessionHistoryService
+      });
+      console.log('✅ Session history router created');
+
       // Create and mount the VM routers
       const vmRouter = createVMRouter({
         vmService,
@@ -1153,6 +1167,7 @@ Disallow: /
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/session-history', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

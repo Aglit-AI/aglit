@@ -97,3 +97,6 @@ export {
   GetUserResponse,
   DeleteUserResponse
 } from './user-types';
+
+// Session-based chat history types
+export * from './session-chat-types';

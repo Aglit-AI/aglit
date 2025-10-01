@@ -1,0 +1,455 @@
+import { injectable, inject } from 'tsyringe';
+import { FileStorageManager } from './core/file-storage-manager';
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  SessionConversation,
+  SessionMessage,
+  ToolExecutionRecord,
+  ConversationSummary,
+  SessionMetadata,
+  ConversationLogEntry,
+  SessionHistoryQuery,
+  SessionHistoryResponse
+} from '@aglit-ai/types';
+
+/**
+ * Service for scanning filesystem session directories and reconstructing
+ * conversation history from tool execution logs and conversation.jsonl files.
+ */
+@injectable()
+export class SessionHistoryService {
+  private lastScanTime: Date | null = null;
+  private conversationCache: Map<string, SessionConversation> = new Map();
+
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager
+  ) {
+    console.log('📚 [SessionHistoryService] Initialized for session history management');
+  }
+
+  /**
+   * Get recent conversations across all agents
+   */
+  async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
+    const {
+      agentId,
+      limit = 20,
+      sortBy = 'lastActivity',
+      sortOrder = 'desc',
+      includeMessages = false,
+      includeToolExecutions = false
+    } = query;
+
+    console.log(`🔍 [SessionHistoryService] Scanning for recent conversations (limit: ${limit}${agentId ? `, agent: ${agentId}` : ''})`);
+
+    // Scan all sessions
+    const sessions = await this.scanAllSessions(agentId);
+
+    // Convert to conversations
+    const conversations: SessionConversation[] = [];
+    for (const session of sessions) {
+      try {
+        const conversation = await this.reconstructConversation(session, {
+          includeMessages,
+          includeToolExecutions
+        });
+        if (conversation) {
+          conversations.push(conversation);
+        }
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${session.sessionId}:`, error);
+      }
+    }
+
+    // Sort conversations
+    conversations.sort((a, b) => {
+      const aValue = sortBy === 'startTime' ? a.startTime : a.lastActivity;
+      const bValue = sortBy === 'startTime' ? b.startTime : b.lastActivity;
+      const comparison = aValue.getTime() - bValue.getTime();
+      return sortOrder === 'asc' ? comparison : -comparison;
+    });
+
+    // Limit results
+    const limitedConversations = conversations.slice(0, limit);
+
+    this.lastScanTime = new Date();
+
+    console.log(`✅ [SessionHistoryService] Found ${limitedConversations.length} conversations (total scanned: ${sessions.length})`);
+
+    return {
+      conversations: limitedConversations,
+      totalCount: conversations.length,
+      scannedPaths: sessions.map(s => s.sessionPath),
+      lastScanTime: this.lastScanTime
+    };
+  }
+
+  /**
+   * Get a specific conversation by session ID
+   */
+  async getConversationById(sessionId: string, agentId: string): Promise<SessionConversation | null> {
+    const cacheKey = `${agentId}:${sessionId}`;
+
+    // Check cache first
+    if (this.conversationCache.has(cacheKey)) {
+      return this.conversationCache.get(cacheKey)!;
+    }
+
+    // Build session path
+    const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+
+    if (!fs.existsSync(sessionPath)) {
+      console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
+      return null;
+    }
+
+    const metadata = await this.parseSessionMetadata(sessionPath, agentId, sessionId);
+    const conversation = await this.reconstructConversation(metadata, {
+      includeMessages: true,
+      includeToolExecutions: true
+    });
+
+    if (conversation) {
+      this.conversationCache.set(cacheKey, conversation);
+    }
+
+    return conversation;
+  }
+
+  /**
+   * Scan all session directories in ~/.aglit-ai/agents/
+   */
+  private async scanAllSessions(agentId?: string): Promise<SessionMetadata[]> {
+    const agentsPath = this.storageManager.getFullFilePath(['agents']);
+    const sessions: SessionMetadata[] = [];
+
+    if (!fs.existsSync(agentsPath)) {
+      console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+      return sessions;
+    }
+
+    const agents = agentId
+      ? [agentId]
+      : fs.readdirSync(agentsPath).filter(name => {
+          const agentPath = path.join(agentsPath, name);
+          return fs.statSync(agentPath).isDirectory();
+        });
+
+    for (const currentAgentId of agents) {
+      const sessionsPath = this.storageManager.getFullFilePath(['agents', currentAgentId, 'sessions']);
+
+      if (!fs.existsSync(sessionsPath)) {
+        continue;
+      }
+
+      const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
+        const sessionPath = path.join(sessionsPath, name);
+        return fs.statSync(sessionPath).isDirectory();
+      });
+
+      for (const sessionDir of sessionDirs) {
+        const sessionPath = path.join(sessionsPath, sessionDir);
+        try {
+          const metadata = await this.parseSessionMetadata(sessionPath, currentAgentId, sessionDir);
+          sessions.push(metadata);
+        } catch (error) {
+          console.warn(`⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`, error);
+        }
+      }
+    }
+
+    return sessions;
+  }
+
+  /**
+   * Parse metadata from a session directory
+   */
+  private async parseSessionMetadata(
+    sessionPath: string,
+    agentId: string,
+    sessionId: string
+  ): Promise<SessionMetadata> {
+    const stat = fs.statSync(sessionPath);
+    const hasBrowserData = fs.existsSync(path.join(sessionPath, 'browser'));
+    const hasTerminalData = fs.existsSync(path.join(sessionPath, 'terminal'));
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    const hasToolUseData = fs.existsSync(toolUsePath);
+    const hasConversationLog = fs.existsSync(path.join(sessionPath, 'conversation.jsonl'));
+
+    return {
+      sessionId,
+      agentId,
+      sessionPath,
+      createdAt: stat.birthtime,
+      hasBrowserData,
+      hasTerminalData,
+      hasToolUseData,
+      hasConversationLog
+    };
+  }
+
+  /**
+   * Reconstruct a conversation from session metadata
+   */
+  private async reconstructConversation(
+    metadata: SessionMetadata,
+    options: { includeMessages: boolean; includeToolExecutions: boolean }
+  ): Promise<SessionConversation | null> {
+    const { sessionId, agentId, sessionPath, createdAt } = metadata;
+
+    // Always load messages for title generation, even if not requested
+    const allMessages = await this.loadConversationMessages(sessionPath, []);
+
+    // Load tool executions
+    const toolExecutions = options.includeToolExecutions
+      ? await this.loadToolExecutions(sessionPath)
+      : [];
+
+    // Use messages based on options
+    const messages = options.includeMessages ? allMessages : [];
+
+    // Determine last activity
+    let lastActivity = createdAt;
+    if (toolExecutions.length > 0) {
+      const latestToolExecution = toolExecutions[toolExecutions.length - 1];
+      lastActivity = latestToolExecution.timestamp;
+    }
+    if (allMessages.length > 0) {
+      const latestMessage = allMessages[allMessages.length - 1];
+      if (latestMessage.timestamp > lastActivity) {
+        lastActivity = latestMessage.timestamp;
+      }
+    }
+
+    // Generate title using all messages
+    const title = this.generateTitle(allMessages, toolExecutions, sessionId);
+
+    // Load agent name
+    const agentName = await this.loadAgentName(sessionPath, agentId);
+
+    // Build metadata
+    const conversationMetadata = {
+      totalToolCalls: toolExecutions.length,
+      hasError: toolExecutions.some(t => t.isError)
+    };
+
+    return {
+      id: sessionId,
+      agentId,
+      agentName,
+      sessionPath,
+      startTime: createdAt,
+      lastActivity,
+      title,
+      messages,
+      toolExecutions,
+      metadata: conversationMetadata
+    };
+  }
+
+  /**
+   * Load tool execution records from tool-use directory
+   */
+  private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+
+    if (!fs.existsSync(toolUsePath)) {
+      return [];
+    }
+
+    const files = fs.readdirSync(toolUsePath)
+      .filter(f => f.endsWith('.json'))
+      .sort(); // Sort chronologically by filename
+
+    const executions: ToolExecutionRecord[] = [];
+
+    for (const file of files) {
+      try {
+        const filePath = path.join(toolUsePath, file);
+        const content = fs.readFileSync(filePath, 'utf-8');
+        const data = JSON.parse(content);
+
+        // Extract timestamp from filename (format: 2025-09-30T21-34-12-678Z_4ff8e499.json)
+        const timestampMatch = file.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)/);
+        const timestamp = timestampMatch
+          ? new Date(timestampMatch[1].replace(/-(\d{2})-(\d{3})Z/, ':$1.$2Z'))
+          : new Date();
+
+        executions.push({
+          id: file.replace('.json', ''),
+          toolName: data.request?.toolName || 'unknown',
+          arguments: data.request?.arguments || {},
+          result: data.response?.content || data.response,
+          isError: data.response?.isError || false,
+          timestamp,
+          filePath
+        });
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`, error);
+      }
+    }
+
+    return executions;
+  }
+
+  /**
+   * Load conversation messages from conversation.jsonl
+   */
+  private async loadConversationMessages(
+    sessionPath: string,
+    toolExecutions: ToolExecutionRecord[]
+  ): Promise<SessionMessage[]> {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const messages: SessionMessage[] = [];
+
+    if (fs.existsSync(conversationLogPath)) {
+      // Parse conversation.jsonl if it exists
+      const content = fs.readFileSync(conversationLogPath, 'utf-8');
+      const lines = content.trim().split('\n').filter(line => line.trim());
+
+      for (const line of lines) {
+        try {
+          const entry: ConversationLogEntry = JSON.parse(line);
+          messages.push({
+            role: entry.role,
+            content: entry.content,
+            timestamp: new Date(entry.timestamp),
+            toolUseId: entry.metadata?.toolUse
+          });
+        } catch (error) {
+          console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
+        }
+      }
+    } else if (toolExecutions.length > 0) {
+      // Fallback: Reconstruct messages from tool executions
+      for (const execution of toolExecutions) {
+        // Add a system message for each tool execution
+        messages.push({
+          role: 'system',
+          content: `Tool: ${execution.toolName}`,
+          timestamp: execution.timestamp,
+          toolUseId: execution.id,
+          hidden: true
+        });
+      }
+    }
+
+    return messages;
+  }
+
+  /**
+   * Generate a title for the conversation
+   */
+  private generateTitle(
+    messages: SessionMessage[],
+    toolExecutions: ToolExecutionRecord[],
+    sessionId: string
+  ): string {
+    // Try to get title from first user message
+    const firstUserMessage = messages.find(m => m.role === 'user');
+    if (firstUserMessage) {
+      const words = firstUserMessage.content.split(' ').slice(0, 6);
+      return words.join(' ') + (firstUserMessage.content.split(' ').length > 6 ? '...' : '');
+    }
+
+    // Fallback: Use first tool execution
+    if (toolExecutions.length > 0) {
+      return `${toolExecutions[0].toolName} session`;
+    }
+
+    // Final fallback: Use session ID
+    return `Session ${sessionId.split('-').pop()}`;
+  }
+
+  /**
+   * Load agent name from agents.md file
+   */
+  private async loadAgentName(sessionPath: string, agentId: string): Promise<string> {
+    const agentsMdPath = path.join(sessionPath, 'agents.md');
+
+    if (fs.existsSync(agentsMdPath)) {
+      try {
+        const content = fs.readFileSync(agentsMdPath, 'utf-8');
+        const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
+        if (nameMatch) {
+          return nameMatch[1];
+        }
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to read agents.md:`, error);
+      }
+    }
+
+    // Fallback to agent ID with title case
+    return agentId
+      .split('-')
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+  }
+
+  /**
+   * Clear conversation cache
+   */
+  clearCache(): void {
+    this.conversationCache.clear();
+    console.log('🧹 [SessionHistoryService] Cache cleared');
+  }
+
+  /**
+   * Refresh a specific session conversation
+   */
+  async refreshSession(agentId: string, sessionId: string): Promise<void> {
+    const cacheKey = `${agentId}:${sessionId}`;
+    this.conversationCache.delete(cacheKey);
+    console.log(`🔄 [SessionHistoryService] Refreshed session: ${cacheKey}`);
+  }
+
+  /**
+   * Delete all agent session data from filesystem
+   */
+  async deleteAllSessions(): Promise<number> {
+    const agentsPath = this.storageManager.getFullFilePath(['agents']);
+    let deletedCount = 0;
+
+    if (!fs.existsSync(agentsPath)) {
+      console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+      return 0;
+    }
+
+    const agents = fs.readdirSync(agentsPath).filter(name => {
+      const agentPath = path.join(agentsPath, name);
+      return fs.statSync(agentPath).isDirectory();
+    });
+
+    for (const agentId of agents) {
+      const sessionsPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions']);
+
+      if (!fs.existsSync(sessionsPath)) {
+        continue;
+      }
+
+      const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
+        const sessionPath = path.join(sessionsPath, name);
+        return fs.statSync(sessionPath).isDirectory();
+      });
+
+      for (const sessionDir of sessionDirs) {
+        const sessionPath = path.join(sessionsPath, sessionDir);
+        try {
+          // Delete the session directory recursively
+          fs.rmSync(sessionPath, { recursive: true, force: true });
+          deletedCount++;
+          console.log(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
+        } catch (error) {
+          console.error(`❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`, error);
+        }
+      }
+    }
+
+    // Clear cache after deletion
+    this.clearCache();
+
+    console.log(`🗑️  [SessionHistoryService] Deleted ${deletedCount} session(s)`);
+    return deletedCount;
+  }
+}

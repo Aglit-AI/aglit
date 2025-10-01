@@ -1,0 +1,117 @@
+/**
+ * Session-based chat types for reconstructing conversation history
+ * from filesystem session data.
+ *
+ * These types are used to build the recent conversations UI by scanning
+ * ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/ directories.
+ */
+
+/**
+ * Represents a complete conversation session reconstructed from filesystem data
+ */
+export interface SessionConversation {
+  id: string;                          // session-id (e.g., "session-1759295727504-a9963ewue")
+  agentId: string;                     // Agent this session belongs to
+  agentName: string;                   // Display name of the agent
+  sessionPath: string;                 // Full path to session directory
+  startTime: Date;                     // When the session was created
+  lastActivity: Date;                  // Last tool execution or message timestamp
+  title: string;                       // Generated from first message or tool use
+  messages: SessionMessage[];          // Chronological conversation messages
+  toolExecutions: ToolExecutionRecord[]; // Tool execution history
+  metadata?: {                         // Optional session metadata
+    project?: string;                  // Working directory/project path
+    totalToolCalls?: number;           // Total number of tool executions
+    hasError?: boolean;                // Whether any tool execution failed
+  };
+}
+
+/**
+ * Individual message in a session conversation
+ */
+export interface SessionMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: Date;
+  toolUseId?: string;                  // Links to specific tool execution
+  hidden?: boolean;                    // Whether message should be hidden by default
+}
+
+/**
+ * Tool execution record from session tool-use logs
+ */
+export interface ToolExecutionRecord {
+  id: string;                          // Unique ID (derived from filename)
+  toolName: string;                    // Name of the tool executed
+  arguments: Record<string, any>;      // Tool input arguments
+  result: any;                         // Tool execution result
+  isError: boolean;                    // Whether execution resulted in error
+  timestamp: Date;                     // When tool was executed
+  filePath: string;                    // Path to the JSON file
+  duration?: number;                   // Execution time in milliseconds (if available)
+}
+
+/**
+ * Summary information for recent conversations list
+ */
+export interface ConversationSummary {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  lastActivity: Date;
+  messageCount: number;
+  toolExecutionCount: number;
+  hasErrors: boolean;
+  preview?: string;                    // First user message preview
+}
+
+/**
+ * Metadata extracted from session directory structure
+ */
+export interface SessionMetadata {
+  sessionId: string;
+  agentId: string;
+  sessionPath: string;
+  createdAt: Date;
+  hasBrowserData: boolean;
+  hasTerminalData: boolean;
+  hasToolUseData: boolean;
+  hasConversationLog: boolean;         // Whether conversation.jsonl exists
+}
+
+/**
+ * Entry in the conversation.jsonl log file
+ */
+export interface ConversationLogEntry {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: string;                   // ISO 8601 timestamp
+  metadata?: {
+    toolUse?: string;                  // Tool name if this message triggered tool use
+    sessionId?: string;
+    agentId?: string;
+  };
+}
+
+/**
+ * Options for querying session history
+ */
+export interface SessionHistoryQuery {
+  agentId?: string;                    // Filter by specific agent
+  limit?: number;                      // Max number of conversations to return
+  sortBy?: 'startTime' | 'lastActivity' | 'title';
+  sortOrder?: 'asc' | 'desc';
+  includeMessages?: boolean;           // Whether to include full message history
+  includeToolExecutions?: boolean;     // Whether to include tool execution details
+}
+
+/**
+ * Response from session history API
+ */
+export interface SessionHistoryResponse {
+  conversations: SessionConversation[] | ConversationSummary[];
+  totalCount: number;
+  scannedPaths: string[];              // Session directories scanned
+  lastScanTime: Date;
+}
