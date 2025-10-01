@@ -17,7 +17,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Generate a new MCP tool from a script. Supports JavaScript execution. Only run this command after you have tested both either by executing the script';
+    return 'Create a new custom tool from JavaScript code or browser automation workflows. Perfect for building DoorDash tools, API integrations, web scraping, or any custom functionality. Supports JavaScript execution in a secure sandbox. For best results, test your code first before creating the tool.';
   }
 
   get shortDescription(): string {

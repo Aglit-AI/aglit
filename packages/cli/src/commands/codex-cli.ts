@@ -202,7 +202,7 @@ done`;
 
     if (this.initial) {
       // Suppress banner in one-shot with initial mode
-      await this.executeOneShot(command, this.initial, sessionPath);
+      await this.executeOneShot(command, this.initial, sessionPath, sessionId);
       return;
     }
 
@@ -215,7 +215,7 @@ done`;
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
         // Suppress one-shot mode banner - go straight to execution
-        await this.executeOneShot(command, this.oneShot, sessionPath);
+        await this.executeOneShot(command, this.oneShot, sessionPath, sessionId);
         return;
       } else {
         console.log('\n⚡ One-shot mode: Codex CLI configured but not started interactively');
@@ -245,7 +245,12 @@ done`;
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
-    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...this.providerArgs], {
+    // Use 'codex resume <session-id>' when resuming, otherwise use regular 'codex'
+    const codexArgs = this.sessionId
+      ? ['resume', sessionId, ...this.providerArgs]
+      : [...this.providerArgs];
+
+    const codexProcess = spawn(nodeExecutable, [codexCliPath, ...codexArgs], {
       stdio: 'inherit',
       cwd: sessionPath,
       env
@@ -276,11 +281,11 @@ done`;
     if (this.initial) {
       // Execute with initial message
       console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(this.getCodexCliPath(), this.initial, sessionPath);
+      await this.executeOneShot(this.getCodexCliPath(), this.initial, sessionPath, sessionId);
     } else if (typeof this.oneShot === 'string') {
       // Execute one-shot command directly
       console.log('\n⚡ One-shot mode: Executing command with Codex CLI...');
-      await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath);
+      await this.executeOneShot(this.getCodexCliPath(), this.oneShot, sessionPath, sessionId);
     } else if (this.autoStart && !this.oneShot) {
       // Start Codex CLI interactively
       await this.startCodexDirectly(sessionPath);
@@ -289,7 +294,7 @@ done`;
     }
   }
 
-  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath?: string): Promise<void> {
+  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string, sessionId: string): Promise<void> {
     // Suppress all logging in one-shot mode for clean output
     if (this.dryRun) {
       console.log(`\n🔍 [Dry Run] Would execute: codex "${userCommand}"`);
@@ -308,11 +313,11 @@ done`;
         AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
       };
 
-      const args = ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs];
-
-      if (userCommand && userCommand.trim().length > 0) {
-        args.push(userCommand);
-      }
+      // Use 'codex exec resume <session-id> <prompt>' when resuming, 'codex exec <prompt>' when creating new
+      // Global flags like --skip-git-repo-check must come before the subcommand
+      const args = this.sessionId
+        ? ['exec', '--skip-git-repo-check', '-C', workingDirectory, 'resume', sessionId, userCommand]
+        : ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...this.providerArgs, userCommand];
 
       const codexProcess = spawn(nodeExecutable, [codexCliPath, ...args], {
         stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming

@@ -15,7 +15,6 @@ import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
-import { ChatPage } from './pages/ChatPage';
 import { HomePage } from './pages/HomePage';
 import { ToolsPage } from './pages/tools/ToolsPage';
 import { VMPage } from './pages/vm/VMPage';
@@ -314,18 +313,6 @@ export default function App() {
                   {currentView === 'virtual-machine' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <VMPage />
-                    </div>
-                  )}
-                  {currentView === 'chat' && currentChat && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <ChatPage
-                        chat={currentChat}
-                        onBack={() => setActiveChat(null, 'home')}
-                        provider="ollama"
-                        onProviderChange={provider => {
-                          console.log('Changing provider to:', provider);
-                        }}
-                      />
                     </div>
                   )}
                 </div>

@@ -324,10 +324,10 @@ export function ChatMessage({
   // Assistant message (left, existing styling with conditional error styling)
   return (
     <div
-      className={`${isOAuthError ? 'text-red-800 dark:text-red-200' : 'text-warm-900 dark:text-dark-bg-800'} ${className}`}
+      className={`${isOAuthError ? 'text-red-800 dark:text-red-200' : 'text-neutral-900 dark:text-white'} ${className}`}
     >
       <div
-        className={`text-xs uppercase tracking-wide opacity-60 mb-1 ${isOAuthError ? 'text-red-600 dark:text-red-400' : ''}`}
+        className={`text-xs uppercase tracking-wide opacity-60 mb-1 ${isOAuthError ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-400'}`}
       >
         {isOAuthError ? 'authentication required' : 'assistant'}
       </div>

@@ -27,6 +27,9 @@ import { useMessageStore } from '../../stores/messageStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { Dialog, ConfirmDialog } from './Dialog';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
+import { RecentConversationsPanel } from './RecentConversationsPanel';
+import { SessionViewerDialog } from './SessionViewerDialog';
+import { SessionConversation } from '@aglit-ai/types';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -80,6 +83,8 @@ export function Sidebar({
   const [editingTitle, setEditingTitle] = React.useState('');
   const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
+  const [showSessionViewer, setShowSessionViewer] = React.useState(false);
+  const [currentSession, setCurrentSession] = React.useState<SessionConversation | null>(null);
 
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
 
@@ -323,7 +328,7 @@ export function Sidebar({
     }
   };
 
-  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[140px]';
+  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[180px]';
 
   const navButtonClass = (view: View) =>
     [
@@ -420,7 +425,33 @@ export function Sidebar({
             </button>
           </nav>
 
-          <div className={`mt-auto ${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
+          {/* Recent Conversations Panel */}
+          <div className="mt-6 flex-1 overflow-hidden flex flex-col">
+            <RecentConversationsPanel
+              collapsed={collapsed}
+              onConversationClick={async (sessionId, agentId) => {
+                try {
+                  // Load the full conversation
+                  const result = await api.call<{
+                    success: boolean;
+                    conversation: SessionConversation;
+                  }>({
+                    method: 'GET',
+                    path: `/session-history/session/${sessionId}?agentId=${agentId}`
+                  });
+
+                  if (result.success && result.conversation) {
+                    setCurrentSession(result.conversation);
+                    setShowSessionViewer(true);
+                  }
+                } catch (error) {
+                  console.error('Failed to load conversation:', error);
+                }
+              }}
+            />
+          </div>
+
+          <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
             <button
               onClick={() => setShowUserModal(true)}
               className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
@@ -732,6 +763,50 @@ export function Sidebar({
               </div>
             </section>
           )}
+
+          {/* Data Management Section */}
+          <section>
+            <div className="flex items-center gap-2 mb-3">
+              <Settings size={16} className="text-blue-300" />
+              <h4 className="text-md font-medium text-blue-100">
+                Data Management
+              </h4>
+            </div>
+            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
+              <div>
+                <p className="text-sm font-medium text-blue-100 mb-1">
+                  Session History
+                </p>
+                <p className="text-xs text-blue-100/60 mb-3">
+                  Delete all agent session data including conversation history, tool executions, and browser sessions
+                </p>
+                <button
+                  onClick={async () => {
+                    if (confirm('Are you sure you want to delete all agent session data? This action cannot be undone.')) {
+                      try {
+                        const result = await api.call<{ success: boolean; deletedCount: number; message: string }>({
+                          method: 'DELETE',
+                          path: '/session-history/all'
+                        });
+
+                        if (result.success) {
+                          alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                          // Refresh the recent conversations list
+                          window.location.reload();
+                        }
+                      } catch (error) {
+                        console.error('Failed to delete sessions:', error);
+                        alert('Failed to delete session data. Please try again.');
+                      }
+                    }
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
+                >
+                  Delete All Session Data
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
 
         {/* Footer with Sign out (only when signed in) */}
@@ -774,6 +849,16 @@ export function Sidebar({
           </div>
         )}
       </Dialog>
+
+      {/* Session Viewer Dialog */}
+      <SessionViewerDialog
+        isOpen={showSessionViewer}
+        onClose={() => {
+          setShowSessionViewer(false);
+          setCurrentSession(null);
+        }}
+        session={currentSession}
+      />
     </>
   );
 }

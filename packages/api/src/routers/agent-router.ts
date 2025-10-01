@@ -7,6 +7,7 @@ import { container } from 'tsyringe';
 import { AgentToolContext, ApiKey, CompareVersionsResponse, PathManager } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentChatService } from '../services/legacy/agent-chat-service';
 import { ChatService } from '../services/legacy/chat-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
@@ -31,6 +32,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const agentChatService = container.resolve(AgentChatService);
   const remoteAccessService = deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
+  const storageManager = container.resolve<FileStorageManager>('StorageManager');
 
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
@@ -977,7 +979,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
     try {
       const { agentId } = req.params;
-      const { provider, query } = req.body;
+      const { provider, query, sessionId } = req.body;
 
       if (!provider || !query) {
         console.log('❌ [AgentRouter] Missing provider or query');
@@ -987,8 +989,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         return;
       }
 
+      // Use provided sessionId or generate one
+      const actualSessionId = sessionId || `one-shot-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
       console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
       console.log('🚀 [AgentRouter] Provider:', provider);
+      console.log('🚀 [AgentRouter] Session ID:', actualSessionId);
       console.log('🚀 [AgentRouter] Query:', query);
 
       // Execute CLI with streaming output
@@ -1012,15 +1018,28 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         const appPath = PathManager.getAppInstallationPath();
 
-        // Generate session for the CLI
-        const sessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-        const sessionPath = path.join(os.homedir(), '.aglit-ai', 'agents', agentId, 'sessions', sessionId);
+        // Use StorageManager to get the correct session path
+        const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', actualSessionId]);
 
-        // Ensure session directory exists and configure MCP server
+        // Ensure session directory exists
         const fs = require('fs');
         if (!fs.existsSync(sessionPath)) {
           fs.mkdirSync(sessionPath, { recursive: true });
         }
+
+        // Log the user's message to conversation.jsonl
+        const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+        const userLogEntry = {
+          role: 'user',
+          content: query,
+          timestamp: new Date().toISOString(),
+          metadata: {
+            provider,
+            mode: 'one-shot'
+          }
+        };
+        fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
+        console.log('📝 [AgentRouter] Logged user message to conversation.jsonl');
 
         // Configure .claude.json for this session (if using Claude)
         if (provider === 'claude') {
@@ -1157,12 +1176,14 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
             console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
 
-            // Send completion event
+            // Send completion event with sessionId
             res.write(`data: ${JSON.stringify({
               type: 'complete',
               success: code === 0,
               exitCode: code,
-              duration
+              duration,
+              sessionId: actualSessionId,
+              agentId
             })}\n\n`);
 
             res.end();

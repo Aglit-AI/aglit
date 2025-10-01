@@ -11,6 +11,7 @@ import {
   VersionChange
 } from '@aglit-ai/types';
 import { JSONRPCResponse } from '@modelcontextprotocol/sdk/types.js';
+import path from 'path';
 import { ToolRegistry } from '../../tools/tool-registry';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -1280,6 +1281,9 @@ export class AgentManagementService {
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
 
+        // Log tool execution to filesystem if session path is available
+        await this.logToolExecution(agentId, toolName, args, mcpResult);
+
         // updatedContext handling removed - no longer needed in _meta response
 
         const response: JSONRPCResponse = {
@@ -1350,6 +1354,55 @@ export class AgentManagementService {
     } catch (error) {
       console.error('List agents error:', error);
       res.status(500).json({ error: 'Failed to list agents' });
+    }
+  }
+
+  /**
+   * Log tool execution to filesystem for session history reconstruction
+   */
+  private async logToolExecution(
+    agentId: string,
+    toolName: string,
+    args: any,
+    result: any
+  ): Promise<void> {
+    try {
+      // Check if we have a session path (from CLI execution via environment variable)
+      const sessionPath = process.env.AGLIT_SESSION_PATH;
+      if (!sessionPath) {
+        // No session path available - this might be a direct API call, not CLI
+        return;
+      }
+
+      // Create tool-use directory if it doesn't exist
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      const fs = require('fs');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      // Generate timestamp and random ID for filename
+      const timestamp = new Date().toISOString().replace(/:/g, '-').replace(/\..+/, 'Z');
+      const randomId = Math.random().toString(36).substring(2, 10);
+      const filename = `${timestamp}_${randomId}.json`;
+      const filePath = path.join(toolUseDir, filename);
+
+      // Create log entry matching expected format
+      const logEntry = {
+        request: {
+          toolName,
+          arguments: args
+        },
+        response: result,
+        isError: result.isError || false
+      };
+
+      // Write to file
+      fs.writeFileSync(filePath, JSON.stringify(logEntry, null, 2), 'utf-8');
+      console.log(`📝 [AgentManagementService] Logged tool execution: ${toolName} -> ${filename}`);
+    } catch (error) {
+      // Don't throw - logging failures shouldn't break tool execution
+      console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
     }
   }
 }
