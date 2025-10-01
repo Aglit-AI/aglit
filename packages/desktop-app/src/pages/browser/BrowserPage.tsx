@@ -390,7 +390,7 @@ export function BrowserPage() {
     <div className="h-full">
       <TwoPaneLayout>
         {/* Custom Grouped Browser Sidebar */}
-        <div className="flex flex-col h-full w-[320px] flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
+        <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
           {/* Header */}
           <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
             <div className="flex items-center justify-between mb-3">
@@ -505,6 +505,9 @@ export function BrowserPage() {
           subtitle={selectedProfile?.description || 'Browser automation profile'}
           emptyStateTitle="Select a browser profile to view details"
           emptyStateDescription="Create a new profile or choose one from the list"
+          headerPaddingClassName="px-6 sm:px-8 lg:px-12"
+          tabPaddingClassName="px-6 sm:px-8 lg:px-12"
+          contentPaddingClassName="px-6 sm:px-8 lg:px-12"
         />
       </TwoPaneLayout>
 

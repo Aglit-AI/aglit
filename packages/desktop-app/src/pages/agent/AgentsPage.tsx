@@ -1443,7 +1443,7 @@ export function AgentsPage() {
     <div className="h-full">
       <TwoPaneLayout>
         {/* Custom Grouped Agents Sidebar */}
-        <div className="flex flex-col h-full w-[320px] flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
+        <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
           {/* Header */}
           <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
             <div className="flex items-center justify-between mb-3">
@@ -1543,24 +1543,27 @@ export function AgentsPage() {
 
         {/* Detail panel with footer */}
         <div className="flex-1 flex flex-col min-h-0">
-            <DetailPanel
-              item={current}
-              tabs={tabs}
-              actions={actions}
-              loading={agentLoading}
-              title={current?.name || 'Agent'}
-              subtitle={current?.shortDescription || 'AI Agent Configuration'}
-              quickActions={current ? [
-                {
-                  id: 'clone',
-                  icon: <Copy size={14} />,
-                  onClick: () => setShowCloneModal(true),
-                  title: 'Clone agent'
-                }
-              ] : []}
-              emptyStateTitle="Select an agent"
-              emptyStateDescription="Choose an agent from the list to view its details and configuration"
-            />
+          <DetailPanel
+            item={current}
+            tabs={tabs}
+            actions={actions}
+            loading={agentLoading}
+            title={current?.name || 'Agent'}
+            subtitle={current?.shortDescription || 'AI Agent Configuration'}
+            quickActions={current ? [
+              {
+                id: 'clone',
+                icon: <Copy size={14} />,
+                onClick: () => setShowCloneModal(true),
+                title: 'Clone agent'
+              }
+            ] : []}
+            emptyStateTitle="Select an agent"
+            emptyStateDescription="Choose an agent from the list to view its details and configuration"
+            headerPaddingClassName="px-6 sm:px-8 lg:px-12"
+            tabPaddingClassName="px-6 sm:px-8 lg:px-12"
+            contentPaddingClassName="px-6 sm:px-8 lg:px-12"
+          />
 
           {/* Fixed footer - only render if there are actions */}
           {(leftFooterActions.length > 0 || rightFooterActions.length > 0) && (
@@ -1569,6 +1572,7 @@ export function AgentsPage() {
                 leftActions={leftFooterActions}
                 rightActions={rightFooterActions}
                 className="h-full"
+                paddingClassName="px-6 sm:px-8 lg:px-12"
               />
             </div>
           )}

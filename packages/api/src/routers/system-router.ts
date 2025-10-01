@@ -678,6 +678,66 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: openExternalHandler
   });
 
+  // Open tool directory in Finder
+  const openToolDirectoryHandler = async (req: Request, res: Response) => {
+    try {
+      const { toolId } = req.body;
+
+      if (!toolId || typeof toolId !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'toolId is required and must be a string'
+        });
+      }
+
+      const os = require('os');
+      const path = require('path');
+      const fs = require('fs');
+
+      // Custom tools are stored at ~/.aglit-ai/tools/<tool-id>
+      const toolDir = path.join(os.homedir(), '.aglit-ai', 'tools', toolId);
+
+      // Check if directory exists
+      if (!fs.existsSync(toolDir)) {
+        return res.status(404).json({
+          success: false,
+          error: `Tool directory not found: ${toolDir}`
+        });
+      }
+
+      console.log('📂 [System] Opening tool directory in Finder:', toolDir);
+
+      // Use Electron shell to open directory in Finder
+      const result = await shell.openPath(toolDir);
+
+      if (result) {
+        // openPath returns an error string if it fails
+        return res.status(500).json({
+          success: false,
+          error: `Failed to open directory: ${result}`
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Tool directory opened in Finder',
+        path: toolDir
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to open tool directory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to open tool directory'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/open-tool-directory',
+    method: 'POST',
+    handler: openToolDirectoryHandler
+  });
+
   // List backups for a provider
   const listBackupsHandler = async (req: Request, res: Response) => {
     try {

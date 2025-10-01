@@ -48,12 +48,17 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
           description: 'Array of tool names to give the agent access to',
           items: { type: 'string' }
         },
-        toolIdToAgentSpecificToolContext: {
-          type: 'object',
-          description: 'Map of tool IDs to configuration overrides for this agent',
-          additionalProperties: {
+        toolConfigurations: {
+          type: 'array',
+          description: 'Optional overrides for specific tools. Provide one entry per tool you want to customize.',
+          items: {
             type: 'object',
+            required: ['toolId'],
             properties: {
+              toolId: {
+                type: 'string',
+                description: 'Tool ID these overrides apply to'
+              },
               customDescription: {
                 type: 'string',
                 description: 'Agent-specific description or usage guidance for the tool'
@@ -65,6 +70,15 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
               securitySettings: {
                 type: 'object',
                 description: 'Tool-specific security configuration (passed to tool providers)'
+              },
+              fixedInputs: {
+                type: 'object',
+                description: 'Preset inputs that should always be provided to the tool when executed'
+              },
+              tags: {
+                type: 'array',
+                description: 'Optional tags to categorize or search for customized tools',
+                items: { type: 'string' }
               }
             }
           }
@@ -97,9 +111,10 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         name,
         description,
         toolIds,
-        toolIdToAgentSpecificToolContext = {},
+        toolConfigurations = [],
         model = 'qwen3:4b-instruct'
       } = args;
+      const legacyToolContext = args.toolIdToAgentSpecificToolContext;
 
       this.ensureAgentManagementService();
 
@@ -129,14 +144,38 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       // Create agent configuration
       const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       const normalizedContext: Record<string, AgentToolContext> = {};
+      const invalidToolContextEntries: string[] = [];
 
-      Object.entries(toolIdToAgentSpecificToolContext as Record<string, AgentToolContext>).forEach(
-        ([toolId, context]) => {
+      if (Array.isArray(toolConfigurations)) {
+        for (const configuration of toolConfigurations) {
+          if (!configuration || typeof configuration !== 'object') {
+            invalidToolContextEntries.push('non-object configuration entry');
+            continue;
+          }
+
+          const { toolId, ...context } = configuration as Record<string, any>;
+
+          if (!toolId || typeof toolId !== 'string') {
+            invalidToolContextEntries.push(JSON.stringify(configuration));
+            continue;
+          }
+
           normalizedContext[toolId] = {
-            ...context,
+            ...(context as AgentToolContext),
           };
         }
-      );
+      } else if (toolConfigurations !== undefined && toolConfigurations !== null) {
+        invalidToolContextEntries.push('toolConfigurations must be an array');
+      }
+
+      if (legacyToolContext && typeof legacyToolContext === 'object' && !Array.isArray(legacyToolContext)) {
+        Object.entries(legacyToolContext as Record<string, AgentToolContext>).forEach(([toolId, context]) => {
+          normalizedContext[toolId] = {
+            ...(normalizedContext[toolId] || {}),
+            ...context,
+          };
+        });
+      }
 
       const agentConfig = {
         id: agentId,
@@ -162,7 +201,9 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         toolsValidated: validTools.length,
         autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute).length,
         modelSupported: true, // Note: Model validation requires ModelManagementService DI
-        agentIdGenerated: true
+        agentIdGenerated: true,
+        toolConfigurationsProcessed: Object.keys(normalizedContext).length,
+        invalidToolConfigurations: invalidToolContextEntries
       };
 
       const result = {

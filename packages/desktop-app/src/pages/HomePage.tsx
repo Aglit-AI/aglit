@@ -6,13 +6,60 @@ import { Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
-import { OneShotDialog } from '@/components/universal/OneShotDialog';
 import { Dialog } from '@/components/universal/Dialog';
+import { OneShotDialog } from '@/components/universal/OneShotDialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
+}
+
+// Carousel component for example phrases
+function ExamplePhraseCarousel({
+  phrases,
+  agentId,
+  onPhraseClick
+}: {
+  phrases?: string[];
+  agentId: string;
+  onPhraseClick: (agentId: string, phrase: string) => void;
+}) {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isVisible, setIsVisible] = useState(true);
+
+  useEffect(() => {
+    if (!phrases || phrases.length <= 1) return;
+
+    const interval = setInterval(() => {
+      // Fade out
+      setIsVisible(false);
+
+      // Change phrase after fade out
+      setTimeout(() => {
+        setCurrentIndex((prev) => (prev + 1) % phrases.length);
+        // Fade in
+        setIsVisible(true);
+      }, 400);
+    }, 5000); // Change phrase every 5 seconds
+
+    return () => clearInterval(interval);
+  }, [phrases]);
+
+  if (!phrases || phrases.length === 0) return null;
+
+  return (
+    <div className="overflow-hidden">
+      <p
+        onClick={() => onPhraseClick(agentId, phrases[currentIndex])}
+        className={`text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline transition-all duration-400 truncate ${
+          isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'
+        }`}
+      >
+        "{phrases[currentIndex]}"
+      </p>
+    </div>
+  );
 }
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
@@ -29,6 +76,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [showOneShotDialog, setShowOneShotDialog] = useState(false);
   const [oneShotAgentId, setOneShotAgentId] = useState('');
   const [oneShotProvider, setOneShotProvider] = useState<'claude' | 'codex'>('claude');
+  const [oneShotInitialMessage, setOneShotInitialMessage] = useState('');
 
   // Toast notifications
   const { info } = useToast();
@@ -112,14 +160,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     [agents]
   );
 
-  const fallbackTags: Record<string, string[]> = {
-    'agent-builder': ['native'],
-    'web-development-agent-claude': ['eng', 'claude'],
-    'web-development-agent-codex': ['eng', 'codex'],
-    'executive-assistant-default': ['ops', 'google'],
-    'browser-explorer': ['browser'],
-  };
-
   const handleAgentAction = (agentId: string, action: 'enableLocally' | 'enableRemotely') => {
     // Track agent interaction
     analyticsService.trackEvent('agent_action', {
@@ -196,6 +236,33 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
     } catch (error) {
       console.error('❌ [HomePage] Failed to launch agent:', error);
+    }
+  };
+
+  const handlePhraseClick = async (agentId: string, phrase: string) => {
+    try {
+      // Get user's LLM provider preference
+      const settingsResponse = await api.call<{
+        success: boolean;
+        settings: { llmProvider?: 'anthropic' | 'openai' };
+      }>({
+        method: 'GET',
+        path: '/system/user-settings',
+      });
+
+      const provider = settingsResponse.success && settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+
+      setOneShotAgentId(agentId);
+      setOneShotProvider(provider);
+      setOneShotInitialMessage(phrase);
+      setShowOneShotDialog(true);
+    } catch (error) {
+      console.error('Failed to handle phrase click:', error);
+      // Fallback to claude
+      setOneShotAgentId(agentId);
+      setOneShotProvider('claude');
+      setOneShotInitialMessage(phrase);
+      setShowOneShotDialog(true);
     }
   };
 
@@ -377,7 +444,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full">
         {/* Hero Section */}
         <div className="mx-auto flex flex-col items-center justify-center gap-4 p-4 sm:px-8 lg:px-12 py-8">
-          <div className="text-center space-y-4 max-w-5xl">
+          <div className="text-center space-y-4 w-full max-w-5xl">
             {/* Epic Badge */}
             <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
               <img src="/logo.png" alt="Aglit AI" className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700" />
@@ -388,24 +455,30 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
             {/* Compact Headline */}
             <div className="space-y-2">
-              <h1 className="flex text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black leading-[1.1] tracking-tighter">
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.1s' }}>
+              <h1
+                className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter"
+                style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)' }}
+              >
+                <span className="inline-flex pr-[0.05em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.1s' }}>
                   Build agents in
                 </span>
-                <span className="block relative opacity-0 animate-fade-in-up px-4" style={{ animationDelay: '0.3s' }}>
+                <span className="relative inline-flex mx-[0.04em] opacity-0 animate-fade-in-up" style={{ animationDelay: '0.3s' }}>
                   {/* Triple layer glow effect */}
-                  <span className="absolute inset-0 blur-[80px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-90 scale-110 animate-pulse"></span>
-                  <span className="absolute inset-0 blur-[50px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-80"></span>
-                  <span className="absolute inset-0 blur-[25px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-70 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
+                  <span className="pointer-events-none absolute inset-0 blur-[28px] bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-400 opacity-70 animate-pulse"></span>
+                  <span className="pointer-events-none absolute inset-0 blur-[18px] bg-gradient-to-r from-blue-500 via-cyan-300 to-sky-500 opacity-60"></span>
+                  <span className="pointer-events-none absolute inset-0 blur-[10px] bg-gradient-to-r from-blue-400 to-sky-400 opacity-50 animate-pulse" style={{ animationDelay: '0.5s' }}></span>
                   {/* Main text with animated gradient */}
-                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300">minutes</span>
+                  <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_24px_rgba(56,189,248,0.7)] hover:scale-105 transition-transform duration-300">minutes</span>
                 </span>
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-1" style={{ animationDelay: '0.5s' }}>
+                <span className="inline-flex pl-[0.05em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]" style={{ animationDelay: '0.5s' }}>
                   not months
                 </span>
               </h1>
 
-              <p className="text-sm md:text-base text-blue-100/90 max-w-3xl mx-auto leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up" style={{ animationDelay: '0.7s' }}>
+              <p
+                className="mx-auto w-full max-w-5xl whitespace-nowrap text-center text-blue-100/90 leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up"
+                style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
+              >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">One click.</span> <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">Production-ready AI agents.</span>
               </p>
 
@@ -437,7 +510,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         <div className="mx-auto w-full max-w-6xl px-6 sm:px-10 lg:px-16 pb-6">
         <section className="px-6 pt-2">
           <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
-            <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">Featured Agents</span>
+            <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">Your Agents</span>
           </h2>
         </section>
 
@@ -467,10 +540,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     .slice(0, 2)
                     .toUpperCase();
                   const trimmedDescription = agent.shortDescription?.trim();
-                  const tags =
-                    (agent.categories && agent.categories.length > 0
-                      ? agent.categories
-                      : fallbackTags[agent.id]) || [];
                   const displayDescription = trimmedDescription
                     ? `${trimmedDescription.slice(0, 160)}${
                         trimmedDescription.length > 160 ? '…' : ''
@@ -480,15 +549,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   return (
                     <article
                       key={agent.id}
-                      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[200px]"
+                      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[220px]"
                     >
                       <span
                         className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-500/30 via-slate-700/30 to-cyan-500/30"
                         aria-hidden
                       />
                       {/* Radial glow effect around entire card */}
-                      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-3 shadow-sm">
-                        <div className="flex items-center gap-3">
+                      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
+                        <div className="flex items-start gap-3">
                           {agent.picture ? (
                             <img
                               src={agent.picture}
@@ -500,26 +569,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                               {initials}
                             </div>
                           )}
-                          <div className="flex flex-1 flex-col">
-                            <h3 className="text-lg font-semibold text-white">
+                          <div className="flex flex-1 flex-col gap-0.5">
+                            <h3 className="text-lg font-semibold text-white leading-tight">
                               {agent.name}
                             </h3>
-                            {tags.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                                {tags.map(tag => (
-                                  <span
-                                    key={`${agent.id}-${tag}`}
-                                    className="rounded-full border border-blue-400/30 bg-blue-600/20 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-blue-200"
-                                  >
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
+                            {/* Example phrase carousel */}
+                            <ExamplePhraseCarousel
+                              phrases={agent.examplePhrases}
+                              agentId={agent.id}
+                              onPhraseClick={handlePhraseClick}
+                            />
                           </div>
                         </div>
 
-                        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-2">
+                        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-1">
                           {displayDescription}
                         </p>
 
@@ -685,6 +748,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         onClose={() => setShowOneShotDialog(false)}
         agentId={oneShotAgentId}
         provider={oneShotProvider}
+        initialMessage={oneShotInitialMessage}
       />
     </div>
   );

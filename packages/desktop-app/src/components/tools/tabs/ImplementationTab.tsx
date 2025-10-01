@@ -1,5 +1,7 @@
-import { Code } from 'lucide-react';
+import { Code, FolderOpen } from 'lucide-react';
+import { useState } from 'react';
 
+import api from '../../../hooks/api';
 import type { ToolFormState, ToolListItem } from '../types';
 
 interface ImplementationTabProps {
@@ -10,6 +12,23 @@ interface ImplementationTabProps {
 
 export function ImplementationTab({ tool, formState, onFormChange }: ImplementationTabProps) {
   const isCustomTool = tool.isCustom && formState && onFormChange;
+  const [isOpeningDirectory, setIsOpeningDirectory] = useState(false);
+
+  const handleViewCode = async () => {
+    try {
+      setIsOpeningDirectory(true);
+      await api.call({
+        method: 'POST',
+        path: '/system/open-tool-directory',
+        body: { toolId: tool.id }
+      });
+    } catch (error) {
+      console.error('Failed to open tool directory:', error);
+      alert('Failed to open tool directory. The tool may not have filesystem code.');
+    } finally {
+      setIsOpeningDirectory(false);
+    }
+  };
 
   if (!isCustomTool) {
     return (
@@ -34,11 +53,21 @@ export function ImplementationTab({ tool, formState, onFormChange }: Implementat
   return (
     <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
       <div className="max-w-2xl mx-auto py-8 px-8 space-y-8">
-        <div className="flex items-center gap-3 mb-6">
-          <Code size={20} className="text-neutral-600 dark:text-neutral-400" />
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {isCodeTool ? 'Shell Command Implementation' : 'Browser Workflow'}
-          </h3>
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <Code size={20} className="text-neutral-600 dark:text-neutral-400" />
+            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {isCodeTool ? 'Shell Command Implementation' : 'Browser Workflow'}
+            </h3>
+          </div>
+          <button
+            onClick={handleViewCode}
+            disabled={isOpeningDirectory}
+            className="flex items-center gap-2 px-3 py-2 text-sm bg-sky-500 hover:bg-sky-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <FolderOpen size={16} />
+            {isOpeningDirectory ? 'Opening...' : 'View Code'}
+          </button>
         </div>
 
         {isCodeTool && (

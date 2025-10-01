@@ -178,6 +178,7 @@ function setupMCPHandlers(server: Server) {
           },
           _meta: {
             userId: '3p-integration', // Default user for Claude Desktop
+            sessionPath: process.env.AGLIT_SESSION_PATH, // Pass session path for logging
           }
         },
       });

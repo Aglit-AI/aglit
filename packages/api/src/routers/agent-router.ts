@@ -1077,7 +1077,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
                   agentId
                 ],
                 env: {
-                  AGLIT_AI_PATH: appPath
+                  AGLIT_AI_PATH: appPath,
+                  AGLIT_SESSION_PATH: sessionPath
                 }
               }
             },
@@ -1092,6 +1093,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
         const startTime = Date.now();
         let finished = false;
+        let assistantOutput = ''; // Accumulate assistant response for logging
 
         console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
@@ -1129,6 +1131,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         childProcess.stdout.on('data', (data: Buffer) => {
           const chunk = data.toString();
           console.log(`📤 [One-shot/stdout] ${chunk}`);
+
+          // Accumulate output for logging
+          assistantOutput += chunk;
 
           // Send chunk as SSE event
           res.write(`data: ${JSON.stringify({ type: 'output', data: chunk })}\n\n`);
@@ -1175,6 +1180,27 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
             console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
             console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
+
+            // Log the assistant's response to conversation.jsonl
+            if (assistantOutput.trim()) {
+              try {
+                const assistantLogEntry = {
+                  role: 'assistant',
+                  content: assistantOutput.trim(),
+                  timestamp: new Date().toISOString(),
+                  metadata: {
+                    provider,
+                    mode: 'one-shot',
+                    exitCode: code,
+                    duration
+                  }
+                };
+                fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
+                console.log('📝 [AgentRouter] Logged assistant response to conversation.jsonl');
+              } catch (error) {
+                console.warn('⚠️  [AgentRouter] Failed to log assistant response:', error);
+              }
+            }
 
             // Send completion event with sessionId
             res.write(`data: ${JSON.stringify({

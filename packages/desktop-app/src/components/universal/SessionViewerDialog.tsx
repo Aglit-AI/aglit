@@ -19,6 +19,71 @@ export function SessionViewerDialog({
     return new Date(date).toLocaleString();
   };
 
+  // Combine messages and tool executions into a unified timeline
+  const timelineItems: Array<{ type: 'message' | 'tool'; timestamp: Date; data: any }> = [];
+
+  if (session.messages) {
+    session.messages.forEach(message => {
+      // Split assistant messages into multiple chunks for readability
+      if (message.role === 'assistant' && message.content) {
+        // Split by double newlines (paragraph breaks)
+        const paragraphs = message.content.split(/\n\n+/).filter(p => p.trim());
+
+        if (paragraphs.length > 1) {
+          // Create separate timeline items for each paragraph
+          paragraphs.forEach((paragraph, idx) => {
+            timelineItems.push({
+              type: 'message',
+              timestamp: new Date(message.timestamp),
+              data: {
+                ...message,
+                content: paragraph.trim(),
+                isChunk: true,
+                chunkIndex: idx,
+                totalChunks: paragraphs.length
+              }
+            });
+          });
+        } else {
+          // Single paragraph, don't split
+          timelineItems.push({
+            type: 'message',
+            timestamp: new Date(message.timestamp),
+            data: message
+          });
+        }
+      } else {
+        // Non-assistant messages or messages without content
+        timelineItems.push({
+          type: 'message',
+          timestamp: new Date(message.timestamp),
+          data: message
+        });
+      }
+    });
+  }
+
+  if (session.toolExecutions) {
+    session.toolExecutions.forEach(execution => {
+      timelineItems.push({
+        type: 'tool',
+        timestamp: new Date(execution.timestamp),
+        data: execution
+      });
+    });
+  }
+
+  // Sort by timestamp, then by chunk index for split messages
+  timelineItems.sort((a, b) => {
+    const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+    if (timeDiff !== 0) return timeDiff;
+
+    // If same timestamp, sort by chunk index
+    const aChunk = a.type === 'message' && a.data.isChunk ? a.data.chunkIndex : 0;
+    const bChunk = b.type === 'message' && b.data.isChunk ? b.data.chunkIndex : 0;
+    return aChunk - bChunk;
+  });
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[90vh] m-4 bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 flex flex-col">
@@ -57,55 +122,64 @@ export function SessionViewerDialog({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
-          {(session.messages && session.messages.length > 0) || (session.toolExecutions && session.toolExecutions.length > 0) ? (
-            <div className="space-y-6">
-              {/* Messages Section */}
-              {session.messages && session.messages.length > 0 && (
-                <div className="space-y-4">
-                  <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wide">Conversation</h3>
-                  {session.messages.map((message, index) => (
+          {timelineItems.length > 0 ? (
+            <div className="space-y-4">
+              {timelineItems.map((item, index) => {
+                const prevItem = index > 0 ? timelineItems[index - 1] : null;
+                const isConsecutiveChunk =
+                  prevItem &&
+                  item.type === 'message' &&
+                  prevItem.type === 'message' &&
+                  item.data.isChunk &&
+                  prevItem.data.isChunk &&
+                  item.data.role === 'assistant' &&
+                  prevItem.data.role === 'assistant' &&
+                  item.timestamp.getTime() === prevItem.timestamp.getTime();
+
+                if (item.type === 'message') {
+                  const message = item.data;
+                  const showHeader = !isConsecutiveChunk;
+
+                  return (
                     <div
-                      key={index}
+                      key={`message-${index}`}
                       className={`p-4 rounded-lg ${
                         message.role === 'user'
                           ? 'bg-blue-500/10 border border-blue-500/20'
                           : message.role === 'assistant'
                           ? 'bg-emerald-500/10 border border-emerald-500/20'
                           : 'bg-slate-800/30 border border-slate-700/30'
-                      }`}
+                      } ${isConsecutiveChunk ? '-mt-2' : ''}`}
                     >
-                      <div className="flex items-center gap-2 mb-2">
-                        <MessageCircle size={14} className={
-                          message.role === 'user' ? 'text-blue-400' :
-                          message.role === 'assistant' ? 'text-emerald-400' :
-                          'text-slate-400'
-                        } />
-                        <span className={`text-xs font-semibold uppercase ${
-                          message.role === 'user' ? 'text-blue-300' :
-                          message.role === 'assistant' ? 'text-emerald-300' :
-                          'text-slate-300'
-                        }`}>
-                          {message.role}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          {formatTimestamp(message.timestamp)}
-                        </span>
-                      </div>
+                      {showHeader && (
+                        <div className="flex items-center gap-2 mb-2">
+                          <MessageCircle size={14} className={
+                            message.role === 'user' ? 'text-blue-400' :
+                            message.role === 'assistant' ? 'text-emerald-400' :
+                            'text-slate-400'
+                          } />
+                          <span className={`text-xs font-semibold uppercase ${
+                            message.role === 'user' ? 'text-blue-300' :
+                            message.role === 'assistant' ? 'text-emerald-300' :
+                            'text-slate-300'
+                          }`}>
+                            {message.role}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {formatTimestamp(message.timestamp)}
+                          </span>
+                        </div>
+                      )}
                       <div className="text-sm text-slate-200 whitespace-pre-wrap break-words">
                         {message.content}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Tool Executions Section */}
-              {session.toolExecutions && session.toolExecutions.length > 0 && (
-                <div className="space-y-4">
-                  <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wide">Tool Executions</h3>
-                  {session.toolExecutions.map((execution, index) => (
+                  );
+                } else {
+                  const execution = item.data;
+                  return (
                     <div
-                      key={index}
+                      key={`tool-${index}`}
                       className="p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
                     >
                       <div className="flex items-center gap-2 mb-3">
@@ -139,9 +213,9 @@ export function SessionViewerDialog({
                         )}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                }
+              })}
             </div>
           ) : (
             <div className="text-center py-12 text-slate-400">

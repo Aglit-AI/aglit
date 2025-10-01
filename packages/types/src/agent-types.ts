@@ -82,6 +82,7 @@ export interface AgentConfig {
   name?: string;
   systemPrompt?: string;
   shortDescription?: string;
+  examplePhrases?: string[]; // Example phrases to show in carousel
   model?: string;
   hidden?: boolean; // Whether this agent should be hidden from UI
   picture?: string; // URL or path to agent profile picture
@@ -156,6 +157,7 @@ export interface AgentMetadata {
   name: string;
   systemPrompt?: string;
   shortDescription?: string;
+  examplePhrases?: string[];
   model?: string;
   picture?: string;
   categories?: string[];

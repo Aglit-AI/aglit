@@ -13,10 +13,11 @@ interface OneShotDialogProps {
   onClose: () => void;
   agentId: string;
   provider: 'claude' | 'codex';
+  initialMessage?: string;
 }
 
-export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDialogProps) {
-  const [query, setQuery] = useState('');
+export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessage }: OneShotDialogProps) {
+  const [query, setQuery] = useState(initialMessage || '');
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [showSessionViewer, setShowSessionViewer] = useState(false);
@@ -30,6 +31,13 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider }: OneShotDia
   const agents = useAgentStore(state => state.agents);
   const agent = agents.find(a => a.id === agentId);
   const agentName = agent?.name || agentId;
+
+  // Update query when initialMessage changes
+  useEffect(() => {
+    if (initialMessage) {
+      setQuery(initialMessage);
+    }
+  }, [initialMessage]);
 
   const handleExecute = async () => {
     if (!query.trim()) return;

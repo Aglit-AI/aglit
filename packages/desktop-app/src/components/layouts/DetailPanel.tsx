@@ -6,12 +6,13 @@ interface TabNavigationProps {
   tabs: TabConfig[];
   activeTab: string;
   onTabChange: (tabId: string) => void;
+  paddingClassName?: string;
 }
 
-function TabNavigation({ tabs, activeTab, onTabChange }: TabNavigationProps) {
+function TabNavigation({ tabs, activeTab, onTabChange, paddingClassName = 'px-12 sm:px-16 lg:px-20' }: TabNavigationProps) {
   return (
-    <div className="px-12 sm:px-16 lg:px-20 border-b border-neutral-200/60 dark:border-neutral-800/60">
-      <div className="flex space-x-8">
+    <div className={`${paddingClassName} border-b border-neutral-200/60 dark:border-neutral-800/60 overflow-x-auto`}>
+      <div className="flex min-w-max space-x-6 sm:space-x-8">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
           return (
@@ -55,6 +56,9 @@ export function DetailPanel<T>({
   subtitle,
   quickActions = [],
   renderHeader,
+  headerPaddingClassName = 'px-12 sm:px-16 lg:px-20',
+  tabPaddingClassName = 'px-12 sm:px-16 lg:px-20',
+  contentPaddingClassName = 'px-12 sm:px-16 lg:px-20',
   emptyStateTitle = 'Select an item to view details',
   emptyStateDescription = 'Choose an item from the list to see more information',
   emptyStateIcon
@@ -104,6 +108,7 @@ export function DetailPanel<T>({
           subtitle={subtitle}
           actions={actions}
           quickActions={quickActions}
+          className={headerPaddingClassName}
         />
       )}
 
@@ -113,11 +118,12 @@ export function DetailPanel<T>({
           tabs={tabs}
           activeTab={activeTab}
           onTabChange={setActiveTab}
+          paddingClassName={tabPaddingClassName}
         />
       )}
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 px-12 sm:px-16 lg:px-20">
+      <div className={`flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 ${contentPaddingClassName}`}>
         {TabComponent ? (
           <TabComponent key={activeTab} item={item} {...(activeTabConfig?.additionalProps || {})} />
         ) : (

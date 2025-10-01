@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Trash2, Plus, ChevronDown, ChevronRight } from 'lucide-react';
 
 export interface SchemaField {
@@ -48,6 +48,21 @@ export function SchemaFieldEditor({
 }: SchemaFieldEditorProps) {
   const [isExpanded, setIsExpanded] = useState(depth < 2); // Auto-expand first 2 levels
   const [enumInput, setEnumInput] = useState(field.enum?.join(', ') || '');
+  const [defaultInput, setDefaultInput] = useState(field.default ? JSON.stringify(field.default) : '');
+  const [exampleInput, setExampleInput] = useState(field.example ? JSON.stringify(field.example) : '');
+
+  // Sync local state when field prop changes (important for nested fields)
+  useEffect(() => {
+    setEnumInput(field.enum?.join(', ') || '');
+  }, [field.enum]);
+
+  useEffect(() => {
+    setDefaultInput(field.default ? JSON.stringify(field.default) : '');
+  }, [field.default]);
+
+  useEffect(() => {
+    setExampleInput(field.example ? JSON.stringify(field.example) : '');
+  }, [field.example]);
 
   const updateField = (updates: Partial<SchemaField>) => {
     onFieldChange({ ...field, ...updates });
@@ -60,6 +75,26 @@ export function SchemaFieldEditor({
       updateField({ enum: enumValues.length > 0 ? enumValues : undefined });
     } else {
       updateField({ enum: undefined });
+    }
+  };
+
+  const handleDefaultChange = (value: string) => {
+    setDefaultInput(value);
+    try {
+      const trimmed = value.trim();
+      updateField({ default: trimmed ? JSON.parse(trimmed) : undefined });
+    } catch {
+      // Keep the input value but don't update the field until valid JSON
+    }
+  };
+
+  const handleExampleChange = (value: string) => {
+    setExampleInput(value);
+    try {
+      const trimmed = value.trim();
+      updateField({ example: trimmed ? JSON.parse(trimmed) : undefined });
+    } catch {
+      // Keep the input value but don't update the field until valid JSON
     }
   };
 
@@ -226,15 +261,8 @@ export function SchemaFieldEditor({
             </label>
             <input
               type="text"
-              value={field.default ? JSON.stringify(field.default) : ''}
-              onChange={(e) => {
-                try {
-                  const value = e.target.value.trim();
-                  updateField({ default: value ? JSON.parse(value) : undefined });
-                } catch {
-                  // Keep the input value but don't update the field until valid JSON
-                }
-              }}
+              value={defaultInput}
+              onChange={(e) => handleDefaultChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               placeholder={field.type === 'string' ? '"example"' : 'null'}
             />
@@ -247,15 +275,8 @@ export function SchemaFieldEditor({
             </label>
             <input
               type="text"
-              value={field.example ? JSON.stringify(field.example) : ''}
-              onChange={(e) => {
-                try {
-                  const value = e.target.value.trim();
-                  updateField({ example: value ? JSON.parse(value) : undefined });
-                } catch {
-                  // Keep the input value but don't update the field until valid JSON
-                }
-              }}
+              value={exampleInput}
+              onChange={(e) => handleExampleChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               placeholder={field.type === 'string' ? '"sample"' : 'null'}
             />
