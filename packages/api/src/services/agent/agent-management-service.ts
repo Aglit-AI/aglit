@@ -126,6 +126,11 @@ const BROWSER_EXPLORER: AgentConfig = {
     'open_tab',
     'close_tab',
     'switch_tab',
+    'close_terminal',
+    'open_terminal',
+    'terminal_snapshot',
+    'terminal_type',
+    'view_terminal'
   ],
   toolIdToAgentSpecificToolContext: {},
 }

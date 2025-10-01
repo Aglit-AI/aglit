@@ -211,9 +211,16 @@ done`;
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
 
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.additionalArgs], {
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+    };
+
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
+      cwd: sessionPath,
+      env
     });
 
     claudeProcess.on('close', (code: number) => {
@@ -255,7 +262,7 @@ done`;
     }
   }
 
-  private async executeOneShot(baseCommand: string, userCommand: string, sessionPath: string): Promise<void> {
+  private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath: string): Promise<void> {
     console.log(`📝 User command: "${userCommand}"`);
 
     if (this.dryRun) {
@@ -270,9 +277,16 @@ done`;
       const { spawn } = require('child_process');
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const claudeCliPath = PathManager.getClaudeCliPath();
-      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, userCommand], {
+      const env = {
+        ...process.env,
+        AGLIT_SESSION_PATH: sessionPath,
+        AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+      };
+
+      const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs, userCommand], {
         stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
-        cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
+        cwd: sessionPath,
+        env
       });
 
       // Forward stdout and stderr to both console and parent process
@@ -316,9 +330,16 @@ done`;
     const { spawn } = require('child_process');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const claudeCliPath = PathManager.getClaudeCliPath();
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath], {
+    const env = {
+      ...process.env,
+      AGLIT_SESSION_PATH: sessionPath,
+      AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
+    };
+
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs], {
       stdio: 'inherit',
-      cwd: this.installationInfo.appInstallationPath  // Use app installation path where MCPs are registered
+      cwd: sessionPath,
+      env
     });
 
     claudeProcess.on('close', (code: number) => {

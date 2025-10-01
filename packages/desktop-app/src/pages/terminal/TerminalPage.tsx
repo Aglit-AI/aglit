@@ -182,7 +182,8 @@ export function TerminalPage() {
         path: '/terminals/profiles/:profileId/launch',
         params: { profileId },
         body: {
-          executionMode: executionMode
+          executionMode: executionMode,
+          agentId: 'terminal-profile'
         }
       });
 

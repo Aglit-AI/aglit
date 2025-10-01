@@ -109,37 +109,27 @@ export class ClickTool {
 
       // Capture screenshot and page data
       const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
-      const screenshotPath = `${capturePath}/screenshot.png`;
+      const metadata = await this.browserService.generateToolMetadata(args.sessionId, capturePath);
 
       // Take trace snapshot
       await this.browserService.takeTraceSnapshot(args.sessionId);
 
-      // Get session stats
-      const sessionStats = this.browserService.getSessionStats(args.sessionId);
-
-      // Get basic page info for response
-      const currentUrl = session.page.url();
-      const title = await session.page.title();
+      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
 
       return {
         content: [{
           type: 'text',
-          text: `🎯 Click completed at (${args.x}, ${args.y})
+          text: `Click successful
 
-**Page**: ${title}
-**URL**: ${currentUrl}
-
-${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
+Page overview:
+${pageOverviewText}`
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          action: 'click',
+          clickResult,
           clickCoordinates: { x: args.x, y: args.y },
-          currentUrl,
-          title,
-          capturePath,
-          screenshotPath,
-          sessionStats
+          ...metadata
         }
       };
 

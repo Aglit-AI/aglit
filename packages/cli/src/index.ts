@@ -27,12 +27,13 @@ program
   .requiredOption('-p, --provider <provider>', 'Provider to configure (claude, gemini, codex, grok)')
   .option('--verbose', 'Enable verbose output')
   .option('--dry-run', 'Show what would be executed without running commands')
+  .option('--debug', 'Enable debug logging for the underlying CLI provider')
   .option('--no-start', 'Configure the CLI but do not start it automatically')
   .option('-i, --initial <message>', 'Start with an initial message (interactive mode)')
   .option('--one-shot <command>', 'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")')
   .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
   .action(async (options) => {
-    const { agent, provider, verbose, dryRun, args, start, oneShot, initial } = options;
+    const { agent, provider, verbose, dryRun, args, start, oneShot, initial, debug } = options;
 
     if (verbose) {
       console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial });
@@ -72,13 +73,17 @@ program
     // Parse additional arguments if provided
     const additionalArgs = args ? args.split(' ').filter((arg: string) => arg.trim().length > 0) : [];
 
+    if (debug) {
+      process.env.AGLIT_DEBUG = '1';
+    }
+
     if (verbose && additionalArgs.length > 0) {
       console.log('📝 [Aglit CLI] Additional arguments:', additionalArgs);
     }
 
     try {
       const Handler = handlers[provider];
-      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial });
+      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug });
 
       if (agent) {
         if (verbose) {

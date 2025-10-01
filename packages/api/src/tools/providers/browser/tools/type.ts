@@ -112,43 +112,31 @@ export class TypeTool {
       const waitTime = args.waitAfter || 1000;
       await session.page.waitForTimeout(waitTime);
 
-      // Extract updated page overview
-      console.log(`🔍 [Type] Extracting page overview after typing`);
-      const pageOverview = await this.browserService.extractPageOverview(args.sessionId);
-
       // Always capture full page data after typing
       console.log(`📄 [Type] Capturing page data after typing`);
       const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
 
-      const sessionStats = this.browserService.getSessionStats(args.sessionId);
+      const metadata = await this.browserService.generateToolMetadata(args.sessionId, capturePath);
 
       console.log(`✅ [Type] Typing completed: "${args.text}"`);
 
-      // Format special keys if any were pressed
-      const specialKeysText = typeResult.specialKeys && typeResult.specialKeys.length > 0
-        ? ` + ${typeResult.specialKeys.join(' + ')}`
-        : '';
+      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
+      const message = `Typing completed
 
-      // Get page title for output
-      const pageTitle = await session.page.title();
+Page overview:
+${pageOverviewText}`;
 
       return {
         content: [{
           type: 'text',
-          text: `🎯 Text entered: "${args.text}"${specialKeysText}
-
-**Page**: ${pageTitle}
-**URL**: ${typeResult.currentUrl}
-
-${this.browserService.formatCapturedFiles(capturePath, sessionStats)}`
+          text: message
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          action: 'type',
           typeResult,
-          pageOverview,
-          capturePath,
-          sessionStats
+          typedText: args.text,
+          ...metadata
         }
       };
 
