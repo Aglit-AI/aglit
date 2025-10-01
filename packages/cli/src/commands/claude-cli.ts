@@ -278,7 +278,7 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       const path = require('path');
       const os = require('os');
 
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-cli');
       const backupPath = path.join(backupDir, backupFilename);
       const configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
 

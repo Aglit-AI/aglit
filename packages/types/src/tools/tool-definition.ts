@@ -3,7 +3,6 @@ export type ToolType = 'code' | 'browser';
 export interface CodeToolBody {
   kind: 'code';
   filePath: string;
-  code?: string;
   language?: string;
   maxTimeout?: number;
   documentation?: string;

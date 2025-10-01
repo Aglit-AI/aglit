@@ -10,6 +10,7 @@ interface SessionViewerDialogProps {
   onClose: () => void;
   session: SessionConversation | null;
   isStreaming?: boolean;
+  streamingOutput?: string;
   onAbort?: () => void;
 }
 
@@ -18,31 +19,56 @@ export function SessionViewerDialog({
   onClose,
   session,
   isStreaming = false,
+  streamingOutput = '',
   onAbort
 }: SessionViewerDialogProps) {
   const [expandedMessages, setExpandedMessages] = useState<Set<number>>(new Set());
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const wasAtBottomRef = useRef(true);
+
+  // Track whether the user is near the bottom so we can resume auto-scroll when new content arrives
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      wasAtBottomRef.current = true;
+      return undefined;
+    }
+
+    const handleScroll = () => {
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      wasAtBottomRef.current = distanceFromBottom < 100;
+    };
+
+    container.addEventListener('scroll', handleScroll);
+    // Initialize tracking state when dialog opens
+    handleScroll();
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      wasAtBottomRef.current = true;
+    };
+  }, [isOpen]);
 
   // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
   useEffect(() => {
-    if (scrollContainerRef.current && isOpen && session) {
-      const container = scrollContainerRef.current;
-
-      // Check if user is near the bottom (within 100px threshold)
-      const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
-
-      // Only auto-scroll if user hasn't manually scrolled up
-      if (isNearBottom) {
-        setTimeout(() => {
-          if (scrollContainerRef.current) {
-            scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-          }
-        }, 0);
-      }
+    if (!isOpen || !session || !scrollContainerRef.current) {
+      return;
     }
-  }, [session?.messages, session?.toolExecutions, isOpen]);
+
+    if (!wasAtBottomRef.current) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      }
+    });
+  }, [session?.messages, session?.toolExecutions, streamingOutput, isOpen]);
 
   // Early return AFTER all hooks
   if (!isOpen || !session) return null;
@@ -52,6 +78,7 @@ export function SessionViewerDialog({
   };
 
   const providerLabel = session.metadata.provider || 'unknown';
+  const isCodexProvider = providerLabel.toLowerCase() === 'codex';
   const modelLabel = session.metadata.model ?? 'default';
 
   const toggleExpanded = (index: number) => {
@@ -180,17 +207,9 @@ export function SessionViewerDialog({
             <div className="flex items-center gap-3 mt-2 text-sm text-slate-400">
               <span>{session.agentName}</span>
               <span>•</span>
-              <span>{formatTimestamp(session.startTime)}</span>
-              <span>•</span>
               <span className="capitalize">{providerLabel}</span>
               <span>•</span>
               <span className="capitalize">{modelLabel}</span>
-              {session.messages && session.messages.length > 0 && (
-                <>
-                  <span>•</span>
-                  <span>{session.messages.length} messages</span>
-                </>
-              )}
               {session.toolExecutions && session.toolExecutions.length > 0 && (
                 <>
                   <span>•</span>
@@ -407,17 +426,35 @@ export function SessionViewerDialog({
               })}
 
               {/* Thinking indicator while streaming */}
-              {isStreaming && (
+              {isStreaming && !isCodexProvider && (
                 <div className="flex justify-start">
                   <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <div className="flex items-center gap-2">
-                      <div className="flex gap-1">
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                    {streamingOutput.trim() ? (
+                      <>
+                        <div className="flex items-center gap-2 mb-2">
+                          <Bot size={14} className="text-emerald-400" />
+                          <span className="text-xs font-semibold uppercase text-emerald-300">
+                            {session.agentName}
+                          </span>
+                          <div className="flex items-center gap-1 text-xs text-emerald-400">
+                            <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
+                            Streaming
+                          </div>
+                        </div>
+                        <pre className="text-xs text-emerald-100 bg-slate-950/40 border border-emerald-500/20 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap font-mono">
+                          {streamingOutput}
+                        </pre>
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <div className="flex gap-1">
+                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                          <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                        </div>
+                        <span className="text-sm text-emerald-300">{session.agentName} is thinking...</span>
                       </div>
-                      <span className="text-sm text-emerald-300">{session.agentName} is thinking...</span>
-                    </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -432,8 +469,10 @@ export function SessionViewerDialog({
 
         {/* Footer */}
         <div className="flex items-center justify-between p-6 border-t border-slate-700 flex-shrink-0">
-          <div className="text-xs text-slate-500">
-            Session ID: {session.id}
+          <div className="text-xs text-slate-500 flex items-center gap-2">
+            <span>Session ID: {session.id}</span>
+            <span>•</span>
+            <span>{formatTimestamp(session.startTime)}</span>
           </div>
           <button
             onClick={onClose}

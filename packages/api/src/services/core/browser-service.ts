@@ -2,6 +2,7 @@ import { exec, execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as http from 'http';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { promisify } from 'util';
 import { inject, injectable } from 'tsyringe';
@@ -288,29 +289,65 @@ export class BrowserService {
     try {
       const chromePath = this.getChromePath();
       const commonArgs = [
-        `--remote-debugging-port=${debuggingPort}`,
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
+        '--disable-renderer-backgrounding'
       ];
 
       let browser: Browser | undefined;
       let context: BrowserContext;
       let page: Page;
 
-      // Always use persistent context for browser profiles (provides better session isolation)
-      context = await chromium.launchPersistentContext(sessionProfilePath, {
-        executablePath: chromePath,
-        headless: false,  // Always run in headed (visible) mode
-        args: commonArgs,
-        viewport: { width: 1280, height: 720 },
-        timeout: timeoutMs,
-        recordVideo: {
-          dir: path.join(sessionProfilePath, 'recordings')
-          // Size will match the viewport automatically
+      if (process.platform === 'darwin') {
+        try {
+          ({ browser, context, page } = await this.launchMacBackgroundChrome({
+            chromePath,
+            sessionProfilePath,
+            debuggingPort,
+            timeoutMs,
+            commonArgs,
+            previousFrontmostProcess
+          }));
+        } catch (macLaunchError) {
+          console.warn(`⚠️ [BrowserService] Background launch failed on macOS, falling back to standard launch:`, macLaunchError);
+          context = await chromium.launchPersistentContext(sessionProfilePath, {
+            executablePath: chromePath,
+            headless: false,
+            args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
+            viewport: { width: 1280, height: 720 },
+            timeout: timeoutMs,
+            recordVideo: {
+              dir: path.join(sessionProfilePath, 'recordings')
+            }
+          });
+          page = context.pages()[0] || await context.newPage();
+          const fallbackBrowser = context.browser();
+          if (fallbackBrowser) {
+            browser = fallbackBrowser;
+          }
         }
-      });
-      page = context.pages()[0] || await context.newPage();
+      } else {
+        context = await chromium.launchPersistentContext(sessionProfilePath, {
+          executablePath: chromePath,
+          headless: false,  // Always run in headed (visible) mode
+          args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
+          viewport: { width: 1280, height: 720 },
+          timeout: timeoutMs,
+          recordVideo: {
+            dir: path.join(sessionProfilePath, 'recordings')
+            // Size will match the viewport automatically
+          }
+        });
+        page = context.pages()[0] || await context.newPage();
+        const launchedBrowser = context.browser();
+        if (launchedBrowser) {
+          browser = launchedBrowser;
+        }
+      }
+
+      context.setDefaultTimeout(timeoutMs);
+      context.setDefaultNavigationTimeout(timeoutMs);
+      page.setDefaultTimeout(timeoutMs);
 
       // Create session object
       const session: BrowserSession = {
@@ -387,6 +424,131 @@ export class BrowserService {
   }
 
   /**
+   * Launch Chrome in the background on macOS and attach via CDP
+   */
+  private async launchMacBackgroundChrome(params: {
+    chromePath: string;
+    sessionProfilePath: string;
+    debuggingPort: number;
+    timeoutMs: number;
+    commonArgs: string[];
+    previousFrontmostProcess: string | null;
+  }): Promise<{ browser: Browser; context: BrowserContext; page: Page }>
+  {
+    const { chromePath, sessionProfilePath, debuggingPort, timeoutMs, commonArgs, previousFrontmostProcess } = params;
+
+    if (process.platform !== 'darwin') {
+      throw new Error('launchMacBackgroundChrome can only be used on macOS');
+    }
+
+    const chromeAppPath = path.dirname(path.dirname(path.dirname(chromePath)));
+    const chromeArgs = [
+      `--remote-debugging-port=${debuggingPort}`,
+      `--user-data-dir=${sessionProfilePath}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--window-size=1280,720',
+      ...commonArgs
+    ];
+
+    try {
+      await execFileAsync('open', ['-g', '-j', '-n', '-a', chromeAppPath, '--args', ...chromeArgs]);
+      console.log(`🌙 [BrowserService] Launched Chrome via open -g on port ${debuggingPort}`);
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to launch Chrome in background: ${error}`);
+      throw error;
+    }
+
+    if (previousFrontmostProcess) {
+      // Try immediately to put the previous app back on top
+      this.restorePreviousFocus(previousFrontmostProcess, true).catch(() => {});
+      // Retry shortly after in case Chrome activates late
+      setTimeout(() => {
+        this.restorePreviousFocus(previousFrontmostProcess, true).catch(() => {});
+      }, 150);
+    }
+
+    const waitTimeout = Math.max(timeoutMs, 45000);
+    const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
+    const browser = await chromium.connectOverCDP(wsEndpoint);
+
+    let context = browser.contexts()[0];
+    if (!context) {
+      context = await browser.newContext();
+    }
+
+    let page = context.pages()[0];
+    if (!page) {
+      page = await context.newPage();
+    }
+
+    try {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    } catch (viewportError) {
+      console.warn(`⚠️ [BrowserService] Unable to set viewport size: ${viewportError}`);
+    }
+
+    context.setDefaultTimeout(timeoutMs);
+    context.setDefaultNavigationTimeout(timeoutMs);
+    page.setDefaultTimeout(timeoutMs);
+
+    return { browser, context, page };
+  }
+
+  /**
+   * Wait for Chrome to expose its debugging endpoint
+   */
+  private async waitForChromeReady(port: number, timeoutMs: number): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    const versionUrl = `http://127.0.0.1:${port}/json/version`;
+
+    console.log(`⏳ [BrowserService] Waiting for Chrome debugging endpoint on port ${port} (timeout ${timeoutMs}ms)`);
+
+    while (Date.now() < deadline) {
+      try {
+        const data = await this.fetchJson(versionUrl);
+        if (data?.webSocketDebuggerUrl) {
+          console.log(`🛰️ [BrowserService] Chrome debugging endpoint ready on port ${port}`);
+          return data.webSocketDebuggerUrl;
+        }
+      } catch (error) {
+        // Ignore until timeout
+      }
+
+      await this.delay(200);
+    }
+
+    throw new Error(`Timed out waiting for Chrome to expose debugging endpoint on port ${port}`);
+  }
+
+  private async fetchJson(url: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      http.get(url, (res) => {
+        if (res.statusCode && res.statusCode >= 400) {
+          res.resume();
+          reject(new Error(`Request failed with status ${res.statusCode}`));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          try {
+            const body = Buffer.concat(chunks).toString('utf-8');
+            resolve(JSON.parse(body));
+          } catch (parseError) {
+            reject(parseError);
+          }
+        });
+      }).on('error', reject);
+    });
+  }
+
+  private async delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
    * Attempt to keep the newly launched browser window in the background (macOS only)
    */
   private async ensureBrowserStaysBackgrounded(previousProcess: string | null): Promise<void> {
@@ -408,6 +570,8 @@ export class BrowserService {
             restored = true;
             console.log(`🎛️ [BrowserService] Restored focus to ${previousProcess} after ${delay}ms retry`);
           }
+        }).catch(() => {
+          // Ignore retry errors
         });
       }, delay);
     }

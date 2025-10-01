@@ -89,7 +89,7 @@ export class ExecuteJavaScriptTool extends BaseTool {
       // Validate timeout
       const executionTimeout = Math.min(Math.max(timeout, 1000), 60000);
       const startTime = Date.now();
-      let result: any;
+      let result: any = null;
       let success = false;
       let error: string | undefined;
       let logs: string[] = [];
@@ -226,7 +226,13 @@ export class ExecuteJavaScriptTool extends BaseTool {
           logs?: string[];
         };
 
-        result = executionResult.result;
+        if (executionResult && typeof executionResult === 'object' && 'result' in executionResult) {
+          result = executionResult.result;
+        } else if (executionResult !== undefined) {
+          result = executionResult;
+        } else {
+          result = null;
+        }
         success = executionResult.success;
         error = executionResult.error;
         logs = executionResult.logs || [];
@@ -247,6 +253,36 @@ export class ExecuteJavaScriptTool extends BaseTool {
         executionTime
       };
 
+      let resultPreview: string;
+      if (result === null || typeof result === 'undefined') {
+        resultPreview = 'null';
+      } else if (typeof result === 'string') {
+        resultPreview = result;
+      } else {
+        try {
+          resultPreview = JSON.stringify(result, null, 2);
+        } catch (stringifyError) {
+          resultPreview = String(result);
+        }
+      }
+
+      const summaryLines = [
+        `success: ${success ? 'true' : 'false'}`,
+        `executionTime: ${executionTime}ms`
+      ];
+
+      if (error) {
+        summaryLines.push(`error: ${error}`);
+      }
+
+      if (logs.length > 0) {
+        summaryLines.push('logs:');
+        summaryLines.push(...logs.map(entry => `  ${entry}`));
+      }
+
+      const summaryText = summaryLines.join('\n');
+      const resultText = `Result:\n${resultPreview}`;
+
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
         executionTime,
@@ -254,10 +290,12 @@ export class ExecuteJavaScriptTool extends BaseTool {
       });
 
       return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify(finalResult, null, 2)
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `${summaryText}\n\n${resultText}`
+          }
+        ],
         isError: !success,
         _meta: {
           toolName: 'execute_javascript',

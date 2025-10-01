@@ -4,6 +4,8 @@ import * as path from 'path';
 import * as os from 'os';
 import { randomUUID } from 'crypto';
 
+import { getAgentSystemPrompt } from '../utils/agent-system-prompts';
+
 export interface InstallationInfo {
   appInstallationPath: string;
   mcpStandalonePath: string;
@@ -173,6 +175,8 @@ export abstract class BaseCommandHandler {
    */
   protected async initializeSessionFolder(agentId: string, sessionId: string): Promise<void> {
     // If resuming a session, validate that the folder exists first (without creating it)
+    const systemPrompt = getAgentSystemPrompt(agentId);
+
     if (this.sessionId) {
       const sessionPath = this.getSessionPath(agentId, sessionId, false);
       if (!fs.existsSync(sessionPath)) {
@@ -192,7 +196,7 @@ export abstract class BaseCommandHandler {
     // Create claude.md
     const claudeMdPath = path.join(sessionPath, 'claude.md');
     if (!fs.existsSync(claudeMdPath)) {
-      const claudeMd = this.generateClaudeMd(agentId, sessionId, sessionPath);
+      const claudeMd = this.generateClaudeMd(agentId, sessionId, sessionPath, systemPrompt);
       fs.writeFileSync(claudeMdPath, claudeMd, 'utf-8');
       if (this.verbose) {
         console.log(`📄 Created claude.md at: ${claudeMdPath}`);
@@ -202,7 +206,7 @@ export abstract class BaseCommandHandler {
     // Create agents.md
     const agentsMdPath = path.join(sessionPath, 'agents.md');
     if (!fs.existsSync(agentsMdPath)) {
-      const agentsMd = this.generateAgentsMd(agentId);
+      const agentsMd = this.generateAgentsMd(agentId, systemPrompt);
       fs.writeFileSync(agentsMdPath, agentsMd, 'utf-8');
       if (this.verbose) {
         console.log(`📄 Created agents.md at: ${agentsMdPath}`);
@@ -216,7 +220,11 @@ export abstract class BaseCommandHandler {
   /**
    * Generate claude.md content
    */
-  private generateClaudeMd(agentId: string, sessionId: string, sessionPath: string): string {
+  private generateClaudeMd(agentId: string, sessionId: string, sessionPath: string, systemPrompt?: string): string {
+    const systemPromptSection = systemPrompt
+      ? `\n## Agent System Prompt\n\nUse this canonical prompt to prime the assistant so it relies on the configured MCP tools instead of local heuristics.\n\n\`\`\`text\n${systemPrompt}\n\`\`\`\n- Always prefer the agent's MCP tools for interacting with this workspace.\n- Fall back to direct responses only when tools are unavailable or fail.\n`
+      : `\n## Agent System Prompt\n\nThis agent exposes a \\`get_system_prompt\\` MCP tool. Invoke it at the start of a session to retrieve the latest instructions and remind the model to use the configured tools.\n`;
+
     return `# Session Analysis Guide
 
 ## Overview
@@ -242,6 +250,8 @@ ${sessionPath}/
     ├── logs/          # Continuous terminal log
     └── README.md      # Terminal-specific analysis guide
 \`\`\`
+
+${systemPromptSection}
 
 ## Working Directory
 
@@ -280,7 +290,7 @@ This guide helps you understand and navigate the session data captured during CL
   /**
    * Generate agents.md content
    */
-  private generateAgentsMd(agentId: string): string {
+  private generateAgentsMd(agentId: string, systemPrompt?: string): string {
     return `# Agent Configuration
 
 ## Agent Information
@@ -301,7 +311,16 @@ When working with this agent session:
 1. Check \`claude.md\` for overall session structure
 2. Review tool outputs in \`browser/\` and \`terminal/\` folders
 3. All relative paths in tool outputs are relative to this session folder
+${this.generateAgentSystemPromptSection(systemPrompt)}
 `;
+  }
+
+  private generateAgentSystemPromptSection(systemPrompt?: string): string {
+    if (systemPrompt) {
+      return `\n## System Prompt\n\nReference this canonical prompt when priming the assistant so it stays within the configured MCP tool surface.\n\n\`\`\`text\n${systemPrompt}\n\`\`\`\n- Lead with the system prompt before starting interactive work.\n- Encourage the model to call agent tools rather than improvising local actions.\n`;
+    }
+
+    return `\n## System Prompt\n\nCall the agent's \\`get_system_prompt\\` MCP tool at the start of the session to retrieve the authoritative instructions and remind the model to favour the configured tools.\n`;
   }
 
   /**
@@ -577,7 +596,7 @@ When working with this agent session:
         return;
       }
 
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-cli');
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const backupPath = path.join(backupDir, `claude.config.backup.${timestamp}.json`);
 

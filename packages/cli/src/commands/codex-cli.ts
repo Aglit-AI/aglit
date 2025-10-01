@@ -62,9 +62,9 @@ export class CodexCliHandler extends BaseCommandHandler {
       const path = require('path');
       const os = require('os');
 
-      // Backup the current config to ~/.aglit/backups/codex-cli
+      // Backup the current config to ~/.aglit-ai/backups/codex-cli
       const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'codex-cli');
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'codex-cli');
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const backupPath = path.join(backupDir, `config.backup.${timestamp}.json`);
 
@@ -436,7 +436,7 @@ done`;
       const path = require('path');
       const os = require('os');
 
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'codex-cli');
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'codex-cli');
       const backupPath = path.join(backupDir, backupFilename);
       const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
 

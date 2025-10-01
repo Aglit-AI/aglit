@@ -33,7 +33,7 @@ export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState =
   type,
   language: type === 'code' ? 'bash' : '',
   setup: '',
-  code: type === 'code' ? '#!/bin/bash\n# Your shell command here\necho "Hello World"' : '',
+  codeFilePath: '',
   browserStartUrl: '',
   browserWorkflow: type === 'browser' ? '// Browser workflow goes here' : '',
   maxTimeout: '',
@@ -67,14 +67,13 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     description: '',
     categories: ['custom'],
     type,
-    toolCode: '',
     integrationInstructions: '',
     testCases: [],
     metadata,
     isCustom: true,
     isDraft: true,
     body: type === 'code'
-      ? { kind: 'code', filePath: '', code: '', language: 'bash' }
+      ? { kind: 'code', filePath: '', language: 'bash' }
       : { kind: 'browser', workflow: '', documentation: '' },
   };
 
@@ -109,11 +108,9 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     type,
   };
 
-  let toolCode: string | undefined;
   let codeFilePath: string | undefined;
 
   if (isCode) {
-    toolCode = (body as any).code || '';
     codeFilePath = (body as any).filePath;
     metadata.language = (body as any).language;
     metadata.maxTimeout = (body as any).maxTimeout;
@@ -139,7 +136,6 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     outputSchema: tool.outputSchema,
     type,
     body: tool.body,
-    toolCode,
     codeFilePath,
     integrationInstructions: (body as any).documentation,
     testCases,
@@ -174,7 +170,7 @@ export const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta
     type: normalizeToolType(tool.type),
     language: body.language || (tool.type === 'code' ? 'typescript' : ''),
     setup: (body.documentation as string) || '',
-    code: tool.toolCode || '',
+    codeFilePath: (body.filePath as string) || tool.codeFilePath || '',
     browserStartUrl: body.startUrl || '',
     browserWorkflow: body.workflow || '',
     maxTimeout:
@@ -213,8 +209,10 @@ export const validateFormState = (form: ToolFormState): ValidationResult => {
   if (!form.category.trim()) errors.category = 'Category is required';
   if (!form.setup.trim()) errors.setup = 'Setup instructions are required';
 
-  if (form.type === 'code' && !form.code.trim()) {
-    errors.code = 'Provide the code implementation for this tool';
+  if (form.type === 'code') {
+    if (!form.codeFilePath.trim()) {
+      errors.codeFilePath = 'Enter the relative file path inside the tool directory';
+    }
   }
 
   if (form.type === 'browser' && !form.browserWorkflow.trim()) {

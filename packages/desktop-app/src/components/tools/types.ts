@@ -11,7 +11,7 @@ export interface ToolFormState {
   type: CustomToolType;
   language: string;
   setup: string;
-  code: string;
+  codeFilePath: string;
   browserStartUrl: string;
   browserWorkflow: string;
   maxTimeout: string;
@@ -38,7 +38,6 @@ export interface ToolListItem {
   inputSchema?: any;
   outputSchema?: any;
   type?: CustomToolType;
-  toolCode?: string;
   codeFilePath?: string;
   integrationInstructions?: string;
   testCases?: any[];

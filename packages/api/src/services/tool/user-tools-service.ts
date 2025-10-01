@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable, delay } from 'tsyringe';
 
-import { ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
+import { CodeToolBody, ToolBody, ToolInterface, ToolType } from '@aglit-ai/types';
 
 import { OAuthManager } from '../../tools/auth/oauth-manager';
 import { ToolRegistry } from '../../tools/tool-registry';
@@ -294,24 +296,18 @@ export class UserToolsService {
     existing?: StoredCustomToolRecord,
   ): ToolBody {
     if (type === 'code') {
-      console.log('[USER-TOOLS] parseIncomingBody received code:', body?.code?.substring(0, 50));
-
-      if (!body?.code) {
-        throw new Error('Code content is required for code tools');
+      const filePath = (body?.filePath || body?.codeFilePath || '').trim();
+      if (!filePath) {
+        throw new Error('Code tools require a filePath pointing to the implementation script');
       }
 
-      const result = {
+      return {
         kind: 'code' as const,
-        code: body.code,
-        language: body.language || 'bash',
-        documentation: body.documentation || '',
-        maxTimeout: body.maxTimeout,
-        filePath: '',
+        filePath,
+        language: body?.language || 'bash',
+        documentation: body?.documentation || '',
+        maxTimeout: body?.maxTimeout,
       };
-
-      console.log('[USER-TOOLS] parseIncomingBody returning code:', result.code.substring(0, 50));
-
-      return result;
     }
 
     if (!body?.workflow) {
@@ -332,13 +328,62 @@ export class UserToolsService {
     tool: ToolInterface,
     existing?: StoredCustomToolRecord,
   ): ToolInterface {
+    if (tool.type === 'code') {
+      const codeBody = tool.body as CodeToolBody;
+      const rawPath = (codeBody.filePath || '').trim();
+
+      const resolved = this.resolveImplementationPath(toolId, rawPath || (existing?.tool.body as CodeToolBody | undefined)?.filePath);
+
+      return {
+        ...tool,
+        id: toolId,
+        body: {
+          ...codeBody,
+          filePath: resolved.relativePath,
+        },
+      };
+    }
+
     return { ...tool, id: toolId };
   }
 
+  private resolveImplementationPath(toolId: string, providedPath?: string) {
+    if (!providedPath) {
+      throw new Error('Implementation file path is required for code tools');
+    }
+
+    const baseDir = path.join(os.homedir(), '.aglit-ai', 'tools', toolId);
+    const normalizedBase = path.normalize(baseDir);
+
+    if (!fs.existsSync(normalizedBase) || !fs.statSync(normalizedBase).isDirectory()) {
+      throw new Error(`Tool directory not found: ${normalizedBase}`);
+    }
+
+    const candidate = path.normalize(
+      path.isAbsolute(providedPath) ? providedPath : path.join(normalizedBase, providedPath),
+    );
+
+    const isWithinBase =
+      candidate === normalizedBase || candidate.startsWith(`${normalizedBase}${path.sep}`);
+
+    if (!isWithinBase) {
+      throw new Error('Implementation file must reside inside the tool directory');
+    }
+
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      throw new Error(`Implementation file not found: ${path.relative(normalizedBase, candidate)}`);
+    }
+
+    const relativePath = path.relative(normalizedBase, candidate);
+
+    return { absolutePath: candidate, relativePath };
+  }
+
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
-    // Code is already stored in tool.body, no need to read from files
     const codeBody = record.tool.body as any;
-    console.log('[USER-TOOLS] toApiModel returning code:', codeBody?.code?.substring(0, 50));
+    if (codeBody?.filePath) {
+      console.log('[USER-TOOLS] toApiModel returning code path:', codeBody.filePath);
+    }
 
     return {
       id: record.id,

@@ -16,6 +16,20 @@ import { OAuthManager } from '../tools/auth/oauth-manager';
 import { ToolRegistry } from '../tools/tool-registry';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
+interface CodexToolExecutionState {
+  id: string;
+  toolName: string;
+  arguments: Record<string, any>;
+  startedAtIso?: string;
+  completedAtIso?: string;
+  waitingForResult?: boolean;
+  collectingResult?: boolean;
+  resultLines: string[];
+  isError?: boolean;
+  fileName?: string;
+  filePath?: string;
+}
+
 export interface AgentRouterDependencies {
   oauthManager: OAuthManager;
   toolRegistry: ToolRegistry;
@@ -252,7 +266,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Backup existing config before making changes
       try {
-        const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-desktop');
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
 
@@ -1110,16 +1124,31 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         const startTime = Date.now();
         let finished = false;
         let assistantOutput = ''; // Accumulate assistant response for logging
+        let clientDisconnected = false;
+        let terminationTimeout: NodeJS.Timeout | null = null;
+
+        const safeWrite = (event: Record<string, unknown>) => {
+          if (clientDisconnected || res.writableEnded) {
+            return;
+          }
+
+          try {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          } catch (writeError) {
+            console.warn('⚠️ [AgentRouter] Failed to send SSE event:', writeError);
+          }
+        };
 
         console.log('🔧 [AgentRouter] Executing:', nodeExecutable, cliPath, args.join(' '));
         console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
         // Send start event
-        res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
+        safeWrite({ type: 'start' });
 
         const env = {
           ...process.env,
           AGLIT_SESSION_PATH: sessionPath,
+          AGLIT_SESSION_ID: actualSessionId,
           AGLIT_AI_PATH: appPath,
           // Disable buffering for real-time output
           PYTHONUNBUFFERED: '1',
@@ -1131,6 +1160,44 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           env,
           stdio: ['pipe', 'pipe', 'pipe']
         });
+
+        const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
+          if (childProcess.exitCode !== null || childProcess.signalCode !== null) {
+            return;
+          }
+
+          try {
+            childProcess.kill(signal);
+            console.log(`🛑 [AgentRouter] Sent ${signal} to one-shot CLI process`);
+          } catch (killError) {
+            console.warn('⚠️ [AgentRouter] Failed to terminate CLI process:', killError);
+          }
+        };
+
+        const handleClientDisconnect = () => {
+          if (clientDisconnected) {
+            return;
+          }
+
+          clientDisconnected = true;
+
+          if (finished) {
+            return;
+          }
+
+          console.log('🛑 [AgentRouter] Client disconnected from one-shot stream; terminating CLI process');
+          terminateChild('SIGTERM');
+
+          terminationTimeout = setTimeout(() => {
+            if (childProcess.exitCode === null && childProcess.signalCode === null) {
+              console.log('🛑 [AgentRouter] Force killing CLI process after disconnect');
+              terminateChild('SIGKILL');
+            }
+          }, 5000);
+        };
+
+        req.on('aborted', handleClientDisconnect);
+        res.on('close', handleClientDisconnect);
 
         // Set streams to raw mode to avoid buffering
         if (childProcess.stdout) {
@@ -1196,10 +1263,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
               // Tool-use files are written when complete, so send both start and complete events
               // Send tool_start event
-              res.write(`data: ${JSON.stringify({
+              safeWrite({
                 type: 'tool_start',
                 data: toolExecution
-              })}\n\n`);
+              });
 
               // Send tool_complete event with full tool data (request + response)
               const toolComplete = {
@@ -1212,10 +1279,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
 
               console.log('✅ [One-shot] Tool execution completed:', toolExecution.toolName);
 
-              res.write(`data: ${JSON.stringify({
+              safeWrite({
                 type: 'tool_complete',
                 data: toolComplete
-              })}\n\n`);
+              });
             } catch (parseError) {
               console.warn('⚠️ [One-shot] Failed to parse tool file:', filename, parseError);
             }
@@ -1226,25 +1293,283 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
         }
 
+        const isCodexProvider = provider === 'codex';
+        let codexLineBuffer = '';
+        let codexPendingTool: CodexToolExecutionState | null = null;
+
+        const safeParseJson = (value: string) => {
+          try {
+            return JSON.parse(value);
+          } catch (_) {
+            return null;
+          }
+        };
+
+        const parseCodexTimestamp = (value: string | undefined) => {
+          if (!value) {
+            return new Date().toISOString();
+          }
+
+          const normalized = value.endsWith('Z') ? value : `${value}Z`;
+          const parsed = new Date(normalized);
+          if (Number.isNaN(parsed.getTime())) {
+            return new Date().toISOString();
+          }
+          return parsed.toISOString();
+        };
+
+        const emitCodexToolStart = (toolState: CodexToolExecutionState) => {
+          const timestampIso = toolState.startedAtIso || new Date().toISOString();
+          const startEvent = {
+            type: 'tool_start',
+            data: {
+              id: toolState.id,
+              toolName: toolState.toolName,
+              arguments: toolState.arguments,
+              timestamp: new Date(timestampIso)
+            }
+          };
+
+          safeWrite({
+            ...startEvent,
+            data: {
+              ...startEvent.data,
+              timestamp: timestampIso
+            }
+          });
+        };
+
+        const normalizeCodexResponse = (rawResult: any, isError: boolean) => {
+          if (rawResult && typeof rawResult === 'object') {
+            if (Array.isArray(rawResult.content)) {
+              return {
+                ...rawResult,
+                isError: Boolean(isError || rawResult.isError),
+                _meta: {
+                  ...(rawResult._meta || {}),
+                  source: 'codex',
+                  rawOutput: rawResult
+                }
+              };
+            }
+
+            if (typeof rawResult.text === 'string') {
+              return {
+                content: [
+                  { type: 'text', text: rawResult.text }
+                ],
+                isError: Boolean(isError || rawResult.isError),
+                _meta: {
+                  ...(rawResult._meta || {}),
+                  source: 'codex',
+                  rawOutput: rawResult
+                }
+              };
+            }
+          }
+
+          const fallbackText =
+            typeof rawResult === 'string'
+              ? rawResult
+              : JSON.stringify(rawResult, null, 2);
+
+          return {
+            content: [
+              { type: 'text', text: fallbackText }
+            ],
+            isError: Boolean(isError),
+            _meta: {
+              source: 'codex',
+              rawOutput: rawResult
+            }
+          };
+        };
+
+        const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
+          if (!toolState) return;
+
+          try {
+            const timestampIso = toolState.completedAtIso || toolState.startedAtIso || new Date().toISOString();
+            const safeTimestamp = timestampIso.replace(/:/g, '-').replace(/\./g, '-');
+            const suffix = toolState.id.slice(-8);
+            const fileName = `${safeTimestamp}_${suffix}.json`;
+            const filePath = path.join(toolUseDir, fileName);
+            toolState.fileName = fileName;
+            toolState.filePath = filePath;
+
+            processedToolFiles.add(fileName);
+
+            const normalizedResponse = normalizeCodexResponse(rawResult, Boolean(toolState.isError || rawResult?.isError));
+
+            const toolData = {
+              request: {
+                toolName: toolState.toolName,
+                arguments: toolState.arguments
+              },
+              response: normalizedResponse,
+              isError: Boolean(toolState.isError || normalizedResponse.isError),
+              metadata: {
+                provider: 'codex',
+                callId: toolState.id,
+                startedAt: toolState.startedAtIso,
+                completedAt: toolState.completedAtIso
+              }
+            };
+
+            fs.writeFileSync(filePath, JSON.stringify(toolData, null, 2), 'utf-8');
+
+            const completionDate = new Date(toolState.completedAtIso || toolState.startedAtIso || Date.now());
+            if (!Number.isNaN(completionDate.getTime())) {
+              if (!latestToolTimestamp || completionDate > latestToolTimestamp) {
+                latestToolTimestamp = completionDate;
+              }
+            }
+
+            const completeEvent = {
+              type: 'tool_complete',
+              data: {
+                id: toolState.id,
+                toolName: toolState.toolName,
+                arguments: toolState.arguments,
+                timestamp: timestampIso,
+                result: normalizedResponse,
+                isError: Boolean(toolState.isError || normalizedResponse.isError),
+                filePath,
+                fullToolData: toolData
+              }
+            };
+
+            safeWrite(completeEvent);
+          } catch (error) {
+            console.warn('⚠️ [One-shot] Failed to record Codex tool execution:', error);
+          }
+        };
+
+        const processCodexOutputLine = (rawLine: string) => {
+          if (!isCodexProvider) return;
+
+          const trimmedLine = rawLine.trim();
+          if (!trimmedLine) {
+            return;
+          }
+
+          const toolStartMatch = trimmedLine.match(/^\[(.+?)\]\s+tool\s+([A-Za-z0-9_.-]+)\((.*)\)$/);
+          if (toolStartMatch) {
+            if (codexPendingTool && codexPendingTool.collectingResult && codexPendingTool.resultLines.length > 0) {
+              const pendingResult = safeParseJson(codexPendingTool.resultLines.join('\n'));
+              finalizeCodexTool(codexPendingTool, pendingResult ?? codexPendingTool.resultLines.join('\n'));
+            }
+
+            let parsedArguments: Record<string, any> = {};
+            if (toolStartMatch[3]) {
+              try {
+                parsedArguments = JSON.parse(toolStartMatch[3]);
+              } catch (parseError) {
+                console.warn('⚠️ [One-shot] Failed to parse Codex tool arguments:', parseError);
+              }
+            }
+
+            const startedAtIso = parseCodexTimestamp(toolStartMatch[1]);
+
+            codexPendingTool = {
+              id: crypto.randomUUID(),
+              toolName: toolStartMatch[2],
+              arguments: parsedArguments,
+              startedAtIso,
+              completedAtIso: undefined,
+              waitingForResult: false,
+              collectingResult: false,
+              resultLines: [],
+              isError: false
+            };
+            emitCodexToolStart(codexPendingTool);
+            return;
+          }
+
+          if (codexPendingTool && !codexPendingTool.collectingResult) {
+            const toolResultHeaderMatch = trimmedLine.match(/^\[(.+?)\]\s+([A-Za-z0-9_.-]+)\((.*)\)\s+(success|error)[^:]*:/i);
+            if (toolResultHeaderMatch && toolResultHeaderMatch[2] === codexPendingTool.toolName) {
+              codexPendingTool.completedAtIso = parseCodexTimestamp(toolResultHeaderMatch[1]);
+              codexPendingTool.isError = toolResultHeaderMatch[4].toLowerCase() !== 'success';
+              codexPendingTool.waitingForResult = true;
+              codexPendingTool.resultLines = [];
+              return;
+            }
+          }
+
+          if (codexPendingTool && codexPendingTool.waitingForResult) {
+            if (trimmedLine.startsWith('{') || trimmedLine.startsWith('[')) {
+              codexPendingTool.waitingForResult = false;
+              codexPendingTool.collectingResult = true;
+              codexPendingTool.resultLines = [trimmedLine];
+
+              const immediateParse = safeParseJson(trimmedLine);
+              if (immediateParse !== null) {
+                finalizeCodexTool(codexPendingTool, immediateParse);
+                codexPendingTool = null;
+              }
+              return;
+            }
+
+            // Non-JSON output; treat as plain text result
+            finalizeCodexTool(codexPendingTool, {
+              content: [
+                { type: 'text', text: trimmedLine }
+              ],
+              isError: codexPendingTool.isError
+            });
+            codexPendingTool = null;
+            return;
+          }
+
+          if (codexPendingTool && codexPendingTool.collectingResult) {
+            codexPendingTool.resultLines.push(trimmedLine);
+            const joined = codexPendingTool.resultLines.join('\n');
+            const parsed = safeParseJson(joined);
+            if (parsed !== null) {
+              finalizeCodexTool(codexPendingTool, parsed);
+              codexPendingTool = null;
+            }
+          }
+        };
+
+        const processCodexChunk = (chunk: string) => {
+          if (!isCodexProvider) return;
+
+          codexLineBuffer += chunk;
+          let newlineIndex = codexLineBuffer.indexOf('\n');
+
+          while (newlineIndex !== -1) {
+            const line = codexLineBuffer.slice(0, newlineIndex);
+            codexLineBuffer = codexLineBuffer.slice(newlineIndex + 1);
+            processCodexOutputLine(line);
+            newlineIndex = codexLineBuffer.indexOf('\n');
+          }
+        };
+
         // Stream stdout chunks in real-time
         childProcess.stdout.on('data', (data: Buffer) => {
-          const chunk = data.toString();
+          const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
           console.log(`📤 [One-shot/stdout] ${chunk}`);
 
           // Accumulate output for logging
           assistantOutput += chunk;
 
+          if (isCodexProvider) {
+            processCodexChunk(chunk);
+          }
+
           // Send chunk as SSE event
-          res.write(`data: ${JSON.stringify({ type: 'output', data: chunk })}\n\n`);
+          safeWrite({ type: 'output', data: chunk });
         });
 
         // Stream stderr chunks in real-time
         childProcess.stderr.on('data', (data: Buffer) => {
-          const chunk = data.toString();
+          const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
           console.log(`⚠️ [One-shot/stderr] ${chunk}`);
 
           // Send error chunk as SSE event
-          res.write(`data: ${JSON.stringify({ type: 'error_output', data: chunk })}\n\n`);
+          safeWrite({ type: 'error_output', data: chunk });
         });
 
         // Clean up function for bypassPermissionsModeAccepted flag
@@ -1268,99 +1593,129 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
           }
         };
 
+        let resourcesCleaned = false;
+        const cleanupResources = () => {
+          if (resourcesCleaned) {
+            return;
+          }
+          resourcesCleaned = true;
+
+          if (terminationTimeout) {
+            clearTimeout(terminationTimeout);
+            terminationTimeout = null;
+          }
+
+          if (watcher) {
+            try {
+              watcher.close();
+              console.log('👀 [AgentRouter] File watcher closed');
+            } catch (error) {
+              console.warn('⚠️ [AgentRouter] Failed to close file watcher:', error);
+            } finally {
+              watcher = null;
+            }
+          }
+
+          cleanupBypassFlag();
+        };
+
         // Handle completion
         childProcess.on('close', (code: number) => {
-          if (!finished) {
-            finished = true;
-            const duration = Date.now() - startTime;
+          const duration = Date.now() - startTime;
 
-            // Clean up file watcher
-            if (watcher) {
-              try {
-                watcher.close();
-                console.log('👀 [AgentRouter] File watcher closed');
-              } catch (error) {
-                console.warn('⚠️ [AgentRouter] Failed to close file watcher:', error);
-              }
+          if (isCodexProvider) {
+            if (codexLineBuffer.trim()) {
+              processCodexOutputLine(codexLineBuffer);
+              codexLineBuffer = '';
             }
 
-            // Clean up bypass permissions flag
-            cleanupBypassFlag();
-
-            console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
-            console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
-
-            // Log the assistant's response to conversation.jsonl
-            if (assistantOutput.trim()) {
-              try {
-                // Use timestamp after latest tool execution (or current time if no tools)
-                // Add 1 second buffer to ensure assistant message appears after all tools
-                const assistantTimestamp = latestToolTimestamp
-                  ? new Date(latestToolTimestamp.getTime() + 1000).toISOString()
-                  : new Date().toISOString();
-
-                const assistantLogEntry = {
-                  role: 'assistant',
-                  content: assistantOutput.trim(),
-                  timestamp: assistantTimestamp,
-                  metadata: {
-                    provider,
-                    mode: 'one-shot',
-                    exitCode: code,
-                    duration
-                  }
-                };
-                fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
-                console.log('📝 [AgentRouter] Logged assistant response to conversation.jsonl');
-              } catch (error) {
-                console.warn('⚠️  [AgentRouter] Failed to log assistant response:', error);
-              }
+            if (codexPendingTool && codexPendingTool.resultLines.length > 0) {
+              const parsed = safeParseJson(codexPendingTool.resultLines.join('\n'));
+              finalizeCodexTool(codexPendingTool, parsed ?? codexPendingTool.resultLines.join('\n'));
+              codexPendingTool = null;
             }
-
-            // Send completion event with sessionId
-            res.write(`data: ${JSON.stringify({
-              type: 'complete',
-              success: code === 0,
-              exitCode: code,
-              duration,
-              sessionId: actualSessionId,
-              agentId
-            })}\n\n`);
-
-            res.end();
-            resolve();
           }
+
+          cleanupResources();
+
+          if (finished) {
+            return;
+          }
+
+          finished = true;
+
+          if (clientDisconnected) {
+            console.log(`🛑 [AgentRouter] One-shot execution cancelled by client (exit code ${code})`);
+            resolve();
+            return;
+          }
+
+          console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
+          console.log(`✅ [AgentRouter] Completed in ${duration}ms with exit code ${code}`);
+
+          if (assistantOutput.trim()) {
+            try {
+              const assistantTimestamp = latestToolTimestamp
+                ? new Date(latestToolTimestamp.getTime() + 1000).toISOString()
+                : new Date().toISOString();
+
+              const assistantLogEntry = {
+                role: 'assistant',
+                content: assistantOutput.trim(),
+                timestamp: assistantTimestamp,
+                metadata: {
+                  provider,
+                  mode: 'one-shot',
+                  exitCode: code,
+                  duration
+                }
+              };
+              fs.appendFileSync(conversationLogPath, JSON.stringify(assistantLogEntry) + '\n', 'utf-8');
+              console.log('📝 [AgentRouter] Logged assistant response to conversation.jsonl');
+            } catch (error) {
+              console.warn('⚠️  [AgentRouter] Failed to log assistant response:', error);
+            }
+          }
+
+          safeWrite({
+            type: 'complete',
+            success: code === 0,
+            exitCode: code,
+            duration,
+            sessionId: actualSessionId,
+            agentId
+          });
+
+          if (!res.writableEnded) {
+            res.end();
+          }
+
+          resolve();
         });
 
         // Handle process errors
         childProcess.on('error', (error: Error) => {
-          if (!finished) {
-            finished = true;
+          if (finished) {
+            return;
+          }
 
-            // Clean up file watcher
-            if (watcher) {
-              try {
-                watcher.close();
-                console.log('👀 [AgentRouter] File watcher closed (error path)');
-              } catch (watcherError) {
-                console.warn('⚠️ [AgentRouter] Failed to close file watcher:', watcherError);
-              }
-            }
+          finished = true;
+          cleanupResources();
 
-            // Clean up bypass permissions flag
-            cleanupBypassFlag();
+          console.error('❌ [AgentRouter] Process error:', error);
 
-            console.error('❌ [AgentRouter] Process error:', error);
-
-            // Send error as SSE event
-            res.write(`data: ${JSON.stringify({
+          if (!clientDisconnected) {
+            safeWrite({
               type: 'error',
               error: error.message
-            })}\n\n`);
+            });
 
-            res.end();
-            resolve();
+            if (!res.writableEnded) {
+              res.end();
+            }
           }
+
+          resolve();
         });
       });
 
@@ -1368,14 +1723,20 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       console.error('❌ [AgentRouter] Handler error:', error);
 
       // Send error as SSE event
-      if (!res.headersSent) {
-        res.write(`data: ${JSON.stringify({
-          type: 'error',
-          error: error instanceof Error ? error.message : 'Unknown error'
-        })}\n\n`);
+      if (!res.headersSent && !res.writableEnded) {
+        try {
+          res.write(`data: ${JSON.stringify({
+            type: 'error',
+            error: error instanceof Error ? error.message : 'Unknown error'
+          })}\n\n`);
+        } catch (writeError) {
+          console.warn('⚠️ [AgentRouter] Failed to send SSE error during exception handling:', writeError);
+        }
       }
 
-      res.end();
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   };
 

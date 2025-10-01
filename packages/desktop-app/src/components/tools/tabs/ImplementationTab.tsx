@@ -1,5 +1,5 @@
-import { Code, FolderOpen } from 'lucide-react';
-import { useState } from 'react';
+import { Code, FolderOpen, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import api from '../../../hooks/api';
 import type { ToolFormState, ToolListItem } from '../types';
@@ -13,8 +13,12 @@ interface ImplementationTabProps {
 export function ImplementationTab({ tool, formState, onFormChange }: ImplementationTabProps) {
   const isCustomTool = tool.isCustom && formState && onFormChange;
   const [isOpeningDirectory, setIsOpeningDirectory] = useState(false);
+  const [isLoadingFile, setIsLoadingFile] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [fileContents, setFileContents] = useState('');
+  const lastLoadedPath = useRef<string | null>(null);
 
-  const handleViewCode = async () => {
+  const handleOpenDirectory = async () => {
     try {
       setIsOpeningDirectory(true);
       await api.call({
@@ -29,6 +33,72 @@ export function ImplementationTab({ tool, formState, onFormChange }: Implementat
       setIsOpeningDirectory(false);
     }
   };
+
+  const handleFilePathChange = useCallback(
+    (value: string) => {
+      if (!formState || !onFormChange) return;
+      onFormChange('codeFilePath', value);
+      setFileContents('');
+      setLoadError(null);
+      lastLoadedPath.current = null;
+    },
+    [formState, onFormChange],
+  );
+
+  const codeFilePath = formState?.codeFilePath?.trim() || '';
+
+  const loadImplementationFile = useCallback(
+    async (force?: boolean) => {
+      if (!isCustomTool) return;
+      if (!codeFilePath) {
+        setLoadError('Enter the implementation file path inside the tool directory.');
+        return;
+      }
+
+      if (!force && lastLoadedPath.current === codeFilePath) {
+        return;
+      }
+
+      try {
+        setIsLoadingFile(true);
+        setLoadError(null);
+        const response: any = await api.call({
+          method: 'POST',
+          path: '/system/read-tool-file',
+          body: { toolId: tool.id, filePath: codeFilePath },
+        });
+
+        const content = typeof response?.content === 'string' ? response.content : '';
+        setFileContents(content);
+        lastLoadedPath.current = codeFilePath;
+      } catch (error) {
+        console.error('Failed to load implementation file:', error);
+        setFileContents('');
+        setLoadError('Failed to load file contents. Confirm the path and try again.');
+      } finally {
+        setIsLoadingFile(false);
+      }
+    },
+    [codeFilePath, isCustomTool, tool.id],
+  );
+
+  useEffect(() => {
+    setFileContents('');
+    setLoadError(null);
+    lastLoadedPath.current = null;
+  }, [tool.id]);
+
+  useEffect(() => {
+    if (codeFilePath) return;
+    setFileContents('');
+    lastLoadedPath.current = null;
+  }, [codeFilePath]);
+
+  useEffect(() => {
+    if (!isCustomTool) return;
+    if (!codeFilePath) return;
+    loadImplementationFile();
+  }, [codeFilePath, isCustomTool, loadImplementationFile]);
 
   if (!isCustomTool) {
     return (
@@ -57,11 +127,11 @@ export function ImplementationTab({ tool, formState, onFormChange }: Implementat
           <div className="flex items-center gap-3">
             <Code size={20} className="text-neutral-600 dark:text-neutral-400" />
             <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              {isCodeTool ? 'Shell Command Implementation' : 'Browser Workflow'}
+              {isCodeTool ? 'Implementation File' : 'Browser Workflow'}
             </h3>
           </div>
           <button
-            onClick={handleViewCode}
+            onClick={handleOpenDirectory}
             disabled={isOpeningDirectory}
             className="flex items-center gap-2 px-3 py-2 text-sm bg-sky-500 hover:bg-sky-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -72,26 +142,47 @@ export function ImplementationTab({ tool, formState, onFormChange }: Implementat
 
         {isCodeTool && (
           <div>
-            <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-              Shell Command <span className="text-red-500">*</span>
-            </h4>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-              Write the shell command to execute for this tool. Use standard bash/shell syntax. (required)
-            </p>
-            <textarea
-              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none"
-              rows={20}
-              value={formState.code}
-              onChange={(e) => onFormChange('code', e.target.value)}
-              placeholder="#!/bin/bash&#10;# Your shell command here&#10;echo 'Hello World'"
-              required
-            />
-            <div className="mt-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-              <h5 className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">Examples</h5>
-              <div className="text-sm text-blue-700 dark:text-blue-300 space-y-2">
-                <p><code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">ls -la</code> - List files</p>
-                <p><code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">curl https://api.example.com</code> - Make HTTP request</p>
-                <p><code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">git status</code> - Run git commands</p>
+            <div className="space-y-4">
+              <div>
+                <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                  Implementation File Path <span className="text-red-500">*</span>
+                </h4>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+                  Provide the path inside <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">~/.aglit-ai/tools/{tool.id}</code> that contains the executable script for this tool.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+                    value={formState.codeFilePath}
+                    onChange={(e) => handleFilePathChange(e.target.value)}
+                    placeholder="implementation/main.sh"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => loadImplementationFile(true)}
+                    disabled={isLoadingFile || !codeFilePath}
+                    className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-900 dark:text-neutral-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw size={16} className={isLoadingFile ? 'animate-spin' : ''} />
+                    {isLoadingFile ? 'Loading…' : 'Load File'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">File Contents</h4>
+                <textarea
+                  className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none"
+                  rows={20}
+                  value={fileContents}
+                  readOnly
+                  placeholder={codeFilePath ? 'File contents will appear here after loading.' : 'Enter a file path above to load the implementation.'}
+                />
+                {loadError && (
+                  <p className="mt-2 text-sm text-red-600 dark:text-red-400">{loadError}</p>
+                )}
               </div>
             </div>
           </div>
