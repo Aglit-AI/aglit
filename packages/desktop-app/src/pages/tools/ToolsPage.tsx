@@ -238,7 +238,7 @@ const buildSavePayload = (
   if (type === 'code') {
     baseTool.body = {
       kind: 'code' as const,
-      code: form.code,
+      filePath: form.codeFilePath.trim(),
       language: form.language.trim() || 'typescript',
       documentation: form.setup.trim(),
       maxTimeout,

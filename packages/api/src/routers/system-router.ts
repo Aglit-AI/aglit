@@ -738,6 +738,81 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: openToolDirectoryHandler
   });
 
+  const readToolFileHandler = async (req: Request, res: Response) => {
+    try {
+      const { toolId, filePath } = req.body || {};
+
+      if (!toolId || typeof toolId !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'toolId is required and must be a string'
+        });
+      }
+
+      if (!filePath || typeof filePath !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'filePath is required and must be a string'
+        });
+      }
+
+      const fs = require('fs');
+      const path = require('path');
+      const os = require('os');
+
+      const baseDir = path.normalize(path.join(os.homedir(), '.aglit-ai', 'tools', toolId));
+
+      if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) {
+        return res.status(404).json({
+          success: false,
+          error: `Tool directory not found: ${baseDir}`
+        });
+      }
+
+      const candidate = path.normalize(
+        path.isAbsolute(filePath) ? filePath : path.join(baseDir, filePath)
+      );
+
+      const isWithinBase = candidate === baseDir || candidate.startsWith(`${baseDir}${path.sep}`);
+
+      if (!isWithinBase) {
+        return res.status(400).json({
+          success: false,
+          error: 'filePath must resolve inside the tool directory'
+        });
+      }
+
+      const stats = fs.existsSync(candidate) ? fs.statSync(candidate) : null;
+      if (!stats || !stats.isFile()) {
+        return res.status(404).json({
+          success: false,
+          error: `File not found: ${path.relative(baseDir, candidate)}`
+        });
+      }
+
+      const content = await fs.promises.readFile(candidate, 'utf-8');
+
+      res.json({
+        success: true,
+        content,
+        path: candidate,
+        relativePath: path.relative(baseDir, candidate)
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to read tool file:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to read tool file'
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/read-tool-file',
+    method: 'POST',
+    handler: readToolFileHandler,
+  });
+
   // List backups for a provider
   const listBackupsHandler = async (req: Request, res: Response) => {
     try {
@@ -754,7 +829,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const path = require('path');
       const os = require('os');
 
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
 
       // Check if backup directory exists
       if (!fs.existsSync(backupDir)) {
@@ -821,7 +896,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const path = require('path');
       const os = require('os');
 
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
       const backupPath = path.join(backupDir, backupFilename);
 
       // Security check: ensure filename doesn't contain path traversal
@@ -914,7 +989,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       // Create backup of current config before restoring
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', provider);
+      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
       if (!fs.existsSync(backupDir)) {
         fs.mkdirSync(backupDir, { recursive: true });
       }
@@ -977,7 +1052,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const backupDir = path.join(os.homedir(), '.aglit', 'backups', backupFolder);
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', backupFolder);
         const backupPath = path.join(backupDir, `${backupFolder}.cleanup.${timestamp}.json`);
         fs.mkdirSync(backupDir, { recursive: true });
         fs.copyFileSync(configPath, backupPath);

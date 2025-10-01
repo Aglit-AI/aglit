@@ -230,7 +230,7 @@ const TOOL_BUILDER: AgentConfig = {
     '**Required Files:**\n' +
     '- `main.sh` - Entry point script that handles setup and execution\n' +
     '- `implementation/` - Directory containing implementation code (Python, JavaScript, etc.)\n' +
-    'Use the Implementation tab\'s "Open Directory" button to jump straight to this folder while iterating on code.\n\n' +
+    'Use the Implementation tab\'s "Open Directory" button to jump straight to this folder while iterating on code, and reference implementation files by their path relative to this directory (for example, `implementation/main.sh`).\n\n' +
     '## Tool Creation Workflow\n' +
     '1. **Design**: Understand the requirements and choose appropriate technology (bash, Python, browser automation)\n' +
     '2. **Implement**: Write implementation code in `implementation/` directory\n' +

@@ -35,23 +35,34 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
   const agent = agents.find(a => a.id === agentId);
   const agentName = agent?.name || agentId;
 
-  // Update query when initialMessage changes
+  // Reset dialog state when opened or when a new starter message is provided
   useEffect(() => {
-    if (initialMessage) {
-      setQuery(initialMessage);
-    }
-  }, [initialMessage]);
+    if (!isOpen) return;
+
+    setQuery(initialMessage || '');
+    setSessionId(null);
+    setCurrentSession(null);
+    setShowSessionViewer(false);
+    setStreamingOutput('');
+    setAbortController(null);
+    setLoading(false);
+  }, [isOpen, initialMessage]);
 
   const handleCancel = () => {
+    console.log('🛑 [OneShotDialog] Cancelling one-shot execution');
+
     if (abortController) {
-      console.log('🛑 [OneShotDialog] Cancelling one-shot execution');
       abortController.abort();
-      setAbortController(null);
-      setLoading(false);
-      setShowSessionViewer(false);
-      setCurrentSession(null);
-      info('One-shot execution cancelled');
     }
+
+    setAbortController(null);
+    setLoading(false);
+    setShowSessionViewer(false);
+    setSessionId(null);
+    setCurrentSession(null);
+    setStreamingOutput('');
+    info('One-shot execution cancelled');
+    onClose();
   };
 
   const handleExecute = async () => {
@@ -128,7 +139,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
       const decoder = new TextDecoder();
       let buffer = '';
       let completedSessionId: string | null = null;
-      let output = '';
+      let streamingAccumulator = '';
 
       console.log('📡 [OneShotDialog] Starting to read SSE stream');
 
@@ -141,18 +152,31 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         }
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
+        const segments = buffer.split('\n\n');
+        buffer = segments.pop() || '';
 
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const event = JSON.parse(line.slice(6));
+        for (const segment of segments) {
+          const trimmedSegment = segment.trim();
+          if (!trimmedSegment.startsWith('data: ')) {
+            continue;
+          }
+
+          const payload = trimmedSegment.slice(6);
+
+          if (!payload) {
+            continue;
+          }
+
+          try {
+            const event = JSON.parse(payload);
 
               if (event.type === 'output' || event.type === 'error_output') {
                 // Append output to streaming display
-                output += event.data;
-                setStreamingOutput(output);
+                const normalizedChunk = typeof event.data === 'string'
+                  ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+                  : '';
+                streamingAccumulator += normalizedChunk;
+                setStreamingOutput(streamingAccumulator);
 
                 // Don't add assistant message yet - wait for final session load
                 // This prevents timestamp ordering issues with tool executions
@@ -205,13 +229,15 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
               } else if (event.type === 'complete') {
                 completedSessionId = event.sessionId;
                 console.log('✅ [OneShotDialog] One-shot execution completed', event);
+                if (provider === 'codex') {
+                  setStreamingOutput('');
+                }
               } else if (event.type === 'error') {
                 throw new Error(event.error);
               }
             } catch (e) {
-              console.warn('⚠️ [OneShotDialog] Failed to parse SSE event:', line, e);
+              console.warn('⚠️ [OneShotDialog] Failed to parse SSE event:', segment, e);
             }
-          }
         }
       }
 
@@ -265,6 +291,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
     } finally {
       setLoading(false);
       setAbortController(null);
+      setStreamingOutput('');
       setQuery(''); // Clear input after execution
     }
   };
@@ -308,11 +335,13 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
           setShowSessionViewer(false);
           setCurrentSession(null);
           setSessionId(null);
+          setStreamingOutput('');
           setQuery('');
           onClose();
         }}
         session={currentSession}
         isStreaming={loading}
+        streamingOutput={streamingOutput}
         onAbort={loading ? handleCancel : undefined}
       />,
       document.body
