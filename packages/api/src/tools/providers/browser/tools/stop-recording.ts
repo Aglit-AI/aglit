@@ -40,11 +40,6 @@ export class StopRecordingTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to stop recording for',
-          default: 'default'
-        }
       },
       required: []
     };
@@ -56,7 +51,10 @@ export class StopRecordingTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const sessionId = args.sessionId || 'default';
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to stop recording.');
+      }
 
       console.log(`🛑 [StopRecording] Stopping video recording for session: ${sessionId}`);
 

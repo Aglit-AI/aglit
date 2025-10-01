@@ -33,30 +33,37 @@ export class TerminalSnapshotTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Terminal session ID from open_terminal tool (required).'
-        },
         description: {
           type: 'string',
           description: 'Optional description of what this snapshot captures (e.g., "Before build", "After deployment")'
         }
       },
-      required: ['sessionId']
+      required: []
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId || typeof args.sessionId !== 'string') {
-      throw new Error('sessionId is required and must be a string');
-    }
+    // No arguments to validate
   }
 
-  async execute(terminalService: TerminalService, args: any): Promise<CallToolResult> {
+  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+    let sessionId: string | undefined;
+
     try {
       this.validateArgs(args);
 
-      const { sessionId, description } = args;
+      sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const { description } = args;
 
       console.log(`📸 [TerminalSnapshot] Creating comprehensive snapshot for session ${sessionId}`);
       if (description) {
@@ -188,7 +195,7 @@ Use \`open_terminal\` to create a session or check session status with \`view_te
         _meta: {
           error: error.message,
           toolName: 'terminal_snapshot',
-          sessionId: args.sessionId
+          sessionId
         }
       };
     }

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -247,6 +248,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       } catch (readError) {
         // File doesn't exist or is invalid, use default
         config = { mcpServers: {} };
+      }
+
+      // Backup existing config before making changes
+      try {
+        const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-desktop');
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
+
+        if (await fs.access(claudeConfigPath).then(() => true).catch(() => false)) {
+          await fs.mkdir(backupDir, { recursive: true });
+          await fs.copyFile(claudeConfigPath, backupPath);
+          console.log(`📦 [Configure Claude] Backed up existing config to: ${backupPath}`);
+        }
+      } catch (backupError) {
+        console.warn('⚠️  [Configure Claude] Failed to backup existing config:', backupError);
       }
 
       // Remove all existing Aglit agents and legacy MCP server references
@@ -990,7 +1006,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
       }
 
       // Use provided sessionId or generate one
-      const actualSessionId = sessionId || `one-shot-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      const actualSessionId = sessionId || crypto.randomUUID();
 
       console.log('🚀 [AgentRouter] Executing one-shot for agent:', agentId);
       console.log('🚀 [AgentRouter] Provider:', provider);
@@ -1127,16 +1143,23 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
         // Close stdin so the CLI can't place the parent terminal into raw mode
         childProcess.stdin?.end();
 
-        // Watch for .tool files to stream tool execution events in real-time
+        // Watch for tool-use/*.json files to stream tool execution events in real-time
+        const toolUseDir = path.join(sessionPath, 'tool-use');
         const processedToolFiles = new Set<string>();
         let watcher: any = null;
+        let latestToolTimestamp: Date | null = null; // Track latest tool execution time
+
+        // Ensure tool-use directory exists
+        if (!fs.existsSync(toolUseDir)) {
+          fs.mkdirSync(toolUseDir, { recursive: true });
+        }
 
         try {
-          watcher = fs.watch(sessionPath, (eventType: string, filename: string) => {
-            if (!filename || !filename.endsWith('.tool')) return;
+          watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
+            if (!filename || !filename.endsWith('.json')) return;
             if (processedToolFiles.has(filename)) return; // Skip already processed files
 
-            const toolFilePath = path.join(sessionPath, filename);
+            const toolFilePath = path.join(toolUseDir, filename);
 
             try {
               // Check if file exists and is readable
@@ -1149,44 +1172,56 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
               // Mark as processed
               processedToolFiles.add(filename);
 
-              // Extract tool execution info
+              // Extract timestamp from filename (format: 2025-10-01T16-51-58Z_id.json)
+              const timestampMatch = filename.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/);
+              const timestamp = timestampMatch
+                ? timestampMatch[1].replace(/-(\d{2})-(\d{2})Z$/, ':$1:$2Z') // Convert back to ISO format
+                : new Date().toISOString();
+
+              // Track the latest tool timestamp for assistant message ordering
+              const toolTimestamp = new Date(timestamp);
+              if (!latestToolTimestamp || toolTimestamp > latestToolTimestamp) {
+                latestToolTimestamp = toolTimestamp;
+              }
+
+              // Extract tool execution info from Claude CLI format
               const toolExecution = {
-                id: filename.replace('.tool', ''),
-                toolName: toolData.params?.name || toolData.method || 'unknown',
-                arguments: toolData.params?.arguments || toolData.params || {},
-                timestamp: new Date().toISOString()
+                id: filename.replace('.json', ''),
+                toolName: toolData.request?.toolName || 'unknown',
+                arguments: toolData.request?.arguments || {},
+                timestamp
               };
 
               console.log('🔧 [One-shot] Tool execution detected:', toolExecution.toolName);
 
+              // Tool-use files are written when complete, so send both start and complete events
               // Send tool_start event
               res.write(`data: ${JSON.stringify({
                 type: 'tool_start',
                 data: toolExecution
               })}\n\n`);
 
-              // Check if tool has completed (has result)
-              if (toolData.result !== undefined) {
-                const toolComplete = {
-                  ...toolExecution,
-                  result: toolData.result,
-                  isError: toolData.isError || false
-                };
+              // Send tool_complete event with full tool data (request + response)
+              const toolComplete = {
+                ...toolExecution,
+                result: toolData.response,
+                isError: toolData.isError || false,
+                // Include full tool data for raw JSON view
+                fullToolData: toolData
+              };
 
-                console.log('✅ [One-shot] Tool execution completed:', toolExecution.toolName);
+              console.log('✅ [One-shot] Tool execution completed:', toolExecution.toolName);
 
-                // Send tool_complete event
-                res.write(`data: ${JSON.stringify({
-                  type: 'tool_complete',
-                  data: toolComplete
-                })}\n\n`);
-              }
+              res.write(`data: ${JSON.stringify({
+                type: 'tool_complete',
+                data: toolComplete
+              })}\n\n`);
             } catch (parseError) {
               console.warn('⚠️ [One-shot] Failed to parse tool file:', filename, parseError);
             }
           });
 
-          console.log('👀 [AgentRouter] Watching for tool files in:', sessionPath);
+          console.log('👀 [AgentRouter] Watching for tool-use files in:', toolUseDir);
         } catch (watchError) {
           console.warn('⚠️ [AgentRouter] Failed to setup file watcher:', watchError);
         }
@@ -1258,10 +1293,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {}).map(([tool, conte
             // Log the assistant's response to conversation.jsonl
             if (assistantOutput.trim()) {
               try {
+                // Use timestamp after latest tool execution (or current time if no tools)
+                // Add 1 second buffer to ensure assistant message appears after all tools
+                const assistantTimestamp = latestToolTimestamp
+                  ? new Date(latestToolTimestamp.getTime() + 1000).toISOString()
+                  : new Date().toISOString();
+
                 const assistantLogEntry = {
                   role: 'assistant',
                   content: assistantOutput.trim(),
-                  timestamp: new Date().toISOString(),
+                  timestamp: assistantTimestamp,
                   metadata: {
                     provider,
                     mode: 'one-shot',

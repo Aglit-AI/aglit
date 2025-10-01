@@ -1,5 +1,5 @@
 import { SessionConversation } from '@aglit-ai/types';
-import { X, MessageCircle, Wrench, ChevronDown, ChevronUp } from 'lucide-react';
+import { X, MessageCircle, Wrench, ChevronDown, ChevronUp, Bot } from 'lucide-react';
 import React, { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -9,20 +9,38 @@ interface SessionViewerDialogProps {
   isOpen: boolean;
   onClose: () => void;
   session: SessionConversation | null;
+  isStreaming?: boolean;
+  onAbort?: () => void;
 }
 
 export function SessionViewerDialog({
   isOpen,
   onClose,
-  session
+  session,
+  isStreaming = false,
+  onAbort
 }: SessionViewerDialogProps) {
   const [expandedMessages, setExpandedMessages] = useState<Set<number>>(new Set());
+  const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
+  const [showRawJson, setShowRawJson] = useState<Set<number>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll to bottom when messages update or dialog opens
+  // Auto-scroll to bottom when messages or tools update (only if user is already at bottom)
   useEffect(() => {
     if (scrollContainerRef.current && isOpen && session) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      const container = scrollContainerRef.current;
+
+      // Check if user is near the bottom (within 100px threshold)
+      const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+
+      // Only auto-scroll if user hasn't manually scrolled up
+      if (isNearBottom) {
+        setTimeout(() => {
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+          }
+        }, 0);
+      }
     }
   }, [session?.messages, session?.toolExecutions, isOpen]);
 
@@ -32,6 +50,9 @@ export function SessionViewerDialog({
   const formatTimestamp = (date: Date) => {
     return new Date(date).toLocaleString();
   };
+
+  const providerLabel = session.metadata.provider || 'unknown';
+  const modelLabel = session.metadata.model ?? 'default';
 
   const toggleExpanded = (index: number) => {
     setExpandedMessages(prev => {
@@ -43,6 +64,73 @@ export function SessionViewerDialog({
       }
       return next;
     });
+  };
+
+  const toggleToolExpanded = (index: number) => {
+    setExpandedTools(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
+  const toggleRawJson = (index: number) => {
+    setShowRawJson(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
+  // Generate a brief preview of tool arguments for inline display
+  const getArgsPreview = (args: Record<string, any>): string => {
+    if (!args || Object.keys(args).length === 0) return '';
+
+    // Get first 2 meaningful arguments
+    const entries = Object.entries(args)
+      .filter(([key, value]) => value !== null && value !== undefined)
+      .slice(0, 2);
+
+    return entries
+      .map(([key, value]) => {
+        const strValue = typeof value === 'string' ? value : JSON.stringify(value);
+        // Truncate more aggressively to fit timestamp on one line (max 20 chars per value)
+        const truncated = strValue.length > 20 ? strValue.substring(0, 20) + '...' : strValue;
+        return `${key}: ${truncated}`;
+      })
+      .join(', ');
+  };
+
+  // Extract text content from tool result for markdown rendering
+  // Extracts the first text item from MCP format response
+  // Handles both streaming format (full response object) and loaded format (content array)
+  const getToolResultText = (result: any): string | null => {
+    if (!result) return null;
+    if (typeof result === 'string') return result;
+
+    // Case 1: Full response object with content array (streaming)
+    // Format: { content: [{ type: 'text', text: '...' }], ... }
+    if (result.content && Array.isArray(result.content)) {
+      const firstTextItem = result.content.find((item: any) => item.type === 'text' && item.text);
+      return firstTextItem?.text || null;
+    }
+
+    // Case 2: Content array directly (loaded from session history)
+    // Format: [{ type: 'text', text: '...' }]
+    if (Array.isArray(result)) {
+      const firstTextItem = result.find((item: any) => item.type === 'text' && item.text);
+      return firstTextItem?.text || null;
+    }
+
+    return null;
   };
 
   // Combine messages and tool executions into a unified timeline
@@ -93,6 +181,10 @@ export function SessionViewerDialog({
               <span>{session.agentName}</span>
               <span>•</span>
               <span>{formatTimestamp(session.startTime)}</span>
+              <span>•</span>
+              <span className="capitalize">{providerLabel}</span>
+              <span>•</span>
+              <span className="capitalize">{modelLabel}</span>
               {session.messages && session.messages.length > 0 && (
                 <>
                   <span>•</span>
@@ -107,13 +199,23 @@ export function SessionViewerDialog({
               )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="flex-shrink-0 ml-4 p-2 rounded-lg hover:bg-slate-800 transition-colors"
-            aria-label="Close"
-          >
-            <X size={20} className="text-slate-400" />
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+            {isStreaming && onAbort && (
+              <button
+                onClick={onAbort}
+                className="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 hover:border-red-500/50 transition-colors text-sm font-medium"
+              >
+                Abort
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
+              aria-label="Close"
+            >
+              <X size={20} className="text-slate-400" />
+            </button>
+          </div>
         </div>
 
         {/* Content */}
@@ -136,7 +238,7 @@ export function SessionViewerDialog({
                       className={`flex ${isUserMessage ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[80%] p-4 rounded-lg ${
+                        className={`max-w-[66%] p-4 rounded-lg ${
                           isUserMessage
                             ? 'bg-blue-500/10 border border-blue-500/20'
                             : isAssistantMessage
@@ -145,17 +247,19 @@ export function SessionViewerDialog({
                         }`}
                       >
                         <div className="flex items-center gap-2 mb-2">
-                          <MessageCircle size={14} className={
-                            isUserMessage ? 'text-blue-400' :
-                            isAssistantMessage ? 'text-emerald-400' :
-                            'text-slate-400'
-                          } />
+                          {isAssistantMessage ? (
+                            <Bot size={14} className="text-emerald-400" />
+                          ) : (
+                            <MessageCircle size={14} className={
+                              isUserMessage ? 'text-blue-400' : 'text-slate-400'
+                            } />
+                          )}
                           <span className={`text-xs font-semibold uppercase ${
                             isUserMessage ? 'text-blue-300' :
                             isAssistantMessage ? 'text-emerald-300' :
                             'text-slate-300'
                           }`}>
-                            {message.role}
+                            {isAssistantMessage ? session.agentName : message.role}
                           </span>
                           <span className="text-xs text-slate-500">
                             {formatTimestamp(message.timestamp)}
@@ -191,45 +295,132 @@ export function SessionViewerDialog({
                   );
                 } else {
                   const execution = item.data;
+                  const isToolExpanded = expandedTools.has(index);
+                  const isRawJson = showRawJson.has(index);
+                  const argsPreview = getArgsPreview(execution.arguments);
+
+                  // Get result preview for collapsed view
+                  const getResultPreview = (result: any): string => {
+                    if (!result) return 'No result';
+                    const text = getToolResultText(result);
+                    if (!text) return 'No text result';
+                    return text.length > 150 ? text.substring(0, 150) + '...' : text;
+                  };
+
                   return (
                     <div
                       key={`tool-${index}`}
-                      className="p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
+                      className="max-w-[66%] p-4 rounded-lg bg-purple-500/10 border border-purple-500/20"
                     >
-                      <div className="flex items-center gap-2 mb-3">
-                        <Wrench size={14} className="text-purple-400" />
-                        <span className="text-sm font-semibold text-purple-300">
-                          {execution.toolName}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          {formatTimestamp(execution.timestamp)}
-                        </span>
-                        {execution.isError && (
-                          <span className="text-xs text-red-400 ml-auto">Error</span>
-                        )}
-                      </div>
-                      <div className="space-y-3">
-                        <div>
-                          <div className="text-xs font-semibold text-slate-400 mb-1">Arguments:</div>
-                          <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto text-slate-300">
-                            {JSON.stringify(execution.arguments, null, 2)}
-                          </pre>
+                      <button
+                        onClick={() => toggleToolExpanded(index)}
+                        className="w-full text-left"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Wrench size={14} className="text-purple-400 flex-shrink-0" />
+                          <span className="text-sm font-semibold text-purple-300 flex-shrink-0">
+                            {execution.toolName}
+                          </span>
+                          {argsPreview && (
+                            <span className="text-xs text-slate-400 truncate min-w-0">
+                              ({argsPreview})
+                            </span>
+                          )}
+                          <span className="text-xs text-slate-500 ml-auto flex-shrink-0">
+                            {formatTimestamp(execution.timestamp)}
+                          </span>
+                          {execution.isError && (
+                            <span className="text-xs text-red-400 flex-shrink-0">Error</span>
+                          )}
+                          {isToolExpanded ? (
+                            <ChevronUp size={14} className="text-purple-400 flex-shrink-0" />
+                          ) : (
+                            <ChevronDown size={14} className="text-purple-400 flex-shrink-0" />
+                          )}
                         </div>
-                        {execution.result && (
+                      </button>
+
+                      {/* Result Preview - Collapsed mode */}
+                      {!isToolExpanded && execution.result && (
+                        <div className="mt-2 text-xs text-slate-400 bg-slate-950/30 p-2 rounded border border-slate-700/50 whitespace-pre-wrap font-mono">
+                          {getResultPreview(execution.result)}
+                        </div>
+                      )}
+
+                      {isToolExpanded && (
+                        <div className="space-y-3 mt-3">
                           <div>
-                            <div className="text-xs font-semibold text-slate-400 mb-1">Result:</div>
-                            <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto max-h-60 text-slate-300">
-                              {typeof execution.result === 'string'
-                                ? execution.result
-                                : JSON.stringify(execution.result, null, 2)}
+                            <div className="text-xs font-semibold text-slate-400 mb-1">Arguments:</div>
+                            <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto text-slate-300">
+                              {JSON.stringify(execution.arguments, null, 2)}
                             </pre>
                           </div>
-                        )}
-                      </div>
+                          {execution.result && (
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <div className="text-xs font-semibold text-slate-400">Result:</div>
+                                <button
+                                  onClick={() => toggleRawJson(index)}
+                                  className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
+                                >
+                                  {isRawJson ? 'Show Formatted' : 'Show Raw JSON'}
+                                </button>
+                              </div>
+                              {isRawJson ? (
+                                // Show raw JSON when toggle is on
+                                // Display full tool data if available, otherwise just the result
+                                <pre className="text-xs p-3 bg-slate-950/50 rounded overflow-x-auto max-h-60 text-slate-300">
+                                  {JSON.stringify(
+                                    (execution as any).fullToolData || execution.result,
+                                    null,
+                                    2
+                                  )}
+                                </pre>
+                              ) : (
+                                // Show formatted markdown view when toggle is off
+                                <div className="text-xs p-3 bg-slate-950/50 rounded max-h-60 overflow-y-auto text-slate-300 prose prose-invert prose-sm max-w-none">
+                                  {(() => {
+                                    const textContent = getToolResultText(execution.result);
+                                    if (textContent) {
+                                      return (
+                                        <ReactMarkdown remarkPlugins={[remarkBreaks, remarkGfm]}>
+                                          {textContent}
+                                        </ReactMarkdown>
+                                      );
+                                    } else {
+                                      return (
+                                        <div className="text-slate-500 italic">
+                                          No text content available. Toggle to Raw JSON to see the full response.
+                                        </div>
+                                      );
+                                    }
+                                  })()}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 }
               })}
+
+              {/* Thinking indicator while streaming */}
+              {isStreaming && (
+                <div className="flex justify-start">
+                  <div className="max-w-[66%] p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                    <div className="flex items-center gap-2">
+                      <div className="flex gap-1">
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                      </div>
+                      <span className="text-sm text-emerald-300">{session.agentName} is thinking...</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="text-center py-12 text-slate-400">

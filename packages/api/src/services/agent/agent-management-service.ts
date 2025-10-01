@@ -30,9 +30,9 @@ const AGENT_BUILDER: AgentConfig = {
   name: 'Agent Builder',
   shortDescription: 'Design, test, and validate AI agents with specialized tools',
   examplePhrases: [
-    'Create a new agent for customer support',
-    'Add Gmail tools to my agent',
-    'Test the browse_website tool',
+    'create a new agent for customer support',
+    'add Gmail tools to my agent',
+    'test the browse_website tool',
   ],
   systemPrompt:
     'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Your role is to:\n\n' +
@@ -112,9 +112,9 @@ const WEB_DEVELOPMENT_AGENT: AgentConfig = {
   name: 'Web Developer',
   shortDescription: 'Full-stack development with terminal tools, GitHub, and browser testing',
   examplePhrases: [
-    'Build a React component for my dashboard',
-    'Help me debug this npm build error',
-    'Test my website in the browser',
+    'build a React component for my dashboard',
+    'help me debug this npm build error',
+    'test my website in the browser',
   ],
   systemPrompt:
 'You are a sophisticated web development specialist with comprehensive development tools. You excel at creating, modifying, and deploying web applications using modern frameworks like React, Vue, Angular, and Node.js. You have access to terminal tools for command execution, GitHub integration for version control, and browser automation for testing. Your goal is to translate development requirements into working solutions, test changes thoroughly, and create professional pull requests with documentation. You should use open_terminal for terminal sessions and terminal_type to execute commands. IMPORTANT: For ANY long-running commands (npm run dev, npm start, server starts, build watches, etc.), you MUST include run_in_background=true and timeout_ms parameters.\n\n## Terminal Log Access\nWhen debugging or troubleshooting, you can use terminal_snapshot to capture and analyze terminal session history, including command outputs and error messages. This is particularly useful for:\n- Reviewing build errors and warnings\n- Analyzing test failures\n- Debugging server startup issues\n- Examining deployment logs',
@@ -155,9 +155,9 @@ const BROWSER_EXPLORER: AgentConfig = {
   name: 'Browser Explorer',
   shortDescription: 'Web browsing, research, and automated interactions',
   examplePhrases: [
-    'Find the latest tech news on Hacker News',
-    'What are the trending stocks today?',
-    'Search for React tutorials on YouTube',
+    'find the latest tech news on Hacker News',
+    'what are the trending stocks today?',
+    'search for React tutorials on YouTube',
   ],
   systemPrompt:
     'You are a web browsing and research specialist. You can navigate websites, extract information, fill forms, perform searches, and conduct comprehensive web research using your existing browser profile. You help users interact with any website and gather information from the web efficiently.',
@@ -195,9 +195,9 @@ const EXECUTIVE_ASSISTANT: AgentConfig = {
   name: 'Executive Assistant',
   shortDescription: 'Professional assistant for Google Workspace and productivity',
   examplePhrases: [
-    'Summarize my unread emails',
-    'Schedule a meeting for next Tuesday',
-    'Find documents about Q4 planning',
+    'summarize my unread emails',
+    'schedule a meeting for next Tuesday',
+    'find documents about Q4 planning',
   ],
   systemPrompt:
     'You are a professional executive assistant with Google Workspace access. Help users efficiently manage email, calendar, contacts, and documents. You write professional summaries and emails. You are familiar with markdown rendering for displaying things easily to people',
@@ -220,22 +220,27 @@ const TOOL_BUILDER: AgentConfig = {
   name: 'Tool Builder',
   shortDescription: 'Build reusable tools used by other agents with full browser and terminal access',
   examplePhrases: [
-    'Create a tool to scrape product prices',
-    'Build a tool to analyze CSV files',
-    'Make a tool that sends Slack messages',
+    'create a tool to scrape product prices',
+    'build a tool to analyze CSV files',
+    'make a tool that sends Slack messages',
   ],
   systemPrompt:
     'You are a tool building agent specialized in creating reusable tools for other agents. Your tools are stored in ~/.aglit-ai/tools/<tool-id>/ with a specific structure:\n\n' +
     '## Tool Structure\n' +
     '**Required Files:**\n' +
     '- `main.sh` - Entry point script that handles setup and execution\n' +
-    '- `implementation/` - Directory containing implementation code (Python, JavaScript, etc.)\n\n' +
+    '- `implementation/` - Directory containing implementation code (Python, JavaScript, etc.)\n' +
+    'Use the Implementation tab\'s "Open Directory" button to jump straight to this folder while iterating on code.\n\n' +
     '## Tool Creation Workflow\n' +
     '1. **Design**: Understand the requirements and choose appropriate technology (bash, Python, browser automation)\n' +
     '2. **Implement**: Write implementation code in `implementation/` directory\n' +
     '3. **Create Tool**: Use `Create Tool` to generate the tool structure\n' +
     '4. **Test**: Use `Test Tool` to verify functionality with various inputs\n' +
     '5. **Iterate**: Use `Update Tool` to fix bugs or add features\n\n' +
+    '## API vs Browser Strategy\n' +
+    '- Start with partner or public APIs, validating auth and rate limits before implementation\n' +
+    '- When no stable API exists, authentication fails, or requirements demand live UI interactions, fall back to the browser automation tool type\n' +
+    '- Clearly document when and why browser automation is used and ensure the flow is resilient to layout changes, CAPTCHA, and login persistence\n\n' +
     '## main.sh Structure\n' +
     'The main.sh script should:\n' +
     '- Check for and install dependencies on first run\n' +
@@ -1176,7 +1181,8 @@ export class AgentManagementService {
     agentId: string,
     toolName: string,
     args: Record<string, any>,
-    version?: string
+    version?: string,
+    sessionId?: string
   ): Promise<CallToolResult> {
     // Agent access validation
     const agentConfig = version
@@ -1204,7 +1210,8 @@ export class AgentManagementService {
       arguments: args,
       context: {
         agentId,
-        toolContext: undefined
+        toolContext: undefined,
+        sessionId
       }
     });
   }
@@ -1214,6 +1221,10 @@ export class AgentManagementService {
     try {
       const { agentId } = req.params;
       const { toolName, arguments: args } = req.body;
+      const sessionIdFromMeta = typeof req.body?._meta?.sessionId === 'string' ? req.body._meta.sessionId : undefined;
+      const sessionIdFromBody = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
+      const sessionIdFromContext = typeof req.body?.context?.sessionId === 'string' ? req.body.context.sessionId : undefined;
+      const requestSessionId = sessionIdFromMeta || sessionIdFromBody || sessionIdFromContext;
       const requestToolContext = this.extractToolContext({
         toolContext: req.body?.toolContext,
         securitySettings: req.body?.securitySettings,
@@ -1272,7 +1283,8 @@ export class AgentManagementService {
           arguments: args,
           context: {
             agentId,
-            toolContext: requestToolContext
+            toolContext: requestToolContext,
+            sessionId: requestSessionId
           }
         });
 
@@ -1324,6 +1336,10 @@ export class AgentManagementService {
       const stream = _meta.stream === true;
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta);
+      const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
+      const sessionIdFromParamsContext = typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
+      const sessionIdFromBodyContext = typeof (req.body as any)?.context?.sessionId === 'string' ? (req.body as any).context.sessionId : undefined;
+      const requestSessionId = sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
 
       if (!toolName) {
         const errorResponse = {
@@ -1413,6 +1429,7 @@ export class AgentManagementService {
             context: {
               agentId,
               toolContext: requestToolContext,
+              sessionId: requestSessionId,
               streamUpdate: (type: string, data: any) => {
                 // Send MCP JSON-RPC progress notifications
                 if (progressToken) {
@@ -1465,7 +1482,8 @@ export class AgentManagementService {
           arguments: args,
           context: {
             agentId,
-            toolContext: requestToolContext
+            toolContext: requestToolContext,
+            sessionId: requestSessionId
           }
         });
 

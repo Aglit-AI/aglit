@@ -34,6 +34,8 @@ export abstract class BaseCommandHandler {
   protected debug: boolean;
   protected sessionId: string | undefined;
   protected providerArgs: string[];
+  protected provider?: string;
+  protected model?: string;
   private commandEnv: NodeJS.ProcessEnv | undefined;
 
   constructor(options: HandlerOptions) {
@@ -313,6 +315,8 @@ When working with this agent session:
     metadata?: {
       toolUse?: string;
       agentId?: string;
+      provider?: string;
+      model?: string;
     }
   ): Promise<void> {
     if (!sessionPath || !content) {
@@ -321,11 +325,19 @@ When working with this agent session:
 
     try {
       const logPath = path.join(sessionPath, 'conversation.jsonl');
+      const entryMetadata: Record<string, any> = { ...(metadata || {}) };
+      if (entryMetadata.provider === undefined && this.provider) {
+        entryMetadata.provider = this.provider;
+      }
+      if (entryMetadata.model === undefined && this.model) {
+        entryMetadata.model = this.model;
+      }
+
       const entry = {
         role,
         content,
         timestamp: new Date().toISOString(),
-        metadata: metadata || {}
+        metadata: entryMetadata
       };
 
       // Append to conversation log (one JSON object per line)
@@ -409,6 +421,15 @@ When working with this agent session:
     // Use current working directory as the project key in .claude.json
     // This ensures Claude CLI finds the MCP config when running from this directory
     const workingDirectory = process.cwd();
+
+    // Backup existing Claude CLI config before making changes
+    try {
+      this.backupClaudeCliConfig(claudeConfigPath);
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(`⚠️  Failed to create Claude CLI config backup: ${error}`);
+      }
+    }
 
     // Read existing config or create new one
     let config: any = { projects: {} };
@@ -548,5 +569,26 @@ When working with this agent session:
     }
 
     return new Error(`Command failed: ${command}\n${details}`);
+  }
+
+  private backupClaudeCliConfig(claudeConfigPath: string): void {
+    try {
+      if (!fs.existsSync(claudeConfigPath)) {
+        return;
+      }
+
+      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = path.join(backupDir, `claude.config.backup.${timestamp}.json`);
+
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.copyFileSync(claudeConfigPath, backupPath);
+
+      if (this.verbose) {
+        console.log(`📦 [BaseCommandHandler] Backed up Claude CLI config to: ${backupPath}`);
+      }
+    } catch (error) {
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
 }

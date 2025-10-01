@@ -743,10 +743,10 @@ export function ToolsPage() {
     try {
       const payload = extractTestPayload(formState);
       // Use root agent to execute the tool instead of separate test endpoint
-      // Root Agent UUID: f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b
+      // Root Agent ID: root-agent
       const data = await api.call({
         method: 'POST',
-        path: '/agents/f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b/tools/execute',
+        path: '/agents/root-agent/tools/execute',
         body: {
           params: {
             name: selectedTool.id,
@@ -895,10 +895,10 @@ export function ToolsPage() {
         if (terminalProfileId) body.profiles.terminal = terminalProfileId;
       }
 
-      // Root Agent UUID: f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b
+      // Root Agent ID: root-agent
       const data = await api.call({
         method: 'POST',
-        path: '/agents/f2c8d9e0-716a-8fd3-e061-3c9d0e1f2a3b/tools/execute',
+        path: '/agents/root-agent/tools/execute',
         body
       });
 

@@ -39,24 +39,16 @@ export class SwitchTabTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to switch tabs in'
-        },
         tabIndex: {
           type: 'number',
           description: 'Tab index to switch to (0-based). Use list_tabs to see available tab indices.'
         }
       },
-      required: ['sessionId', 'tabIndex']
+      required: ['tabIndex']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
-
     if (typeof args.tabIndex !== 'number') {
       throw new Error('tabIndex parameter is required and must be a number');
     }
@@ -68,10 +60,15 @@ export class SwitchTabTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const result = await this.browserService.switchToPage(args.sessionId, args.tabIndex);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to switch tabs.');
+      }
+
+      const result = await this.browserService.switchToPage(sessionId, args.tabIndex);
 
       // Get updated tab list to show current state
-      const tabs = await this.browserService.getAllPages(args.sessionId);
+      const tabs = await this.browserService.getAllPages(sessionId);
 
       return {
         content: [{
@@ -87,7 +84,7 @@ The tab is now active and ready for interaction. Use other browser tools to inte
         }],
         isError: false,
         _meta: {
-          sessionId: args.sessionId,
+          sessionId,
           action: 'switch',
           tabIndex: args.tabIndex,
           result,

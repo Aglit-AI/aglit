@@ -3,9 +3,11 @@ import { SessionConversation } from '@aglit-ai/types';
 import { Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
+
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useAgentStore } from '../../stores/agentStore';
+import { ensureAskPrefix } from '../../utils/messagePrefix';
 import { SessionViewerDialog } from './SessionViewerDialog';
 
 interface OneShotDialogProps {
@@ -53,7 +55,10 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
   };
 
   const handleExecute = async () => {
-    if (!query.trim()) return;
+    const trimmedQuery = query.trim();
+    if (!trimmedQuery) return;
+
+    const prefixedQuery = ensureAskPrefix(agentName, trimmedQuery);
 
     try {
       setLoading(true);
@@ -83,14 +88,16 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         sessionPath: '',
         startTime: new Date(),
         lastActivity: new Date(),
-        title: query.substring(0, 60) + (query.length > 60 ? '...' : ''),
+        title: prefixedQuery.substring(0, 60) + (prefixedQuery.length > 60 ? '...' : ''),
         messages: [{
           role: 'user',
-          content: query,
+          content: prefixedQuery,
           timestamp: new Date()
         }],
         toolExecutions: [],
-        metadata: {}
+        metadata: {
+          provider
+        }
       };
 
       // Show session viewer immediately with streaming session
@@ -107,7 +114,7 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
         },
         body: JSON.stringify({
           provider,
-          query
+          query: prefixedQuery
         }),
         signal: controller.signal
       });
@@ -147,17 +154,10 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
                 output += event.data;
                 setStreamingOutput(output);
 
-                // Update session with new assistant message
+                // Don't add assistant message yet - wait for final session load
+                // This prevents timestamp ordering issues with tool executions
                 setCurrentSession(prev => prev ? {
                   ...prev,
-                  messages: [
-                    ...prev.messages.slice(0, 1), // Keep user message
-                    {
-                      role: 'assistant',
-                      content: output,
-                      timestamp: new Date()
-                    }
-                  ],
                   lastActivity: new Date()
                 } : null);
               } else if (event.type === 'tool_start') {
@@ -191,7 +191,9 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
                     toolExecutions[toolIndex] = {
                       ...toolExecutions[toolIndex],
                       result: event.data.result,
-                      isError: event.data.isError
+                      isError: event.data.isError,
+                      // Store full tool data (request + response + metadata) for raw JSON view
+                      fullToolData: event.data.fullToolData
                     };
                   }
                   return {
@@ -310,6 +312,8 @@ export function OneShotDialog({ isOpen, onClose, agentId, provider, initialMessa
           onClose();
         }}
         session={currentSession}
+        isStreaming={loading}
+        onAbort={loading ? handleCancel : undefined}
       />,
       document.body
     );

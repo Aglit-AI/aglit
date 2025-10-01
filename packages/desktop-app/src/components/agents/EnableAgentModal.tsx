@@ -5,8 +5,8 @@ import ReactDOM from 'react-dom';
 import { AgentConfig } from '../../../shared/types/agent-types';
 import api from '../../hooks/api';
 import { useDomainSetup, type RemoteAccessResult } from '../../hooks/useDomainSetup';
-import { useUserContext } from '../../hooks/useUser';
 import { useToast } from '../../hooks/useToast';
+import { useUserContext } from '../../hooks/useUser';
 import { MCPEndpointSection } from '../../pages/agent/components/tabs/shared/MCPEndpointSection';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import { useAgentStore } from '../../stores/agentStore';
@@ -14,9 +14,9 @@ import { useThemeStore } from '../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../utils/urlUtils';
 import { FlexibleTabs } from '../universal/FlexibleTabs';
 import { GradientButton } from '../universal/GradientButton';
-import { TabContent } from '../universal/TabContent';
-import { BackupRestoreButton } from './BackupRestoreButton';
 import { OneShotDialog } from '../universal/OneShotDialog';
+import { TabContent } from '../universal/TabContent';
+import { McpConfigManager } from './McpConfigManager';
 
 interface AgentPublishModalProps {
   agent: AgentConfig;
@@ -621,6 +621,9 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                       Use the "Configure" button below to set up this agent for Claude Desktop.
                     </p>
                     <div className="mt-4">
+                      <McpConfigManager provider="claude-desktop" />
+                    </div>
+                    <div className="mt-4">
                       <img
                         src={`/anthropic-local-guide-${theme}.png`}
                         alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
@@ -649,7 +652,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                           aglit -p claude -a {agent.id}
                         </code>
                         <button
-                          onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`, 'Command copied to clipboard!')}
+                          onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`)}
                           className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
                           title="Copy command"
                         >
@@ -667,9 +670,9 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                   </div>
                 )}
 
-              </div>
-            </div>
-          )}
+                    </div>
+                  </div>
+                )}
 
           {activeCompanyTab === 'openai' && (
             <div className="space-y-4">
@@ -758,7 +761,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                           aglit -p codex -a {agent.id}
                         </code>
                         <button
-                          onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`, 'Command copied to clipboard!')}
+                          onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`)}
                           className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
                           title="Copy command"
                         >
@@ -821,8 +824,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-desktop' && (
           <div className="flex-shrink-0">
             <div className="px-8 py-6 border-t border-blue-400/20">
-              <div className="flex justify-between items-center">
-                <BackupRestoreButton provider="claude-desktop" />
+              <div className="flex justify-end items-center">
                 <button
                   onClick={getAnthropicProviderHandler(activeAnthropicProvider)}
                   disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
@@ -845,9 +847,7 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
         {activeCompanyTab === 'anthropic' && activeAnthropicProvider === 'claude-code' && (
           <div className="flex-shrink-0">
             <div className="px-8 py-6 border-t border-blue-400/20">
-              <div className="flex justify-between items-center">
-                <BackupRestoreButton provider="claude-cli" />
-                <div className="flex gap-3">
+              <div className="flex justify-end items-center gap-3">
                   <button
                     onClick={() => {
                       setOneShotProvider('claude');
@@ -863,15 +863,14 @@ export function EnableAgentModal({ agent, isOpen, onClose, onSuccess }: AgentPub
                     disabled={getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring'}
                     className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                    <span>
-                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
-                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
-                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
-                      {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Interactive'}
-                    </span>
-                  </button>
-                </div>
+                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+                  <span>
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'configuring' && 'Launching...'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'success' && '✅ Launched'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'error' && 'Try Again'}
+                    {getAnthropicProviderStatus(activeAnthropicProvider) === 'idle' && 'Interactive'}
+                  </span>
+                </button>
               </div>
             </div>
           </div>

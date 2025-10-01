@@ -36,7 +36,6 @@ export class ExecuteJavaScriptTool extends BaseTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: { type: 'string', description: 'Browser session ID from browse_website tool' },
         code: { type: 'string', description: 'JavaScript code to execute in browser context' },
         context: { type: 'object', description: 'Optional context variables to make available in the execution environment' },
         timeout: { type: 'number', description: 'Execution timeout in milliseconds (1000-60000)', default: 10000, minimum: 1000, maximum: 60000 }
@@ -53,12 +52,12 @@ export class ExecuteJavaScriptTool extends BaseTool {
     };
 
     try {
-      const sessionId = args.sessionId || context?.sessionId;
+      const sessionId = context?.sessionId;
       if (!sessionId) {
         return {
           content: [{
             type: 'text',
-            text: 'sessionId parameter is required to execute JavaScript. Use `open_browser` or `navigate` first to create a session.'
+            text: 'sessionId is required in context. This should be provided automatically by the MCP server.'
           }],
           isError: true
         };

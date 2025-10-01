@@ -1,4 +1,7 @@
 import { AgentToolContext, ExtendedJSONSchema, SetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
 import { ChatService } from '../services/legacy/chat-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -444,100 +447,132 @@ export class ToolRegistry {
               }
             }
 
-            try {
-              // Get terminal profile from agent context if available
-              let terminalProfileId: string | undefined;
-              if (params.context?.agentId) {
-                try {
-                  const AgentManagementService = container.resolve<any>('AgentManagementService');
-                  const agentConfig = await AgentManagementService.getAgent(params.context.agentId);
-                  terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
+            const executionResult = await this.runCustomToolCommand(shellCommand, params);
+            console.log(`✅ [ToolRegistry] Custom tool executed successfully: ${params.name}`);
+            return executionResult;
+          } else if (customTool.tool.type === 'browser') {
+            const browserBody = customTool.tool.body as any;
 
-                  if (terminalProfileId) {
-                    console.log(`🔧 [ToolRegistry] Using terminal profile from agent ${params.context.agentId}: ${terminalProfileId}`);
-                  }
-                } catch (agentError) {
-                  console.warn(`⚠️ [ToolRegistry] Could not get agent terminal profile:`, agentError);
-                }
-              }
+            const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
+            const toolDirectory = path.join(storageRoot, 'tools', customTool.id);
 
-              // Execute the shell command using TerminalService with terminal profile
-              const TerminalService = container.resolve<any>('TerminalService');
-              const TerminalProfileService = container.resolve<any>('TerminalProfileService');
-
-              // Get terminal profile settings if available
-              let executionOptions: any = {
-                workingDirectory: process.cwd(),
-                allowedCommands: ['*'], // Allow all commands for custom tools
-                executionMode: 'unrestricted' as const
-              };
-
-              if (terminalProfileId) {
-                try {
-                  const profile = await TerminalProfileService.getProfile(terminalProfileId);
-                  if (profile) {
-                    console.log(`🔧 [ToolRegistry] Loaded terminal profile: ${profile.name}`);
-                    executionOptions = {
-                      ...executionOptions,
-                      workingDirectory: profile.defaultWorkingDirectory || executionOptions.workingDirectory,
-                      allowedDirectories: profile.settings?.accessControls?.allowedDirectories,
-                      allowedCommands: profile.settings?.accessControls?.allowedCommands || executionOptions.allowedCommands,
-                      enableNetworking: true,
-                      environmentVariables: profile.settings?.environmentVariables || {}
-                    };
-                  }
-                } catch (profileError) {
-                  console.warn(`⚠️ [ToolRegistry] Could not load terminal profile ${terminalProfileId}:`, profileError);
-                }
-              }
-
-              const result = await TerminalService.executeCommand(shellCommand, executionOptions);
-
-              console.log(`✅ [ToolRegistry] Custom tool executed successfully: ${params.name}`);
-
-              let toolResult: CallToolResult = {
-                content: [{
-                  type: 'text',
-                  text: result.output || result.error || 'Command executed with no output',
-                  mimeType: 'text/plain'
-                }],
-                isError: result.exitCode !== 0
-              };
-
-              // Apply output truncation if StorageManager is available
-              if (this.storageManager && params.context.agentId) {
-                const sessionId = params.context.sessionId || 'default-session';
-                toolResult = await truncateToolOutput(toolResult, {
-                  agentId: params.context.agentId,
-                  sessionId,
-                  toolName: params.name,
-                  arguments: params.arguments,
-                  context: params.context,
-                  storageManager: this.storageManager
-                });
-              }
-
-              return toolResult;
-            } catch (execError: any) {
-              console.error(`❌ [ToolRegistry] Custom tool execution error:`, execError);
+            if (!fs.existsSync(toolDirectory)) {
+              console.warn(`⚠️ [ToolRegistry] Browser custom tool directory not found: ${toolDirectory}`);
               return {
                 content: [{
                   type: 'text',
-                  text: `Failed to execute custom tool: ${execError.message}`,
+                  text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
                   mimeType: 'text/markdown'
                 }],
                 isError: true
               };
             }
-          } else if (customTool.tool.type === 'browser') {
-            return {
-              content: [{
-                type: 'text',
-                text: `Browser-based custom tools are not yet supported.`,
-                mimeType: 'text/markdown'
-              }],
-              isError: true
+
+            const resolvedWorkflowPath = typeof browserBody?.workflow === 'string'
+              ? (path.isAbsolute(browserBody.workflow)
+                ? browserBody.workflow
+                : path.join(toolDirectory, browserBody.workflow))
+              : undefined;
+
+            const candidateScripts = [
+              resolvedWorkflowPath,
+              path.join(toolDirectory, 'main.js'),
+              path.join(toolDirectory, 'main.mjs'),
+              path.join(toolDirectory, 'main.ts'),
+              path.join(toolDirectory, 'main.sh')
+            ].filter((candidate): candidate is string => Boolean(candidate));
+
+            const entryScript = candidateScripts.find(candidate => fs.existsSync(candidate));
+
+            if (!entryScript) {
+              console.warn(`⚠️ [ToolRegistry] No entry script found for browser custom tool ${customTool.tool.name}`);
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: true
+              };
+            }
+
+            const inputArgs = params.arguments || {};
+            const urlArgument = typeof inputArgs.url === 'string' && inputArgs.url.trim().length > 0
+              ? inputArgs.url.trim()
+              : (typeof browserBody?.startUrl === 'string' ? browserBody.startUrl : undefined);
+
+            if (!urlArgument) {
+              return {
+                content: [{
+                  type: 'text',
+                  text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
+                  mimeType: 'text/markdown'
+                }],
+                isError: true
+              };
+            }
+
+            const escapeArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+            let command = '';
+            if (entryScript.endsWith('.sh')) {
+              command = `bash ${escapeArg(entryScript)}`;
+            } else if (entryScript.endsWith('.ts')) {
+              command = `npx ts-node ${escapeArg(entryScript)}`;
+            } else {
+              command = `node ${escapeArg(entryScript)}`;
+            }
+
+            const argsWithoutUrl = { ...inputArgs };
+            delete argsWithoutUrl.url;
+
+            const positionalArgs: string[] = [escapeArg(urlArgument)];
+            const namedArgs: string[] = [];
+
+            for (const [key, value] of Object.entries(argsWithoutUrl)) {
+              if (value === undefined || value === null) {
+                continue;
+              }
+
+              if (typeof value === 'boolean') {
+                if (value) {
+                  namedArgs.push(`--${key}`);
+                }
+                continue;
+              }
+
+              const serialized = Array.isArray(value) || typeof value === 'object'
+                ? JSON.stringify(value)
+                : String(value);
+
+              namedArgs.push(`--${key} ${escapeArg(serialized)}`);
+            }
+
+            const fullCommand = [command, ...positionalArgs, ...namedArgs].join(' ');
+
+            const environmentVariables: Record<string, string> = {
+              CUSTOM_TOOL_ID: customTool.id,
+              CUSTOM_TOOL_TYPE: 'browser',
+              CUSTOM_TOOL_DIR: toolDirectory,
+              CUSTOM_TOOL_URL: urlArgument,
+              CUSTOM_TOOL_ARGUMENTS_JSON: JSON.stringify(params.arguments || {})
             };
+
+            if (resolvedWorkflowPath && fs.existsSync(resolvedWorkflowPath)) {
+              environmentVariables.CUSTOM_TOOL_WORKFLOW_PATH = resolvedWorkflowPath;
+            }
+
+            if (browserBody?.replayMode) {
+              environmentVariables.CUSTOM_TOOL_REPLAY_MODE = String(browserBody.replayMode);
+            }
+
+            const executionResult = await this.runCustomToolCommand(fullCommand, params, {
+              workingDirectory: toolDirectory,
+              environmentVariables
+            });
+
+            console.log(`✅ [ToolRegistry] Browser custom tool executed: ${customTool.tool.name}`);
+            return executionResult;
           } else {
             return {
               content: [{
@@ -727,6 +762,115 @@ export class ToolRegistry {
 
   getToolPrompt(): string {
     return this.toPrompt();
+  }
+
+  private async runCustomToolCommand(
+    command: string,
+    params: ToolExecutionParams,
+    options: {
+      workingDirectory?: string;
+      environmentVariables?: Record<string, string>;
+      enableNetworking?: boolean;
+    } = {}
+  ): Promise<CallToolResult> {
+    try {
+      let terminalProfileId: string | undefined;
+      if (params.context?.agentId) {
+        try {
+          const AgentManagementService = container.resolve<any>('AgentManagementService');
+          const agentConfig = await AgentManagementService.getAgent(params.context.agentId);
+          terminalProfileId = agentConfig?.securityConfig?.terminalProfileId;
+
+          if (terminalProfileId) {
+            console.log(`🔧 [ToolRegistry] Using terminal profile ${terminalProfileId} for agent ${params.context.agentId}`);
+          }
+        } catch (agentError) {
+          console.warn(`⚠️ [ToolRegistry] Could not resolve agent terminal profile:`, agentError);
+        }
+      }
+
+      const TerminalService = container.resolve<any>('TerminalService');
+      const TerminalProfileService = container.resolve<any>('TerminalProfileService');
+
+      const sanitizedEnv: Record<string, string> = {};
+      if (options.environmentVariables) {
+        for (const [key, value] of Object.entries(options.environmentVariables)) {
+          if (value !== undefined && value !== null) {
+            sanitizedEnv[key] = String(value);
+          }
+        }
+      }
+
+      let executionOptions: any = {
+        workingDirectory: options.workingDirectory || process.cwd(),
+        allowedCommands: ['*'],
+        executionMode: 'unrestricted' as const,
+        enableNetworking: options.enableNetworking ?? true,
+        environmentVariables: sanitizedEnv
+      };
+
+      if (terminalProfileId) {
+        try {
+          const profile = await TerminalProfileService.getProfile(terminalProfileId);
+          if (profile) {
+            executionOptions = {
+              ...executionOptions,
+              workingDirectory: profile.defaultWorkingDirectory || executionOptions.workingDirectory,
+              allowedDirectories: profile.settings?.accessControls?.allowedDirectories,
+              allowedCommands: profile.settings?.accessControls?.allowedCommands || executionOptions.allowedCommands,
+              enableNetworking: true,
+              environmentVariables: {
+                ...(profile.settings?.environmentVariables || {}),
+                ...executionOptions.environmentVariables
+              }
+            };
+          }
+        } catch (profileError) {
+          console.warn(`⚠️ [ToolRegistry] Failed to load terminal profile ${terminalProfileId}:`, profileError);
+        }
+      }
+
+      const result = await TerminalService.executeCommand(command, executionOptions);
+
+      let toolResult: CallToolResult = {
+        content: [{
+          type: 'text',
+          text: result.output || result.error || 'Command executed with no output',
+          mimeType: 'text/plain'
+        }],
+        isError: result.exitCode !== 0,
+        _meta: {
+          exitCode: result.exitCode,
+          durationMs: result.duration,
+          workingDirectory: executionOptions.workingDirectory,
+          command
+        }
+      };
+
+      if (this.storageManager && params.context.agentId) {
+        const sessionId = params.context.sessionId || 'default-session';
+        toolResult = await truncateToolOutput(toolResult, {
+          agentId: params.context.agentId,
+          sessionId,
+          toolName: params.name,
+          arguments: params.arguments,
+          context: params.context,
+          storageManager: this.storageManager
+        });
+      }
+
+      return toolResult;
+    } catch (error) {
+      console.error(`❌ [ToolRegistry] Custom tool command failed (${params.name}):`, error);
+      return {
+        content: [{
+          type: 'text',
+          text: `Failed to execute custom tool command: ${error instanceof Error ? error.message : String(error)}`,
+          mimeType: 'text/markdown'
+        }],
+        isError: true
+      };
+    }
   }
 
   /**

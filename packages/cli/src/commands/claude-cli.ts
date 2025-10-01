@@ -2,6 +2,8 @@ import { PathManager } from '@aglit-ai/types';
 import { BaseCommandHandler } from './base-handler';
 
 export class ClaudeCliHandler extends BaseCommandHandler {
+  protected provider = 'claude';
+
   private getClaudeCliPath(): string {
     // Use bundled Claude CLI with node executable
     const claudeCliPath = PathManager.getClaudeCliPath();

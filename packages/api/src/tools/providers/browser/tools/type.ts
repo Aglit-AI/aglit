@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as path from 'path';
 import { BrowserService } from '../../../../services/core/browser-service';
 
 /**
@@ -40,10 +41,6 @@ export class TypeTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Browser session ID to use for typing'
-        },
         text: {
           type: 'string',
           description: 'Text to type into the currently focused element. Supports escape sequences like \\n for Enter, \\t for Tab'
@@ -65,15 +62,11 @@ export class TypeTool {
           default: 1000
         },
       },
-      required: ['sessionId', 'text']
+      required: ['text']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId) {
-      throw new Error('sessionId parameter is required');
-    }
-
     if (!args.text && args.text !== '') {
       throw new Error('text parameter is required');
     }
@@ -85,22 +78,27 @@ export class TypeTool {
 
   async execute(args: any, context?: any): Promise<CallToolResult> {
     try {
-      const session = this.browserService.getSession(args.sessionId);
+      const sessionId = context?.sessionId;
+      if (!sessionId) {
+        throw new Error('sessionId is required via MCP context to type into the browser.');
+      }
+
+      const session = this.browserService.getSession(sessionId);
       if (!session) {
         return {
           content: [{
             type: 'text',
-            text: `❌ Browser session not found: ${args.sessionId}. Use \`navigate\` first to create a session.`
+            text: `❌ Browser session not found: ${sessionId}. Use \`navigate\` first to create a session.`
           }],
           isError: true
         };
       }
 
-      console.log(`⌨️ [Type] Typing text: "${args.text}" (session: ${args.sessionId})`);
+      console.log(`⌨️ [Type] Typing text: "${args.text}" (session: ${sessionId})`);
 
       // Perform the typing using enhanced method
       const typeResult = await this.browserService.typeWithSpecialKeys(
-        args.sessionId,
+        sessionId,
         args.text,
         {
           pressEnter: args.pressEnter || false,
@@ -112,31 +110,71 @@ export class TypeTool {
       const waitTime = args.waitAfter || 1000;
       await session.page.waitForTimeout(waitTime);
 
-      // Always capture full page data after typing
-      console.log(`📄 [Type] Capturing page data after typing`);
-      const capturePath = await this.browserService.saveFullPageCapture(args.sessionId);
+      // Get page state after typing
+      const title = await session.page.title();
+      const currentUrl = session.page.url();
 
-      const metadata = await this.browserService.generateToolMetadata(args.sessionId, capturePath);
+      console.log(`✅ [Type] Typing completed: "${args.text}". Triggering background capture...`);
 
-      console.log(`✅ [Type] Typing completed: "${args.text}"`);
+      // Trigger background capture (fire-and-forget - don't wait for it)
+      (async () => {
+        try {
+          console.log(`📄 [Type] Starting background capture after typing`);
+          const capturePath = await this.browserService.saveFullPageCapture(sessionId, currentUrl);
+          await this.browserService.takeTraceSnapshot(sessionId);
+          console.log(`✅ [Type] Background capture completed`);
+        } catch (error) {
+          console.warn(`⚠️ [Type] Background capture failed:`, error);
+        }
+      })();
 
-      const pageOverviewText = metadata.pageOverview ? JSON.stringify(metadata.pageOverview, null, 2) : 'Page overview unavailable.';
-      const message = `Typing completed
-
-Page overview:
-${pageOverviewText}`;
+      // Generate minimal metadata without waiting for full capture
+      const metadata = await this.browserService.generateToolMetadata(sessionId);
+      const stats = metadata.sessionStats;
+      const consoleErrorCount = metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error').length || 0;
 
       return {
         content: [{
           type: 'text',
-          text: message
+          text: `Typing completed: "${args.text}"
+
+Title: ${title}
+URL: ${currentUrl}
+
+Data captured:
+- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+- Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
+- Network requests: captured via tracing
+
+Session: ${metadata.sessionId}`
         }],
         isError: false,
         _meta: {
           action: 'type',
-          typeResult,
+          sessionId: metadata.sessionId,
+          agentId: metadata.agentId,
+          url: currentUrl,
+          title,
+          timestamp: metadata.timestamp,
           typedText: args.text,
-          ...metadata
+          typeResult,
+          // Full page text for analysis tools
+          pageText: metadata.pageOverview?.pageText,
+          // Summary stats
+          stats: {
+            consoleLogs: stats.consoleLogs,
+            consoleErrors: consoleErrorCount,
+            networkRequests: 'captured_via_tracing',
+            viewport: metadata.pageOverview?.page?.viewport
+          },
+          // Essential paths only
+          paths: {
+            sessionPath: metadata.paths.session.sessionPath,
+            screenshotPath: metadata.screenshotPath,
+            consoleLogsPath: metadata.consoleLogsPath,
+            networkRequestsPath: metadata.networkRequestsPath,
+            pageMetadataPath: metadata.paths.session.pageMetadataPath
+          }
         }
       };
 

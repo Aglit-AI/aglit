@@ -1,6 +1,7 @@
-import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 import * as os from 'os';
 import * as path from 'path';
+import { ToolExecutionContext } from '../../../tool-registry';
 import { TerminalSecurityOptions, TerminalService } from '../../../../services/core/terminal-service';
 import { LLMProvider } from '../../../../services/profile/terminal-profile-service';
 import { UserInformationService } from '../../../../services/user/user-information-service';

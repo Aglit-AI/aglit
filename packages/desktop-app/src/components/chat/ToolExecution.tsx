@@ -48,6 +48,7 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   const [backgroundSwitchReason, setBackgroundSwitchReason] = useState<
     'timeout' | 'default' | 'user_requested'
   >('default');
+  const [isExpanded, setIsExpanded] = useState(false);
 
   // Extract values from either interface
   const currentChatId = chatId || message?.chatId;
@@ -505,17 +506,62 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
   const toolIcon = getToolIcon(toolCall.name);
   const toolDisplayName = getFriendlyName(toolCall.name);
 
+  // Extract result preview for collapsed view
+  const getResultPreview = () => {
+    if (!result) return 'No result';
+
+    try {
+      // Result is an array: [{ type: 'text', text: '...' }]
+      if (Array.isArray(result)) {
+        const text = result
+          .filter((block: any) => block.type === 'text')
+          .map((block: any) => block.text)
+          .join('\n');
+
+        return text.length > 200 ? text.substring(0, 200) + '...' : text;
+      }
+
+      // Fallback: stringify whatever we got
+      const str = JSON.stringify(result, null, 2);
+      return str.length > 200 ? str.substring(0, 200) + '...' : str;
+    } catch (e) {
+      return 'Error extracting preview';
+    }
+  };
+
   return (
     <ToolCard className="space-y-3 p-4">
-      {/* Tool Header */}
-      <div className="flex items-center gap-2">
-        {React.createElement(toolIcon, { size: 16, className: 'text-gray-600' })}
-        <span className="font-medium text-gray-900">{toolDisplayName}</span>
+      {/* Tool Header - Clickable when completed */}
+      <div
+        className={`flex items-center gap-2 ${status === 'completed' ? 'cursor-pointer hover:opacity-80' : ''}`}
+        onClick={() => status === 'completed' && setIsExpanded(!isExpanded)}
+      >
+        {React.createElement(toolIcon, { size: 16, className: 'text-gray-600 dark:text-gray-400' })}
+        <span className="font-medium text-gray-900 dark:text-gray-100">{toolDisplayName}</span>
         <StatusIcon status={status} />
+        {status === 'completed' && (
+          <button
+            className="ml-auto text-xs text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsExpanded(!isExpanded);
+            }}
+          >
+            {isExpanded ? 'Collapse' : 'Expand'}
+          </button>
+        )}
       </div>
 
-      {/* Tool Arguments (legacy style) */}
+      {/* Tool Arguments - Always visible */}
       <ParametersPreview arguments={toolCall.arguments || {}} chat={chat || undefined} />
+
+      {/* Result Preview - Collapsed mode */}
+      {status === 'completed' && !isExpanded && (
+        <div className="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-dark-surface-200 p-2 rounded border border-gray-200 dark:border-dark-surface-300">
+          <div className="font-semibold mb-1">Result:</div>
+          <div className="whitespace-pre-wrap font-mono">{getResultPreview()}</div>
+        </div>
+      )}
 
       {/* Manual Approval Buttons */}
       {status === 'pending' && !isAutoExecute && (
@@ -570,8 +616,8 @@ export const ToolExecution: React.FC<ToolExecutionProps> = ({
         />
       )}
 
-      {/* Tool Result */}
-      {status === 'completed' && result && <ToolOutput result={result} toolName={toolCall.name} />}
+      {/* Full Tool Result - Expanded mode */}
+      {status === 'completed' && result && isExpanded && <ToolOutput result={result} toolName={toolCall.name} />}
     </ToolCard>
   );
 };

@@ -32,11 +32,11 @@ describe('Terminal Security Integration', () => {
           name: 'terminal_type',
           arguments: {
             text: command,
-            sessionId: 'security-test-session',
             workingDirectory: workingDirectory || process.cwd()
           }
         },
         _meta: {
+          sessionId: 'security-test-session',
           userId: 'security-test-user',
           toolContext: securitySettings ? { securitySettings } : undefined
         }

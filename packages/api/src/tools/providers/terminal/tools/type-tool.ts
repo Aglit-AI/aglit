@@ -1,4 +1,5 @@
-import { CallToolResult, ToolExecutionContext } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
+import { ToolExecutionContext } from '../../../tool-registry';
 import { TerminalService } from '../../../../services/core/terminal-service';
 
 export class TypeTool {
@@ -30,34 +31,39 @@ export class TypeTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Terminal session ID from open_terminal tool (required).'
-        },
         text: {
           type: 'string',
           description: 'Text to type into the terminal. Use literal characters: \\n for Enter, \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.'
         }
       },
-      required: ['sessionId', 'text']
+      required: ['text']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.sessionId || typeof args.sessionId !== 'string') {
-      throw new Error('sessionId is required and must be a string');
-    }
-
     if (!args.text || typeof args.text !== 'string') {
       throw new Error('text is required and must be a string');
     }
   }
 
   async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    let sessionId: string | undefined;
+
     try {
       this.validateArgs(args);
 
-      const { sessionId, text } = args;
+      sessionId = context?.sessionId;
+      if (!sessionId) {
+        return {
+          content: [{
+            type: 'text',
+            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
+          }],
+          isError: true
+        };
+      }
+
+      const { text } = args;
 
       // Get the terminal session
       const session = terminalService.getSession(sessionId);
@@ -179,7 +185,7 @@ Check session status with \`view_terminal\`.`
         isError: true,
         _meta: {
           error: error.message,
-          sessionId: args.sessionId,
+          sessionId,
           toolName: 'type'
         }
       };

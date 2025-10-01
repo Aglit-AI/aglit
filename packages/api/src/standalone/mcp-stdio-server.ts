@@ -105,6 +105,11 @@ async function getAgentConfig() {
 // Server will be created after loading agent config
 let server: Server | null = null;
 
+// Generate unique session ID for this MCP connection
+// Each Claude Desktop conversation spawns a new process, so this ensures session isolation
+const crypto = require('crypto');
+const mcpSessionId = crypto.randomUUID();
+
 // Setup MCP handlers function
 function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -176,6 +181,10 @@ function setupMCPHandlers(server: Server) {
             name: toolName,
             arguments: args,
           },
+          context: {
+            sessionId: mcpSessionId,
+            agentId: agentId
+          },
           _meta: {
             userId: '3p-integration', // Default user for Claude Desktop
             sessionPath: process.env.AGLIT_SESSION_PATH, // Pass session path for logging
@@ -246,6 +255,7 @@ async function main() {
   try {
     process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`);
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
+    process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
 
     // Test connection to backend
     try {
