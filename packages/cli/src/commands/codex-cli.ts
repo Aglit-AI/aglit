@@ -11,7 +11,10 @@ export class CodexCliHandler extends BaseCommandHandler {
     return `"${nodeExecutable}" "${codexCliPath}"`;
   }
   async execute(agentId: string): Promise<void> {
-    this.log(`Configuring Codex CLI for agent: ${agentId}`);
+    // Suppress logging in one-shot mode
+    if (!this.oneShot) {
+      this.log(`Configuring Codex CLI for agent: ${agentId}`);
+    }
 
     // Step 1: Check if Codex CLI is available
     await this.checkCodexCli();
@@ -188,7 +191,8 @@ done`;
       }
       console.log('🔍 Command to execute:');
       console.log(`   ${command}`);
-    } else {
+    } else if (!this.oneShot) {
+      // Only log "Starting Codex CLI..." if NOT in one-shot mode
       console.log('Starting Codex CLI…');
     }
 
@@ -197,7 +201,7 @@ done`;
     const sessionPath = this.getSessionPath(agentId, sessionId);
 
     if (this.initial) {
-      console.log('\n⚡ Interactive mode with initial message...');
+      // Suppress banner in one-shot with initial mode
       await this.executeOneShot(command, this.initial, sessionPath);
       return;
     }
@@ -210,7 +214,7 @@ done`;
 
     if (this.oneShot) {
       if (typeof this.oneShot === 'string') {
-        console.log('\n⚡ One-shot mode: Executing command with configured agent...');
+        // Suppress one-shot mode banner - go straight to execution
         await this.executeOneShot(command, this.oneShot, sessionPath);
         return;
       } else {
@@ -286,14 +290,11 @@ done`;
   }
 
   private async executeOneShot(_baseCommand: string, userCommand: string, sessionPath?: string): Promise<void> {
-    console.log(`📝 User command: "${userCommand}"`);
-
+    // Suppress all logging in one-shot mode for clean output
     if (this.dryRun) {
       console.log(`\n🔍 [Dry Run] Would execute: codex "${userCommand}"`);
       return;
     }
-
-    console.log('\n🚀 Starting Codex CLI...');
 
     // Wrap spawn in Promise to wait for completion
     return new Promise<void>((resolve) => {
@@ -314,33 +315,18 @@ done`;
       }
 
       const codexProcess = spawn(nodeExecutable, [codexCliPath, ...args], {
-        stdio: ['ignore', 'pipe', 'pipe'], // stdin ignore (no input needed for one-shot)
+        stdio: ['ignore', 'inherit', 'inherit'], // stdin ignore, stdout/stderr inherit for streaming
         cwd: workingDirectory,
         env
       });
 
-      // Forward stdout and stderr to both console and parent process
-      codexProcess.stdout.on('data', (data: Buffer) => {
-        const output = data.toString();
-        process.stdout.write(output);
-      });
-
-      codexProcess.stderr.on('data', (data: Buffer) => {
-        const output = data.toString();
-        process.stderr.write(output);
-      });
-
       codexProcess.on('close', (code: number) => {
-        if (code === 0) {
-          console.log('\n✅ Codex CLI session ended successfully');
-        } else {
-          console.log(`\n⚠️  Codex CLI session ended with code ${code}`);
-        }
+        // Suppress completion messages in one-shot mode for clean output
         resolve(); // Resolve Promise when process completes
       });
 
       codexProcess.on('error', (error: Error) => {
-        console.error('\n❌ Codex CLI error:', error);
+        // Suppress error messages in one-shot mode for clean output
         resolve(); // Resolve even on error
       });
     });

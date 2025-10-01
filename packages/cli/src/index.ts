@@ -25,6 +25,7 @@ program
 program
   .option('-a, --agent <agent-id>', 'Agent ID to configure (optional - if not provided, just runs the provider CLI)')
   .requiredOption('-p, --provider <provider>', 'Provider to configure (claude, gemini, codex, grok)')
+  .option('-s, --session <session-id>', 'Continue an existing session by ID')
   .option('--verbose', 'Enable verbose output')
   .option('--dry-run', 'Show what would be executed without running commands')
   .option('--debug', 'Enable debug logging for the underlying CLI provider')
@@ -33,7 +34,7 @@ program
   .option('--one-shot <command>', 'Execute a specific command non-interactively (e.g. "Summarize the files in this folder")')
   .option('--args <args>', 'Additional arguments to pass through to the underlying CLI provider')
   .action(async (options) => {
-    const { agent, provider, verbose, dryRun, args, start, oneShot, initial, debug } = options;
+    const { agent, provider, session, verbose, dryRun, args, start, oneShot, initial, debug } = options;
 
     if (verbose) {
       console.log('🔧 [Aglit CLI] Starting with options:', { agent, provider, dryRun, oneShot, initial });
@@ -83,7 +84,7 @@ program
 
     try {
       const Handler = handlers[provider];
-      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug });
+      const handler = new Handler({ installationInfo, verbose, dryRun, additionalArgs, autoStart: start, oneShot, initial, debug, sessionId: session });
 
       if (agent) {
         if (verbose) {
@@ -125,6 +126,9 @@ Examples:
   $ aglit -a agent-builder -p claude -i "I want to build a weather agent"
   $ aglit -a tool-builder -p claude -i "Create a tool that analyzes CSV files"
   $ aglit -p claude -i "Help me understand this codebase"
+
+  # Continue existing session
+  $ aglit -a agent-builder -p claude --session session-1234567890-abc123
 
   # Advanced usage
   $ aglit --agent my-agent --provider claude --verbose
