@@ -17,22 +17,14 @@ export class ClaudeCliHandler extends BaseCommandHandler {
     // Step 1: Check if Claude CLI is available
     await this.checkClaudeCli();
 
-    // Step 2: Remove all existing MCP servers (more robust than just aglit- prefixed)
-    await this.removeExistingServers();
-
-    // Step 3: Add this agent with bundled Node.js
-    await this.addAgentServer(agentId);
-
-    // Step 4: Verify configuration
-    await this.verifyConfiguration(agentId);
-
-    // Step 5: Start Claude CLI with the configured agent (if auto-start is enabled)
+    // Step 2: Start Claude CLI with the configured agent (if auto-start is enabled)
+    // MCP server configuration is now stored in session's .claude.json file
     if (this.autoStart) {
       await this.startClaudeCli(agentId);
     } else {
-      console.log('\n💡 Claude CLI configured but not started (--no-start flag used)');
+      console.log('\n💡 Claude CLI is ready (--no-start flag used)');
       console.log(`   To start Claude CLI manually, run: claude`);
-      console.log(`   Your agent "${this.generateServerName(agentId)}" will be available automatically`);
+      console.log(`   MCP server configuration will be loaded from session directory`);
     }
   }
 
@@ -47,99 +39,6 @@ export class ClaudeCliHandler extends BaseCommandHandler {
       throw new Error(
         `Bundled Claude CLI failed to start. ${details}`
       );
-    }
-  }
-
-  private async removeExistingServers(): Promise<void> {
-    this.log('Backing up and removing all existing MCP servers for clean setup');
-
-    try {
-      const fs = require('fs');
-      const path = require('path');
-      const os = require('os');
-
-      // Backup the current config to ~/.aglit/backups/claude-cli
-      const configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
-      const backupDir = path.join(os.homedir(), '.aglit', 'backups', 'claude-cli');
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupPath = path.join(backupDir, `config.backup.${timestamp}.json`);
-
-      if (fs.existsSync(configPath)) {
-        // Ensure backup directory exists
-        fs.mkdirSync(backupDir, { recursive: true });
-
-        // Copy config to backup location
-        fs.copyFileSync(configPath, backupPath);
-      this.log(`✅ Backed up config to: ${backupPath}`);
-      } else {
-        this.log('No existing Claude CLI config found to backup');
-      }
-
-      // Get list of ALL MCP servers and remove them
-      const claudeCommand = this.getClaudeCliPath();
-      const listCommand = `${claudeCommand} mcp list | awk 'NR>1 && $1 ~ /:$/ {gsub(/:$/, "", $1); print $1}' | while read -r server; do
-  ${claudeCommand} mcp remove "$server"
-done`;
-
-      await this.runCommand(listCommand, 'Removing all existing MCP servers');
-      this.log('Successfully removed all existing MCP servers');
-    } catch (error) {
-      this.warn('Failed to remove existing servers (this may be normal if no servers exist)');
-    }
-  }
-
-  private async addAgentServer(agentId: string): Promise<void> {
-    const serverName = this.generateServerName(agentId);
-    const nodeExecutable = this.installationInfo.nodeExecutablePath || 'node';
-    const mcpServerPath = this.installationInfo.mcpStandalonePath ||
-      this.installationInfo.mcpStandaloneRelativePath ||
-      'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js';
-
-    this.log(`Adding agent server: ${serverName}`);
-    this.log(`Using Node.js: ${nodeExecutable}`);
-    this.log(`Using MCP server: ${mcpServerPath}`);
-
-    if (this.additionalArgs.length > 0) {
-      this.log(`Additional Claude CLI arguments: ${this.additionalArgs.join(' ')}`);
-    }
-
-    const claudeCommand = this.getClaudeCliPath();
-    const baseCommand = `${claudeCommand} mcp add ${serverName} "${nodeExecutable}" -- "${mcpServerPath}" --agent-id ${agentId}`;
-    const addCommand = this.appendAdditionalArgs(baseCommand);
-
-    await this.runCommand(addCommand, `Adding agent ${agentId} as ${serverName}`);
-    this.log(`Successfully added agent server: ${serverName}`);
-  }
-
-  private async verifyConfiguration(agentId: string): Promise<void> {
-    const serverName = this.generateServerName(agentId);
-
-    try {
-      const claudeCommand = this.getClaudeCliPath();
-      const listOutput = await this.runCommand(`${claudeCommand} mcp list`, 'Verifying configuration');
-
-      if (listOutput.includes(serverName)) {
-        if (/✓\s+Connected/.test(listOutput)) {
-          this.log(`✅ Agent ${agentId} successfully configured as ${serverName}`);
-        } else if (/✗/.test(listOutput)) {
-          this.warn(`Agent ${agentId} reported a connection issue. Run 'claude mcp list' for details.`);
-        } else {
-          this.log(`Agent ${agentId} registered as ${serverName}`);
-        }
-      } else {
-        this.warn(`Agent ${agentId} may not be properly configured. Check 'claude mcp list' output.`);
-      }
-    } catch (error) {
-      this.warn('Could not verify configuration (Claude CLI may still be working)');
-    }
-
-    // Provide usage instructions
-    if (this.verbose) {
-      console.log('\n📋 Usage Instructions:');
-      console.log('  1. Make sure Claude CLI MCP beta is enabled in Anthropic settings');
-      console.log('  2. Run commands from the project directory for proper path resolution');
-      console.log(`  3. The agent is now available as "${serverName}" in Claude CLI`);
-      console.log('  4. Test with: claude mcp list');
     }
   }
 
@@ -158,10 +57,10 @@ done`;
     const command = this.appendAdditionalArgs(baseCommand);
 
     if (this.verbose) {
-      console.log('\n🚀 Starting Claude CLI with configured agent...');
-      console.log(`📡 MCP Server: ${serverName}`);
+      console.log('\n🚀 Starting Claude CLI...');
       console.log(`🎯 Agent: ${agentId}`);
       console.log(`📁 Session: ${sessionPath}`);
+      console.log(`📡 MCP Server: ${serverName} (configured in .claude.json)`);
       if (this.additionalArgs.length > 0) {
         console.log(`📝 Additional arguments: ${this.additionalArgs.join(' ')}`);
       }
@@ -169,12 +68,6 @@ done`;
       console.log(`   ${command}`);
     } else {
       console.log('Starting Claude CLI…');
-    }
-
-    if (this.initial) {
-      console.log('\n⚡ Interactive mode with initial message...');
-      await this.executeOneShot(command, this.initial, sessionPath);
-      return;
     }
 
     if (this.dryRun) {
@@ -200,6 +93,9 @@ done`;
       if (this.verbose) {
         console.log('\n📋 Starting Claude CLI:');
         console.log('  • Claude CLI will start with your configured agent');
+        if (this.initial) {
+          console.log(`  • Initial message will be sent: "${this.initial.substring(0, 50)}${this.initial.length > 50 ? '...' : ''}"`);
+        }
         console.log('  • You can ask "what tools do you have access to" to test the integration');
         console.log('  • Use Ctrl+C to exit Claude CLI when done');
         console.log('  • Your agent tools will be available during the session');
@@ -216,7 +112,13 @@ done`;
       AGLIT_AI_PATH: this.installationInfo.appInstallationPath,
     };
 
-    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...this.providerArgs], {
+    // Build args - include initial message if provided
+    const claudeArgs = [...this.providerArgs];
+    if (this.initial) {
+      claudeArgs.push(this.initial);
+    }
+
+    const claudeProcess = spawn(nodeExecutable, [claudeCliPath, ...claudeArgs], {
       stdio: 'inherit',
       cwd: sessionPath,
       env

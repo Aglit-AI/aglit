@@ -1,12 +1,13 @@
 import { useAgentStore } from '@/stores/agentStore';
 import { useAgentUiStore } from '@/stores/agentUiStore';
 import { useChatStateStore } from '@/stores/chatStateStore';
-import { Sparkles, X } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 
 import { useEffect, useMemo, useState } from 'react';
 
 import analyticsService from '@/analytics';
 import { OneShotDialog } from '@/components/universal/OneShotDialog';
+import { Dialog } from '@/components/universal/Dialog';
 import api from '@/hooks/api';
 import { useToast } from '@/hooks/useToast';
 
@@ -573,144 +574,110 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Build Agent Dialog */}
-      {showBuildAgentDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowBuildAgentDialog(false)}>
-          <div className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            {/* Header */}
-            <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <div className="flex items-center gap-3">
-                <Sparkles className="h-6 w-6 text-cyan-300" />
-                <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Build a Custom Agent</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBuildAgentDialog(false)}
-                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              >
-                <X className="h-6 w-6 text-blue-300" />
-              </button>
-            </div>
+      <Dialog
+        isOpen={showBuildAgentDialog}
+        onClose={() => setShowBuildAgentDialog(false)}
+        title="Build a Custom Agent"
+        maxWidth="3xl"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-semibold text-blue-200 mb-2">
+              Describe what your agent should do
+            </label>
+            <textarea
+              value={agentDescription}
+              onChange={(e) => setAgentDescription(e.target.value)}
+              className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+              placeholder="Example: I want an agent that can monitor my GitHub repositories and automatically create pull requests to fix common code quality issues like unused imports, missing type hints, and formatting problems."
+            />
+          </div>
 
-            {/* Content */}
-            <div className="px-8 py-6 space-y-6">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-blue-200 mb-2">
-                    Describe what your agent should do
-                  </label>
-                  <textarea
-                    value={agentDescription}
-                    onChange={(e) => setAgentDescription(e.target.value)}
-                    className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    placeholder="Example: I want an agent that can monitor my GitHub repositories and automatically create pull requests to fix common code quality issues like unused imports, missing type hints, and formatting problems."
-                  />
-                </div>
-
-                <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
-                  <p className="text-sm text-blue-100/80 leading-relaxed">
-                    <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
-                  </p>
-                  <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
-                    <li>What tasks the agent should automate</li>
-                    <li>What services or APIs it needs to integrate with</li>
-                    <li>How it should make decisions or respond to events</li>
-                  </ul>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
-                <button
-                  type="button"
-                  onClick={() => setShowBuildAgentDialog(false)}
-                  className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBuildAgent}
-                  disabled={!agentDescription.trim()}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                  <span>Build Agent</span>
-                </button>
-              </div>
-            </div>
+          <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
+            </p>
+            <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
+              <li>What tasks the agent should automate</li>
+              <li>What services or APIs it needs to integrate with</li>
+              <li>How it should make decisions or respond to events</li>
+            </ul>
           </div>
         </div>
-      )}
+
+        {/* Action Buttons */}
+        <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
+          <button
+            type="button"
+            onClick={() => setShowBuildAgentDialog(false)}
+            className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleBuildAgent}
+            disabled={!agentDescription.trim()}
+            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+            <span>Build Agent</span>
+          </button>
+        </div>
+      </Dialog>
 
       {/* Build Tool Dialog */}
-      {showBuildToolDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up" onClick={() => setShowBuildToolDialog(false)}>
-          <div className="relative w-full max-w-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            {/* Header */}
-            <div className="flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <div className="flex items-center gap-3">
-                <Sparkles className="h-6 w-6 text-cyan-300" />
-                <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">Build a Custom Tool</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBuildToolDialog(false)}
-                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              >
-                <X className="h-6 w-6 text-blue-300" />
-              </button>
-            </div>
+      <Dialog
+        isOpen={showBuildToolDialog}
+        onClose={() => setShowBuildToolDialog(false)}
+        title="Build a Custom Tool"
+        maxWidth="3xl"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-semibold text-blue-200 mb-2">
+              Describe what you want to build
+            </label>
+            <textarea
+              value={toolDescription}
+              onChange={(e) => setToolDescription(e.target.value)}
+              className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
+              placeholder="Example: I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum."
+            />
+          </div>
 
-            {/* Content */}
-            <div className="px-8 py-6 space-y-6">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-blue-200 mb-2">
-                    Describe what you want to build
-                  </label>
-                  <textarea
-                    value={toolDescription}
-                    onChange={(e) => setToolDescription(e.target.value)}
-                    className="w-full h-40 px-4 py-3 bg-slate-800/50 border border-blue-400/30 rounded-lg text-blue-100 placeholder-blue-300/40 focus:outline-none focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    placeholder="Example: I frequently run into issues where my internal crypto ledger doesn't match what's on the public block chain. I want a tool that can easily look at the public ledger to view transactions for a wallet and find it's current value for Ethereum."
-                  />
-                </div>
-
-                <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
-                  <p className="text-sm text-blue-100/80 leading-relaxed">
-                    <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
-                  </p>
-                  <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
-                    <li>What problem you're trying to solve</li>
-                    <li>What data sources or APIs you want to use</li>
-                    <li>What the tool should output or accomplish</li>
-                  </ul>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
-                <button
-                  type="button"
-                  onClick={() => setShowBuildToolDialog(false)}
-                  className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBuildTool}
-                  disabled={!toolDescription.trim()}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
-                  <span>Build Tool</span>
-                </button>
-              </div>
-            </div>
+          <div className="bg-blue-500/10 border border-blue-400/20 rounded-lg p-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              <span className="font-semibold text-blue-200">💡 Tip:</span> Be specific about:
+            </p>
+            <ul className="mt-2 space-y-1 text-sm text-blue-100/70 list-disc list-inside ml-2">
+              <li>What problem you're trying to solve</li>
+              <li>What data sources or APIs you want to use</li>
+              <li>What the tool should output or accomplish</li>
+            </ul>
           </div>
         </div>
-      )}
+
+        {/* Action Buttons */}
+        <div className="flex items-center justify-end gap-3 pt-4 border-t border-blue-400/20">
+          <button
+            type="button"
+            onClick={() => setShowBuildToolDialog(false)}
+            className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleBuildTool}
+            disabled={!toolDescription.trim()}
+            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
+            <span>Build Tool</span>
+          </button>
+        </div>
+      </Dialog>
 
       {/* One-shot Dialog */}
       <OneShotDialog
